@@ -12,6 +12,7 @@ use engine::{Account, Config, Event, Tool};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
 
 const fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
@@ -50,6 +51,10 @@ struct Post {
     text: String,
     /// narzędzie autora (jego logo na awatarze); None = Ty albo sam program
     tool: Option<Tool>,
+    /// godzina wysłania
+    time: String,
+    /// po ilu sekundach od Twojej wiadomości agent to napisał
+    took: Option<u64>,
 }
 
 /// Rozmowa jednego agenta i ewentualnie działający proces.
@@ -59,6 +64,8 @@ struct Chat {
     run: Option<engine::Run>,
     /// co agent właśnie robi
     activity: String,
+    /// kiedy poszła ostatnia wiadomość do niego
+    started: Option<Instant>,
 }
 
 /// Jeden projekt: jego zespół i rozmowa.
@@ -117,7 +124,8 @@ impl Project {
 
     fn say(&mut self, author: &str, color: Color32, text: String) {
         let tool = self.agent(author).map(|a| a.tool);
-        self.log.push(Post { author: author.into(), color, text, tool });
+        let took = self.chats.get(author).and_then(|c| c.started).map(|t| t.elapsed().as_secs());
+        self.log.push(Post { author: author.into(), color, text, tool, time: clock(), took });
     }
 
     fn send(&mut self, ctx: &egui::Context) {
@@ -144,6 +152,7 @@ impl Project {
             Ok(run) => {
                 chat.run = Some(run);
                 chat.activity = "myśli…".into();
+                chat.started = Some(Instant::now());
             }
             Err(error) => self.say("mysl", RED, error),
         }
@@ -391,11 +400,76 @@ fn message(ui: &mut Ui, post: &Post) {
         ui.add_space(20.0);
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 30.0).max(50.0));
-            ui.label(RichText::new(&post.author).font(bold(16.0)).color(post.color));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&post.author).font(bold(16.0)).color(post.color));
+                let took = post.took.map_or_else(String::new, |s| format!(" · po {}", duration(s)));
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("{}{took}", post.time)).font(font(12.0)).color(MUTED));
+            });
             // zwykły Label, żeby tekst dało się zaznaczyć i skopiować
             ui.add(egui::Label::new(RichText::new(&post.text).font(font(16.0)).color(TEXT)).wrap());
         });
     });
+}
+
+/// „12 s”, „2 min 5 s”.
+fn duration(seconds: u64) -> String {
+    match seconds / 60 {
+        0 => format!("{seconds} s"),
+        minutes => format!("{minutes} min {} s", seconds % 60),
+    }
+}
+
+/// Godzina „19:00” według zegara komputera.
+#[cfg(windows)]
+fn clock() -> String {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocalTime(time: *mut SystemTime);
+    }
+    let mut now = SystemTime::default();
+    // SAFETY: struktura ma układ SYSTEMTIME i funkcja tylko ją wypełnia
+    unsafe { GetLocalTime(&mut now) };
+    format!("{:02}:{:02}", now.hour, now.minute)
+}
+
+#[cfg(not(windows))]
+fn clock() -> String {
+    String::new()
+}
+
+/// Jak „ktoś pisze…” na Discordzie: kto pracuje, co robi i od jak dawna.
+fn typing(ui: &mut Ui, project: &Project) {
+    for agent in &project.config.agents {
+        let Some(chat) = project.chats.get(&agent.name).filter(|c| c.run.is_some()) else { continue };
+        let (r, _) = row(ui, 24.0, Sense::hover());
+        let time = ui.input(|i| i.time) as f32;
+        for dot in 0..3 {
+            let wave = (time * 6.0 - dot as f32).sin().max(0.0);
+            let center = r.left_center() + vec2(14.0 + dot as f32 * 9.0, -3.0 * wave);
+            ui.painter().circle_filled(center, 3.0, MUTED.gamma_multiply(0.5 + 0.5 * wave));
+        }
+        let name = ui.painter().layout_no_wrap(agent.name.clone(), bold(13.0), project.color(&agent.name));
+        let pos = r.left_center() + vec2(46.0, -name.size().y / 2.0);
+        let after = pos.x + name.size().x + 6.0;
+        ui.painter().galley(pos, name, TEXT);
+        let seconds = chat.started.map_or(0, |t| t.elapsed().as_secs());
+        let about = format!("{} · {}", chat.activity, duration(seconds));
+        label(ui, egui::pos2(after, r.center().y), &about, font(13.0), MUTED);
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
+    }
 }
 
 fn input(ui: &mut Ui, app: &mut Project) {
@@ -436,6 +510,9 @@ impl eframe::App for App {
     fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
         while let Some((tool, account)) = self.found.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.accounts.insert(tool.name(), account);
+            for project in &mut self.projects {
+                team::drop_wrong_efforts(&mut project.config, &self.accounts);
+            }
         }
         // także projekty w tle, żeby ich agenci nie czekali na przełączenie
         self.projects.iter_mut().for_each(Project::receive);
@@ -464,12 +541,18 @@ impl eframe::App for App {
         Panel::bottom("input")
             .show_separator_line(false)
             .frame(flat(CHAT).inner_margin(Margin::symmetric(10, 10)))
-            .show(ui, |ui| input(ui, project));
+            .show(ui, |ui| {
+                typing(ui, project);
+                input(ui, project);
+            });
         egui::CentralPanel::default().frame(flat(CHAT)).show(ui, |ui| {
             // osobne przewijanie dla każdego projektu i kanału
             let scroll = ScrollArea::vertical().id_salt((&project.config.folder, project.channel));
             scroll.auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-                let system = |text: &str| Post { author: "mysl".into(), color: MUTED, text: text.into(), tool: None };
+                let system = |text: &str| {
+                    let (author, text, time) = ("mysl".into(), text.into(), String::new());
+                    Post { author, color: MUTED, text, tool: None, time, took: None }
+                };
                 let about = CHANNELS.iter().find(|c| c.0 == project.channel).map_or("", |c| c.1);
                 if !about.is_empty() {
                     message(ui, &system(about));
@@ -553,6 +636,11 @@ mod tests {
         let chat = &project.chats["Claude"];
         assert_eq!((chat.session.as_deref(), chat.activity.as_str()), (Some("s1"), "używa: Read"));
         assert!(matches!(&project.log[..], [p] if p.author == "Claude" && p.text == "hej"));
+        assert_eq!((project.log[0].took, duration(12), duration(125)), (None, "12 s".into(), "2 min 5 s".into()));
+        project.chats.get_mut("Claude").unwrap().started = Some(Instant::now());
+        project.say("Claude", WHITE, "druga".into());
+        assert_eq!(project.log[1].took, Some(0));
+        project.log.pop();
 
         let mut config = project.config.clone();
         config.agents[0].model = "opus".into();

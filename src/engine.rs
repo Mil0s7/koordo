@@ -34,11 +34,13 @@ impl Tool {
         }
     }
 
-    /// Poziomy wysiłku, gdy model sam nie mówi, jakie obsługuje.
+    /// Poziomy wysiłku dla modelu „domyślnego”, o którym nic nie wiemy.
     pub fn efforts(self) -> &'static [&'static str] {
         match self {
             Tool::Claude => &["low", "medium", "high", "xhigh", "max"],
-            _ => &["low", "medium", "high", "xhigh"],
+            Tool::Codex => &["low", "medium", "high", "xhigh"],
+            // wariant dokleja się do nazwy modelu, więc bez modelu go nie ma
+            Tool::OpenCode => &[],
         }
     }
 }
@@ -49,7 +51,7 @@ pub struct Model {
     pub id: String,
     /// to, co widzisz
     pub label: String,
-    /// puste = nie wiadomo
+    /// poziomy wysiłku, które ten model przyjmuje; puste = żadnych
     pub efforts: Vec<String>,
 }
 
@@ -260,8 +262,12 @@ pub struct Account {
 pub fn account(tool: Tool) -> Account {
     let models = match tool {
         Tool::Claude => claude_models(&ask_claude().unwrap_or_default()),
-        Tool::Codex => codex_models(&codex_cache().unwrap_or_default()),
-        Tool::OpenCode => opencode_models(),
+        Tool::Codex => codex_models(&home_file(".codex/models_cache.json")),
+        Tool::OpenCode => {
+            let output = command(tool).args(["models", "--standalone"]).stdin(Stdio::null()).output();
+            let list = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            opencode_models(&list, &home_file(".cache/opencode/models.json"))
+        }
     };
     let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
     let logged_in = match tool {
@@ -314,9 +320,10 @@ fn claude_models(output: &str) -> Vec<Model> {
         .collect()
 }
 
-fn codex_cache() -> Option<String> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    std::fs::read_to_string(Path::new(&home).join(".codex/models_cache.json")).ok()
+/// Plik z katalogu domowego; brak pliku to pusty napis.
+fn home_file(path: &str) -> String {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    home.and_then(|home| std::fs::read_to_string(Path::new(&home).join(path)).ok()).unwrap_or_default()
 }
 
 fn codex_models(cache: &str) -> Vec<Model> {
@@ -335,17 +342,23 @@ fn codex_models(cache: &str) -> Vec<Model> {
         .collect()
 }
 
-fn opencode_models() -> Vec<Model> {
-    let output = command(Tool::OpenCode).args(["models", "--standalone"]).stdin(Stdio::null()).output();
-    let text = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    let mut list: Vec<Model> = text
+/// `list` to wynik `opencode models`, `cache` to jego plik z opisami modeli (stąd poziomy wysiłku).
+fn opencode_models(list: &str, cache: &str) -> Vec<Model> {
+    let cache: Value = serde_json::from_str(cache).unwrap_or_default();
+    let mut models: Vec<Model> = list
         .lines()
         .map(str::trim)
         .filter(|l| l.contains('/') && !l.contains(' '))
-        .map(|id| Model { id: id.into(), label: id.into(), efforts: vec![] })
+        .map(|id| {
+            let (provider, model) = id.split_once('/').unwrap_or_default();
+            let options = cache[provider]["models"][model]["reasoning_options"].as_array();
+            let effort = options.into_iter().flatten().find(|o| o["type"] == "effort");
+            let efforts = effort.map_or_else(Vec::new, |o| strings(&o["values"], None));
+            Model { id: id.into(), label: id.into(), efforts }
+        })
         .collect();
-    list.sort_by_key(|m| !m.id.starts_with("opencode-go/"));
-    list
+    models.sort_by_key(|m| !m.id.starts_with("opencode-go/"));
+    models
 }
 
 /// Działający agent. Upuszczenie zatrzymuje proces.
@@ -514,6 +527,10 @@ mod tests {
         let models = codex_models(codex);
         assert_eq!((models.len(), models[0].efforts.as_slice()), (1, &["ultra".to_string()][..]));
         assert!(claude_models("śmieci").is_empty() && codex_models("śmieci").is_empty());
+        let cache = r#"{"go":{"models":{"flash":{"reasoning_options":[{"type":"effort","values":["low","max"]}]}}}}"#;
+        let models = opencode_models("go/flash\ngo/inny\n", cache);
+        assert_eq!(models[0].efforts, ["low", "max"]);
+        assert!(models[1].efforts.is_empty());
     }
 
     #[test]

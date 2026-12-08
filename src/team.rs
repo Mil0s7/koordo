@@ -84,9 +84,17 @@ fn find_model<'a>(accounts: &'a Accounts, tool: Tool, id: &str) -> Option<&'a Mo
 /// Poziomy wysiłku wybranego modelu, a gdy ich nie znamy, typowe dla narzędzia.
 fn efforts_for(accounts: &Accounts, tool: Tool, model: &str) -> Vec<String> {
     match find_model(accounts, tool, model) {
-        // Claude podaje wysiłek dla każdego modelu, więc pusta lista znaczy: nie obsługuje
-        Some(model) if tool == Tool::Claude || !model.efforts.is_empty() => model.efforts.clone(),
-        _ => tool.efforts().iter().map(|e| e.to_string()).collect(),
+        Some(model) => model.efforts.clone(),
+        None => tool.efforts().iter().map(|e| e.to_string()).collect(),
+    }
+}
+
+/// Czyści zapisany wysiłek, którego model nie przyjmuje (narzędzie odrzuciłoby wiadomość).
+pub fn drop_wrong_efforts(config: &mut Config, accounts: &Accounts) {
+    for agent in &mut config.agents {
+        if find_model(accounts, agent.tool, &agent.model).is_some_and(|m| !m.efforts.contains(&agent.effort)) {
+            agent.effort.clear();
+        }
     }
 }
 
