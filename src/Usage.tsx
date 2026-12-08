@@ -1,0 +1,47 @@
+import { invoke } from '@tauri-apps/api/core';
+import { useEffect, useState } from 'react';
+import { Avatar } from './Chat.tsx';
+import { t } from './i18n.ts';
+import { parseUsage, TITLES, until, windowName, type Usage as Data } from './state.ts';
+
+const tone = (pct: number) => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--yellow)' : 'var(--green)');
+
+/** Limity w lewym dolnym rogu: pierścień pokazuje najpełniejsze okno, najechanie wszystkie. */
+export function Usage({ running }: { running: number }) {
+  const [usage, setUsage] = useState<Data[]>([]);
+
+  // co pół minuty i zaraz po tym, jak któryś agent skończy
+  useEffect(() => {
+    const read = () => invoke<[string, string]>('usage').then((files) => setUsage(parseUsage(files, Date.now())));
+    read();
+    const timer = setInterval(read, 30_000);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  return (
+    <div className="usage">
+      {usage.map(({ tool, limits }) => {
+        const top = limits.reduce((a, l) => (l.pct > a.pct ? l : a));
+        return (
+          <div className="limit" key={tool} tabIndex={0} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna')} ${windowName(top.minutes)}`}>
+            <span className="ring" style={{ background: `conic-gradient(${tone(top.pct)} ${top.pct}%, var(--active) 0)` }}>
+              <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={24} />
+            </span>
+            <div className="limit-card">
+              <strong>{TITLES[tool]}</strong>
+              {limits.map((l) => (
+                <div key={l.minutes}>
+                  <span>
+                    {t('Window', 'Okno')} {windowName(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}%</b>
+                  </span>
+                  <meter min={0} max={100} value={l.pct} />
+                  <small>{l.resets > Date.now() ? `${t('resets in', 'reset za')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane')}</small>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

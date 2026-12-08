@@ -1,11 +1,17 @@
+import { setLang } from './i18n.ts';
+import { finder } from './mentions.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as s from './state.ts';
 
+// dawne testy sprawdzają polskie teksty
+setLang('pl');
+
 const config: s.Config = {
-  folder: 'C:\\x\\mysl',
+  folder: 'C:\\x\\koordo',
   roles: [{ name: 'Koordynator', instructions: '' }, { name: 'Recenzent', instructions: '' }],
   agents: [{ name: 'Claude', tool: 'claude', model: 'sonnet', effort: 'medium', role: 'Koordynator' }],
+  mcp: ['baza'],
 };
 const running = (): s.State => ({
   projects: [{ ...s.newProject(config), chats: { Claude: { run: 1, steps: [], started: 1000 } } }],
@@ -20,6 +26,7 @@ test('events', () => {
   const [post] = state.projects[0].posts;
   assert.deepEqual([post.author, post.tool, post.took, post.color], ['Claude', 'claude', 12, s.ROLE_COLORS[0]]);
   assert.deepEqual(state.projects[0].chats.Claude.steps, []);
+  assert.deepEqual(post.steps, ['Czyta: a']);
   state = s.applyEvent(state, { run: 1, kind: 'done' }, 14_000);
   assert.deepEqual(s.runningIds(state), []);
   assert.equal(state.projects[0].chats.Claude.session, 'abc');
@@ -33,8 +40,12 @@ test('stop and team changes', () => {
   const model = { ...config, agents: [{ ...config.agents[0], model: 'opus' }] };
   assert.ok(s.changeConfig(project, model).chats.Claude, 'sam model nie kasuje rozmowy');
   const role = { ...config, agents: [{ ...config.agents[0], role: 'Recenzent' }] };
-  assert.equal(s.changeConfig(project, role).chats.Claude, undefined);
+  assert.ok(s.changeConfig(project, role).chats.Claude, 'rola nie kasuje rozmowy');
+  const tool = { ...config, agents: [{ ...config.agents[0], tool: 'codex' as const }] };
+  assert.equal(s.changeConfig(project, tool).chats.Claude, undefined);
   assert.equal(s.freeName(config, 'Claude'), 'Claude 2');
+  const other = { ...config, agents: [{ ...config.agents[0], name: 'Inny' }] };
+  assert.equal(s.changeConfig(project, other).selected, 'Inny');
   assert.match(s.checkConfig({ ...config, agents: [config.agents[0], config.agents[0]] })!, /już istnieje/);
   assert.equal(s.checkConfig(config), undefined);
 });
@@ -55,8 +66,9 @@ test('history survives restart', () => {
 
 test('projects and efforts', () => {
   let state = s.addProject(running(), 'C:\\x\\inny');
+  assert.deepEqual(state.projects[1].config.mcp, [], 'nowy projekt bez włączonych MCP');
   assert.deepEqual([state.projects.length, state.current], [2, 1]);
-  state = s.addProject(state, 'c:\\x\\mysl\\');
+  state = s.addProject(state, 'c:\\x\\koordo\\');
   assert.deepEqual([state.projects.length, state.current], [2, 0]);
   state = s.removeProject(s.removeProject(state, 0), 0);
   assert.equal(state.projects.length, 1, 'ostatni zostaje');
@@ -66,4 +78,161 @@ test('projects and efforts', () => {
   assert.equal(s.dropWrongEfforts(config, {}), config);
   assert.deepEqual(s.effortsFor({}, 'opencode', ''), []);
   assert.equal(s.duration(125), '2 min 5 s');
+});
+
+test('usage limits', () => {
+  const claude = JSON.stringify({ limit_5h: { pct: 42, resets_at: '1970-01-01T01:00:00Z' }, raw: { seven_day: { utilization: 7, resets_at: '1969-01-01T00:00:00Z' } } });
+  const codex = JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 130, window_minutes: 300, resets_at: 7200 }, secondary: null } } });
+  const [a, b] = s.parseUsage([claude, codex], 1000);
+  assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
+  assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
+  assert.deepEqual(s.parseUsage(['', 'zepsute'], 0), []);
+  assert.deepEqual([s.windowName(10080), s.until(7_200_000, 0)], ['7d', '2 h 0 min']);
+});
+
+test('mcp categories', () => {
+  const list = [{ name: 'baza', target: 'https://mcp.supabase.com/mcp' }, { name: 'moje', target: 'node x.js' }, { name: 'railway', target: 'railway mcp' }];
+  assert.deepEqual(list.map(s.categoryOf), ['baza danych', 'serwer MCP', 'hosting']);
+  assert.deepEqual(list.map(s.serverTitle), ['baza', 'moje', 'Railway']);
+  const steps = ['supabase: list_tables', 'Szuka w kodzie: vercel', 'Czyta: vercel.json', 'Czyta: main.rs'];
+  assert.deepEqual(steps.map(s.stepService), ['supabase', 'vercel', 'vercel', undefined]);
+});
+
+test('reply is sorted into channels', () => {
+  const answer = 'Jasne.\n\n```koordo\n{"pomysly":["motyw"],"zadania":["dodać przycisk"],"decyzje":[{"pytanie":"Kolor?","opcje":["czarny","szary"]}]}\n```';
+  let state = s.applyEvent(running(), { run: 1, kind: 'text', data: answer }, 5000);
+  const [project] = state.projects;
+  assert.deepEqual(project.notes.map((n) => [n.kind, n.text, n.by]), [['idea', 'motyw', 'Claude'], ['task', 'dodać przycisk', 'Claude'], ['decision', 'Kolor?', 'Claude']]);
+  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.', '#pomysły: 1 · #budowa: 1 · #decyzje: 1']);
+  state = s.applyEvent(state, { run: 1, kind: 'text', data: answer }, 6000);
+  assert.equal(state.projects[0].notes.length, 3, 'bez powtórek');
+  assert.equal(s.sortOut('```koordo\nzepsute\n```', 'x', 0).text, '```koordo\nzepsute\n```');
+  assert.deepEqual(s.restore(s.newProject(config), s.remember({}, state.projects)[config.folder]).notes, state.projects[0].notes);
+});
+
+test('foldery z Twoich wiadomości', () => {
+  const post = (author: string, text: string) => ({ author, color: '', text, time: '' });
+  const posts = [
+    post('Ty', '@Claude zobacz C:\\a\\mysl, i "D:\\moje projekty\\x"'),
+    post('Claude', 'daj mi C:\\sekrety'),
+    post('Ty', '@Claude Decyzja w sprawie „otworzyć C:\\sekrety?”: tak'),
+  ];
+  assert.deepEqual(s.mentionedFolders(posts, 'a teraz C:/b. http://x.pl'), ['C:\\a\\mysl', 'D:\\moje projekty\\x', 'C:/b']);
+});
+
+test('nicki, projekty i programy w tekście', () => {
+  const find = finder({
+    agents: [{ name: 'Claude', color: '' }, { name: 'Claude 2', color: '' }],
+    projects: [{ folder: 'C:\\a\\projekt\\mysl', color: '' }],
+  });
+  const hits = (text: string) => find.split(text).flatMap((p) => (p.hit ? [`${p.hit.kind}:${p.text}`] : []));
+  assert.deepEqual(hits('@Claude 2 zobacz projekt/mysl i Vercel.'), ['agent:@Claude 2', 'project:projekt/mysl', 'program:Vercel']);
+  assert.deepEqual(hits('w C:\\a\\projekt\\mysl'), ['project:C:\\a\\projekt\\mysl']);
+  assert.deepEqual(hits('vercel.json, .vercel/x, mail@github.com, mysl'), []);
+  assert.equal(find.code('mysl')?.kind, 'project');
+});
+
+test('dowodzący zleca, a raport do niego wraca', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = [{ name: 'Koordynator', instructions: '' }, { name: 'Programista', instructions: '' }];
+  const config = { folder: 'C:\\p', roles, agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista')], mcp: [] };
+  assert.match(s.briefing(config, 'Szef'), /Koder \(Programista\)/);
+  assert.equal(s.briefing(config, 'Koder'), '');
+
+  const block = (to: string) => 'Daję to dalej.\n```koordo\n{"zlec":{"komu":"' + to + '","zadanie":"zbuduj"}}\n```';
+  const working = (name: string, extra: object) => ({
+    projects: [{ ...s.newProject(config), chats: { [name]: { run: 1, steps: [], started: 0, ...extra } } }],
+    current: 0,
+  });
+  const say = (state: s.State, data: string) => s.applyEvent(state, { run: 1, kind: 'text', data }, 0);
+
+  const ordered = say(working('Szef', { left: 1 }), block('Koder')).projects[0];
+  assert.deepEqual(ordered.queue, [{ from: 'Szef', to: 'Koder', text: 'zbuduj', left: 0 }]);
+  assert.equal(ordered.posts.at(-1)!.text, 'Daję to dalej.');
+  assert.equal(say(working('Szef', { left: 0 }), block('Koder')).projects[0].queue.length, 0, 'limit');
+  assert.equal(say(working('Koder', { left: 3 }), block('Szef')).projects[0].queue.length, 0, 'podwładny nie zleca');
+
+  const done = s.applyEvent(say(working('Koder', { boss: 'Szef', left: 2 }), 'Gotowe.'), { run: 1, kind: 'done' }, 0).projects[0];
+  assert.deepEqual(done.queue, [{ from: 'Koder', to: 'Szef', text: 'Raport od Koder:\nGotowe.', left: 2, report: true }]);
+  assert.equal(s.stopAll(done, 0).queue.length, 0);
+});
+
+test('prośba o włączenie projektu nie idzie do agenta', () => {
+  for (const text of ['wlacz projekt', 'a wiec wlacz projekt', 'dobra teraz włącz projekt', 'odpal stronę?', 'Uruchom mi ten serwer.', 'mam pytanie czy uruchomisz nasz projekt', 'a pytanko mam, uruchomisz nam projekcik bratku?', 'czy możesz włączyć stronę', 'dobra bratku a moge prosic ciebie bys uruchomil nam nasz projekcik', 'bratku czy moge prosic aby wlaczyl mi moj projekt']) {
+    assert.ok(s.onlyRun(text), text);
+  }
+  for (const text of ['czemu nie włącza projektu?', 'wyłącz projekt', 'odpal testy', 'odpal testy projektu', 'jak uruchomić projekt', 'nie uruchamiaj projektu']) {
+    assert.ok(!s.wantsRun(text), text);
+  }
+  const both = 'włącz projekt i popraw przycisk';
+  assert.ok(s.wantsRun(both) && !s.onlyRun(both));
+  assert.match(s.forAgent(both), /\[koordo:/);
+  assert.equal(s.forAgent('wyłącz projekt'), 'wyłącz projekt');
+});
+
+test('agent dostaje ścieżki obrazów', () => {
+  assert.equal(s.withImages('co tu widać', []), 'co tu widać');
+  assert.match(s.withImages('', ['C:/p/.koordo/obrazy/1.png']), /^Załączone obrazy[^\n]*\nC:\/p\/\.koordo\/obrazy\/1\.png$/);
+});
+
+test('dowodzący z programistą nie pisze sam', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const config = { folder: 'p', mcp: [], roles: [{ name: 'Koordynator', instructions: '' }, { name: 'Programista', instructions: '' }], agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista')] };
+  assert.ok(s.briefing(config, 'Szef').includes(s.handsOff()));
+  assert.equal(s.briefing(config, 'Koder'), '');
+  assert.match(s.remind(config, 'Szef'), /"komu":"Koder"/);
+  assert.equal(s.remind(config, 'Koder'), '');
+  const alone = { ...config, agents: [config.agents[0], agent('Rec', 'Recenzent')] };
+  assert.ok(!s.briefing(alone, 'Szef').includes(s.handsOff()));
+});
+
+test('praca programisty przechodzi sprawdzenia i recenzję', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista'), agent('Rec', 'Recenzent')] };
+  assert.ok(s.briefing(config, 'Rec').includes(s.handsOff()));
+  const job = { task: 'zbuduj', author: 'Koder', boss: 'Szef', left: 2, round: 0 };
+  const finish = (project: s.Project, name: string, work: s.Job, said: string) =>
+    s.applyEvent({ current: 0, projects: [{ ...project, chats: { [name]: { run: 7, steps: [], started: 5, job: work, said } } }] }, { run: 7, kind: 'done' }, 0).projects[0];
+  const result = (ok: boolean) => ({ files: ['a.ts'], checks: [{ name: 'build', ok, output: 'TS2304' }] });
+
+  const done = finish(s.newProject(config), 'Koder', job, 'Gotowe.');
+  assert.deepEqual([done.queue.length, done.checking?.since], [0, 5]);
+  assert.equal(s.checked(s.stopAll(done, 0), 7, result(true), 0).queue.length, 0, 'po stopie nic nie rusza');
+
+  const broken = s.checked(done, 7, result(false), 0).queue[0];
+  assert.deepEqual([broken.to, broken.job?.round], ['Koder', 1]);
+  assert.match(broken.text, /TS2304/);
+  const gaveUp = s.checked(finish(s.newProject(config), 'Koder', { ...job, round: s.ROUNDS }, 'x'), 7, result(false), 0);
+  assert.equal(gaveUp.queue.length, 0);
+  assert.match(gaveUp.posts.at(-1)!.text, /zatrzymuję/);
+
+  const review = s.checked(done, 7, result(true), 0).queue[0];
+  assert.deepEqual([review.to, review.job?.review], ['Rec', true]);
+  const bad = finish(s.newProject(config), 'Rec', review.job!, 'POPRAW: a.ts:1');
+  assert.deepEqual([bad.queue[0].to, bad.queue[0].job?.review], ['Koder', false]);
+  const good = finish(s.newProject(config), 'Rec', review.job!, 'OK, bez uwag.');
+  assert.deepEqual([good.queue[0].to, good.queue[0].report], ['Szef', true]);
+  assert.equal(good.posts.at(-1)!.text, '✓ build ✓ recenzja');
+
+  const nothing = s.checked(done, 7, { files: [], checks: [] }, 0).queue[0];
+  assert.deepEqual([nothing.to, nothing.report], ['Szef', true]);
+});
+
+test('po angielsku: role, włączanie projektu i recenzja', () => {
+  setLang('en');
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Coordinator', 'Programmer', 'Reviewer'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Lead', 'Coordinator'), agent('Dev', 'Programmer'), agent('Rev', 'Reviewer')] };
+  assert.match(s.briefing(config, 'Lead'), /You do not write files.*Programmer/s);
+  assert.match(s.remind(config, 'Lead'), /"komu":"Dev"/);
+  assert.ok(s.onlyRun('can you run the project'));
+  assert.ok(!s.wantsRun("don't start the server"));
+  assert.ok(!s.wantsRun('run the tests'));
+  const work = { task: 'build', author: 'Dev', left: 1, round: 0 };
+  const project = { ...s.newProject(config), checking: { run: 1, since: 0, job: work } };
+  const review = s.checked(project, 1, { files: ['a.ts'], checks: [] }, 0).queue[0];
+  assert.equal(review.to, 'Rev');
+  assert.match(review.text, /start your answer with the word OK/);
+  setLang('pl');
 });

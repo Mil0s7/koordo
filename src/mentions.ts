@@ -1,0 +1,72 @@
+// Co w tekście wiadomości dostaje kolor lub ikonę: @agent, ścieżka projektu, nazwa programu.
+
+export type Known = { agents: { name: string; color: string }[]; projects: { folder: string; color: string }[] };
+export type Hit = { kind: 'agent' | 'project' | 'program'; key: string };
+type Node = { type: string; value?: string; children?: Node[]; data?: object };
+
+const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'supabase', 'railway', 'vercel', 'cloudflare', 'github', 'figma', 'sentry', 'koordo'];
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const plain = (text: string) => text.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+export function finder(known: Known) {
+  const hits = new Map<string, Hit>();
+  const names = new Map<string, Hit>(); // sama nazwa projektu liczy się tylko w `kodzie`, bo bywa zwykłym słowem
+  for (const name of PROGRAMS) hits.set(name, { kind: 'program', key: name });
+  for (const a of known.agents) hits.set(plain(`@${a.name}`), { kind: 'agent', key: a.name });
+  for (const { folder } of known.projects) {
+    const parts = plain(folder).split('/');
+    if (parts.length < 2) continue;
+    const hit: Hit = { kind: 'project', key: folder };
+    hits.set(parts.join('/'), hit);
+    hits.set(parts.slice(-2).join('/'), hit);
+    names.set(parts.at(-1)!, hit);
+  }
+  // najdłuższe najpierw, żeby „@Claude 2” nie skończyło się na „@Claude”
+  const any = [...hits.keys()].sort((a, b) => b.length - a.length).map((k) => k.split('/').map(escape).join('[\\\\/]'));
+  // nie w środku słowa, nazwy pliku ani adresu
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_@.\\\\/-])(?:${any.join('|')})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'giu');
+
+  const split = (text: string): { text: string; hit?: Hit }[] => {
+    const out: { text: string; hit?: Hit }[] = [];
+    let end = 0;
+    for (const m of text.matchAll(pattern)) {
+      if (m.index > end) out.push({ text: text.slice(end, m.index) });
+      out.push({ text: m[0], hit: hits.get(plain(m[0])) });
+      end = m.index + m[0].length;
+    }
+    if (end < text.length) out.push({ text: text.slice(end) });
+    return out;
+  };
+  const code = (text: string): Hit | undefined => {
+    const hit = hits.get(plain(text));
+    return hit?.kind === 'project' ? hit : names.get(plain(text));
+  };
+  return { split, code };
+}
+
+const wrap = (hit: Hit, child: Node): Node => ({
+  type: 'mention',
+  data: { hName: 'span', hProperties: { 'data-kind': hit.kind, 'data-key': hit.key } },
+  children: [child],
+});
+
+/** Wtyczka remark: owija trafienia w <span data-kind data-key>. Odnośników i bloków kodu nie rusza. */
+export function mentions(known: Known) {
+  const find = finder(known);
+  const walk = (node: Node) => {
+    if (!node.children || node.type === 'link' || node.type === 'linkReference') return;
+    node.children = node.children.flatMap((child): Node | Node[] => {
+      if (child.type === 'text') {
+        return find.split(child.value!).map((p) => (p.hit ? wrap(p.hit, { type: 'text', value: p.text }) : { type: 'text', value: p.text }));
+      }
+      if (child.type === 'inlineCode') {
+        const hit = find.code(child.value!);
+        return hit ? wrap(hit, child) : child;
+      }
+      walk(child);
+      return child;
+    });
+  };
+  return () => (tree: unknown) => walk(tree as Node);
+}

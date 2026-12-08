@@ -1,15 +1,24 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
+import { Face } from './Face.tsx';
+import { t } from './i18n.ts';
+import { Mark } from './Mark.tsx';
+import { mentions, type Known } from './mentions.ts';
+import { isImage, saveImage, Shot } from './Shots.tsx';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
+import logo from './logos/logo.png';
 import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
-import { agentColor, duration, type Chat as AgentChat, type Post, type Project, type Tool } from './state.ts';
+import { agentColor, duration, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Post, type Project, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode };
 
 export function Avatar({ name, color, tool, size = 40 }: { name: string; color: string; tool?: Tool; size?: number }) {
+  // wiadomości od samego programu mają jego logo
+  if (name === 'koordo') return <img className="avatar" src={logo} alt="" style={{ width: size, height: size, background: 'none' }} />;
   return (
     <span className={`avatar ${tool ?? ''}`} style={{ width: size, height: size, fontSize: size / 2, background: tool ? undefined : `color-mix(in srgb, ${color} 55%, #1a1a1e)` }}>
       {tool ? <img src={LOGOS[tool]} alt="" /> : name.slice(0, 1).toUpperCase()}
@@ -17,39 +26,122 @@ export function Avatar({ name, color, tool, size = 40 }: { name: string; color: 
   );
 }
 
-const CHANNEL_NOTES: Record<string, string> = {
-  budowa: 'Tu będzie pętla plan → kod → testy → poprawki (krok 2 i 3).',
-  decyzje: 'Tu zespół będzie czekał na Twoją odpowiedź (krok 3).',
-};
-
 /** Tyle ostatnich wiadomości jest w oknie; starsze dochodzą na żądanie. */
 const PAGE = 100;
 
+/** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
+function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
+  const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
+  const style = { '--color': color } as React.CSSProperties;
+  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode' } as Record<string, Tool>)[name];
+  return (
+    <span
+      className={`mention m-${kind}`}
+      style={style}
+      // kliknięcie nicku wybiera agenta; obsługuje je lista wiadomości
+      {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do')}: ${name}` } : {})}
+    >
+      {kind === 'project' && <i className="tile"><Face folder={name} /></i>}
+      {kind === 'program' &&
+        (tool || name === 'koordo' ? <Avatar name={name} color="" tool={tool} size={17} /> : name in SERVICES && <Mark service={name as keyof typeof SERVICES} />)}
+      {children}
+    </span>
+  );
+}
+
+const services = (steps: string[]) => [...new Set(steps.map(stepService).filter((x) => x !== undefined))];
+
+/** Wiersz kroku. Znak usługi zajmuje miejsce ptaszka lub kropek, więc teksty zaczynają się równo. */
+function Step({ step, done }: { step: string; done?: boolean }) {
+  const service = stepService(step);
+  return (
+    <div className={done ? 'step done' : 'step now'}>
+      {service ? (
+        <Mark service={service} />
+      ) : done ? (
+        <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+      ) : (
+        <span className="dots"><i /><i /><i /></span>
+      )}
+      <span className={done ? undefined : 'shimmer'}>{step}</span>
+    </div>
+  );
+}
+
 // memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
-const Message = memo(function Message({ post }: { post: Post }) {
+const Message = memo(function Message({ post, known }: { post: Post; known: Known }) {
+  // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
+  const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => post.text.startsWith(`@${a.name} `)) : undefined;
+  const text = (
+      <div className="text">
+        <Markdown
+          remarkPlugins={[remarkGfm, mentions(known)]}
+          components={{
+            span: ({ node: _, children, ...props }) => {
+              const data = props as { 'data-kind'?: string; 'data-key'?: string };
+              if (!data['data-kind']) return <span {...props}>{children}</span>;
+              return <Mention kind={data['data-kind']} name={data['data-key']!} known={known}>{children}</Mention>;
+            },
+            // odnośniki nie mogą wyprowadzić okna z aplikacji, a obrazki sięgać do sieci
+            a: ({ href, children }) => (
+              // lokalny adres otwiera przeglądarkę, reszta zostaje tylko do przeczytania
+              <a title={href} href={href} onClick={(e) => (e.preventDefault(), /^http:\/\/(localhost|127\.0\.0\.1):/.test(href ?? '') && invoke('open_url', { url: href }))}>
+                {children}
+              </a>
+            ),
+            img: ({ alt }) => <span>{alt}</span>,
+            // tabela w takiej samej karcie jak kroki, ale bez zwijania, bo to część odpowiedzi
+            table: ({ children }) => (
+              <div className="card sheet">
+                <table>{children}</table>
+              </div>
+            ),
+          }}
+        >
+          {to ? post.text.slice(to.name.length + 2) : post.text}
+        </Markdown>
+      </div>
+  );
   return (
     <article className="message">
       <Avatar name={post.author} color={post.color} tool={post.tool} />
       <div className="body">
         <header>
-          <strong style={{ color: post.color }}>{post.author}</strong>
+          <strong style={{ color: post.color }}>{post.author === ME ? t('You', 'Ty') : post.author}</strong>
           <time>
             {post.time}
-            {post.took !== undefined && ` · po ${duration(post.took)}`}
+            {post.took !== undefined && ` · ${t('after', 'po')} ${duration(post.took)}`}
           </time>
         </header>
-        <div className="text">
-          <Markdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              // odnośniki nie mogą wyprowadzić okna z aplikacji, a obrazki sięgać do sieci
-              a: ({ href, children }) => <a title={href} onClick={(e) => e.preventDefault()} href={href}>{children}</a>,
-              img: ({ alt }) => <span>{alt}</span>,
-            }}
-          >
-            {post.text}
-          </Markdown>
-        </div>
+        {post.steps && (
+          // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
+          <details className="card steps">
+            <summary>
+              {t('Steps', 'Kroki')}: {post.steps.length}
+              {services(post.steps).map((service) => (
+                <Mark key={service} service={service} />
+              ))}
+            </summary>
+            <div>
+              {post.steps.map((step, i) => (
+                <Step key={i} step={step} done />
+              ))}
+            </div>
+          </details>
+        )}
+        {to ? (
+          // zlecenie bywa długie, a jego sens mówi już zdanie nad nim, więc czeka zwinięte
+          <details className="card steps order">
+            <summary>
+              {t('Task for', 'Zlecenie dla')} <b style={{ color: to.color }}>@{to.name}</b>
+            </summary>
+            {text}
+          </details>
+        ) : (
+          text
+        )}
+        {post.images?.map((path) => <Shot key={path} path={path} />)}
+        {post.filed && <small className="filed">{t('Saved', 'Zapisano')} → {post.filed}</small>}
       </div>
     </article>
   );
@@ -75,34 +167,93 @@ function Pending({ name, tool, color, chat }: { name: string; tool: Tool; color:
         </header>
         <div className="card">
           {done.map((step, i) => (
-            <div className="step done" key={chat.steps.length - done.length + i}>
-              <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
-              <span>{step}</span>
-            </div>
+            <Step key={chat.steps.length - done.length + i} step={step} done />
           ))}
-          <div className="step now">
-            <span className="dots"><i /><i /><i /></span>
-            <span className="shimmer">{chat.steps.at(-1) ?? 'Myśli…'}</span>
-          </div>
+          <Step step={chat.steps.at(-1) ?? t('Thinking…', 'Myśli…')} />
         </div>
       </div>
     </article>
   );
 }
 
-type Props = { project: Project; send: (text: string) => boolean; stopAll: () => void };
+/** Kula ziemska otwiera działającą stronę; adres jest w podpowiedzi. */
+export function Web({ url }: { url: string }) {
+  return (
+    <button className="web" title={`${t('Open', 'Otwórz')} ${url}`} aria-label={t('Open the site in the browser', 'Otwórz stronę w przeglądarce')} onClick={() => invoke('open_url', { url })}>
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.4" />
+        <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
+        <path d="M1.6 8h12.8" />
+      </svg>
+    </button>
+  );
+}
 
-export function Chat({ project, send, stopAll }: Props) {
+/** Serwer projektu jako pasek nad polem pisania: stan, adres, wyłącznik, a po rozwinięciu terminal. */
+function Terminal({ server, stop }: { server: Server; stop: () => void }) {
+  const out = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    out.current!.scrollTop = out.current!.scrollHeight;
+  });
+  const [light, status] = server.url ? ['on', t('running', 'działa')] : server.running ? ['busy', t('starting…', 'startuje…')] : ['off', t('did not start', 'nie wstała')];
+  return (
+    <div className="console">
+      {/* gdy nie wstał, od razu widać dlaczego */}
+      <details className="card steps terminal" open={light === 'off'} onToggle={() => (out.current!.scrollTop = out.current!.scrollHeight)}>
+        <summary>
+          <i className={`light ${light}`} title={status} />
+          npm run {server.script}
+          {light !== 'on' && ` · ${status}`}
+        </summary>
+        <pre ref={out}>{server.log}</pre>
+      </details>
+      <div className="tools">
+        {server.url && <Web url={server.url} />}
+        <button className="close" title={server.running ? t('Stop server', 'Wyłącz serwer') : t('Close', 'Zamknij')} aria-label={t('Stop server', 'Wyłącz serwer')} onClick={stop}>
+          ✕
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type Props = { server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+
+export function Chat({ server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
+  const pick = (e: React.SyntheticEvent) => {
+    const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
+    if (!name) return;
+    e.preventDefault();
+    select(name);
+    input.current?.focus();
+  };
+  // przez napis, żeby gotowe wiadomości nie rysowały się od nowa, dopóki nic się tu nie zmieniło
+  const key = JSON.stringify({
+    agents: project.config.agents.map((a) => ({ name: a.name, color: agentColor(project.config, a.name) })),
+    projects: folders.map((folder, i) => ({ folder, color: ROLE_COLORS[i % ROLE_COLORS.length] })),
+  });
+  const known = useMemo(() => JSON.parse(key) as Known, [key]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[project.config.folder] ?? '';
   const setDraft = (text: string) => setDrafts((d) => ({ ...d, [project.config.folder]: text }));
+  const [attached, setAttached] = useState<Record<string, string[]>>({});
+  const images = attached[project.config.folder] ?? [];
+  const setImages = (folder: string, change: (old: string[]) => string[]) => setAttached((a) => ({ ...a, [folder]: change(a[folder] ?? []) }));
+  const [problem, setProblem] = useState('');
+  const attach = (files: FileList) => {
+    const folder = project.config.folder;
+    setProblem('');
+    for (const file of Array.from(files).filter(isImage)) {
+      saveImage(folder, file).then((path) => setImages(folder, (old) => [...old, path]), (error) => setProblem(String(error)));
+    }
+    input.current?.focus();
+  };
   const [limits, setLimits] = useState<Record<string, number>>({});
   const limit = limits[project.config.folder] ?? PAGE;
   const hidden = Math.max(0, project.posts.length - limit);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef(true);
-  const enabled = project.channel === 'pomysły';
   const to = project.selected;
   const busy = project.chats[to]?.run !== undefined;
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined);
@@ -122,54 +273,95 @@ export function Chat({ project, send, stopAll }: Props) {
   useEffect(() => input.current?.focus(), [to, project.config.folder]);
 
   return (
-    <main>
+    <main
+      hidden={away}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        attach(e.dataTransfer.files);
+      }}
+    >
       <div className="header">
         <span className="hash">#</span>
-        {project.channel}
+        {t('general', 'ogólny')}
       </div>
       <div
         className="messages"
         ref={scroll}
+        onClick={pick}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && pick(e)}
         onScroll={(e) => {
           const el = e.currentTarget;
           bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {!enabled && <Message post={{ author: 'mysl', color: '#94959c', text: CHANNEL_NOTES[project.channel], time: '' }} />}
-        {enabled && project.posts.length === 0 && (
-          <Message post={{ author: 'mysl', color: '#94959c', text: 'Napisz, co chcesz zbudować.', time: '' }} />
+        {project.posts.length === 0 && (
+          <div className="welcome">
+            <span>#</span>
+            <h2>{t('Welcome to #general', 'Witaj na #ogólny')}</h2>
+            <p>{t('Write anything. Ideas, tasks and questions find their own channels.', 'Pisz, co chcesz. Pomysły, zadania i pytania same trafią na swoje kanały.')}</p>
+          </div>
         )}
-        {enabled && hidden > 0 && (
+        {hidden > 0 && (
           <button className="older" onClick={() => setLimits((l) => ({ ...l, [project.config.folder]: limit + PAGE }))}>
-            Pokaż starsze ({hidden})
+            {t('Show older', 'Pokaż starsze')} ({hidden})
           </button>
         )}
-        {enabled && project.posts.slice(hidden).map((post, i) => <Message key={hidden + i} post={post} />)}
-        {enabled &&
+        {project.posts.slice(hidden).map((post, i) => <Message key={hidden + i} post={post} known={known} />)}
+        {project.checking && (
+          <div className="checking">
+            <span className="dots"><i /><i /><i /></span>
+            <span className="shimmer">{t('koordo is checking the work of', 'koordo sprawdza pracę:')} {project.checking.job.author}</span>
+          </div>
+        )}
+        {
           working.map((a) => (
             <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} />
           ))}
       </div>
+      {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
+        {(images.length > 0 || problem) && (
+          <div className="attached">
+            {images.map((path) => (
+              <div key={path}>
+                <Shot path={path} />
+                <button className="remove" title={t('Remove', 'Usuń')} aria-label={t('Remove image', 'Usuń obraz')} onClick={() => setImages(project.config.folder, (old) => old.filter((x) => x !== path))}>
+                  ✕
+                </button>
+              </div>
+            ))}
+            {problem && <small>{problem}</small>}
+          </div>
+        )}
         <textarea
           ref={input}
           rows={1}
           value={draft}
-          disabled={!enabled}
           placeholder={
-            !enabled ? 'Ten kanał jeszcze nie działa.' : busy ? `${to} pracuje… możesz wybrać kogoś innego po prawej` : `Napisz do: ${to}  (Shift+Enter: nowa linia)`
+            busy
+              ? t(`${to} is working… you can pick someone else on the right`, `${to} pracuje… możesz wybrać kogoś innego po prawej`)
+              : t(`Message ${to}  (Shift+Enter: new line)`, `Napisz do: ${to}  (Shift+Enter: nowa linia)`)
           }
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={(e) => {
+            // gdy w schowku jest też tekst (np. z arkusza), wkleja się tekst
+            if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;
+            e.preventDefault();
+            attach(e.clipboardData.files);
+          }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
             bottom.current = true;
-            if (send(draft.trim())) setDraft('');
+            if (!send(draft.trim(), images)) return;
+            setDraft('');
+            setImages(project.config.folder, () => []);
           }}
         />
-        {working.length > 0 && (
+        {(working.length > 0 || project.checking) && (
           <button className="stop" onClick={stopAll}>
-            ■ Stop wszystko
+            ■ {t('Stop all', 'Stop wszystko')}
           </button>
         )}
       </div>

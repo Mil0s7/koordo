@@ -1,0 +1,150 @@
+//! Hub MCP: czyta serwery zapisane w projekcie i podaje wybrane każdemu narzędziu przy starcie.
+
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Server {
+    pub name: String,
+    /// serwer zdalny; `None` = program uruchamiany lokalnie (`command`)
+    url: Option<String>,
+    command: Vec<String>,
+    headers: Map<String, Value>,
+    env: Map<String, Value>,
+}
+
+/// Pozycja na liście w oknie: widać, co zostanie uruchomione lub dokąd pójdą zapytania.
+#[derive(Serialize)]
+pub struct Entry {
+    name: String,
+    target: String,
+}
+
+impl Server {
+    pub fn entry(&self) -> Entry {
+        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")) }
+    }
+
+    fn from_value(name: &str, v: &Value) -> Option<Self> {
+        // nazwa trafia do argumentów i nazw narzędzi, więc tylko proste znaki
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return None;
+        }
+        let words = |v: &Value| v.as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect::<Vec<_>>();
+        let object = |v: &Value| v.as_object().cloned().unwrap_or_default();
+        let url = v["url"].as_str().map(String::from);
+        // Claude: "command": "npx", "args": [..]; OpenCode: "command": ["npx", ..]
+        let command = match v["command"].as_str() {
+            Some(program) => std::iter::once(program.to_string()).chain(words(&v["args"])).collect(),
+            None => words(&v["command"]),
+        };
+        let env = if v["env"].is_object() { object(&v["env"]) } else { object(&v["environment"]) };
+        // ponytail: ${ZMIENNA} rozwija tylko Claude; rozwijać tutaj, gdy jakiś projekt tego użyje z innym narzędziem
+        (url.is_some() || !command.is_empty()).then(|| Self { name: name.into(), url, command, headers: object(&v["headers"]), env })
+    }
+}
+
+/// Serwery z `.mcp.json` i `opencode.json` projektu; przy tej samej nazwie wygrywa `.mcp.json`.
+pub fn servers(folder: &Path) -> Vec<Server> {
+    let read = |file: &str| -> Value {
+        let text = std::fs::read_to_string(folder.join(file)).unwrap_or_default();
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default()
+    };
+    let mut found: Vec<Server> = Vec::new();
+    for list in [&read(".mcp.json")["mcpServers"], &read("opencode.json")["mcp"]] {
+        for (name, v) in list.as_object().into_iter().flatten() {
+            if found.iter().all(|s| s.name != *name) {
+                found.extend(Server::from_value(name, v));
+            }
+        }
+    }
+    found
+}
+
+/// Argumenty dla Claude: tylko wybrane serwery i zgoda na ich narzędzia.
+pub fn claude_args(on: &[Server]) -> Vec<String> {
+    if on.is_empty() {
+        return vec![];
+    }
+    let list: Map<String, Value> = on
+        .iter()
+        .map(|s| {
+            let v = match &s.url {
+                Some(url) => json!({ "type": "http", "url": url, "headers": s.headers }),
+                None => json!({ "command": s.command[0], "args": s.command[1..], "env": s.env }),
+            };
+            (s.name.clone(), v)
+        })
+        .collect();
+    let allowed: Vec<String> = on.iter().map(|s| format!("mcp__{}", s.name)).collect();
+    vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string(), "--allowedTools".into(), allowed.join(",")]
+}
+
+/// Nadpisania `-c` dla Codex. Napisy i tablice z JSON są też poprawnym TOML.
+pub fn codex_args(on: &[Server]) -> Vec<String> {
+    let table = |map: &Map<String, Value>| {
+        let pairs: Vec<String> = map.iter().map(|(k, v)| format!("{}={v}", json!(k))).collect();
+        format!("{{{}}}", pairs.join(","))
+    };
+    let mut args = Vec::new();
+    for s in on {
+        let mut set = |key: &str, value: String| args.extend(["-c".to_string(), format!("mcp_servers.{}.{key}={value}", s.name)]);
+        match &s.url {
+            Some(url) => {
+                set("url", json!(url).to_string());
+                if !s.headers.is_empty() {
+                    set("http_headers", table(&s.headers));
+                }
+            }
+            None => {
+                set("command", json!(s.command[0]).to_string());
+                set("args", json!(s.command[1..]).to_string());
+                if !s.env.is_empty() {
+                    set("env", table(&s.env));
+                }
+            }
+        }
+        set("default_tools_approval_mode", "\"approve\"".into());
+    }
+    args
+}
+
+/// Konfiguracja dla OpenCode (`OPENCODE_CONFIG_CONTENT`): wybrane włączone, reszta z projektu wyłączona.
+/// Pisać może, ale poleceń nie uruchamia i nie wychodzi poza projekt, bo nie ma piaskownicy ani kontroli.
+pub fn opencode_config(all: &[Server], on: &[String]) -> String {
+    let list: Map<String, Value> = all
+        .iter()
+        .map(|s| {
+            let enabled = on.contains(&s.name);
+            let v = match &s.url {
+                Some(url) => json!({ "type": "remote", "url": url, "headers": s.headers, "enabled": enabled }),
+                None => json!({ "type": "local", "command": s.command, "environment": s.env, "enabled": enabled }),
+            };
+            (s.name.clone(), v)
+        })
+        .collect();
+    json!({ "mcp": list, "permission": { "edit": "allow", "bash": "deny", "external_directory": "deny" } }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_servers_reach_every_tool() {
+        let dir = std::env::temp_dir().join(format!("koordo-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"db":{"type":"http","url":"https://x/mcp"},"zła nazwa":{"command":"a"}}}"#).unwrap();
+        std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"db":{"url":"https://inny"},"cli":{"type":"local","command":["npx","-y","srv"]}}}"#).unwrap();
+        let all = servers(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(all.iter().map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into())]);
+
+        assert!(claude_args(&[]).is_empty() && codex_args(&[]).is_empty());
+        assert_eq!(claude_args(&all[1..])[3], "mcp__cli");
+        assert!(codex_args(&all[1..]).contains(&r#"mcp_servers.cli.args=["-y","srv"]"#.to_string()));
+        let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()])).unwrap();
+        assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
+    }
+}

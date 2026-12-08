@@ -1,8 +1,12 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
-import { useState } from 'react';
-import { Avatar } from './Chat.tsx';
+import { invoke } from '@tauri-apps/api/core';
+import { useEffect, useState } from 'react';
+import { Avatar, Web } from './Chat.tsx';
+import { t } from './i18n.ts';
+import { Mark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import * as s from './state.ts';
+
 
 /** `original` pusty = nowa rola */
 export type RoleDraft = { original?: string; name: string; instructions: string };
@@ -10,7 +14,7 @@ export type RoleDraft = { original?: string; name: string; instructions: string 
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void): Item[] {
   return s.TOOLS.map((tool) => {
     const account = accounts[tool];
-    const note = !account ? ' (sprawdzam…)' : account.loggedIn ? '' : ' (niezalogowany)';
+    const note = !account ? t(' (checking…)', ' (sprawdzam…)') : account.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)');
     return {
       label: s.TITLES[tool] + note,
       disabled: !account?.loggedIn,
@@ -27,9 +31,11 @@ type Props = {
   select: (name: string) => void;
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
+  server?: s.Server;
+  toggleServer: (running: boolean) => void;
 };
 
-export function Team({ project, accounts, change, select, openMenu, editRole }: Props) {
+export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer }: Props) {
   const { config } = project;
 
   const agentMenu = (agent: s.Agent) => (): Item[] => {
@@ -38,10 +44,10 @@ export function Team({ project, accounts, change, select, openMenu, editRole }: 
     const model = (id: string) => set({ model: id, effort: s.effortsFor(accounts, agent.tool, id).includes(agent.effort) ? agent.effort : '' });
     const account = accounts[agent.tool];
     return [
-      { label: 'Wyślij wiadomość', onClick: () => select(agent.name) },
+      { label: t('Send a message', 'Wyślij wiadomość'), onClick: () => select(agent.name) },
       'sep',
       {
-        label: 'Rola',
+        label: t('Role', 'Rola'),
         children: [
           ...config.roles.map((role, i) => ({
             label: role.name,
@@ -50,41 +56,41 @@ export function Team({ project, accounts, change, select, openMenu, editRole }: 
             onClick: () => set({ role: agent.role === role.name ? '' : role.name }),
           })),
           'sep',
-          { label: '+ Nowa rola…', onClick: () => editRole({ name: '', instructions: '' }) },
+          { label: t('+ New role…', '+ Nowa rola…'), onClick: () => editRole({ name: '', instructions: '' }) },
         ],
       },
       {
         label: 'Model',
         custom: model,
         children: account
-          ? [{ id: '', label: 'domyślny' }, ...account.models].map((m) => ({
+          ? [{ id: '', label: t('default', 'domyślny') }, ...account.models].map((m) => ({
               label: m.label,
               checked: agent.model === m.id,
               onClick: () => model(m.id),
             }))
-          : [{ label: 'wczytuję listę…', disabled: true }],
+          : [{ label: t('loading the list…', 'wczytuję listę…'), disabled: true }],
       },
       {
-        label: 'Wysiłek',
+        label: t('Effort', 'Wysiłek'),
         children: ['', ...s.effortsFor(accounts, agent.tool, agent.model)].map((effort) => ({
-          label: effort || 'domyślny',
+          label: effort || t('default', 'domyślny'),
           checked: agent.effort === effort,
           onClick: () => set({ effort }),
         })),
       },
       'sep',
       {
-        label: 'Dodaj kopię (np. z innym modelem)',
+        label: t('Add a copy (e.g. with another model)', 'Dodaj kopię (np. z innym modelem)'),
         onClick: () => change({ ...config, agents: [...config.agents, { ...agent, name: s.freeName(config, s.TITLES[agent.tool]) }] }),
       },
-      { label: 'Usuń z zespołu', color: s.RED, onClick: () => change({ ...config, agents: config.agents.filter((a) => a !== agent) }) },
+      { label: t('Remove from the team', 'Usuń z zespołu'), color: s.RED, onClick: () => change({ ...config, agents: config.agents.filter((a) => a !== agent) }) },
     ];
   };
 
   const roleMenu = (role: s.Role) => (): Item[] => [
-    { label: 'Edytuj rolę i instrukcję', onClick: () => editRole({ original: role.name, ...role }) },
+    { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję'), onClick: () => editRole({ original: role.name, ...role }) },
     {
-      label: 'Usuń rolę',
+      label: t('Delete role', 'Usuń rolę'),
       color: s.RED,
       onClick: () =>
         change({
@@ -101,13 +107,14 @@ export function Team({ project, accounts, change, select, openMenu, editRole }: 
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
     const about = working
-      ? (chat.steps.at(-1) ?? 'Myśli…')
+      ? (chat.steps.at(-1) ?? t('Thinking…', 'Myśli…'))
       : account && !account.loggedIn
-        ? 'niezalogowany'
-        : [s.modelLabel(accounts, agent) || 'model domyślny', agent.effort].filter(Boolean).join(' · ');
+        ? t('not signed in', 'niezalogowany')
+        : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny'), agent.effort].filter(Boolean).join(' · ');
     return (
       <button
         key={agent.name}
+        title={t('Right-click: role, model and effort', 'Prawy klik: rola, model i wysiłek')}
         className={project.selected === agent.name ? 'member active' : 'member'}
         onClick={() => select(agent.name)}
         onContextMenu={(e) => openMenu(e, agentMenu(agent))}
@@ -127,11 +134,11 @@ export function Team({ project, accounts, change, select, openMenu, editRole }: 
   const free = config.agents.filter((a) => !config.roles.some((r) => r.name === a.role));
   return (
     <aside className="team">
-      {config.roles.map((role, i) => {
+      {config.roles.map((role) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
           <section key={role.name}>
-            <h3 style={{ color: s.ROLE_COLORS[i % s.ROLE_COLORS.length] }} onContextMenu={(e) => openMenu(e, roleMenu(role))}>
+            <h3 onContextMenu={(e) => openMenu(e, roleMenu(role))}>
               {role.name} — {members.length}
             </h3>
             {members.map(member)}
@@ -140,16 +147,142 @@ export function Team({ project, accounts, change, select, openMenu, editRole }: 
       })}
       {free.length > 0 && (
         <section>
-          <h3>Bez roli — {free.length}</h3>
+          <h3>{t('No role', 'Bez roli')} — {free.length}</h3>
           {free.map(member)}
         </section>
       )}
-      <p className="hint">
-        Prawy klik na agencie: rola i model.
-        <br />
-        Prawy klik na projekcie po lewej: nowy agent lub rola.
-      </p>
+      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} />
+      <Skills folder={config.folder} />
     </aside>
+  );
+}
+
+/** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
+function Mcp({ config, change, server, toggleServer }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer'>) {
+  const [servers, setServers] = useState<s.McpServer[]>([]);
+  const [repo, setRepo] = useState<string | null>(null);
+  const [hosted, setHosted] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => {
+      invoke<s.McpServer[]>('mcp_servers', { folder: config.folder }).then(setServers);
+      invoke<string | null>('github', { folder: config.folder }).then(setRepo);
+      invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
+    };
+    setServers([]);
+    setRepo(null);
+    setHosted(null);
+    read();
+    // pliki projektu mogły się zmienić, gdy okno było w tle
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [config.folder]);
+
+  const toggle = (name: string) =>
+    change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
+  // serwer MCP Vercela ma już własny wiersz
+  const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
+  if (!server && !repo && vercel === null && !servers.length) return null;
+  return (
+    <section className="services">
+      <h3>{t('Project', 'Projekt')}</h3>
+      {server && (
+        <div className="mcp repo" title={server.error ?? `npm run ${server.script}`}>
+          <span className="service">
+            <i className={server.running ? 'dot on' : 'dot'} />
+          </span>
+          <span className="who">
+            <b>{t('Site', 'Strona')}</b>
+            <small>
+              {server.url ? (
+                t('running', 'działa')
+              ) : server.running ? (
+                t('starting…', 'startuje…')
+              ) : server.error ? (
+                t('did not start (hover)', 'nie wstała (najedź)')
+              ) : (
+                t('off', 'wyłączona')
+              )}
+            </small>
+          </span>
+          {server.url && <Web url={server.url} />}
+          <button
+            className={server.running ? 'run stop' : 'run'}
+            title={server.running ? t('Stop', 'Zatrzymaj') : t('Run', 'Uruchom')}
+            aria-label={server.running ? t('Stop the site', 'Zatrzymaj stronę') : t('Run the site', 'Uruchom stronę')}
+            onClick={() => toggleServer(server.running)}
+          >
+            <svg viewBox="0 0 16 16">
+              {server.running ? <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /> : <path d="M4.5 3l9 5-9 5z" />}
+            </svg>
+          </button>
+        </div>
+      )}
+      {repo && (
+        <div className="mcp repo" title={`github.com/${repo}`}>
+          <span className="service"><Mark service="github" /></span>
+          <span className="who">
+            <b>GitHub</b>
+            <small>{t('repository', 'repozytorium')} · {repo.split('/')[1]}</small>
+          </span>
+        </div>
+      )}
+      {vercel !== null && (
+        <div className="mcp repo" title={t('From the project files (vercel.json, .vercel). This gives agents no access to the account.', 'Z plików projektu (vercel.json, .vercel). Agenci nie dostają przez to dostępu do konta.')}>
+          <span className="service"><Mark service="vercel" /></span>
+          <span className="who">
+            <b>Vercel</b>
+            <small>hosting</small>
+          </span>
+        </div>
+      )}
+      {servers.map((m) => {
+        const service = s.serviceOf(m);
+        return (
+          <label className="mcp" key={m.name} title={`MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.')}`}>
+            <span className="service">{service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
+            <span className="who">
+              <b>{s.serverTitle(m)}</b>
+              <small>{s.categoryOf(m)}</small>
+            </span>
+            <input type="checkbox" role="switch" checked={config.mcp.includes(m.name)} onChange={() => toggle(m.name)} />
+          </label>
+        );
+      })}
+    </section>
+  );
+}
+
+/** Skille z folderów narzędzi; zwinięte, bo globalnych bywa dużo. */
+function Skills({ folder }: { folder: string }) {
+  const [skills, setSkills] = useState<s.Skill[]>([]);
+  useEffect(() => {
+    const read = () => invoke<s.Skill[]>('project_skills', { folder }).then(setSkills);
+    setSkills([]);
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [folder]);
+
+  if (!skills.length) return null;
+  const group = (title: string, list: s.Skill[]) =>
+    list.length > 0 && (
+      <details className="skills">
+        <summary>
+          {title} <small>{list.length}</small>
+        </summary>
+        {list.map((skill) => (
+          <div key={skill.name} title={skill.description}>
+            {skill.name}
+          </div>
+        ))}
+      </details>
+    );
+  return (
+    <section className="services">
+      <h3>{t('Skills', 'Skille')}</h3>
+      {group(t('In the project', 'W projekcie'), skills.filter((x) => x.project))}
+      {group(t('Global', 'Globalne'), skills.filter((x) => !x.project))}
+    </section>
   );
 }
 
@@ -177,16 +310,16 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form className="window" onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
-        <h2>{draft.original ? 'Edytuj rolę' : 'Nowa rola'}</h2>
-        <input autoFocus placeholder="Nazwa, np. Tester" value={name} onChange={(e) => setName(e.target.value)} />
-        <textarea placeholder="Co ta rola ma robić?" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+        <h2>{draft.original ? t('Edit role', 'Edytuj rolę') : t('New role', 'Nowa rola')}</h2>
+        <input autoFocus placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester')} value={name} onChange={(e) => setName(e.target.value)} />
+        <textarea placeholder={t('What should this role do?', 'Co ta rola ma robić?')} rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           <button type="button" onClick={close}>
-            Anuluj
+            {t('Cancel', 'Anuluj')}
           </button>
           <button type="submit" className="primary">
-            Zapisz
+            {t('Save', 'Zapisz')}
           </button>
         </div>
       </form>

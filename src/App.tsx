@@ -1,12 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Board, BOARDS, channelName } from './Board.tsx';
 import { Chat } from './Chat.tsx';
+import { Face } from './Face.tsx';
+import { lang, switchLang, t } from './i18n.ts';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
+import { Usage } from './Usage.tsx';
 
-const CHANNELS = ['pomysły', 'budowa', 'decyzje'];
+const CHANNELS = ['general', ...Object.keys(BOARDS)];
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
 
@@ -14,6 +18,7 @@ export function App() {
   const [state, setState] = useState<s.State>();
   const [accounts, setAccounts] = useState<s.Accounts>({});
   const [menu, setMenu] = useState<MenuState>();
+  const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft>();
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
@@ -33,7 +38,7 @@ export function App() {
   useEffect(() => {
     const unlisten = listen<s.AgentEvent>('agent', (e) => setState((st) => st && s.applyEvent(st, e.payload, Date.now())));
     unlisten.then(async () => {
-      const { projects, error } = await invoke<{ projects: s.Config[]; error?: string }>('load');
+      const { projects, error } = await invoke<{ projects: s.Config[]; error?: string }>('load', { lang });
       broken.current = !!error;
       saved.current = JSON.stringify(projects);
       let problem = '';
@@ -42,11 +47,11 @@ export function App() {
         history.current = text ? JSON.parse(text) : {};
       } catch (e) {
         historyBroken.current = true;
-        problem = `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`;
+        problem = t(`Could not load the history (${e}). Fix or delete historia.json; I will not overwrite it.`, `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`);
       }
       let first = projects.map((c) => s.restore(s.newProject(c), history.current[c.folder]));
-      if (problem) first = [s.say(first[0], 'mysl', s.RED, problem, Date.now()), ...first.slice(1)];
-      if (error) first = [s.say(first[0], 'mysl', s.RED, `${error}\n\nPopraw plik i uruchom ponownie; nie nadpiszę go.`, Date.now()), ...first.slice(1)];
+      if (problem) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
+      if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.')}`, Date.now()), ...first.slice(1)];
       setState({ projects: first, current: 0 });
     });
     for (const tool of s.TOOLS) {
@@ -64,7 +69,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.selected, Object.values(p.chats).map((c) => c.session).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, Object.values(p.chats).map((c) => c.session).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -81,7 +86,7 @@ export function App() {
     if (broken.current || json === saved.current) return;
     saved.current = json;
     invoke('save', { projects }).catch((error) =>
-      update(projects[state.current].folder, (p) => s.say(p, 'mysl', s.RED, String(error), Date.now())),
+      update(projects[state.current].folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now())),
     );
   }, [state, update]);
 
@@ -97,6 +102,71 @@ export function App() {
     });
   }, [accounts, ready]);
 
+  /** Uruchamia agenta: na Twoją wiadomość, na zlecenie albo z raportem. */
+  const launch = (p: s.Project, agent: s.Agent, text: string, extra: Partial<s.Chat>, post?: [string, string, string], order?: s.Order, images: string[] = []) => {
+    const folder = p.config.folder;
+    const chat = p.chats[agent.name];
+    const run = ++lastRun;
+    // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
+    const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0 } : undefined);
+    const session = job?.review ? undefined : chat?.session;
+    const instructions = (p.config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + s.briefing(p.config, agent.name);
+    update(folder, (now) => {
+      let next = { ...now, queue: now.queue.filter((o) => o !== order) };
+      if (post) {
+        next = s.say(next, ...post, Date.now());
+        // czas pracy należy do odpowiedzi, nie do zlecenia
+        next.posts[next.posts.length - 1].took = undefined;
+        if (images.length) next.posts[next.posts.length - 1].images = images;
+      }
+      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job } } };
+    });
+    // foldery do odczytu otwierają tylko Twoje wiadomości, nigdy zlecenia agentów
+    const dirs = s.mentionedFolders(p.posts, order ? '' : text);
+    invoke('send', { run, folder, agent, instructions, prompt: s.withImages(s.forAgent(text), images) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
+      const now = Date.now();
+      setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
+    });
+  };
+
+  // zlecenia i raporty ruszają, gdy adresat jest wolny
+  useEffect(() => {
+    for (const p of state?.projects ?? []) {
+      const order = p.queue.find((o) => p.chats[o.to]?.run === undefined);
+      if (!order) continue;
+      const agent = p.config.agents.find((a) => a.name === order.to);
+      if (!agent) {
+        update(p.config.folder, (now) => ({ ...now, queue: now.queue.filter((o) => o !== order) }));
+        continue;
+      }
+      const post: [string, string, string] | undefined = order.report
+        ? undefined
+        : [order.from, s.agentColor(p.config, order.from), `@${order.to} ${order.text}`];
+      launch(p, agent, order.text, { left: order.left, boss: order.report ? undefined : order.from }, post, order);
+    }
+  }, [state]);
+
+  const verifying = useRef(new Set<number>());
+  useEffect(() => {
+    for (const p of state?.projects ?? []) {
+      const { folder } = p.config;
+      const check = p.checking;
+      if (!check || verifying.current.has(check.run)) continue;
+      verifying.current.add(check.run);
+      invoke<s.Verified>('verify', { folder, run: check.run, since: check.since })
+        .catch((error) => ({ files: ['?'], checks: [], note: String(error) }))
+        .then((result) => update(folder, (now) => s.checked(now, check.run, result, Date.now())));
+    }
+  }, [state]);
+
+  const folders = JSON.stringify(state?.projects.map((p) => p.config.folder) ?? []);
+  const readServers = useCallback(() => void invoke<s.Server[]>('server_status', { folders: JSON.parse(folders) }).then(setServers), [folders]);
+  useEffect(() => {
+    readServers();
+    const timer = setInterval(readServers, 2000);
+    return () => clearInterval(timer);
+  }, [readServers]);
+
   if (!state) return null;
   const project = state.projects[state.current];
   const folder = project.config.folder;
@@ -109,28 +179,39 @@ export function App() {
   const change = (target: string) => (config: s.Config) =>
     update(target, (p) => {
       const problem = s.checkConfig(config);
-      return problem ? s.say(p, 'mysl', s.RED, problem, Date.now()) : s.changeConfig(p, config);
+      return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
     });
 
-  const send = (text: string) => {
-    const agent = project.config.agents.find((a) => a.name === project.selected);
-    if (!text) return false;
+  const send = (text: string, images: string[] = [], to = project.selected) => {
+    const agent = project.config.agents.find((a) => a.name === to);
+    if (!text && !images.length) return false;
+    // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
+    if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
+      invoke('server_start', { folder })
+        .catch((error) => update(folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now())))
+        .finally(readServers);
+      if (!images.length && s.onlyRun(text)) {
+        update(folder, (p) => s.say(p, s.ME, '#fff', text, Date.now()));
+        return true;
+      }
+    }
     if (!agent) {
-      update(folder, (p) => s.say(p, 'mysl', s.RED, 'Wybierz po prawej, do kogo piszesz.', Date.now()));
+      update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.'), Date.now()));
       return false;
     }
-    const chat = project.chats[agent.name];
-    if (chat?.run !== undefined) return false;
-    const run = ++lastRun;
-    const instructions = project.config.roles.find((r) => r.name === agent.role)?.instructions ?? '';
-    update(folder, (p) => {
-      const mine = s.say(p, 'Ty', '#fff', `@${agent.name} ${text}`, Date.now());
-      return { ...mine, chats: { ...mine.chats, [agent.name]: { session: chat?.session, run, steps: [], started: Date.now() } } };
-    });
-    invoke('send', { run, folder, agent, instructions, prompt: text, session: chat?.session }).catch((error) => {
-      const now = Date.now();
-      setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
-    });
+    if (project.chats[agent.name]?.run !== undefined) return false;
+    launch(project, agent, text, { left: s.HANDOFFS }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images);
+    return true;
+  };
+
+  /** Odpowiedź na pytanie idzie do tego, kto pytał; gdy go już nie ma, do wybranego. */
+  const answer = (note: s.Note, text: string) => {
+    const to = project.config.agents.some((a) => a.name === note.by) ? note.by : project.selected;
+    if (!send(t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`), [], to)) {
+      update(folder, (p) => s.say(p, 'koordo', s.YELLOW, t(`${to} is still working. Answer when it finishes.`, `${to} jeszcze pracuje. Odpowiedz, gdy skończy.`), Date.now()));
+      return false;
+    }
+    update(folder, (p) => ({ ...p, channel: 'general', notes: p.notes.map((n) => (n.id === note.id ? { ...n, answer: text } : n)) }));
     return true;
   };
 
@@ -138,11 +219,11 @@ export function App() {
     const target = state.projects[index].config;
     const open = () => setState((st) => st && { ...st, current: index });
     return [
-      { label: 'Dodaj agenta', children: addAgentItems(target, accounts, (c) => (open(), change(target.folder)(c))) },
-      { label: 'Dodaj rolę…', onClick: () => (open(), setRole({ name: '', instructions: '' })) },
+      { label: t('Add agent', 'Dodaj agenta'), children: addAgentItems(target, accounts, (c) => (open(), change(target.folder)(c))) },
+      { label: t('Add role…', 'Dodaj rolę…'), onClick: () => (open(), setRole({ name: '', instructions: '' })) },
       'sep',
       {
-        label: 'Usuń z listy (pliki zostają)',
+        label: t('Remove from the list (files stay)', 'Usuń z listy (pliki zostają)'),
         color: s.RED,
         disabled: state.projects.length < 2,
         onClick: () => setState((st) => st && s.removeProject(st, index)),
@@ -169,9 +250,13 @@ export function App() {
     localStorage.setItem('channels', String(next));
   };
 
+  const open = project.notes.filter((n) => n.kind === 'decision' && !n.answer).length;
   return (
     <div
       className="app"
+      // plik upuszczony obok czatu otworzyłby się zamiast aplikacji
+      onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
+      onDrop={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
       onContextMenu={(e) => {
         // zostaje systemowe menu w polach tekstowych i przy zaznaczeniu
         if (!(e.target as Element).closest('input, textarea') && !window.getSelection()?.toString()) e.preventDefault();
@@ -183,20 +268,37 @@ export function App() {
             key={p.config.folder}
             className={i === state.current ? 'server active' : 'server'}
             style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
-            title={`${s.folderName(p.config.folder)}\n${p.config.folder}`}
+            title={`${s.folderName(p.config.folder)}\n${p.config.folder}\n${t('Right-click: add an agent or a role', 'Prawy klik: dodaj agenta lub rolę')}`}
             onClick={() => setState({ ...state, current: i })}
             onContextMenu={(e) => openMenu(e, projectMenu(i))}
           >
-            <span>{s.folderName(p.config.folder).slice(0, 2)}</span>
-            {s.runningIds({ projects: [p], current: 0 }).length > 0 && <i className="dot busy" />}
+            <span><Face folder={p.config.folder} /></span>
+            {s.runningIds({ projects: [p], current: 0 }).length > 0 ? (
+              <i className="dot busy" />
+            ) : (
+              servers.some((x) => x.running && x.folder === p.config.folder) && <i className="dot on" />
+            )}
           </button>
         ))}
-        <button className="server add" title="Dodaj projekt" onClick={addProject}>
+        <button className="server add" title={t('Add project', 'Dodaj projekt')} onClick={addProject}>
           <span>+</span>
+        </button>
+        <Usage running={s.runningIds(state).length} />
+        <button
+          className="lang"
+          title={t('Polski interfejs', 'English interface')}
+          // przeładowanie okna zgubiłoby trwającą pracę
+          disabled={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0)}
+          onClick={() => switchLang(lang === 'en' ? 'pl' : 'en')}
+        >
+          {lang.toUpperCase()}
         </button>
       </nav>
       <div className="channels" style={{ width }}>
         <button className="project" onClick={(e) => openMenu(e, projectMenu(state.current))} onContextMenu={(e) => openMenu(e, projectMenu(state.current))}>
+          <i className="tile" style={{ '--color': s.ROLE_COLORS[state.current % s.ROLE_COLORS.length] } as React.CSSProperties}>
+            <Face folder={folder} />
+          </i>
           {s.folderName(folder)}
         </button>
         {CHANNELS.map((name) => (
@@ -206,14 +308,31 @@ export function App() {
             onClick={() => update(folder, (p) => ({ ...p, channel: name }))}
           >
             <span className="hash">#</span>
-            {name}
+            {channelName(name)}
+            {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
           </button>
         ))}
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
-      <Chat project={project} send={send} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
+      {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
+      <Chat server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
+      {project.channel !== 'general' && (
+        <Board
+          project={project}
+          channel={project.channel}
+          change={(notes) => update(folder, (p) => ({ ...p, notes }))}
+          answer={answer}
+          openMenu={openMenu}
+        />
+      )}
       <Team
         project={project}
+        server={servers.find((x) => x.folder === folder)}
+        toggleServer={(running) =>
+          invoke(running ? 'server_stop' : 'server_start', { folder })
+            .catch((error) => update(folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now())))
+            .finally(readServers)
+        }
         accounts={accounts}
         change={change(folder)}
         select={(name) => update(folder, (p) => ({ ...p, selected: name }))}

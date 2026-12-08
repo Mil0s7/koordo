@@ -1,0 +1,69 @@
+# Koordo
+
+**A team of AI coding agents that can't just claim "it works".**
+
+Koordo is a desktop app that runs Claude Code, Codex and OpenCode as one team in a Discord-like window. You write what you want. A coordinator hands the work to a programmer, the app itself runs your project's checks, and a reviewer reads the change before it counts as done.
+
+![Koordo: the programmer writes code, the app runs the tests, the reviewer checks it](docs/screenshot.png)
+
+> **Early alpha.** Windows only. Expect rough edges, and please report them.
+
+## How the quality loop works
+
+1. The **Coordinator** gives a task to the **Programmer**. When the team has a Programmer, the coordinator cannot write files.
+2. When the Programmer changes files, **Koordo runs `typecheck`, `lint`, `test` and `build`** from your `package.json` (and `cargo test` for Rust). No model is asked whether they passed.
+3. A failure goes straight back to the Programmer.
+4. If everything passes, the **Reviewer** reads the change in a fresh conversation, without write access.
+5. After **two fix rounds** Koordo stops and asks you.
+
+## What else it does
+
+- Pick a tool, model and effort for each agent; edit roles and their instructions.
+- Ideas, tasks and open questions are filed into `#ideas`, `#build` and `#decisions`.
+- Agents keep their conversation between messages, and you see the steps they take.
+- Starts your project's dev server inside the app, with its log and a stop button.
+- Paste or drop images into the chat.
+- Shows the project's MCP servers (off until you switch them on), skills, and Claude and Codex usage limits when that data is on your computer.
+- English and Polish interface (switch at the bottom left).
+
+## Requirements
+
+- Windows 10 or 11 with WebView2 (already there on Windows 11)
+- [Node.js](https://nodejs.org) 24 or newer
+- [Rust](https://rustup.rs) with the MSVC build tools
+- At least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai)
+
+Koordo uses your own accounts through those command-line tools. It has no server of its own.
+
+## Run it
+
+```bat
+git clone https://github.com/Mil0s7/koordo.git
+cd koordo
+start.bat
+```
+
+The first build takes a few minutes. After that the app opens right away.
+
+The default team uses all three tools. If you only have one, right-click an agent to remove it, or right-click the project icon to add another.
+
+## Read this before you use it
+
+- Agents **read and change files** in your project folder and **run commands**.
+- The automatic checks **run code the agents wrote, with your user permissions**. If an agent edits the scripts in `package.json`, Koordo does not run them.
+- Use it on projects under version control, so you can undo anything.
+
+## Development
+
+```bat
+dev.bat     :: live reload
+npm test    :: tests
+```
+
+The UI is React (`src/`), the engine is Rust (`src-tauri/src/`). Code comments are in Polish for now.
+
+## License
+
+[PolyForm Shield 1.0.0](LICENSE.md). The source is public and free to use, including for paid work. You may **not** use it to build a product that competes with Koordo. This is source-available, not open source.
+
+The Claude, OpenAI, OpenCode, GitHub, Vercel and other logos belong to their owners and only show which tool or service is involved. Koordo is not affiliated with them.

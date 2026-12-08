@@ -2,22 +2,38 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod check;
 mod engine;
+mod mcp;
+mod server;
+mod skills;
 
 use engine::{Account, Agent, Config, Event, Tool};
 use serde::Serialize;
+use server::Servers;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
-const CONFIG: &str = "mysl.json";
+const CONFIG: &str = "koordo.json";
 /// Rozmowy i identyfikatory sesji; jego treść zna tylko okno.
 const HISTORY: &str = "historia.json";
 
 /// Działające procesy; usunięcie wpisu zabija proces.
 #[derive(Default)]
 struct Runs(Mutex<HashMap<u64, engine::Run>>);
+
+/// Skrypty projektu sprzed każdego uruchomienia agenta (zob. `check::verify`).
+#[derive(Default)]
+struct Before(Mutex<HashMap<u64, serde_json::Value>>);
+
+/// Sprawdzenia po pracy programisty: co zmienił od `since` (ms) i czy projekt nadal przechodzi.
+#[tauri::command(async)]
+fn verify(before: State<Before>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+    let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run));
+    check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts)
+}
 
 #[derive(Serialize)]
 struct Loaded {
@@ -34,7 +50,8 @@ struct AgentEvent<'a> {
 }
 
 #[tauri::command]
-fn load() -> Loaded {
+fn load(lang: String) -> Loaded {
+    engine::POLISH.store(lang == "pl", std::sync::atomic::Ordering::Relaxed);
     let (mut projects, error) = match engine::load(std::fs::read_to_string(CONFIG).ok().as_deref()) {
         Ok(projects) => (projects, None),
         Err(error) => (engine::load(None).expect("ustawienia domyślne"), Some(error)),
@@ -70,7 +87,7 @@ fn save_history(text: String) -> Result<(), String> {
     let tmp = format!("{HISTORY}.tmp");
     std::fs::write(&tmp, text)
         .and_then(|()| std::fs::rename(&tmp, HISTORY))
-        .map_err(|e| format!("Nie udało się zapisać {HISTORY}: {e}"))
+        .map_err(|e| format!("{} {HISTORY}: {e}", engine::tr("Could not save", "Nie udało się zapisać")))
 }
 
 /// `async`, bo uruchamia narzędzie i trwa kilka sekund.
@@ -80,28 +97,194 @@ fn account(tool: Tool) -> Account {
 }
 
 #[tauri::command(async)]
+fn usage() -> (String, String) {
+    engine::usage()
+}
+
+#[tauri::command]
+fn mcp_servers(folder: PathBuf) -> Vec<mcp::Entry> {
+    mcp::servers(&folder).iter().map(mcp::Server::entry).collect()
+}
+
+#[tauri::command(async)]
+fn project_skills(folder: PathBuf) -> Vec<skills::Skill> {
+    skills::list(&folder, &engine::home(""))
+}
+
+/// Ikona projektu z typowych miejsc: (typ, zawartość). Duże pliki pomijamy.
+#[tauri::command(async)]
+fn project_icon(folder: PathBuf) -> Option<(&'static str, Vec<u8>)> {
+    const PLACES: [&str; 15] = [
+        "src-tauri/icons/icon.png", "public/favicon.svg", "public/favicon.png", "public/favicon.ico",
+        "public/logo.svg", "public/logo.png", "app/icon.svg", "app/icon.png", "app/favicon.ico",
+        "src/app/icon.svg", "src/app/icon.png", "src/app/favicon.ico", "icon.png", "logo.png", "logo.svg",
+    ];
+    let path = PLACES.iter().map(|p| folder.join(p)).find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() < 512_000))?;
+    let mime = match path.extension()?.to_str()? {
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        _ => "image/png",
+    };
+    Some((mime, std::fs::read(path).ok()?))
+}
+
+/// Czy projekt jest podpięty pod Vercel: nazwa z `.vercel/project.json`, a bez niej pusta. Tylko odczyt plików.
+#[tauri::command]
+fn vercel(folder: PathBuf) -> Option<String> {
+    let link = std::fs::read_to_string(folder.join(".vercel/project.json")).ok();
+    if link.is_none() && !folder.join("vercel.json").is_file() {
+        return None;
+    }
+    let v: serde_json::Value = link.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    Some(v["projectName"].as_str().unwrap_or_default().to_string())
+}
+
+/// „właściciel/nazwa”, gdy origin projektu jest na GitHubie. Tylko odczyt `.git/config`.
+#[tauri::command]
+fn github(folder: PathBuf) -> Option<String> {
+    github_repo(&std::fs::read_to_string(folder.join(".git/config")).ok()?)
+}
+
+/// Zwraca samą nazwę repozytorium, więc hasło lub token z adresu nie trafia do okna.
+fn github_repo(config: &str) -> Option<String> {
+    let origin = config.split(r#"[remote "origin"]"#).nth(1)?.split("
+[").next()?;
+    let url = origin.lines().find_map(|line| line.trim().strip_prefix("url")?.trim_start().strip_prefix('='))?.trim();
+    let path = url.split_once("github.com").filter(|(before, _)| before.ends_with(['/', '@']))?.1;
+    let repo = path.strip_prefix([':', '/'])?.trim_end_matches('/').trim_end_matches(".git");
+    repo.contains('/').then(|| repo.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn server_request() {
+        assert!(super::wants_server("ok\n```koordo\n{\"uruchom\": true}\n```"));
+        assert!(!super::wants_server("\"uruchom\": true") && !super::wants_server("```koordo\n{\"zadania\":[]}\n```"));
+    }
+
+    #[test]
+    fn images() {
+        let dir = std::env::temp_dir().join("koordo-obrazy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = super::save_image(dir.clone(), "png".into(), vec![1, 2]).unwrap();
+        assert_eq!(super::read_image(path), Some(vec![1, 2]));
+        assert!(super::save_image(dir.clone(), "exe".into(), vec![1]).is_err());
+        std::fs::write(dir.join("sekret.png"), "x").unwrap();
+        assert_eq!(super::read_image(dir.join("sekret.png")), None);
+        assert_eq!(super::read_image(dir.join(".koordo/obrazy/../../sekret.png")), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn github_origin() {
+        let repo = |url: &str| super::github_repo(&format!("[core]
+[remote \"origin\"]
+	url = {url}
+	fetch = x
+[branch \"main\"]
+"));
+        assert_eq!(repo("https://github.com/a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(repo("git@github.com:a/b").as_deref(), Some("a/b"));
+        assert_eq!(repo("https://user:token@github.com/a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(repo("https://gitlab.com/a/b.git"), None);
+        assert_eq!(repo("https://notgithub.com/a/b"), None);
+    }
+}
+
+#[tauri::command(async)]
+fn server_status(servers: State<Servers>, folders: Vec<PathBuf>) -> Vec<server::Status> {
+    servers.status(folders)
+}
+
+#[tauri::command(async)]
+fn server_start(servers: State<Servers>, folder: PathBuf) -> Result<(), String> {
+    servers.start(&folder)
+}
+
+#[tauri::command(async)]
+fn server_stop(servers: State<Servers>, folder: PathBuf) {
+    servers.stop(&folder);
+}
+
+/// Otwiera w przeglądarce tylko lokalne adresy.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start)) {
+        return Err("Otwieram tylko adresy lokalne.".into());
+    }
+    std::process::Command::new("explorer.exe").arg(url).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+const IMAGES: [&str; 4] = ["png", "jpg", "gif", "webp"];
+
+/// Obraz z czatu ląduje w projekcie, bo tylko tam wszystkie narzędzia mogą czytać.
+#[tauri::command(async)]
+fn save_image(folder: PathBuf, ext: String, bytes: Vec<u8>) -> Result<PathBuf, String> {
+    if !IMAGES.contains(&ext.as_str()) || bytes.len() > 10_000_000 || !folder.is_dir() {
+        return Err(engine::tr("Only PNG, JPG, GIF and WebP images up to 10 MB.", "Przyjmuję obrazy PNG, JPG, GIF i WebP do 10 MB.").into());
+    }
+    let own = folder.join(".koordo");
+    let dir = own.join("obrazy");
+    let time = std::time::UNIX_EPOCH.elapsed().map_err(|e| e.to_string())?.as_micros();
+    let path = dir.join(format!("{time}.{ext}"));
+    std::fs::create_dir_all(&dir)
+        // obrazy z czatu nie mają trafiać do repozytorium
+        .and_then(|()| std::fs::write(own.join(".gitignore"), "*\n"))
+        .and_then(|()| std::fs::write(&path, bytes))
+        .map_err(|e| format!("{}: {e}", engine::tr("Could not save the image", "Nie udało się zapisać obrazu")))?;
+    Ok(path)
+}
+
+/// Okno czyta tylko obrazy zapisane przez `save_image`.
+#[tauri::command(async)]
+fn read_image(path: PathBuf) -> Option<Vec<u8>> {
+    let ours = path.parent()?.ends_with(".koordo/obrazy") && IMAGES.contains(&path.extension()?.to_str()?);
+    ours.then(|| std::fs::read(path).ok())?
+}
+
+/// Czy agent poprosił w bloku koordo o włączenie serwera.
+fn wants_server(text: &str) -> bool {
+    text.split("```koordo").skip(1).any(|rest| {
+        let block = rest.split("```").next().unwrap_or_default();
+        serde_json::from_str::<serde_json::Value>(block.trim()).is_ok_and(|v| v["uruchom"] == true)
+    })
+}
+
+#[tauri::command(async)]
 fn send(
     app: tauri::AppHandle,
     runs: State<Runs>,
+    before: State<Before>,
     run: u64,
     folder: PathBuf,
     agent: Agent,
     instructions: String,
     prompt: String,
     session: Option<String>,
+    mcp: Vec<String>,
+    dirs: Vec<PathBuf>,
 ) -> Result<(), String> {
     // blokada na czas startu, żeby „Done” nie wyprzedziło wpisania procesu na listę
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
+    let project = folder.clone();
     let on_event = move |event: Event| {
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
+        if matches!(&event, Event::Text(text) if wants_server(text)) {
+            // brak skryptu widać w sekcji „Projekt” (nie ma tam wiersza), więc błąd można pominąć
+            let _ = handle.state::<Servers>().start(&project);
+        }
         if event == Event::Done {
             if let Ok(mut running) = handle.state::<Runs>().0.lock() {
                 running.remove(&run);
             }
         }
     };
-    let process = engine::start(&folder, &agent, &instructions, &prompt, session.as_deref(), on_event)?;
+    if let Ok(mut all) = before.0.lock() {
+        all.insert(run, check::scripts(&folder));
+    }
+    let process = engine::start(&folder, &agent, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
     running.insert(run, process);
     Ok(())
 }
@@ -115,7 +298,7 @@ fn stop(runs: State<Runs>, ids: Vec<u64>) {
 
 #[tauri::command(async)]
 fn pick_folder(window: tauri::WebviewWindow) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title("Wybierz folder projektu").set_parent(&window).pick_folder()
+    rfd::FileDialog::new().set_title(engine::tr("Pick a project folder", "Wybierz folder projektu")).set_parent(&window).pick_folder()
 }
 
 /// Windows sam przyciemnia pasek tytułu nieaktywnego okna, więc ustawiamy mu stały kolor (Windows 11).
@@ -136,13 +319,24 @@ fn paint_title_bar(window: &impl raw_window_handle::HasWindowHandle, [r, g, b]: 
 }
 
 fn main() {
-    // `tauri dev` startuje w src-tauri, a mysl.json leży w folderze projektu
+    // ten sam program służy agentom jako strażnik poleceń
+    if std::env::args().nth(1).as_deref() == Some("--guard") {
+        engine::POLISH.store(std::env::args().nth(2).as_deref() == Some("pl"), std::sync::atomic::Ordering::Relaxed);
+        std::process::exit(engine::guard());
+    }
+    // `tauri dev` startuje w src-tauri, a koordo.json leży w folderze projektu
     if std::env::current_dir().is_ok_and(|dir| dir.ends_with("src-tauri")) {
         let _ = std::env::set_current_dir("..");
     }
+    // program nazywał się „keld”; jego ustawienia przechodzą pod nową nazwę
+    if !std::path::Path::new(CONFIG).exists() {
+        let _ = std::fs::rename("keld.json", CONFIG);
+    }
     tauri::Builder::default()
         .manage(Runs::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, send, stop, pick_folder])
+        .manage(Before::default())
+        .manage(Servers::default())
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
@@ -156,6 +350,7 @@ fn main() {
         .run(|app, event| {
             // agenci nie mogą przeżyć zamknięcia okna
             if let tauri::RunEvent::Exit = event {
+                app.state::<Servers>().clear();
                 if let Ok(mut running) = app.state::<Runs>().0.lock() {
                     running.clear();
                 }

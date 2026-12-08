@@ -3,6 +3,7 @@
 /src-tauri/target
 /src-tauri/gen
 /target
-mysl.json
+koordo.json
 historia.json
 historia.json.tmp
+keld.json
