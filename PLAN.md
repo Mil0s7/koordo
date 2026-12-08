@@ -7,12 +7,12 @@ Piszesz, czego chcesz. Zespół agentów prowadzi projekt i wraca do Ciebie tylk
 
 - `src/engine.rs` — uruchamia agentów w tle; nie zależy od okna.
 - `src/main.rs` — okno (egui).
-- `mysl.json` — folder projektu oraz model i wysiłek ról.
+- `mysl.json` — folder projektu oraz role (narzędzie, model, wysiłek); edytowane w oknie „Role i modele”.
 
 ## Kroki
 
 1. [x] Jeden agent: rozmowa z Claude na `#pomysły`, tylko odczyt plików.
-2. [ ] Zespół: koordynator rozdaje zadania programiście (OpenCode) i recenzentowi (Codex),
+2. [ ] Zespół (jest: własne role, narzędzie, model i wysiłek; piszesz do każdej osobno). Dalej: koordynator rozdaje zadania programiście (OpenCode) i recenzentowi (Codex),
        każdy programista w osobnym git worktree. Narzędzie, model i wysiłek na rolę w `mysl.json`.
 3. [ ] Pętla: plan → kod → testy → poprawki z limitem prób; duże decyzje czekają na `#decyzje`.
 

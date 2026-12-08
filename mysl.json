@@ -1,4 +1,26 @@
 {
   "folder": ".",
-  "koordynator": { "model": "sonnet", "effort": "medium" }
+  "role": [
+    {
+      "nazwa": "Koordynator",
+      "narzedzie": "claude",
+      "model": "sonnet",
+      "effort": "medium",
+      "instrukcja": "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej."
+    },
+    {
+      "nazwa": "Programista",
+      "narzedzie": "opencode",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "effort": "",
+      "instrukcja": "Planujesz i opisujesz implementację: które pliki zmienić i jak."
+    },
+    {
+      "nazwa": "Recenzent",
+      "narzedzie": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "instrukcja": "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie."
+    }
+  ]
 }
