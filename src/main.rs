@@ -18,7 +18,7 @@ const fn rgb(c: u32) -> Color32 {
 }
 const RAIL: Color32 = rgb(0x121214);
 /// wspólny dla paska tytułu okna i paska projektów
-const BAR: Color32 = rgb(0x131119);
+const BAR: Color32 = rgb(0x202020);
 const CHAT: Color32 = rgb(0x1a1a1e);
 const INPUT: Color32 = rgb(0x222327);
 const HOVER: Color32 = rgb(0x1d1d1e);
