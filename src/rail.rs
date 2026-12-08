@@ -104,6 +104,43 @@ mod tests {
     }
 
     #[test]
+    fn channel_list_can_be_dragged_wider_and_narrower() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut app = App::new(crate::engine::load(None));
+        let width = std::cell::Cell::new(0.0);
+        let mut run = |events: Vec<Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0)));
+            let mut output = ctx.run_ui(RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                crate::channel_panel(ui, &mut app);
+                width.set(ui.available_rect_before_wrap().left());
+            });
+            output.textures_delta.clear();
+        };
+        let mut drag = |from: f32, to: f32| {
+            let button = |x: f32, pressed| Event::PointerButton {
+                pos: pos2(x, 300.0),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            run(vec![Event::PointerMoved(pos2(from, 300.0))]);
+            run(vec![button(from, true)]);
+            run(vec![Event::PointerMoved(pos2(to, 300.0))]);
+            run(vec![button(to, false)]);
+            run(vec![]);
+            width.get()
+        };
+        let start = drag(800.0, 800.0);
+        let wider = drag(start, start + 100.0);
+        assert!(wider > start + 80.0, "{start} -> {wider}");
+        let narrower = drag(wider, 10.0);
+        assert!((narrower - 180.0).abs() < 3.0, "dolna granica: {narrower}");
+        let widest = drag(narrower, 890.0);
+        assert!((widest - 420.0).abs() < 3.0, "górna granica: {widest}");
+    }
+
+    #[test]
     fn project_menu_opens_from_icon_and_name() {
         let mut configs = crate::engine::load(None).unwrap();
         configs[0].folder = "C:/qq-projekt".into();

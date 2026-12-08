@@ -310,6 +310,16 @@ fn row(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, egui::Response) {
     ui.allocate_exact_size(vec2(ui.available_width(), height), sense)
 }
 
+/// Szerokość listy kanałów przeciąga się myszką, jak na Discordzie.
+fn channel_panel(ui: &mut Ui, app: &mut App) {
+    Panel::left("channels")
+        .resizable(true)
+        .default_size(240.0)
+        .size_range(180.0..=420.0)
+        .frame(Frame::new().fill(BAR))
+        .show(ui, |ui| channels(ui, app));
+}
+
 /// Cienka linia pod paskiem tytułu, ciągnąca obrys zaokrąglonego rogu przez resztę okna.
 fn top_edge(ui: &Ui) {
     let r = ui.max_rect();
@@ -418,7 +428,7 @@ impl eframe::App for App {
         let side = |p: Panel, width: f32| p.exact_size(width).resizable(false);
 
         side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(BAR)).show(ui, |ui| rail::rail(ui, self));
-        side(Panel::left("channels"), 240.0).frame(flat(BAR)).show(ui, |ui| channels(ui, self));
+        channel_panel(ui, self);
         let project = &mut self.projects[self.current];
         let accounts = &self.accounts;
         side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| {
