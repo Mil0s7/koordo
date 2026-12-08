@@ -1,0 +1,7 @@
+[package]
+name = "discord_kanal"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "system_fonts", "clipboard", "accesskit"] }
