@@ -39,6 +39,20 @@ test('stop and team changes', () => {
   assert.equal(s.checkConfig(config), undefined);
 });
 
+test('history survives restart', () => {
+  let state = s.applyEvent(running(), { run: 1, kind: 'session', data: 'abc' }, 2000);
+  state = s.applyEvent(state, { run: 1, kind: 'text', data: 'hej' }, 3000);
+  const old = { 'C:\\usuniety': { posts: [], sessions: {}, selected: '' } };
+  const history: s.History = JSON.parse(JSON.stringify(s.remember(old, state.projects)));
+  assert.ok(history['C:\\usuniety'], 'usunięty projekt zostaje w historii');
+
+  const back = s.restore(s.newProject(config), history[config.folder]);
+  assert.deepEqual([back.posts[0].text, back.chats.Claude.session, back.chats.Claude.run], ['hej', 'abc', undefined]);
+  const lost = { projects: [{ ...back, chats: { Claude: { ...back.chats.Claude, run: 2 } } }], current: 0 };
+  const after = s.applyEvent(lost, { run: 2, kind: 'error', data: 'No conversation found with session ID: abc' }, 0);
+  assert.equal(after.projects[0].chats.Claude.session, undefined);
+});
+
 test('projects and efforts', () => {
   let state = s.addProject(running(), 'C:\\x\\inny');
   assert.deepEqual([state.projects.length, state.current], [2, 1]);

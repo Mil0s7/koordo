@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
@@ -22,7 +22,11 @@ const CHANNEL_NOTES: Record<string, string> = {
   decyzje: 'Tu zespół będzie czekał na Twoją odpowiedź (krok 3).',
 };
 
-function Message({ post }: { post: Post }) {
+/** Tyle ostatnich wiadomości jest w oknie; starsze dochodzą na żądanie. */
+const PAGE = 100;
+
+// memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
+const Message = memo(function Message({ post }: { post: Post }) {
   return (
     <article className="message">
       <Avatar name={post.author} color={post.color} tool={post.tool} />
@@ -49,7 +53,7 @@ function Message({ post }: { post: Post }) {
       </div>
     </article>
   );
-}
+});
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
 function Pending({ name, tool, color, chat }: { name: string; tool: Tool; color: string; chat: AgentChat }) {
@@ -92,6 +96,9 @@ export function Chat({ project, send, stopAll }: Props) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[project.config.folder] ?? '';
   const setDraft = (text: string) => setDrafts((d) => ({ ...d, [project.config.folder]: text }));
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const limit = limits[project.config.folder] ?? PAGE;
+  const hidden = Math.max(0, project.posts.length - limit);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef(true);
@@ -132,7 +139,12 @@ export function Chat({ project, send, stopAll }: Props) {
         {enabled && project.posts.length === 0 && (
           <Message post={{ author: 'mysl', color: '#94959c', text: 'Napisz, co chcesz zbudować.', time: '' }} />
         )}
-        {enabled && project.posts.map((post, i) => <Message key={i} post={post} />)}
+        {enabled && hidden > 0 && (
+          <button className="older" onClick={() => setLimits((l) => ({ ...l, [project.config.folder]: limit + PAGE }))}>
+            Pokaż starsze ({hidden})
+          </button>
+        )}
+        {enabled && project.posts.slice(hidden).map((post, i) => <Message key={hidden + i} post={post} />)}
         {enabled &&
           working.map((a) => (
             <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} />

@@ -12,6 +12,8 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
 const CONFIG: &str = "mysl.json";
+/// Rozmowy i identyfikatory sesji; jego treść zna tylko okno.
+const HISTORY: &str = "historia.json";
 
 /// Działające procesy; usunięcie wpisu zabija proces.
 #[derive(Default)]
@@ -50,6 +52,25 @@ fn load() -> Loaded {
 fn save(projects: Vec<Config>) -> Result<(), String> {
     projects.iter().try_for_each(Config::check)?;
     engine::save(&projects, CONFIG.as_ref())
+}
+
+/// Brak pliku to pusta historia; inny błąd trafia do okna, żeby nie nadpisało pliku.
+#[tauri::command]
+fn load_history() -> Result<Option<String>, String> {
+    match std::fs::read_to_string(HISTORY) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{HISTORY}: {error}")),
+    }
+}
+
+/// Zapis przez plik tymczasowy, żeby przerwany zapis nie uciął historii.
+#[tauri::command]
+fn save_history(text: String) -> Result<(), String> {
+    let tmp = format!("{HISTORY}.tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, HISTORY))
+        .map_err(|e| format!("Nie udało się zapisać {HISTORY}: {e}"))
 }
 
 /// `async`, bo uruchamia narzędzie i trwa kilka sekund.
@@ -121,7 +142,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Runs::default())
-        .invoke_handler(tauri::generate_handler![load, save, account, send, stop, pick_folder])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, send, stop, pick_folder])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

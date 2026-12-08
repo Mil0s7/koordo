@@ -19,6 +19,10 @@ export function App() {
   const broken = useRef(false);
   const saved = useRef('');
   const running = useRef<number[]>([]);
+  const history = useRef<s.History>({});
+  const written = useRef('');
+  const lastPosts = useRef<unknown[]>([]);
+  const historyBroken = useRef(false);
   const closeMenu = useCallback(() => setMenu(undefined), []);
 
   /** Zmienia projekt wskazany folderem (bieżący może się zmienić w międzyczasie). */
@@ -32,7 +36,16 @@ export function App() {
       const { projects, error } = await invoke<{ projects: s.Config[]; error?: string }>('load');
       broken.current = !!error;
       saved.current = JSON.stringify(projects);
-      let first = projects.map(s.newProject);
+      let problem = '';
+      try {
+        const text = await invoke<string | null>('load_history');
+        history.current = text ? JSON.parse(text) : {};
+      } catch (e) {
+        historyBroken.current = true;
+        problem = `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`;
+      }
+      let first = projects.map((c) => s.restore(s.newProject(c), history.current[c.folder]));
+      if (problem) first = [s.say(first[0], 'mysl', s.RED, problem, Date.now()), ...first.slice(1)];
       if (error) first = [s.say(first[0], 'mysl', s.RED, `${error}\n\nPopraw plik i uruchom ponownie; nie nadpiszę go.`, Date.now()), ...first.slice(1)];
       setState({ projects: first, current: 0 });
     });
@@ -49,6 +62,19 @@ export function App() {
     const gone = running.current.filter((id) => !ids.includes(id));
     if (gone.length) invoke('stop', { ids: gone });
     running.current = ids;
+
+    // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
+    const keys = state.projects.flatMap((p) => [p.posts, p.selected, Object.values(p.chats).map((c) => c.session).join()]);
+    if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
+      lastPosts.current = keys;
+      history.current = s.remember(history.current, state.projects);
+      // ponytail: cały plik przy każdej zmianie; osobny plik na projekt, gdyby urósł do wielu MB
+      const text = JSON.stringify(history.current);
+      if (text !== written.current) {
+        written.current = text;
+        invoke('save_history', { text }).catch((error) => console.error(error));
+      }
+    }
 
     const projects = state.projects.map((p) => p.config);
     const json = JSON.stringify(projects);
@@ -126,7 +152,14 @@ export function App() {
 
   const addProject = async () => {
     const picked = await invoke<string | null>('pick_folder');
-    if (picked) setState((st) => st && s.addProject(st, picked));
+    if (!picked) return;
+    setState((st) => {
+      if (!st) return st;
+      const next = s.addProject(st, picked);
+      if (next.projects.length === st.projects.length) return next;
+      // projekt dodany ponownie dostaje swoją dawną rozmowę
+      return { ...next, projects: next.projects.map((p, i) => (i === next.current ? s.restore(p, history.current[picked]) : p)) };
+    });
   };
 
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {

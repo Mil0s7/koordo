@@ -16,6 +16,9 @@ export type Post = { author: string; color: string; text: string; tool?: Tool; t
 export type Chat = { session?: string; run?: number; steps: string[]; started: number };
 export type Project = { config: Config; channel: string; posts: Post[]; selected: string; chats: Record<string, Chat> };
 export type State = { projects: Project[]; current: number };
+/** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
+export type Saved = { posts: Post[]; sessions: Record<string, string>; selected: string };
+export type History = Record<string, Saved>;
 export type AgentEvent =
   | { run: number; kind: 'session' | 'text' | 'activity' | 'error'; data: string }
   | { run: number; kind: 'done' };
@@ -34,6 +37,32 @@ export const newProject = (config: Config): Project => ({
   selected: config.agents[0]?.name ?? '',
   chats: {},
 });
+
+/** Odtwarza rozmowę projektu; sesje pozwalają agentom pamiętać, o czym była mowa. */
+export function restore(project: Project, saved: Saved | undefined): Project {
+  if (!saved) return project;
+  const agents = project.config.agents.map((a) => a.name);
+  const chats = Object.fromEntries(
+    Object.entries(saved.sessions)
+      .filter(([name]) => agents.includes(name))
+      .map(([name, session]) => [name, { session, steps: [], started: 0 }]),
+  );
+  const selected = agents.includes(saved.selected) ? saved.selected : project.selected;
+  return { ...project, posts: saved.posts, chats, selected };
+}
+
+/** Dopisuje bieżące projekty do historii. Usunięte z listy zostają, żeby wróciły po ponownym dodaniu. */
+export function remember(history: History, projects: Project[]): History {
+  const next = { ...history };
+  for (const p of projects) {
+    const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
+    next[p.config.folder] = { posts: p.posts, sessions, selected: p.selected };
+  }
+  return next;
+}
+
+// narzędzie nie zna już zapisanej sesji (np. wyczyszczona), więc kolejna wiadomość zaczyna nową
+const LOST_SESSION = /no conversation found|(session|thread|conversation)\b.*not found/i;
 
 export function agentColor(config: Config, name: string): string {
   const role = config.agents.find((a) => a.name === name)?.role;
@@ -72,7 +101,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         // kroki sprzed tej wiadomości są już za nami
         return say(update({ steps: [] }), name, agentColor(project.config, name), event.data, now);
       case 'error':
-        return say(project, 'mysl', RED, `${name}: ${event.data}`, now);
+        return say(LOST_SESSION.test(event.data) ? update({ session: undefined }) : project, 'mysl', RED, `${name}: ${event.data}`, now);
     }
   });
   return { ...state, projects };

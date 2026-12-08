@@ -4,3 +4,5 @@
 /src-tauri/gen
 /target
 mysl.json
+historia.json
+historia.json.tmp
