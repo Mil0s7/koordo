@@ -34,13 +34,23 @@ impl Tool {
         }
     }
 
-    /// Pusty wysiłek oznacza domyślny dla narzędzia.
+    /// Poziomy wysiłku, gdy model sam nie mówi, jakie obsługuje.
     pub fn efforts(self) -> &'static [&'static str] {
         match self {
-            Tool::Claude => &["", "low", "medium", "high", "xhigh", "max"],
-            _ => &["", "low", "medium", "high", "xhigh"],
+            Tool::Claude => &["low", "medium", "high", "xhigh", "max"],
+            _ => &["low", "medium", "high", "xhigh"],
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    /// to, co dostaje narzędzie
+    pub id: String,
+    /// to, co widzisz
+    pub label: String,
+    /// puste = nie wiadomo
+    pub efforts: Vec<String>,
 }
 
 /// Rola to grupa na liście: nazwa i instrukcja dla agentów, którzy ją mają.
@@ -243,12 +253,16 @@ fn command(tool: Tool) -> Command {
 /// Czy na tym komputerze da się używać narzędzia i jakie ma modele.
 pub struct Account {
     pub logged_in: bool,
-    pub models: Vec<String>,
+    pub models: Vec<Model>,
 }
 
 /// Trwa kilka sekund (uruchamia narzędzie), więc woła się to w tle.
 pub fn account(tool: Tool) -> Account {
-    let models = models(tool);
+    let models = match tool {
+        Tool::Claude => claude_models(&ask_claude().unwrap_or_default()),
+        Tool::Codex => codex_models(&codex_cache().unwrap_or_default()),
+        Tool::OpenCode => opencode_models(),
+    };
     let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
     let logged_in = match tool {
         Tool::Claude => status(&["auth", "status"]).is_some_and(|o| {
@@ -261,25 +275,77 @@ pub fn account(tool: Tool) -> Account {
     Account { logged_in, models }
 }
 
-fn models(tool: Tool) -> Vec<String> {
-    match tool {
-        Tool::Claude => ["fable", "opus", "sonnet", "haiku"].map(String::from).to_vec(),
-        Tool::Codex => {
-            let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-            let cache = home.and_then(|h| std::fs::read_to_string(Path::new(&h).join(".codex/models_cache.json")).ok());
-            let v: Value = cache.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
-            let list = v["models"].as_array().into_iter().flatten();
-            list.filter_map(|m| m["slug"].as_str().map(String::from)).collect()
-        }
-        Tool::OpenCode => {
-            let output = command(tool).args(["models", "--standalone"]).stdin(Stdio::null()).output();
-            let text = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-            let mut list: Vec<String> =
-                text.lines().map(str::trim).filter(|l| l.contains('/') && !l.contains(' ')).map(String::from).collect();
-            list.sort_by_key(|m| !m.starts_with("opencode-go/"));
-            list
-        }
-    }
+/// Pyta Claude Code o jego listę modeli (zapytanie sterujące, nie zużywa limitu).
+fn ask_claude() -> Option<String> {
+    let mut child = command(Tool::Claude)
+        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+        .arg("--strict-mcp-config")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let request = r#"{"type":"control_request","request_id":"modele","request":{"subtype":"initialize"}}"#;
+    // zamknięcie stdin po zapisie kończy proces
+    child.stdin.take()?.write_all(format!("{request}\n").as_bytes()).ok()?;
+    Some(String::from_utf8_lossy(&child.wait_with_output().ok()?.stdout).into_owned())
+}
+
+fn strings(v: &Value, key: Option<&str>) -> Vec<String> {
+    let list = v.as_array().into_iter().flatten();
+    list.filter_map(|item| key.map_or(item, |k| &item[k]).as_str().map(String::from)).collect()
+}
+
+fn claude_models(output: &str) -> Vec<Model> {
+    let models = output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|v| v["response"]["response"]["models"].as_array().cloned())
+        .unwrap_or_default();
+    models
+        .iter()
+        // „default” to to samo, co nasza pozycja „domyślny”
+        .filter(|m| m["value"] != "default")
+        .filter_map(|m| {
+            let id = m["value"].as_str()?.to_string();
+            let label = m["displayName"].as_str().unwrap_or(&id).to_string();
+            Some(Model { id, label, efforts: strings(&m["supportedEffortLevels"], None) })
+        })
+        .collect()
+}
+
+fn codex_cache() -> Option<String> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    std::fs::read_to_string(Path::new(&home).join(".codex/models_cache.json")).ok()
+}
+
+fn codex_models(cache: &str) -> Vec<Model> {
+    let v: Value = serde_json::from_str(cache).unwrap_or_default();
+    v["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        // ukryte to modele wewnętrzne i wycofywane
+        .filter(|m| m["visibility"] != "hide")
+        .filter_map(|m| {
+            let id = m["slug"].as_str()?.to_string();
+            let efforts = strings(&m["supported_reasoning_levels"], Some("effort"));
+            Some(Model { label: id.clone(), id, efforts })
+        })
+        .collect()
+}
+
+fn opencode_models() -> Vec<Model> {
+    let output = command(Tool::OpenCode).args(["models", "--standalone"]).stdin(Stdio::null()).output();
+    let text = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let mut list: Vec<Model> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.contains('/') && !l.contains(' '))
+        .map(|id| Model { id: id.into(), label: id.into(), efforts: vec![] })
+        .collect();
+    list.sort_by_key(|m| !m.id.starts_with("opencode-go/"));
+    list
 }
 
 /// Działający agent. Upuszczenie zatrzymuje proces.
@@ -434,6 +500,23 @@ mod tests {
     }
 
     #[test]
+    fn model_lists() {
+        let claude = concat!(
+            r#"{"type":"system"}"#,
+            "\n",
+            r#"{"type":"control_response","response":{"response":{"models":[{"value":"default","displayName":"D"},{"value":"fable","displayName":"Fable 5.2","supportedEffortLevels":["low","max"]}]}}}"#
+        );
+        let models = claude_models(claude);
+        assert_eq!(models.len(), 1);
+        assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("fable", "Fable 5.2"));
+        assert_eq!(models[0].efforts, ["low", "max"]);
+        let codex = r#"{"models":[{"slug":"a","visibility":"list","supported_reasoning_levels":[{"effort":"ultra"}]},{"slug":"b","visibility":"hide"}]}"#;
+        let models = codex_models(codex);
+        assert_eq!((models.len(), models[0].efforts.as_slice()), (1, &["ultra".to_string()][..]));
+        assert!(claude_models("śmieci").is_empty() && codex_models("śmieci").is_empty());
+    }
+
+    #[test]
     fn config_round_trip() {
         let mut first = load(None).unwrap().remove(0);
         first.roles.push(Role { name: "Tester".into(), instructions: "a\n\"b\"".into() });
@@ -464,6 +547,9 @@ mod tests {
         for tool in Tool::ALL {
             let account = account(tool);
             println!("{tool:?}: zalogowany={} modeli={}", account.logged_in, account.models.len());
+            for model in account.models.iter().take(6) {
+                println!("    {} | {} | {:?}", model.id, model.label, model.efforts);
+            }
         }
     }
 

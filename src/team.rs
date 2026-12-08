@@ -1,7 +1,7 @@
 //! Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
 //! Każda zmiana zapisuje się od razu.
 
-use crate::engine::{Agent, Config, Role, Tool};
+use crate::engine::{Agent, Config, Model, Role, Tool};
 use crate::{avatar, bold, font, label, role_color, row, Accounts, Project};
 use crate::{ACTIVE, CHAT, GREEN, HOVER, MUTED, RED, YELLOW};
 use eframe::egui::{
@@ -77,6 +77,19 @@ fn status(accounts: &Accounts, tool: Tool) -> (bool, bool) {
     (account.is_some(), account.is_some_and(|a| a.logged_in))
 }
 
+fn find_model<'a>(accounts: &'a Accounts, tool: Tool, id: &str) -> Option<&'a Model> {
+    accounts.get(tool.name())?.models.iter().find(|m| m.id == id)
+}
+
+/// Poziomy wysiłku wybranego modelu, a gdy ich nie znamy, typowe dla narzędzia.
+fn efforts_for(accounts: &Accounts, tool: Tool, model: &str) -> Vec<String> {
+    match find_model(accounts, tool, model) {
+        // Claude podaje wysiłek dla każdego modelu, więc pusta lista znaczy: nie obsługuje
+        Some(model) if tool == Tool::Claude || !model.efforts.is_empty() => model.efforts.clone(),
+        _ => tool.efforts().iter().map(|e| e.to_string()).collect(),
+    }
+}
+
 /// Podmenu „Dodaj agenta”: tylko narzędzia, na których jesteś zalogowany.
 pub fn add_agent_items(ui: &mut Ui, config: &mut Config, accounts: &Accounts) {
     for tool in Tool::ALL {
@@ -128,7 +141,9 @@ fn member(
 
     let (known, logged) = status(accounts, agent.tool);
     let chat = app.chats.get(&agent.name).filter(|c| c.run.is_some());
-    let model = agent.model.rsplit('/').next().unwrap_or_default();
+    let known_model = find_model(accounts, agent.tool, &agent.model);
+    let shown = known_model.map_or(agent.model.as_str(), |m| m.label.as_str());
+    let model = shown.rsplit('/').next().unwrap_or_default();
     let (dot, about) = match chat {
         Some(chat) => (YELLOW, chat.activity.clone()),
         None if known && !logged => (MUTED, "niezalogowany".into()),
@@ -183,10 +198,11 @@ fn member(
                 }
                 Some(account) => {
                     let filter = typed.to_lowercase();
-                    ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        for model in account.models.iter().filter(|m| m.to_lowercase().contains(&filter)) {
-                            if ui.radio(&agent.model == model, model).clicked() {
-                                pick = Some(model.clone());
+                    let matches = |m: &&Model| format!("{} {}", m.id, m.label).to_lowercase().contains(&filter);
+                    ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        for model in account.models.iter().filter(matches) {
+                            if ui.radio(agent.model == model.id, &model.label).clicked() {
+                                pick = Some(model.id.clone());
                             }
                         }
                     });
@@ -197,6 +213,11 @@ fn member(
                 pick = Some(typed);
             }
             if let Some(model) = pick {
+                // wysiłek, którego nowy model nie zna, wraca do domyślnego
+                let efforts = efforts_for(accounts, agent.tool, &model);
+                if !efforts.contains(&agent.effort) {
+                    new.agents[index].effort.clear();
+                }
                 new.agents[index].model = model;
                 app.model_filter.clear();
                 ui.close();
@@ -204,10 +225,12 @@ fn member(
         });
 
         ui.menu_button("Wysiłek", |ui| {
-            for &effort in agent.tool.efforts() {
-                let text = if effort.is_empty() { "domyślny" } else { effort };
-                if ui.radio(agent.effort == effort, text).clicked() {
-                    new.agents[index].effort = effort.to_string();
+            if ui.radio(agent.effort.is_empty(), "domyślny").clicked() {
+                new.agents[index].effort.clear();
+            }
+            for effort in efforts_for(accounts, agent.tool, &agent.model) {
+                if ui.radio(agent.effort == effort, &effort).clicked() {
+                    new.agents[index].effort = effort;
                 }
             }
         });
@@ -320,7 +343,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
         let mut app = project();
-        app.1.insert("claude", crate::engine::Account { logged_in: true, models: vec!["opus".into()] });
+        app.1.insert("claude", crate::engine::Account { logged_in: true, models: vec![Model { id: "opus".into(), label: "opus".into(), efforts: vec![] }] });
         frame(&ctx, &mut app, vec![]);
         let shown = frame(&ctx, &mut app, vec![]);
         let find = |shown: &[(String, Pos2)], text: &str| {
