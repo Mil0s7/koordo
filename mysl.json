@@ -1,26 +1,13 @@
 {
   "folder": ".",
   "role": [
-    {
-      "nazwa": "Koordynator",
-      "narzedzie": "claude",
-      "model": "sonnet",
-      "effort": "medium",
-      "instrukcja": "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej."
-    },
-    {
-      "nazwa": "Programista",
-      "narzedzie": "opencode",
-      "model": "opencode-go/deepseek-v4.1-flash",
-      "effort": "",
-      "instrukcja": "Planujesz i opisujesz implementację: które pliki zmienić i jak."
-    },
-    {
-      "nazwa": "Recenzent",
-      "narzedzie": "codex",
-      "model": "gpt-6.1-sol",
-      "effort": "high",
-      "instrukcja": "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie."
-    }
+    { "nazwa": "Koordynator", "instrukcja": "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej." },
+    { "nazwa": "Programista", "instrukcja": "Planujesz i opisujesz implementację: które pliki zmienić i jak." },
+    { "nazwa": "Recenzent", "instrukcja": "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie." }
+  ],
+  "agenci": [
+    { "nazwa": "Claude", "narzedzie": "claude", "model": "sonnet", "effort": "medium", "rola": "Koordynator" },
+    { "nazwa": "OpenCode", "narzedzie": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "effort": "", "rola": "Programista" },
+    { "nazwa": "ChatGPT", "narzedzie": "codex", "model": "gpt-6.1-sol", "effort": "high", "rola": "Recenzent" }
   ]
 }

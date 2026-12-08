@@ -1,14 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
-mod roles;
+mod team;
 
 use eframe::egui::{
     self, vec2, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
     Panel, Rect, RichText, ScrollArea, Sense, Stroke, Ui,
 };
-use engine::{Config, Event, Tool};
+use engine::{Account, Config, Event, Tool};
 use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver};
 
 const fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
@@ -44,9 +45,9 @@ struct Post {
     text: String,
 }
 
-/// Stan jednej roli: jej rozmowa i ewentualnie działający proces.
+/// Rozmowa jednego agenta i ewentualnie działający proces.
 #[derive(Default)]
-struct Agent {
+struct Chat {
     session: Option<String>,
     run: Option<engine::Run>,
     /// co agent właśnie robi
@@ -58,31 +59,61 @@ struct App {
     channel: &'static str,
     log: Vec<Post>,
     draft: String,
-    /// rola, do której piszesz
-    selected: usize,
-    agents: HashMap<String, Agent>,
-    editor: Option<roles::Editor>,
+    /// agent, do którego piszesz
+    selected: String,
+    chats: HashMap<String, Chat>,
+    /// wynik sprawdzenia, na czym jesteś zalogowany; brak wpisu = jeszcze sprawdzam
+    accounts: HashMap<&'static str, Account>,
+    found: Option<Receiver<(Tool, Account)>>,
+    role_editor: Option<team::RoleEditor>,
+    model_filter: String,
+    /// plik ustawień
+    path: std::path::PathBuf,
 }
 
 impl App {
     fn new(config: Result<Config, String>) -> Self {
+        let first = config.as_ref().ok().and_then(|c| c.agents.first());
         Self {
+            selected: first.map(|a| a.name.clone()).unwrap_or_default(),
             config,
             channel: IDEAS,
             log: vec![],
             draft: String::new(),
-            selected: 0,
-            agents: HashMap::new(),
-            editor: None,
+            chats: HashMap::new(),
+            accounts: HashMap::new(),
+            found: None,
+            role_editor: None,
+            model_filter: String::new(),
+            path: CONFIG.into(),
         }
     }
 
-    fn role(&self) -> Option<&engine::Role> {
-        self.config.as_ref().ok()?.roles.get(self.selected)
+    fn detect_accounts(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = channel();
+        for tool in Tool::ALL {
+            let (tx, ctx) = (tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send((tool, engine::account(tool)));
+                ctx.request_repaint();
+            });
+        }
+        self.found = Some(rx);
+    }
+
+    fn agent(&self, name: &str) -> Option<&engine::Agent> {
+        self.config.as_ref().ok()?.agents.iter().find(|a| a.name == name)
     }
 
     fn busy(&self, name: &str) -> bool {
-        self.agents.get(name).is_some_and(|a| a.run.is_some())
+        self.chats.get(name).is_some_and(|c| c.run.is_some())
+    }
+
+    /// Kolor roli agenta; bez roli szary.
+    fn color(&self, name: &str) -> Color32 {
+        let role = self.agent(name).map(|a| a.role.as_str()).unwrap_or_default();
+        let roles = self.config.as_ref().map(|c| c.roles.as_slice()).unwrap_or_default();
+        roles.iter().position(|r| r.name == role).map_or(MUTED, role_color)
     }
 
     fn say(&mut self, author: &str, color: Color32, text: String) {
@@ -94,23 +125,28 @@ impl App {
         if text.is_empty() || self.channel != IDEAS {
             return;
         }
-        let (folder, role) = match (&self.config, self.role()) {
-            (Ok(config), Some(role)) => (config.folder.clone(), role.clone()),
-            (Err(error), _) => return self.say("mysl", RED, error.clone()),
-            _ => return,
+        let config = match &self.config {
+            Ok(config) => config,
+            Err(error) => return self.say("mysl", RED, error.clone()),
         };
-        if self.busy(&role.name) {
+        let Some(agent) = self.agent(&self.selected).cloned() else {
+            return self.say("mysl", RED, "Wybierz po prawej, do kogo piszesz.".into());
+        };
+        if self.busy(&agent.name) {
             return;
         }
+        let role = config.roles.iter().find(|r| r.name == agent.role);
+        let instructions = role.map(|r| r.instructions.clone()).unwrap_or_default();
+        let folder = config.folder.clone();
         self.draft.clear();
-        self.say("Ty", WHITE, format!("@{} {text}", role.name));
+        self.say("Ty", WHITE, format!("@{} {text}", agent.name));
         let ctx = ctx.clone();
         let wake = move || ctx.request_repaint();
-        let agent = self.agents.entry(role.name.clone()).or_default();
-        match engine::start(&folder, &role, &text, agent.session.as_deref(), wake) {
+        let chat = self.chats.entry(agent.name.clone()).or_default();
+        match engine::start(&folder, &agent, &instructions, &text, chat.session.as_deref(), wake) {
             Ok(run) => {
-                agent.run = Some(run);
-                agent.activity = "myśli…".into();
+                chat.run = Some(run);
+                chat.activity = "myśli…".into();
             }
             Err(error) => self.say("mysl", RED, error),
         }
@@ -118,18 +154,21 @@ impl App {
 
     fn stop_all(&mut self) {
         // upuszczenie Run zabija proces
-        let stopped = self.agents.values_mut().filter_map(|a| a.run.take()).count();
+        let stopped = self.chats.values_mut().filter_map(|c| c.run.take()).count();
         if stopped > 0 {
             self.say("mysl", YELLOW, format!("Zatrzymano: {stopped}."));
         }
     }
 
     fn receive(&mut self) {
+        while let Some((tool, account)) = self.found.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.accounts.insert(tool.name(), account);
+        }
         let events: Vec<(String, Event)> = self
-            .agents
+            .chats
             .iter()
-            .flat_map(|(name, agent)| {
-                agent.run.iter().flat_map(move |run| run.events.try_iter().map(move |e| (name.clone(), e)))
+            .flat_map(|(name, chat)| {
+                chat.run.iter().flat_map(move |run| run.events.try_iter().map(move |e| (name.clone(), e)))
             })
             .collect();
         for (name, event) in events {
@@ -138,28 +177,34 @@ impl App {
     }
 
     fn apply(&mut self, name: &str, event: Event) {
-        let roles = self.config.as_ref().map(|c| c.roles.as_slice()).unwrap_or_default();
-        let color = ROLE_COLORS[roles.iter().position(|r| r.name == name).unwrap_or(0) % ROLE_COLORS.len()];
-        let agent = self.agents.entry(name.into()).or_default();
+        let color = self.color(name);
+        let chat = self.chats.entry(name.into()).or_default();
         match event {
-            Event::Session(id) => agent.session = Some(id),
-            Event::Activity(what) => agent.activity = what,
-            Event::Done => agent.run = None,
+            Event::Session(id) => chat.session = Some(id),
+            Event::Activity(what) => chat.activity = what,
+            Event::Done => chat.run = None,
             Event::Text(text) => self.say(name, color, text),
             Event::Error(error) => self.say("mysl", RED, format!("{name}: {error}")),
         }
     }
 
-    /// Nowe ustawienia z edytora. Rozmowa roli zostaje, o ile nie zmieniło się jej narzędzie.
-    fn replace_config(&mut self, new: Config) {
-        let old = self.config.as_ref().map(|c| c.roles.clone()).unwrap_or_default();
-        self.agents.retain(|name, _| {
-            let tool = |roles: &[engine::Role]| -> Option<Tool> { roles.iter().find(|r| &r.name == name).map(|r| r.tool) };
-            tool(&old).is_some() && tool(&old) == tool(&new.roles)
+    /// Zapisuje zmiany z listy zespołu. Zmiana roli lub narzędzia to nowa rozmowa.
+    fn change_config(&mut self, new: Config) -> Result<(), String> {
+        new.save(&self.path)?;
+        let old = self.config.as_ref().map(|c| c.agents.clone()).unwrap_or_default();
+        self.chats.retain(|name, _| {
+            let key = |agents: &[engine::Agent]| {
+                agents.iter().find(|a| &a.name == name).map(|a| (a.tool, a.role.clone()))
+            };
+            key(&old).is_some() && key(&old) == key(&new.agents)
         });
-        self.selected = self.selected.min(new.roles.len().saturating_sub(1));
         self.config = Ok(new);
+        Ok(())
     }
+}
+
+fn role_color(index: usize) -> Color32 {
+    ROLE_COLORS[index % ROLE_COLORS.len()]
 }
 
 fn font(size: f32) -> FontId {
@@ -214,53 +259,6 @@ fn channels(ui: &mut Ui, app: &mut App) {
     }
 }
 
-fn members(ui: &mut Ui, app: &mut App) {
-    let (r, _) = row(ui, 40.0, Sense::hover());
-    label(ui, r.left_bottom() + vec2(20.0, -12.0), "Zespół — kliknij, do kogo piszesz", font(13.0), MUTED);
-    let roles = match &app.config {
-        Ok(config) => config.roles.clone(),
-        Err(error) => {
-            ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
-            return;
-        }
-    };
-    ScrollArea::vertical().id_salt("members").show(ui, |ui| {
-        for (i, role) in roles.iter().enumerate() {
-            let (r, resp) = row(ui, 46.0, Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &role.name));
-            let selected = i == app.selected;
-            if selected || resp.hovered() {
-                ui.painter().rect_filled(r.shrink2(vec2(8.0, 1.0)), 8, if selected { ACTIVE } else { HOVER });
-            }
-            if resp.clicked() {
-                app.selected = i;
-            }
-            let color = ROLE_COLORS[i % ROLE_COLORS.len()];
-            let (status, about) = match app.agents.get(&role.name).filter(|a| a.run.is_some()) {
-                Some(agent) => (YELLOW, agent.activity.clone()),
-                None => {
-                    let model = role.model.rsplit('/').next().unwrap_or_default();
-                    let parts = [role.tool.name(), model, &role.effort];
-                    (GREEN, parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "))
-                }
-            };
-            let c = r.left_center() + vec2(32.0, 0.0);
-            avatar(ui, c, 16.0, &role.name, color);
-            ui.painter().circle_filled(c + vec2(11.0, 11.0), 7.0, CHAT);
-            ui.painter().circle_filled(c + vec2(11.0, 11.0), 5.0, status);
-            label(ui, c + vec2(28.0, -8.0), &role.name, font(16.0), color);
-            label(ui, c + vec2(28.0, 10.0), &about, font(12.0), MUTED);
-        }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            if ui.button("⚙ Role i modele").clicked() {
-                app.editor = app.config.clone().ok().map(roles::Editor::new);
-            }
-        });
-    });
-}
-
 fn message(ui: &mut Ui, post: &Post) {
     ui.add_space(14.0);
     ui.horizontal_top(|ui| {
@@ -282,15 +280,15 @@ fn input(ui: &mut Ui, app: &mut App) {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let enabled = app.channel == IDEAS;
-            let to = app.role().map(|r| r.name.clone()).unwrap_or_default();
+            let to = app.selected.clone();
             let hint = if !enabled {
                 "Ten kanał jeszcze nie działa.".to_string()
             } else if app.busy(&to) {
-                format!("{to} pracuje… możesz wybrać inną rolę po prawej")
+                format!("{to} pracuje… możesz wybrać kogoś innego po prawej")
             } else {
                 format!("Napisz do: {to}  (Shift+Enter: nowa linia)")
             };
-            let working = app.agents.values().any(|a| a.run.is_some());
+            let working = app.chats.values().any(|a| a.run.is_some());
             let width = if working { ui.available_width() - 130.0 } else { ui.available_width() };
             let shift_enter = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
             let edit = egui::TextEdit::multiline(&mut app.draft)
@@ -323,8 +321,8 @@ impl eframe::App for App {
 
         side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(RAIL)).show(ui, rail);
         side(Panel::left("channels"), 240.0).frame(flat(RAIL)).show(ui, |ui| channels(ui, self));
-        side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| members(ui, self));
-        roles::window(ui.ctx(), self);
+        side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| team::panel(ui, self));
+        team::role_window(ui.ctx(), self);
         Panel::top("header").exact_size(48.0).frame(flat(CHAT)).show(ui, |ui| {
             let r = ui.max_rect();
             label(ui, r.left_center() + vec2(18.0, 0.0), "#", font(24.0), MUTED);
@@ -380,7 +378,9 @@ fn main() -> eframe::Result {
     eframe::run_native("mysl", options, Box::new(|cc| {
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.set_theme(egui::Theme::Dark);
-        Ok(Box::new(App::new(config)))
+        let mut app = App::new(config);
+        app.detect_accounts(&cc.egui_ctx);
+        Ok(Box::new(app))
     }))
 }
 
@@ -389,21 +389,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn events_update_chat() {
+    fn events_and_changes() {
         let mut app = App::new(Config::parse(None));
-        app.apply("Koordynator", Event::Session("s1".into()));
-        app.apply("Koordynator", Event::Activity("używa: Read".into()));
-        app.apply("Koordynator", Event::Text("hej".into()));
-        let agent = &app.agents["Koordynator"];
-        assert_eq!((agent.session.as_deref(), agent.activity.as_str()), (Some("s1"), "używa: Read"));
-        assert!(matches!(&app.log[..], [p] if p.author == "Koordynator" && p.text == "hej"));
+        app.apply("Claude", Event::Session("s1".into()));
+        app.apply("Claude", Event::Activity("używa: Read".into()));
+        app.apply("Claude", Event::Text("hej".into()));
+        let chat = &app.chats["Claude"];
+        assert_eq!((chat.session.as_deref(), chat.activity.as_str()), (Some("s1"), "używa: Read"));
+        assert!(matches!(&app.log[..], [p] if p.author == "Claude" && p.text == "hej"));
 
+        let path = std::env::temp_dir().join(format!("mysl-test-{}.json", std::process::id()));
+        app.path = path.clone();
         let mut config = app.config.clone().unwrap();
-        config.roles[0].model = "opus".into();
-        app.replace_config(config.clone());
-        assert!(app.agents.contains_key("Koordynator"), "sam model nie kasuje rozmowy");
-        config.roles[0].tool = Tool::Codex;
-        app.replace_config(config);
-        assert!(app.agents.is_empty(), "inne narzędzie to nowa rozmowa");
+        config.agents[0].model = "opus".into();
+        app.change_config(config.clone()).unwrap();
+        assert!(app.chats.contains_key("Claude"), "sam model nie kasuje rozmowy");
+        config.agents[0].role = "Recenzent".into();
+        app.change_config(config.clone()).unwrap();
+        assert!(app.chats.is_empty(), "inna rola to nowa rozmowa");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(Config::parse(Some(&saved)).unwrap(), config);
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -25,6 +25,15 @@ impl Tool {
         }
     }
 
+    /// Jak agent nazywa się na liście.
+    pub fn title(self) -> &'static str {
+        match self {
+            Tool::Claude => "Claude",
+            Tool::Codex => "ChatGPT",
+            Tool::OpenCode => "OpenCode",
+        }
+    }
+
     /// Pusty wysiłek oznacza domyślny dla narzędzia.
     pub fn efforts(self) -> &'static [&'static str] {
         match self {
@@ -34,101 +43,128 @@ impl Tool {
     }
 }
 
+/// Rola to grupa na liście: nazwa i instrukcja dla agentów, którzy ją mają.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Role {
+    pub name: String,
+    pub instructions: String,
+}
+
+/// Członek zespołu: konkretne narzędzie z modelem i (opcjonalnie) rolą.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
     pub name: String,
     pub tool: Tool,
     /// pusty = domyślny model narzędzia
     pub model: String,
     pub effort: String,
-    pub instructions: String,
+    /// pusta = bez roli
+    pub role: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub folder: PathBuf,
     pub roles: Vec<Role>,
+    pub agents: Vec<Agent>,
 }
 
-fn default_role() -> Role {
-    Role {
-        name: "Koordynator".into(),
-        tool: Tool::Claude,
-        model: "sonnet".into(),
-        effort: "medium".into(),
-        instructions: "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne \
-pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej."
-            .into(),
+fn default_config() -> Config {
+    let role = |name: &str, instructions: &str| Role { name: name.into(), instructions: instructions.into() };
+    let agent = |tool: Tool, model: &str, effort: &str, role: &str| Agent {
+        name: tool.title().into(),
+        tool,
+        model: model.into(),
+        effort: effort.into(),
+        role: role.into(),
+    };
+    Config {
+        folder: ".".into(),
+        roles: vec![
+            role("Koordynator", "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne \
+pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej."),
+            role("Programista", "Planujesz i opisujesz implementację: które pliki zmienić i jak."),
+            role("Recenzent", "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie."),
+        ],
+        agents: vec![
+            agent(Tool::Claude, "sonnet", "medium", "Koordynator"),
+            agent(Tool::OpenCode, "opencode-go/deepseek-v4.1-flash", "", "Programista"),
+            agent(Tool::Codex, "gpt-6.1-sol", "high", "Recenzent"),
+        ],
     }
 }
 
 impl Config {
     /// Brak pliku to ustawienia domyślne; zepsuty plik to błąd (nie zgadujemy i nie nadpisujemy).
     pub fn parse(json: Option<&str>) -> Result<Self, String> {
-        let v: Value = match json {
-            Some(text) => serde_json::from_str(text).map_err(|e| format!("mysl.json: {e}"))?,
-            None => Value::Null,
-        };
+        let Some(text) = json else { return Ok(default_config()) };
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("mysl.json: {e}"))?;
         let get = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let mut roles = Vec::new();
-        for r in v["role"].as_array().into_iter().flatten() {
+        let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
+        let roles = list("role")
+            .iter()
+            .map(|r| Role { name: get(&r["nazwa"]), instructions: get(&r["instrukcja"]) })
+            .collect();
+        let mut agents = Vec::new();
+        for a in list("agenci") {
             let tool = Tool::ALL
                 .into_iter()
-                .find(|t| r["narzedzie"] == t.name())
-                .ok_or_else(|| format!("mysl.json: nieznane narzędzie {}", r["narzedzie"]))?;
-            roles.push(Role {
-                name: get(&r["nazwa"]),
+                .find(|t| a["narzedzie"] == t.name())
+                .ok_or_else(|| format!("mysl.json: nieznane narzędzie {}", a["narzedzie"]))?;
+            agents.push(Agent {
+                name: get(&a["nazwa"]),
                 tool,
-                model: get(&r["model"]),
-                effort: get(&r["effort"]),
-                instructions: get(&r["instrukcja"]),
+                model: get(&a["model"]),
+                effort: get(&a["effort"]),
+                role: get(&a["rola"]),
             });
         }
-        if roles.is_empty() {
-            roles.push(default_role());
-        }
-        check(&roles)?;
         let folder = v["folder"].as_str().unwrap_or(".").into();
-        Ok(Self { folder, roles })
+        let config = Self { folder, roles, agents };
+        config.check()?;
+        Ok(config)
+    }
+
+    /// Nazwy są kluczami w oknie, więc muszą być niepuste i niepowtarzalne.
+    pub fn check(&self) -> Result<(), String> {
+        let unique = |names: Vec<&str>, what: &str| {
+            for (i, name) in names.iter().enumerate() {
+                if name.trim().is_empty() {
+                    return Err(format!("{what} musi mieć nazwę."));
+                }
+                if names[..i].contains(name) {
+                    return Err(format!("{what} „{name}” już istnieje."));
+                }
+            }
+            Ok(())
+        };
+        unique(self.roles.iter().map(|r| r.name.as_str()).collect(), "Rola")?;
+        unique(self.agents.iter().map(|a| a.name.as_str()).collect(), "Agent")
     }
 
     pub fn to_json(&self) -> String {
-        let roles: Vec<Value> = self
-            .roles
+        let roles: Vec<Value> =
+            self.roles.iter().map(|r| json!({ "nazwa": r.name, "instrukcja": r.instructions })).collect();
+        let agents: Vec<Value> = self
+            .agents
             .iter()
-            .map(|r| {
-                json!({ "nazwa": r.name, "narzedzie": r.tool.name(), "model": r.model,
-                        "effort": r.effort, "instrukcja": r.instructions })
+            .map(|a| {
+                json!({ "nazwa": a.name, "narzedzie": a.tool.name(), "model": a.model,
+                        "effort": a.effort, "rola": a.role })
             })
             .collect();
-        let v = json!({ "folder": self.folder.to_string_lossy(), "role": roles });
+        let v = json!({ "folder": self.folder.to_string_lossy(), "role": roles, "agenci": agents });
         serde_json::to_string_pretty(&v).expect("Value zawsze da się zapisać")
     }
 
     /// Zapis przez plik tymczasowy, żeby przerwany zapis nie zostawił połowy ustawień.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        check(&self.roles)?;
+        self.check()?;
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, self.to_json())
             .and_then(|()| std::fs::rename(&tmp, path))
             .map_err(|e| format!("Nie udało się zapisać {}: {e}", path.display()))
     }
-}
-
-/// Nazwa jest kluczem roli w oknie, więc musi być niepusta i niepowtarzalna.
-pub fn check(roles: &[Role]) -> Result<(), String> {
-    if roles.is_empty() {
-        return Err("Musi zostać przynajmniej jedna rola.".into());
-    }
-    for (i, role) in roles.iter().enumerate() {
-        if role.name.trim().is_empty() {
-            return Err("Każda rola musi mieć nazwę.".into());
-        }
-        if roles[..i].iter().any(|r| r.name == role.name) {
-            return Err(format!("Dwie role nazywają się „{}”.", role.name));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -194,8 +230,28 @@ fn command(tool: Tool) -> Command {
     command
 }
 
-/// Modele do podpowiedzi. OpenCode i Codex pytane na miejscu; woła się to w tle, bo trwa.
-pub fn models(tool: Tool) -> Vec<String> {
+/// Czy na tym komputerze da się używać narzędzia i jakie ma modele.
+pub struct Account {
+    pub logged_in: bool,
+    pub models: Vec<String>,
+}
+
+/// Trwa kilka sekund (uruchamia narzędzie), więc woła się to w tle.
+pub fn account(tool: Tool) -> Account {
+    let models = models(tool);
+    let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
+    let logged_in = match tool {
+        Tool::Claude => status(&["auth", "status"]).is_some_and(|o| {
+            serde_json::from_slice::<Value>(&o.stdout).is_ok_and(|v| v["loggedIn"] == true)
+        }),
+        Tool::Codex => status(&["login", "status"]).is_some_and(|o| o.status.success()),
+        // OpenCode wymienia tylko modele dostawców, których ma podłączonych
+        Tool::OpenCode => !models.is_empty(),
+    };
+    Account { logged_in, models }
+}
+
+fn models(tool: Tool) -> Vec<String> {
     match tool {
         Tool::Claude => ["fable", "opus", "sonnet", "haiku"].map(String::from).to_vec(),
         Tool::Codex => {
@@ -231,11 +287,11 @@ impl Drop for Run {
 }
 
 /// Argumenty wywołania. Na tym etapie każde narzędzie działa tylko do odczytu.
-fn args(role: &Role, system: &str, session: Option<&str>) -> Vec<String> {
+fn args(agent: &Agent, system: &str, session: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut add = |list: &[&str]| args.extend(list.iter().map(|s| s.to_string()));
-    let (model, effort) = (role.model.trim(), role.effort.as_str());
-    match role.tool {
+    let (model, effort) = (agent.model.trim(), agent.effort.as_str());
+    match agent.tool {
         Tool::Claude => {
             add(&["-p", "--output-format", "stream-json", "--verbose"]);
             add(&["--tools", "Read,Glob,Grep", "--strict-mcp-config", "--append-system-prompt", system]);
@@ -280,16 +336,17 @@ fn args(role: &Role, system: &str, session: Option<&str>) -> Vec<String> {
 /// `wake` jest wołane po każdym zdarzeniu, żeby okno się przerysowało.
 pub fn start(
     folder: &Path,
-    role: &Role,
+    agent: &Agent,
+    instructions: &str,
     prompt: &str,
     session: Option<&str>,
     wake: impl Fn() + Send + 'static,
 ) -> Result<Run, String> {
-    let tool = role.tool;
+    let tool = agent.tool;
+    let role = if agent.role.is_empty() { "pomocnik programisty" } else { &agent.role };
     let system = format!(
-        "Twoja rola: {}. {}\nRozmawiasz po polsku w czacie, który nie renderuje markdowna, więc pisz \
-zwykłym tekstem. Na tym etapie możesz tylko czytać pliki projektu.",
-        role.name, role.instructions
+        "Twoja rola: {role}. {instructions}\nRozmawiasz po polsku w czacie, który nie renderuje markdowna, więc pisz \
+zwykłym tekstem. Na tym etapie możesz tylko czytać pliki projektu."
     );
     // Claude ma osobny parametr na instrukcję; pozostałym dokładamy ją do pierwszej wiadomości.
     let prompt = match (tool, session) {
@@ -297,7 +354,7 @@ zwykłym tekstem. Na tym etapie możesz tylko czytać pliki projektu.",
         _ => format!("{system}\n\n{prompt}"),
     };
     let mut child = command(tool)
-        .args(args(role, &system, session))
+        .args(args(agent, &system, session))
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -369,12 +426,23 @@ mod tests {
     #[test]
     fn config_round_trip() {
         let mut config = Config::parse(None).unwrap();
-        config.roles.push(Role { name: "Tester".into(), tool: Tool::Codex, model: "m".into(), effort: String::new(), instructions: "a\n\"b\"".into() });
+        config.roles.push(Role { name: "Tester".into(), instructions: "a\n\"b\"".into() });
+        config.agents[0].role.clear();
         assert_eq!(Config::parse(Some(&config.to_json())).unwrap(), config);
-        config.roles[1].name = "Koordynator".into();
-        assert!(check(&config.roles).is_err(), "powtórzona nazwa");
+        config.agents[1].name = config.agents[0].name.clone();
+        assert!(config.check().is_err(), "powtórzona nazwa");
         assert!(Config::parse(Some("{zle")).is_err());
-        assert!(Config::parse(Some(r#"{"role":[{"nazwa":"a","narzedzie":"vim"}]}"#)).is_err());
+        assert!(Config::parse(Some(r#"{"agenci":[{"nazwa":"a","narzedzie":"vim"}]}"#)).is_err());
+    }
+
+    /// Zależy od tego komputera: `cargo test -- --ignored accounts`
+    #[test]
+    #[ignore]
+    fn live_accounts() {
+        for tool in Tool::ALL {
+            let account = account(tool);
+            println!("{tool:?}: zalogowany={} modeli={}", account.logged_in, account.models.len());
+        }
     }
 
     /// Prawdziwe wywołania (zużywają trochę limitu): `cargo test -- --ignored`
@@ -386,9 +454,9 @@ mod tests {
             (Tool::Codex, "gpt-6-luna"),
             (Tool::OpenCode, "opencode-go/deepseek-v4.1-flash"),
         ] {
-            let role = Role { name: "Test".into(), tool, model: model.into(), effort: "low".into(), instructions: String::new() };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new() };
             let ask = |prompt: &str, session: Option<&str>| {
-                let run = start(Path::new("."), &role, prompt, session, || {}).unwrap();
+                let run = start(Path::new("."), &agent, "", prompt, session, || {}).unwrap();
                 let (mut text, mut id) = (String::new(), String::new());
                 for event in run.events.iter() {
                     match event {

@@ -7,7 +7,7 @@ Piszesz, czego chcesz. Zespół agentów prowadzi projekt i wraca do Ciebie tylk
 
 - `src/engine.rs` — uruchamia agentów w tle; nie zależy od okna.
 - `src/main.rs` — okno (egui).
-- `mysl.json` — folder projektu oraz role (narzędzie, model, wysiłek); edytowane w oknie „Role i modele”.
+- `mysl.json` — folder projektu role i agenci; zmieniane na liście zespołu (prawy klik).
 
 ## Kroki
 
