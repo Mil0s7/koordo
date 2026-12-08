@@ -17,6 +17,8 @@ const fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 const RAIL: Color32 = rgb(0x121214);
+/// wspólny dla paska tytułu okna i paska projektów
+const BAR: Color32 = rgb(0x202020);
 const CHAT: Color32 = rgb(0x1a1a1e);
 const INPUT: Color32 = rgb(0x222327);
 const HOVER: Color32 = rgb(0x1d1d1e);
@@ -405,7 +407,7 @@ impl eframe::App for App {
         let flat = |fill: Color32| Frame::new().fill(fill);
         let side = |p: Panel, width: f32| p.exact_size(width).resizable(false);
 
-        side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(RAIL)).show(ui, |ui| rail::rail(ui, self));
+        side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(BAR)).show(ui, |ui| rail::rail(ui, self));
         side(Panel::left("channels"), 240.0).frame(flat(RAIL)).show(ui, |ui| channels(ui, self));
         let project = &mut self.projects[self.current];
         let accounts = &self.accounts;
@@ -458,6 +460,23 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
+/// Windows sam przyciemnia pasek tytułu nieaktywnego okna, więc ustawiamy mu stały kolor (Windows 11).
+#[cfg(windows)]
+fn paint_title_bar(window: &impl raw_window_handle::HasWindowHandle, color: Color32) {
+    use raw_window_handle::RawWindowHandle;
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const u32, size: u32) -> i32;
+    }
+    const CAPTION_COLOR: u32 = 35;
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let bgr = u32::from_le_bytes([color.r(), color.g(), color.b(), 0]);
+    // starszy Windows zwraca błąd i zostawia swój kolor, co jest w porządku
+    // SAFETY: uchwyt pochodzi z żywego okna, a wskaźnik pokazuje na 4 bajty
+    unsafe { DwmSetWindowAttribute(handle.hwnd.get(), CAPTION_COLOR, &bgr, 4) };
+}
+
 fn main() -> eframe::Result {
     let loaded = engine::load(std::fs::read_to_string(CONFIG).ok().as_deref());
     let options = eframe::NativeOptions {
@@ -469,6 +488,8 @@ fn main() -> eframe::Result {
     eframe::run_native("mysl", options, Box::new(|cc| {
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        #[cfg(windows)]
+        paint_title_bar(cc, BAR);
         let mut app = App::new(loaded);
         app.detect_accounts(&cc.egui_ctx);
         Ok(Box::new(app))

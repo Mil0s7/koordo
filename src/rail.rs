@@ -1,7 +1,7 @@
 //! Pasek projektów po lewej (jak serwery na Discordzie) z przyciskiem dodawania.
 
 use crate::{bold, rgb, role_color, row, team, App};
-use crate::{BLUE, INPUT, RED, WHITE, YELLOW};
+use crate::{ACTIVE, BLUE, RED, WHITE, YELLOW};
 use eframe::egui::{self, pos2, vec2, Align2, Rect, RichText, ScrollArea, Sense, Ui};
 
 pub fn rail(ui: &mut Ui, app: &mut App) {
@@ -40,7 +40,7 @@ pub fn rail(ui: &mut Ui, app: &mut App) {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dodaj projekt"));
         let icon = Rect::from_center_size(r.center(), vec2(40.0, 40.0));
         let hovered = resp.hovered();
-        ui.painter().rect_filled(icon, if hovered { 12 } else { 20 }, if hovered { BLUE } else { INPUT });
+        ui.painter().rect_filled(icon, if hovered { 12 } else { 20 }, if hovered { BLUE } else { ACTIVE });
         let plus = if hovered { WHITE } else { rgb(0xdfe0e2) };
         ui.painter().text(icon.center() - vec2(0.0, 2.0), Align2::CENTER_CENTER, "+", bold(26.0), plus);
         if resp.on_hover_text("Dodaj projekt").clicked() {
