@@ -48,6 +48,8 @@ struct Post {
     author: String,
     color: Color32,
     text: String,
+    /// narzędzie autora (jego logo na awatarze); None = Ty albo sam program
+    tool: Option<Tool>,
 }
 
 /// Rozmowa jednego agenta i ewentualnie działający proces.
@@ -114,7 +116,8 @@ impl Project {
     }
 
     fn say(&mut self, author: &str, color: Color32, text: String) {
-        self.log.push(Post { author: author.into(), color, text });
+        let tool = self.agent(author).map(|a| a.tool);
+        self.log.push(Post { author: author.into(), color, text, tool });
     }
 
     fn send(&mut self, ctx: &egui::Context) {
@@ -306,6 +309,19 @@ fn avatar(ui: &Ui, center: egui::Pos2, radius: f32, name: &str, color: Color32) 
     ui.painter().text(center, Align2::CENTER_CENTER, initial, bold(radius), WHITE);
 }
 
+/// Awatar agenta: białe logo narzędzia na kole w jego kolorze.
+/// Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
+fn logo(ui: &Ui, center: egui::Pos2, radius: f32, tool: Tool) {
+    let (source, background) = match tool {
+        Tool::Claude => (egui::include_image!("../assets/claude.svg"), rgb(0xd97757)),
+        Tool::Codex => (egui::include_image!("../assets/openai.svg"), rgb(0x2f3340)),
+        Tool::OpenCode => (egui::include_image!("../assets/opencode.svg"), rgb(0x2f3340)),
+    };
+    ui.painter().circle_filled(center, radius, background);
+    let mark = Rect::from_center_size(center, vec2(radius * 1.2, radius * 1.2));
+    egui::Image::new(source).fit_to_exact_size(mark.size()).paint_at(ui, mark);
+}
+
 fn row(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, egui::Response) {
     ui.allocate_exact_size(vec2(ui.available_width(), height), sense)
 }
@@ -368,7 +384,10 @@ fn message(ui: &mut Ui, post: &Post) {
     ui.horizontal_top(|ui| {
         ui.add_space(20.0);
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        avatar(ui, r.center(), 20.0, &post.author, post.color);
+        match post.tool {
+            Some(tool) => logo(ui, r.center(), 20.0, tool),
+            None => avatar(ui, r.center(), 20.0, &post.author, post.color),
+        }
         ui.add_space(20.0);
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 30.0).max(50.0));
@@ -450,7 +469,7 @@ impl eframe::App for App {
             // osobne przewijanie dla każdego projektu i kanału
             let scroll = ScrollArea::vertical().id_salt((&project.config.folder, project.channel));
             scroll.auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-                let system = |text: &str| Post { author: "mysl".into(), color: MUTED, text: text.into() };
+                let system = |text: &str| Post { author: "mysl".into(), color: MUTED, text: text.into(), tool: None };
                 let about = CHANNELS.iter().find(|c| c.0 == project.channel).map_or("", |c| c.1);
                 if !about.is_empty() {
                     message(ui, &system(about));
@@ -511,6 +530,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("mysl", options, Box::new(|cc| {
         cc.egui_ctx.set_fonts(fonts());
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         #[cfg(windows)]
         paint_title_bar(cc, BAR);

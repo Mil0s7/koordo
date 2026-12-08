@@ -2,7 +2,7 @@
 //! Każda zmiana zapisuje się od razu.
 
 use crate::engine::{Agent, Config, Model, Role, Tool};
-use crate::{avatar, bold, font, label, role_color, row, Accounts, Project};
+use crate::{bold, font, label, logo, role_color, row, Accounts, Project};
 use crate::{ACTIVE, CHAT, GREEN, HOVER, MUTED, RED, YELLOW};
 use eframe::egui::{
     self, containers::menu::{MenuConfig, SubMenuButton}, vec2, Color32, PopupCloseBehavior, RichText,
@@ -155,7 +155,7 @@ fn member(
         }
     };
     let c = r.left_center() + vec2(32.0, 0.0);
-    avatar(ui, c, 16.0, &agent.name, color);
+    logo(ui, c, 16.0, agent.tool);
     ui.painter().circle_filled(c + vec2(11.0, 11.0), 7.0, CHAT);
     ui.painter().circle_filled(c + vec2(11.0, 11.0), 5.0, dot);
     label(ui, c + vec2(28.0, -8.0), &agent.name, font(16.0), color);
