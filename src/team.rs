@@ -2,7 +2,7 @@
 //! Każda zmiana zapisuje się od razu.
 
 use crate::engine::{Agent, Config, Role, Tool};
-use crate::{avatar, bold, font, label, role_color, row, App};
+use crate::{avatar, bold, font, label, role_color, row, Accounts, Project};
 use crate::{ACTIVE, CHAT, GREEN, HOVER, MUTED, RED, YELLOW};
 use eframe::egui::{
     self, containers::menu::{MenuConfig, SubMenuButton}, vec2, Color32, PopupCloseBehavior, RichText,
@@ -18,7 +18,7 @@ pub struct RoleEditor {
 }
 
 impl RoleEditor {
-    fn new(role: Option<&Role>) -> Self {
+    pub fn new(role: Option<&Role>) -> Self {
         Self {
             original: role.map(|r| r.name.clone()),
             name: role.map(|r| r.name.clone()).unwrap_or_default(),
@@ -28,14 +28,8 @@ impl RoleEditor {
     }
 }
 
-pub fn panel(ui: &mut Ui, app: &mut App) {
-    let config = match &app.config {
-        Ok(config) => config.clone(),
-        Err(error) => {
-            ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
-            return;
-        }
-    };
+pub fn panel(ui: &mut Ui, app: &mut Project, accounts: &Accounts) {
+    let config = app.config.clone();
     let mut new = config.clone();
     ScrollArea::vertical().id_salt("members").auto_shrink(false).show(ui, |ui| {
         for (i, role) in config.roles.iter().enumerate() {
@@ -51,7 +45,7 @@ pub fn panel(ui: &mut Ui, app: &mut App) {
                 }
             });
             for agent in members {
-                member(ui, app, &config, &mut new, agent, role_color(i));
+                member(ui, app, accounts, &config, &mut new, agent, role_color(i));
             }
         }
         let free: Vec<&Agent> =
@@ -59,37 +53,15 @@ pub fn panel(ui: &mut Ui, app: &mut App) {
         if !free.is_empty() {
             header(ui, &format!("Bez roli — {}", free.len()), MUTED);
             for agent in free {
-                member(ui, app, &config, &mut new, agent, MUTED);
+                member(ui, app, accounts, &config, &mut new, agent, MUTED);
             }
         }
 
         ui.add_space(20.0);
+        let hint = "Prawy klik na agencie: rola i model.\nPrawy klik na projekcie po lewej: nowy agent lub rola.";
         ui.horizontal(|ui| {
             ui.add_space(16.0);
-            ui.menu_button("+ Agent", |ui| {
-                for tool in Tool::ALL {
-                    let (known, logged) = status(app, tool);
-                    let text = match (known, logged) {
-                        (false, _) => format!("{} (sprawdzam…)", tool.title()),
-                        (_, false) => format!("{} (niezalogowany)", tool.title()),
-                        _ => tool.title().to_string(),
-                    };
-                    if ui.add_enabled(logged, egui::Button::new(text)).clicked() {
-                        let name = free_name(&new, tool.title());
-                        let (model, effort, role) = Default::default();
-                        new.agents.push(Agent { name, tool, model, effort, role });
-                    }
-                }
-            });
-            ui.add_space(8.0);
-            if ui.button("+ Rola").clicked() {
-                app.role_editor = Some(RoleEditor::new(None));
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(RichText::new("Prawy klik: rola i model").size(12.0).color(MUTED));
+            ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(MUTED)).wrap());
         });
     });
     if new != config {
@@ -100,9 +72,26 @@ pub fn panel(ui: &mut Ui, app: &mut App) {
 }
 
 /// (czy już sprawdzone, czy zalogowany)
-fn status(app: &App, tool: Tool) -> (bool, bool) {
-    let account = app.accounts.get(tool.name());
+fn status(accounts: &Accounts, tool: Tool) -> (bool, bool) {
+    let account = accounts.get(tool.name());
     (account.is_some(), account.is_some_and(|a| a.logged_in))
+}
+
+/// Podmenu „Dodaj agenta”: tylko narzędzia, na których jesteś zalogowany.
+pub fn add_agent_items(ui: &mut Ui, config: &mut Config, accounts: &Accounts) {
+    for tool in Tool::ALL {
+        let (known, logged) = status(accounts, tool);
+        let text = match (known, logged) {
+            (false, _) => format!("{} (sprawdzam…)", tool.title()),
+            (_, false) => format!("{} (niezalogowany)", tool.title()),
+            _ => tool.title().to_string(),
+        };
+        if ui.add_enabled(logged, egui::Button::new(text)).clicked() {
+            let name = free_name(config, tool.title());
+            let (model, effort, role) = Default::default();
+            config.agents.push(Agent { name, tool, model, effort, role });
+        }
+    }
 }
 
 fn free_name(config: &Config, base: &str) -> String {
@@ -118,7 +107,15 @@ fn header(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
     resp
 }
 
-fn member(ui: &mut Ui, app: &mut App, config: &Config, new: &mut Config, agent: &Agent, color: Color32) {
+fn member(
+    ui: &mut Ui,
+    app: &mut Project,
+    accounts: &Accounts,
+    config: &Config,
+    new: &mut Config,
+    agent: &Agent,
+    color: Color32,
+) {
     let (r, resp) = row(ui, 44.0, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &agent.name));
     let selected = app.selected == agent.name;
@@ -129,7 +126,7 @@ fn member(ui: &mut Ui, app: &mut App, config: &Config, new: &mut Config, agent: 
         app.selected = agent.name.clone();
     }
 
-    let (known, logged) = status(app, agent.tool);
+    let (known, logged) = status(accounts, agent.tool);
     let chat = app.chats.get(&agent.name).filter(|c| c.run.is_some());
     let model = agent.model.rsplit('/').next().unwrap_or_default();
     let (dot, about) = match chat {
@@ -180,7 +177,7 @@ fn member(ui: &mut Ui, app: &mut App, config: &Config, new: &mut Config, agent: 
             if ui.radio(agent.model.is_empty(), "domyślny").clicked() {
                 pick = Some(String::new());
             }
-            match app.accounts.get(agent.tool.name()) {
+            match accounts.get(agent.tool.name()) {
                 None => {
                     ui.label("wczytuję listę…");
                 }
@@ -227,8 +224,9 @@ fn member(ui: &mut Ui, app: &mut App, config: &Config, new: &mut Config, agent: 
 }
 
 /// Małe okno nazwy i instrukcji roli.
-pub fn role_window(ctx: &egui::Context, app: &mut App) {
-    let (Some(editor), Ok(config)) = (&mut app.role_editor, &app.config) else { return };
+pub fn role_window(ctx: &egui::Context, app: &mut Project) {
+    let Some(editor) = &mut app.role_editor else { return };
+    let config = &app.config;
     let (mut open, mut save) = (true, false);
     let title = if editor.original.is_some() { "Edytuj rolę" } else { "Nowa rola" };
     egui::Window::new(title).id(egui::Id::unique("role")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -274,11 +272,15 @@ mod tests {
     use super::*;
     use egui::{pos2, Event, PointerButton, Pos2, RawInput, Shape};
 
+    fn project() -> (Project, Accounts) {
+        (Project::new(crate::engine::load(None).unwrap().remove(0)), Accounts::new())
+    }
+
     /// Jedna klatka panelu bez okna; zwraca wszystkie narysowane napisy z ich pozycją.
-    fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> Vec<(String, Pos2)> {
+    fn frame(ctx: &egui::Context, app: &mut (Project, Accounts), events: Vec<Event>) -> Vec<(String, Pos2)> {
         let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0)));
         let mut output = ctx.run_ui(RawInput { screen_rect, events, ..Default::default() }, |ui| {
-            egui::Panel::right("members").exact_size(264.0).show(ui, |ui| panel(ui, app));
+            egui::Panel::right("members").exact_size(264.0).show(ui, |ui| panel(ui, &mut app.0, &app.1));
         });
         let text = |s: &egui::epaint::ClippedShape| match &s.shape {
             Shape::Text(t) => Some((t.galley.job.text.clone(), t.pos + vec2(2.0, 4.0))),
@@ -288,7 +290,7 @@ mod tests {
         output.shapes.iter().filter_map(text).collect()
     }
 
-    fn click(ctx: &egui::Context, app: &mut App, pos: Pos2, button: PointerButton) -> Vec<(String, Pos2)> {
+    fn click(ctx: &egui::Context, app: &mut (Project, Accounts), pos: Pos2, button: PointerButton) -> Vec<(String, Pos2)> {
         let press = |pressed| Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
         frame(ctx, app, vec![Event::PointerMoved(pos)]);
         frame(ctx, app, vec![press(true)]);
@@ -300,7 +302,7 @@ mod tests {
     fn right_click_opens_agent_menu() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
-        let mut app = App::new(Config::parse(None));
+        let mut app = project();
         frame(&ctx, &mut app, vec![]);
         let shown = frame(&ctx, &mut app, vec![]);
         let find = |shown: &[(String, Pos2)], text: &str| shown.iter().find(|s| s.0 == text).map(|s| s.1);
@@ -314,12 +316,11 @@ mod tests {
     }
 
     #[test]
-    fn picking_role_and_model_saves() {
+    fn picking_role_and_model() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
-        let mut app = App::new(Config::parse(None));
-        app.path = std::env::temp_dir().join(format!("mysl-menu-{}.json", std::process::id()));
-        app.accounts.insert("claude", crate::engine::Account { logged_in: true, models: vec!["opus".into()] });
+        let mut app = project();
+        app.1.insert("claude", crate::engine::Account { logged_in: true, models: vec!["opus".into()] });
         frame(&ctx, &mut app, vec![]);
         let shown = frame(&ctx, &mut app, vec![]);
         let find = |shown: &[(String, Pos2)], text: &str| {
@@ -337,15 +338,13 @@ mod tests {
             click(&ctx, &mut app, pos2(10.0, 690.0), PointerButton::Primary); // zamknij menu
         }
 
-        let saved = std::fs::read_to_string(&app.path).expect("zapisane");
-        let _ = std::fs::remove_file(&app.path);
-        let saved = Config::parse(Some(&saved)).unwrap();
-        assert_eq!((saved.agents[0].model.as_str(), saved.agents[0].role.as_str()), ("opus", "Recenzent"));
+        let agent = &app.0.config.agents[0];
+        assert_eq!((agent.model.as_str(), agent.role.as_str()), ("opus", "Recenzent"));
     }
 
     #[test]
     fn free_names_do_not_repeat() {
-        let config = Config::parse(None).unwrap();
+        let config = project().0.config;
         assert_eq!(free_name(&config, "Claude"), "Claude 2");
         assert_eq!(free_name(&config, "Nowy"), "Nowy");
     }

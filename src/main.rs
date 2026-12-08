@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod rail;
 mod team;
 
 use eframe::egui::{
@@ -9,6 +10,7 @@ use eframe::egui::{
 };
 use engine::{Account, Config, Event, Tool};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
 const fn rgb(c: u32) -> Color32 {
@@ -23,6 +25,7 @@ const LINE: Color32 = rgb(0x28282d);
 const TEXT: Color32 = rgb(0xdfe0e2);
 const MUTED: Color32 = rgb(0x94959c);
 const WHITE: Color32 = Color32::WHITE;
+const BLUE: Color32 = rgb(0x5865f2);
 const GREEN: Color32 = rgb(0x43a25a);
 const RED: Color32 = rgb(0xda3e44);
 const YELLOW: Color32 = rgb(0xca9654);
@@ -54,55 +57,47 @@ struct Chat {
     activity: String,
 }
 
-struct App {
-    config: Result<Config, String>,
+/// Jeden projekt: jego zespół i rozmowa.
+struct Project {
+    config: Config,
     channel: &'static str,
     log: Vec<Post>,
     draft: String,
     /// agent, do którego piszesz
     selected: String,
     chats: HashMap<String, Chat>,
-    /// wynik sprawdzenia, na czym jesteś zalogowany; brak wpisu = jeszcze sprawdzam
-    accounts: HashMap<&'static str, Account>,
-    found: Option<Receiver<(Tool, Account)>>,
     role_editor: Option<team::RoleEditor>,
     model_filter: String,
-    /// plik ustawień
-    path: std::path::PathBuf,
 }
 
-impl App {
-    fn new(config: Result<Config, String>) -> Self {
-        let first = config.as_ref().ok().and_then(|c| c.agents.first());
+impl Project {
+    fn new(config: Config) -> Self {
         Self {
-            selected: first.map(|a| a.name.clone()).unwrap_or_default(),
+            selected: config.agents.first().map(|a| a.name.clone()).unwrap_or_default(),
             config,
             channel: IDEAS,
             log: vec![],
             draft: String::new(),
             chats: HashMap::new(),
-            accounts: HashMap::new(),
-            found: None,
             role_editor: None,
             model_filter: String::new(),
-            path: CONFIG.into(),
         }
     }
 
-    fn detect_accounts(&mut self, ctx: &egui::Context) {
-        let (tx, rx) = channel();
-        for tool in Tool::ALL {
-            let (tx, ctx) = (tx.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send((tool, engine::account(tool)));
-                ctx.request_repaint();
-            });
-        }
-        self.found = Some(rx);
+    /// Nazwa folderu (dla „.” trzeba ją najpierw rozwinąć).
+    fn name(&self) -> String {
+        let folder = &self.config.folder;
+        let full = if folder.is_relative() { folder.canonicalize().ok() } else { None };
+        let name = full.as_deref().unwrap_or(folder).file_name();
+        name.map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    fn working(&self) -> bool {
+        self.chats.values().any(|c| c.run.is_some())
     }
 
     fn agent(&self, name: &str) -> Option<&engine::Agent> {
-        self.config.as_ref().ok()?.agents.iter().find(|a| a.name == name)
+        self.config.agents.iter().find(|a| a.name == name)
     }
 
     fn busy(&self, name: &str) -> bool {
@@ -112,7 +107,7 @@ impl App {
     /// Kolor roli agenta; bez roli szary.
     fn color(&self, name: &str) -> Color32 {
         let role = self.agent(name).map(|a| a.role.as_str()).unwrap_or_default();
-        let roles = self.config.as_ref().map(|c| c.roles.as_slice()).unwrap_or_default();
+        let roles = &self.config.roles;
         roles.iter().position(|r| r.name == role).map_or(MUTED, role_color)
     }
 
@@ -125,10 +120,7 @@ impl App {
         if text.is_empty() || self.channel != IDEAS {
             return;
         }
-        let config = match &self.config {
-            Ok(config) => config,
-            Err(error) => return self.say("mysl", RED, error.clone()),
-        };
+        let config = &self.config;
         let Some(agent) = self.agent(&self.selected).cloned() else {
             return self.say("mysl", RED, "Wybierz po prawej, do kogo piszesz.".into());
         };
@@ -161,9 +153,6 @@ impl App {
     }
 
     fn receive(&mut self) {
-        while let Some((tool, account)) = self.found.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.accounts.insert(tool.name(), account);
-        }
         let events: Vec<(String, Event)> = self
             .chats
             .iter()
@@ -188,18 +177,108 @@ impl App {
         }
     }
 
-    /// Zapisuje zmiany z listy zespołu. Zmiana roli lub narzędzia to nowa rozmowa.
+    /// Zmiany z listy zespołu. Zmiana roli lub narzędzia to nowa rozmowa.
     fn change_config(&mut self, new: Config) -> Result<(), String> {
-        new.save(&self.path)?;
-        let old = self.config.as_ref().map(|c| c.agents.clone()).unwrap_or_default();
+        new.check()?;
+        let old = &self.config.agents;
         self.chats.retain(|name, _| {
             let key = |agents: &[engine::Agent]| {
                 agents.iter().find(|a| &a.name == name).map(|a| (a.tool, a.role.clone()))
             };
-            key(&old).is_some() && key(&old) == key(&new.agents)
+            key(old).is_some() && key(old) == key(&new.agents)
         });
-        self.config = Ok(new);
+        self.config = new;
         Ok(())
+    }
+}
+
+type Accounts = HashMap<&'static str, Account>;
+
+struct App {
+    /// nigdy nie jest pusta
+    projects: Vec<Project>,
+    current: usize,
+    /// wynik sprawdzenia, na czym jesteś zalogowany; brak wpisu = jeszcze sprawdzam
+    accounts: Accounts,
+    found: Option<Receiver<(Tool, Account)>>,
+    /// plik ustawień
+    path: PathBuf,
+    /// to, co jest w pliku; różnica oznacza, że trzeba zapisać
+    saved: Vec<Config>,
+    /// błąd wczytania: wtedy niczego nie zapisujemy, żeby nie nadpisać pliku
+    broken: bool,
+}
+
+impl App {
+    fn new(loaded: Result<Vec<Config>, String>) -> Self {
+        let (configs, error) = match loaded {
+            Ok(configs) => (configs, None),
+            Err(error) => (engine::load(None).expect("ustawienia domyślne"), Some(error)),
+        };
+        let mut app = Self {
+            saved: configs.clone(),
+            projects: configs.into_iter().map(Project::new).collect(),
+            current: 0,
+            accounts: HashMap::new(),
+            found: None,
+            path: CONFIG.into(),
+            broken: error.is_some(),
+        };
+        if let Some(error) = error {
+            app.projects[0].say("mysl", RED, format!("{error}\nPopraw plik i uruchom ponownie; nie nadpiszę go."));
+        }
+        app
+    }
+
+    fn project(&mut self) -> &mut Project {
+        &mut self.projects[self.current]
+    }
+
+    fn detect_accounts(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = channel();
+        for tool in Tool::ALL {
+            let (tx, ctx) = (tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send((tool, engine::account(tool)));
+                ctx.request_repaint();
+            });
+        }
+        self.found = Some(rx);
+    }
+
+    /// Dodaje folder z kopią zespołu bieżącego projektu; już dodany tylko otwiera.
+    fn add_project(&mut self, folder: PathBuf) {
+        let same = |p: &Project| p.config.folder.canonicalize().ok() == folder.canonicalize().ok();
+        if let Some(i) = self.projects.iter().position(same) {
+            self.current = i;
+            return;
+        }
+        let config = Config { folder, ..self.project().config.clone() };
+        self.projects.push(Project::new(config));
+        self.current = self.projects.len() - 1;
+    }
+
+    /// Tylko z listy; pliki projektu zostają. Działający agenci są zatrzymywani.
+    fn remove_project(&mut self, index: usize) {
+        if self.projects.len() > 1 {
+            self.projects.remove(index);
+            if self.current >= index {
+                self.current = self.current.saturating_sub(1);
+            }
+        }
+    }
+
+    /// Zapisuje ustawienia, gdy coś się w nich zmieniło.
+    fn persist(&mut self) {
+        let now: Vec<Config> = self.projects.iter().map(|p| p.config.clone()).collect();
+        if self.broken || now == self.saved {
+            return;
+        }
+        if let Err(error) = engine::save(&now, &self.path) {
+            self.project().say("mysl", RED, error);
+        }
+        // także po błędzie, żeby nie powtarzać go w każdej klatce
+        self.saved = now;
     }
 }
 
@@ -229,32 +308,35 @@ fn row(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, egui::Response) {
     ui.allocate_exact_size(vec2(ui.available_width(), height), sense)
 }
 
-fn rail(ui: &mut Ui) {
-    let (r, _) = row(ui, 60.0, Sense::hover());
-    let icon = Rect::from_center_size(r.center(), vec2(40.0, 40.0));
-    ui.painter().rect_filled(icon, 12, rgb(0x5865f2));
-    ui.painter().text(icon.center(), Align2::CENTER_CENTER, "M", bold(18.0), WHITE);
-}
-
 fn channels(ui: &mut Ui, app: &mut App) {
-    let (head, _) = row(ui, 48.0, Sense::hover());
-    let folder = app.config.as_ref().ok().and_then(|c| c.folder.canonicalize().ok());
-    let name = folder.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned());
-    label(ui, head.left_center() + vec2(16.0, 0.0), name.as_deref().unwrap_or("projekt"), bold(16.0), WHITE);
+    let (head, resp) = row(ui, 48.0, Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(head, 0, HOVER);
+    }
+    label(ui, head.left_center() + vec2(16.0, 0.0), &app.project().name(), bold(16.0), WHITE);
+    // jak nazwa serwera na Discordzie: klik (lewy lub prawy) otwiera menu projektu
+    let index = app.current;
+    // jedno menu na oba przyciski; dwa na tym samym elemencie zamykałyby się nawzajem
+    let command = if resp.secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else {
+        resp.clicked().then_some(egui::SetOpenCommand::Toggle)
+    };
+    egui::Popup::menu(&resp).open_memory(command).show(|ui| rail::project_menu(ui, app, index));
     ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0, LINE));
     ui.add_space(12.0);
 
     for &(name, _) in CHANNELS {
         let (r, resp) = row(ui, 36.0, Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-        let active = app.channel == name;
+        let active = app.project().channel == name;
         if active || resp.hovered() {
             ui.painter().rect_filled(r.shrink2(vec2(8.0, 1.0)), 8, if active { ACTIVE } else { HOVER });
         }
         label(ui, r.left_center() + vec2(18.0, 0.0), "#", font(22.0), MUTED);
         label(ui, r.left_center() + vec2(44.0, 0.0), name, font(16.0), if active { WHITE } else { MUTED });
         if resp.clicked() {
-            app.channel = name;
+            app.project().channel = name;
         }
     }
 }
@@ -275,7 +357,7 @@ fn message(ui: &mut Ui, post: &Post) {
     });
 }
 
-fn input(ui: &mut Ui, app: &mut App) {
+fn input(ui: &mut Ui, app: &mut Project) {
     Frame::new().fill(INPUT).corner_radius(8).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -288,7 +370,7 @@ fn input(ui: &mut Ui, app: &mut App) {
             } else {
                 format!("Napisz do: {to}  (Shift+Enter: nowa linia)")
             };
-            let working = app.chats.values().any(|a| a.run.is_some());
+            let working = app.working();
             let width = if working { ui.available_width() - 130.0 } else { ui.available_width() };
             let shift_enter = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
             let edit = egui::TextEdit::multiline(&mut app.draft)
@@ -311,7 +393,11 @@ fn input(ui: &mut Ui, app: &mut App) {
 
 impl eframe::App for App {
     fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
-        self.receive();
+        while let Some((tool, account)) = self.found.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.accounts.insert(tool.name(), account);
+        }
+        // także projekty w tle, żeby ich agenci nie czekali na przełączenie
+        self.projects.iter_mut().for_each(Project::receive);
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
@@ -319,34 +405,39 @@ impl eframe::App for App {
         let flat = |fill: Color32| Frame::new().fill(fill);
         let side = |p: Panel, width: f32| p.exact_size(width).resizable(false);
 
-        side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(RAIL)).show(ui, rail);
+        side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(RAIL)).show(ui, |ui| rail::rail(ui, self));
         side(Panel::left("channels"), 240.0).frame(flat(RAIL)).show(ui, |ui| channels(ui, self));
-        side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| team::panel(ui, self));
-        team::role_window(ui.ctx(), self);
+        let project = &mut self.projects[self.current];
+        let accounts = &self.accounts;
+        side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| team::panel(ui, project, accounts));
+        team::role_window(ui.ctx(), project);
         Panel::top("header").exact_size(48.0).frame(flat(CHAT)).show(ui, |ui| {
             let r = ui.max_rect();
             label(ui, r.left_center() + vec2(18.0, 0.0), "#", font(24.0), MUTED);
-            label(ui, r.left_center() + vec2(52.0, 0.0), self.channel, bold(16.0), WHITE);
+            label(ui, r.left_center() + vec2(52.0, 0.0), project.channel, bold(16.0), WHITE);
         });
         Panel::bottom("input")
             .show_separator_line(false)
             .frame(flat(CHAT).inner_margin(Margin::symmetric(10, 10)))
-            .show(ui, |ui| input(ui, self));
+            .show(ui, |ui| input(ui, project));
         egui::CentralPanel::default().frame(flat(CHAT)).show(ui, |ui| {
-            ScrollArea::vertical().id_salt(self.channel).auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+            // osobne przewijanie dla każdego projektu i kanału
+            let scroll = ScrollArea::vertical().id_salt((&project.config.folder, project.channel));
+            scroll.auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
                 let system = |text: &str| Post { author: "mysl".into(), color: MUTED, text: text.into() };
-                let about = CHANNELS.iter().find(|c| c.0 == self.channel).map_or("", |c| c.1);
+                let about = CHANNELS.iter().find(|c| c.0 == project.channel).map_or("", |c| c.1);
                 if !about.is_empty() {
                     message(ui, &system(about));
                     return;
                 }
-                if self.log.is_empty() {
+                if project.log.is_empty() {
                     message(ui, &system("Napisz, co chcesz zbudować."));
                 }
-                self.log.iter().for_each(|post| message(ui, post));
+                project.log.iter().for_each(|post| message(ui, post));
                 ui.add_space(14.0);
             });
         });
+        self.persist();
     }
 }
 
@@ -368,7 +459,7 @@ fn fonts() -> FontDefinitions {
 }
 
 fn main() -> eframe::Result {
-    let config = Config::parse(std::fs::read_to_string(CONFIG).ok().as_deref());
+    let loaded = engine::load(std::fs::read_to_string(CONFIG).ok().as_deref());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
@@ -378,7 +469,7 @@ fn main() -> eframe::Result {
     eframe::run_native("mysl", options, Box::new(|cc| {
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.set_theme(egui::Theme::Dark);
-        let mut app = App::new(config);
+        let mut app = App::new(loaded);
         app.detect_accounts(&cc.egui_ctx);
         Ok(Box::new(app))
     }))
@@ -390,25 +481,44 @@ mod tests {
 
     #[test]
     fn events_and_changes() {
-        let mut app = App::new(Config::parse(None));
-        app.apply("Claude", Event::Session("s1".into()));
-        app.apply("Claude", Event::Activity("używa: Read".into()));
-        app.apply("Claude", Event::Text("hej".into()));
-        let chat = &app.chats["Claude"];
+        let mut project = Project::new(engine::load(None).unwrap().remove(0));
+        project.apply("Claude", Event::Session("s1".into()));
+        project.apply("Claude", Event::Activity("używa: Read".into()));
+        project.apply("Claude", Event::Text("hej".into()));
+        let chat = &project.chats["Claude"];
         assert_eq!((chat.session.as_deref(), chat.activity.as_str()), (Some("s1"), "używa: Read"));
-        assert!(matches!(&app.log[..], [p] if p.author == "Claude" && p.text == "hej"));
+        assert!(matches!(&project.log[..], [p] if p.author == "Claude" && p.text == "hej"));
 
-        let path = std::env::temp_dir().join(format!("mysl-test-{}.json", std::process::id()));
-        app.path = path.clone();
-        let mut config = app.config.clone().unwrap();
+        let mut config = project.config.clone();
         config.agents[0].model = "opus".into();
-        app.change_config(config.clone()).unwrap();
-        assert!(app.chats.contains_key("Claude"), "sam model nie kasuje rozmowy");
+        project.change_config(config.clone()).unwrap();
+        assert!(project.chats.contains_key("Claude"), "sam model nie kasuje rozmowy");
         config.agents[0].role = "Recenzent".into();
-        app.change_config(config.clone()).unwrap();
-        assert!(app.chats.is_empty(), "inna rola to nowa rozmowa");
-        let saved = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(Config::parse(Some(&saved)).unwrap(), config);
-        let _ = std::fs::remove_file(path);
+        project.change_config(config).unwrap();
+        assert!(project.chats.is_empty(), "inna rola to nowa rozmowa");
+    }
+
+    #[test]
+    fn projects_are_added_removed_and_saved() {
+        let mut app = App::new(engine::load(None));
+        app.path = std::env::temp_dir().join(format!("mysl-projects-{}.json", std::process::id()));
+        let other = std::env::temp_dir();
+        app.add_project(other.clone());
+        app.add_project(other.clone());
+        assert_eq!((app.projects.len(), app.current), (2, 1), "drugi raz tylko otwiera");
+        app.persist();
+        let saved = std::fs::read_to_string(&app.path).unwrap();
+        assert_eq!(engine::load(Some(&saved)).unwrap()[1].folder, other);
+
+        app.remove_project(1);
+        app.remove_project(0);
+        assert_eq!((app.projects.len(), app.current), (1, 0), "ostatni zostaje");
+        let _ = std::fs::remove_file(&app.path);
+
+        let mut broken = App::new(Err("mysl.json: zepsuty".into()));
+        broken.path = app.path.clone();
+        broken.add_project(other);
+        broken.persist();
+        assert!(!broken.path.exists(), "zepsutego pliku nie nadpisujemy");
     }
 }

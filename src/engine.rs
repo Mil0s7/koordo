@@ -94,11 +94,31 @@ pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pyt
     }
 }
 
+/// Ustawienia wszystkich projektów. Brak pliku to jeden projekt (bieżący folder);
+/// zepsuty plik to błąd (nie zgadujemy i nie nadpisujemy).
+pub fn load(json: Option<&str>) -> Result<Vec<Config>, String> {
+    let Some(text) = json else { return Ok(vec![default_config()]) };
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("mysl.json: {e}"))?;
+    // starszy plik opisywał jeden projekt bez listy
+    let list = v["projekty"].as_array().cloned().unwrap_or_else(|| vec![v.clone()]);
+    if list.is_empty() {
+        return Ok(vec![default_config()]);
+    }
+    list.iter().map(Config::from_value).collect()
+}
+
+/// Zapis przez plik tymczasowy, żeby przerwany zapis nie zostawił połowy ustawień.
+pub fn save(projects: &[Config], path: &Path) -> Result<(), String> {
+    let v = json!({ "projekty": projects.iter().map(Config::to_value).collect::<Vec<_>>() });
+    let text = serde_json::to_string_pretty(&v).expect("Value zawsze da się zapisać");
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| format!("Nie udało się zapisać {}: {e}", path.display()))
+}
+
 impl Config {
-    /// Brak pliku to ustawienia domyślne; zepsuty plik to błąd (nie zgadujemy i nie nadpisujemy).
-    pub fn parse(json: Option<&str>) -> Result<Self, String> {
-        let Some(text) = json else { return Ok(default_config()) };
-        let v: Value = serde_json::from_str(text).map_err(|e| format!("mysl.json: {e}"))?;
+    fn from_value(v: &Value) -> Result<Self, String> {
         let get = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
         let roles = list("role")
@@ -142,7 +162,7 @@ impl Config {
         unique(self.agents.iter().map(|a| a.name.as_str()).collect(), "Agent")
     }
 
-    pub fn to_json(&self) -> String {
+    fn to_value(&self) -> Value {
         let roles: Vec<Value> =
             self.roles.iter().map(|r| json!({ "nazwa": r.name, "instrukcja": r.instructions })).collect();
         let agents: Vec<Value> = self
@@ -153,17 +173,7 @@ impl Config {
                         "effort": a.effort, "rola": a.role })
             })
             .collect();
-        let v = json!({ "folder": self.folder.to_string_lossy(), "role": roles, "agenci": agents });
-        serde_json::to_string_pretty(&v).expect("Value zawsze da się zapisać")
-    }
-
-    /// Zapis przez plik tymczasowy, żeby przerwany zapis nie zostawił połowy ustawień.
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        self.check()?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, self.to_json())
-            .and_then(|()| std::fs::rename(&tmp, path))
-            .map_err(|e| format!("Nie udało się zapisać {}: {e}", path.display()))
+        json!({ "folder": self.folder.to_string_lossy(), "role": roles, "agenci": agents })
     }
 }
 
@@ -425,14 +435,26 @@ mod tests {
 
     #[test]
     fn config_round_trip() {
-        let mut config = Config::parse(None).unwrap();
-        config.roles.push(Role { name: "Tester".into(), instructions: "a\n\"b\"".into() });
-        config.agents[0].role.clear();
-        assert_eq!(Config::parse(Some(&config.to_json())).unwrap(), config);
-        config.agents[1].name = config.agents[0].name.clone();
-        assert!(config.check().is_err(), "powtórzona nazwa");
-        assert!(Config::parse(Some("{zle")).is_err());
-        assert!(Config::parse(Some(r#"{"agenci":[{"nazwa":"a","narzedzie":"vim"}]}"#)).is_err());
+        let mut first = load(None).unwrap().remove(0);
+        first.roles.push(Role { name: "Tester".into(), instructions: "a\n\"b\"".into() });
+        first.agents[0].role.clear();
+        let mut second = first.clone();
+        second.folder = "C:\\inny projekt".into();
+        let projects = vec![first, second];
+
+        let path = std::env::temp_dir().join(format!("mysl-engine-{}.json", std::process::id()));
+        save(&projects, &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert_eq!(load(Some(&text)).unwrap(), projects);
+
+        let old = load(Some(r#"{"folder":"x","agenci":[{"nazwa":"a","narzedzie":"claude"}]}"#)).unwrap();
+        assert_eq!((old.len(), old[0].agents.len()), (1, 1), "stary format");
+        let mut twice = projects[0].clone();
+        twice.agents[1].name = twice.agents[0].name.clone();
+        assert!(twice.check().is_err(), "powtórzona nazwa");
+        assert!(load(Some("{zle")).is_err());
+        assert!(load(Some(r#"{"agenci":[{"nazwa":"a","narzedzie":"vim"}]}"#)).is_err());
     }
 
     /// Zależy od tego komputera: `cargo test -- --ignored accounts`
