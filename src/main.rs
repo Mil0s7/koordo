@@ -310,10 +310,20 @@ fn row(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, egui::Response) {
     ui.allocate_exact_size(vec2(ui.available_width(), height), sense)
 }
 
+/// Cienka linia pod paskiem tytułu, ciągnąca obrys zaokrąglonego rogu przez resztę okna.
+fn top_edge(ui: &Ui) {
+    let r = ui.max_rect();
+    ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, LINE));
+}
+
 fn channels(ui: &mut Ui, app: &mut App) {
+    // zaokrąglony lewy górny róg jak na Discordzie; pod nim prześwituje kolor paska projektów
+    let corner = egui::CornerRadius { nw: 12, ..Default::default() };
+    let area = ui.max_rect();
+    ui.painter().rect(area, corner, RAIL, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
     let (head, resp) = row(ui, 48.0, Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(head, 0, HOVER);
+        ui.painter().rect_filled(head.shrink(1.0), corner, HOVER);
     }
     label(ui, head.left_center() + vec2(16.0, 0.0), &app.project().name(), bold(16.0), WHITE);
     // jak nazwa serwera na Discordzie: klik (lewy lub prawy) otwiera menu projektu
@@ -408,13 +418,17 @@ impl eframe::App for App {
         let side = |p: Panel, width: f32| p.exact_size(width).resizable(false);
 
         side(Panel::left("rail"), 72.0).show_separator_line(false).frame(flat(BAR)).show(ui, |ui| rail::rail(ui, self));
-        side(Panel::left("channels"), 240.0).frame(flat(RAIL)).show(ui, |ui| channels(ui, self));
+        side(Panel::left("channels"), 240.0).frame(flat(BAR)).show(ui, |ui| channels(ui, self));
         let project = &mut self.projects[self.current];
         let accounts = &self.accounts;
-        side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| team::panel(ui, project, accounts));
+        side(Panel::right("members"), 264.0).frame(flat(CHAT)).show(ui, |ui| {
+            top_edge(ui);
+            team::panel(ui, project, accounts);
+        });
         team::role_window(ui.ctx(), project);
         Panel::top("header").exact_size(48.0).frame(flat(CHAT)).show(ui, |ui| {
             let r = ui.max_rect();
+            top_edge(ui);
             label(ui, r.left_center() + vec2(18.0, 0.0), "#", font(24.0), MUTED);
             label(ui, r.left_center() + vec2(52.0, 0.0), project.channel, bold(16.0), WHITE);
         });
