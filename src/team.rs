@@ -153,7 +153,7 @@ fn member(
     let shown = known_model.map_or(agent.model.as_str(), |m| m.label.as_str());
     let model = shown.rsplit('/').next().unwrap_or_default();
     let (dot, about) = match chat {
-        Some(chat) => (YELLOW, chat.activity.clone()),
+        Some(chat) => (YELLOW, chat.activity().to_string()),
         None if known && !logged => (MUTED, "niezalogowany".into()),
         None => {
             let model = if model.is_empty() { "model domyślny" } else { model };

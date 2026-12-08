@@ -199,6 +199,26 @@ pub enum Event {
     Done,
 }
 
+/// Opis kroku agenta po ludzku: co robi i na czym.
+fn step(tool: &str, input: &Value) -> Event {
+    let verb = match tool.to_lowercase().as_str() {
+        "read" => "Czyta",
+        "glob" | "list" => "Szuka plików",
+        "grep" => "Szuka w kodzie",
+        "bash" | "shell" | "command_execution" => "Uruchamia",
+        "reasoning" => "Myśli",
+        _ => return Event::Activity(format!("Używa: {tool}")),
+    };
+    let path = ["file_path", "filePath"].iter().find_map(|key| input[*key].as_str());
+    // ze ścieżki wystarczy nazwa pliku
+    let target = path.and_then(|p| p.rsplit(['/', '\\']).next());
+    let target = target.or_else(|| ["pattern", "command", "path"].iter().find_map(|key| input[*key].as_str()));
+    Event::Activity(match target {
+        Some(target) => format!("{verb}: {}", target.chars().take(70).collect::<String>()),
+        None => verb.to_string(),
+    })
+}
+
 /// Jedna linia strumienia JSON danego narzędzia.
 fn parse(tool: Tool, line: &str) -> Vec<Event> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
@@ -213,7 +233,7 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
             .flatten()
             .filter_map(|block| match block["type"].as_str() {
                 Some("text") => Some(Event::Text(text(&block["text"]))),
-                Some("tool_use") => Some(Event::Activity(format!("używa: {}", text(&block["name"])))),
+                Some("tool_use") => Some(step(&text(&block["name"]), &block["input"])),
                 _ => None,
             })
             .collect(),
@@ -224,11 +244,13 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
         (Tool::Codex, "item.completed") if v["item"]["type"] == "agent_message" => {
             vec![Event::Text(text(&v["item"]["text"]))]
         }
-        (Tool::Codex, "item.started") => vec![Event::Activity(format!("używa: {}", text(&v["item"]["type"])))],
+        (Tool::Codex, "item.started") if v["item"]["type"] != "agent_message" => {
+            vec![step(&text(&v["item"]["type"]), &v["item"])]
+        }
         (Tool::Codex, "turn.failed") => error(&v["error"]["message"]),
         (Tool::OpenCode, "step_start") => vec![Event::Session(text(&v["sessionID"]))],
         (Tool::OpenCode, "text") => vec![Event::Text(text(&v["part"]["text"]))],
-        (Tool::OpenCode, "tool_use") => vec![Event::Activity(format!("używa: {}", text(&v["part"]["tool"])))],
+        (Tool::OpenCode, "tool_use") => vec![step(&text(&v["part"]["tool"]), &v["part"]["state"]["input"])],
         (Tool::OpenCode, "error") => error(&v["error"]["message"]),
         _ => vec![],
     }
@@ -499,8 +521,10 @@ mod tests {
         use Event::*;
         let one = |tool, line| parse(tool, line);
         assert_eq!(one(Tool::Claude, r#"{"type":"system","subtype":"init","session_id":"a1"}"#), [Session("a1".into())]);
-        let reply = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hej"},{"type":"tool_use","name":"Grep"}]}}"#;
-        assert_eq!(one(Tool::Claude, reply), [Text("hej".into()), Activity("używa: Grep".into())]);
+        let reply = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hej"},{"type":"tool_use","name":"Grep","input":{"pattern":"fn main"}}]}}"#;
+        assert_eq!(one(Tool::Claude, reply), [Text("hej".into()), Activity("Szuka w kodzie: fn main".into())]);
+        let read = r#"{"type":"tool_use","part":{"tool":"read","state":{"input":{"filePath":"C:\\a\\main.rs"}}}}"#;
+        assert_eq!(one(Tool::OpenCode, read), [Activity("Czyta: main.rs".into())]);
         assert_eq!(one(Tool::Claude, r#"{"type":"result","is_error":true,"result":"limit"}"#), [Error("limit".into())]);
         assert_eq!(one(Tool::Codex, r#"{"type":"thread.started","thread_id":"t1"}"#), [Session("t1".into())]);
         let item = r#"{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}"#;

@@ -62,10 +62,17 @@ struct Post {
 struct Chat {
     session: Option<String>,
     run: Option<engine::Run>,
-    /// co agent właśnie robi
-    activity: String,
+    /// kroki od ostatniej wiadomości agenta; ostatni to ten, który trwa
+    steps: Vec<String>,
     /// kiedy poszła ostatnia wiadomość do niego
     started: Option<Instant>,
+}
+
+impl Chat {
+    /// Co agent właśnie robi.
+    fn activity(&self) -> &str {
+        self.steps.last().map_or("Myśli…", String::as_str)
+    }
 }
 
 /// Jeden projekt: jego zespół i rozmowa.
@@ -151,7 +158,7 @@ impl Project {
         match engine::start(&folder, &agent, &instructions, &text, chat.session.as_deref(), wake) {
             Ok(run) => {
                 chat.run = Some(run);
-                chat.activity = "myśli…".into();
+                chat.steps.clear();
                 chat.started = Some(Instant::now());
             }
             Err(error) => self.say("mysl", RED, error),
@@ -184,9 +191,13 @@ impl Project {
         let chat = self.chats.entry(name.into()).or_default();
         match event {
             Event::Session(id) => chat.session = Some(id),
-            Event::Activity(what) => chat.activity = what,
+            Event::Activity(what) => chat.steps.push(what),
             Event::Done => chat.run = None,
-            Event::Text(text) => self.say(name, color, text),
+            Event::Text(text) => {
+                // kroki sprzed tej wiadomości są już za nami
+                chat.steps.clear();
+                self.say(name, color, text)
+            }
             Event::Error(error) => self.say("mysl", RED, format!("{name}: {error}")),
         }
     }
@@ -450,26 +461,64 @@ fn clock() -> String {
     String::new()
 }
 
-/// Jak „ktoś pisze…” na Discordzie: kto pracuje, co robi i od jak dawna.
-fn typing(ui: &mut Ui, project: &Project) {
-    for agent in &project.config.agents {
-        let Some(chat) = project.chats.get(&agent.name).filter(|c| c.run.is_some()) else { continue };
-        let (r, _) = row(ui, 24.0, Sense::hover());
-        let time = ui.input(|i| i.time) as f32;
-        for dot in 0..3 {
-            let wave = (time * 6.0 - dot as f32).sin().max(0.0);
-            let center = r.left_center() + vec2(14.0 + dot as f32 * 9.0, -3.0 * wave);
-            ui.painter().circle_filled(center, 3.0, MUTED.gamma_multiply(0.5 + 0.5 * wave));
-        }
-        let name = ui.painter().layout_no_wrap(agent.name.clone(), bold(13.0), project.color(&agent.name));
-        let pos = r.left_center() + vec2(46.0, -name.size().y / 2.0);
-        let after = pos.x + name.size().x + 6.0;
-        ui.painter().galley(pos, name, TEXT);
-        let seconds = chat.started.map_or(0, |t| t.elapsed().as_secs());
-        let about = format!("{} · {}", chat.activity, duration(seconds));
-        label(ui, egui::pos2(after, r.center().y), &about, font(13.0), MUTED);
-        ui.ctx().request_repaint_after(Duration::from_millis(60));
+/// Napis, przez który przepływa jaśniejszy błysk.
+fn shimmer(text: &str, time: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let wave = (time * 18.0) % (text.chars().count() as f32 + 12.0) - 6.0;
+    for (i, c) in text.chars().enumerate() {
+        let light = (1.0 - (i as f32 - wave).abs() / 6.0).max(0.0);
+        let color = MUTED.lerp_to_gamma(WHITE, light);
+        job.append(&c.to_string(), 0.0, egui::TextFormat { font_id: font(15.0), color, ..Default::default() });
     }
+    job
+}
+
+/// Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił.
+fn pending(ui: &mut Ui, agent: &engine::Agent, chat: &Chat, color: Color32) {
+    let time = ui.input(|i| i.time) as f32;
+    ui.add_space(18.0);
+    ui.horizontal_top(|ui| {
+        ui.add_space(20.0);
+        let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+        // pierścień rozchodzący się od awatara
+        let phase = (time * 0.8).fract();
+        ui.painter().circle_stroke(r.center(), 20.0 + 9.0 * phase, Stroke::new(2.0, color.gamma_multiply(1.0 - phase)));
+        logo(ui, r.center(), 20.0, agent.tool);
+        ui.add_space(20.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&agent.name).font(bold(16.0)).color(color));
+                ui.add_space(8.0);
+                let seconds = chat.started.map_or(0, |t| t.elapsed().as_secs());
+                ui.label(RichText::new(duration(seconds)).font(font(12.0)).color(MUTED));
+            });
+            ui.add_space(4.0);
+            let card = Frame::new().fill(INPUT).corner_radius(10).inner_margin(Margin::symmetric(14, 10));
+            card.show(ui, |ui| {
+                ui.set_width(360.0_f32.min(ui.available_width()));
+                let done = chat.steps.len().saturating_sub(1);
+                for step in &chat.steps[done.saturating_sub(4)..done] {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("✔").font(font(13.0)).color(GREEN));
+                        ui.add_space(10.0);
+                        ui.add(egui::Label::new(RichText::new(step).font(font(14.0)).color(MUTED)).truncate());
+                    });
+                    ui.add_space(4.0);
+                }
+                ui.horizontal(|ui| {
+                    let (dots, _) = ui.allocate_exact_size(vec2(34.0, 20.0), Sense::hover());
+                    for dot in 0..3 {
+                        let wave = (time * 6.0 - dot as f32).sin().max(0.0);
+                        let center = dots.left_center() + vec2(4.0 + dot as f32 * 11.0, -4.0 * wave);
+                        ui.painter().circle_filled(center, 3.5, MUTED.lerp_to_gamma(color, wave));
+                    }
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(shimmer(chat.activity(), time)).truncate());
+                });
+            });
+        });
+    });
+    ui.ctx().request_repaint_after(Duration::from_millis(40));
 }
 
 fn input(ui: &mut Ui, app: &mut Project) {
@@ -541,10 +590,7 @@ impl eframe::App for App {
         Panel::bottom("input")
             .show_separator_line(false)
             .frame(flat(CHAT).inner_margin(Margin::symmetric(10, 10)))
-            .show(ui, |ui| {
-                typing(ui, project);
-                input(ui, project);
-            });
+            .show(ui, |ui| input(ui, project));
         egui::CentralPanel::default().frame(flat(CHAT)).show(ui, |ui| {
             // osobne przewijanie dla każdego projektu i kanału
             let scroll = ScrollArea::vertical().id_salt((&project.config.folder, project.channel));
@@ -562,6 +608,11 @@ impl eframe::App for App {
                     message(ui, &system("Napisz, co chcesz zbudować."));
                 }
                 project.log.iter().for_each(|post| message(ui, post));
+                for agent in &project.config.agents {
+                    if let Some(chat) = project.chats.get(&agent.name).filter(|c| c.run.is_some()) {
+                        pending(ui, agent, chat, project.color(&agent.name));
+                    }
+                }
                 ui.add_space(14.0);
             });
         });
@@ -631,10 +682,10 @@ mod tests {
     fn events_and_changes() {
         let mut project = Project::new(engine::load(None).unwrap().remove(0));
         project.apply("Claude", Event::Session("s1".into()));
-        project.apply("Claude", Event::Activity("używa: Read".into()));
         project.apply("Claude", Event::Text("hej".into()));
+        project.apply("Claude", Event::Activity("Czyta: a.rs".into()));
         let chat = &project.chats["Claude"];
-        assert_eq!((chat.session.as_deref(), chat.activity.as_str()), (Some("s1"), "używa: Read"));
+        assert_eq!((chat.session.as_deref(), chat.activity()), (Some("s1"), "Czyta: a.rs"));
         assert!(matches!(&project.log[..], [p] if p.author == "Claude" && p.text == "hej"));
         assert_eq!((project.log[0].took, duration(12), duration(125)), (None, "12 s".into(), "2 min 5 s".into()));
         project.chats.get_mut("Claude").unwrap().started = Some(Instant::now());
