@@ -1,0 +1,107 @@
+// Menu pod prawym klikiem jak na Discordzie, z podmenu i (dla modeli) szukaniem.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+export type Item =
+  | 'sep'
+  | {
+      label: string;
+      onClick?: () => void;
+      color?: string;
+      checked?: boolean;
+      disabled?: boolean;
+      children?: Item[];
+      /** podmenu z polem szukania; wartość to „użyj tego, co wpisane” */
+      custom?: (typed: string) => void;
+    };
+
+export type MenuState = { x: number; y: number; items: () => Item[] };
+
+function List({ items, close, custom }: { items: Item[]; close: () => void; custom?: (typed: string) => void }) {
+  const [open, setOpen] = useState<number>();
+  const [typed, setTyped] = useState('');
+  const filter = typed.trim().toLowerCase();
+  // ponytail: najwyżej 200 pozycji naraz; reszta wychodzi z szukania
+  const shown = custom
+    ? items.filter((i) => i !== 'sep' && i.label.toLowerCase().includes(filter)).slice(0, 200)
+    : items;
+  return (
+    <>
+      {custom && <input className="menu-search" autoFocus placeholder="szukaj…" value={typed} onChange={(e) => setTyped(e.target.value)} />}
+      <div className={custom ? 'menu-scroll' : undefined}>
+        {shown.map((item, i) =>
+          item === 'sep' ? (
+            <hr key={i} />
+          ) : (
+            <div key={i} className="menu-row" onMouseEnter={() => setOpen(i)}>
+              <button
+                disabled={item.disabled}
+                style={{ color: item.color }}
+                onClick={() => {
+                  if (item.children) return setOpen(i);
+                  item.onClick?.();
+                  close();
+                }}
+              >
+                <span>{item.label}</span>
+                {item.checked !== undefined && <span className={item.checked ? 'check on' : 'check'} />}
+                {item.children && <span className="arrow">›</span>}
+              </button>
+              {item.children && open === i && <Sub item={item} close={close} />}
+            </div>
+          ),
+        )}
+      </div>
+      {custom && typed.trim() && (
+        <button onClick={() => (custom(typed.trim()), close())}>użyj „{typed.trim()}”</button>
+      )}
+    </>
+  );
+}
+
+/** Przesuwa menu, żeby nie wychodziło poza okno. */
+function useInside(ref: React.RefObject<HTMLDivElement | null>) {
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.style.translate = '';
+    const box = element.getBoundingClientRect();
+    const dx = Math.min(0, window.innerWidth - 8 - box.right);
+    const dy = Math.min(0, window.innerHeight - 8 - box.bottom);
+    element.style.translate = `${dx}px ${dy}px`;
+  });
+}
+
+function Sub({ item, close }: { item: Exclude<Item, 'sep'>; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [left, setLeft] = useState(false);
+  useLayoutEffect(() => {
+    const parent = ref.current?.parentElement?.getBoundingClientRect();
+    if (parent && parent.right + ref.current!.offsetWidth > window.innerWidth) setLeft(true);
+  }, []);
+  useInside(ref);
+  return (
+    <div ref={ref} className={left ? 'menu sub left' : 'menu sub'}>
+      <List items={item.children!} close={close} custom={item.custom} />
+    </div>
+  );
+}
+
+export function Menu({ menu, close }: { menu: MenuState; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useInside(ref);
+  useEffect(() => {
+    const outside = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
+    const escape = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('mousedown', outside);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('mousedown', outside);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [close]);
+  return (
+    <div ref={ref} className="menu" style={{ left: menu.x, top: menu.y }}>
+      <List items={menu.items()} close={close} />
+    </div>
+  );
+}

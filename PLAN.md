@@ -5,8 +5,9 @@ Piszesz, czego chcesz. Zespół agentów prowadzi projekt i wraca do Ciebie tylk
 
 ## Części
 
-- `src/engine.rs` — uruchamia agentów w tle; nie zależy od okna.
-- `src/main.rs` — okno (egui).
+- `src-tauri/src/engine.rs` — uruchamia agentów w tle; nie zależy od okna (`main.rs` obok łączy go z oknem).
+- `src/` — okno (React). Logika bez Reacta w `state.ts`.
+- `dev.bat` — praca z podglądem zmian na żywo; `start.bat` — zwykłe uruchomienie; `npm test` — testy.
 - `mysl.json` — folder projektu role i agenci; zmieniane na liście zespołu (prawy klik).
 
 ## Kroki

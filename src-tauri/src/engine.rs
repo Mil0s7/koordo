@@ -1,13 +1,14 @@
 //! Role i uruchamianie agentów (Claude Code, Codex, OpenCode) w tle. Nie wie nic o oknie.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Tool {
     Claude,
     Codex,
@@ -33,19 +34,9 @@ impl Tool {
             Tool::OpenCode => "OpenCode",
         }
     }
-
-    /// Poziomy wysiłku dla modelu „domyślnego”, o którym nic nie wiemy.
-    pub fn efforts(self) -> &'static [&'static str] {
-        match self {
-            Tool::Claude => &["low", "medium", "high", "xhigh", "max"],
-            Tool::Codex => &["low", "medium", "high", "xhigh"],
-            // wariant dokleja się do nazwy modelu, więc bez modelu go nie ma
-            Tool::OpenCode => &[],
-        }
-    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     /// to, co dostaje narzędzie
     pub id: String,
@@ -56,14 +47,14 @@ pub struct Model {
 }
 
 /// Rola to grupa na liście: nazwa i instrukcja dla agentów, którzy ją mają.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Role {
     pub name: String,
     pub instructions: String,
 }
 
 /// Członek zespołu: konkretne narzędzie z modelem i (opcjonalnie) rolą.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     pub name: String,
     pub tool: Tool,
@@ -74,7 +65,7 @@ pub struct Agent {
     pub role: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     pub folder: PathBuf,
     pub roles: Vec<Role>,
@@ -189,7 +180,8 @@ impl Config {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "lowercase")]
 pub enum Event {
     Session(String),
     Text(String),
@@ -275,6 +267,8 @@ fn command(tool: Tool) -> Command {
 }
 
 /// Czy na tym komputerze da się używać narzędzia i jakie ma modele.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Account {
     pub logged_in: bool,
     pub models: Vec<Model>,
@@ -385,7 +379,6 @@ fn opencode_models(list: &str, cache: &str) -> Vec<Model> {
 
 /// Działający agent. Upuszczenie zatrzymuje proces.
 pub struct Run {
-    pub events: Receiver<Event>,
     child: Arc<Mutex<Child>>,
 }
 
@@ -444,20 +437,19 @@ fn args(agent: &Agent, system: &str, session: Option<&str>) -> Vec<String> {
     args
 }
 
-/// `wake` jest wołane po każdym zdarzeniu, żeby okno się przerysowało.
+/// `on_event` dostaje zdarzenia z wątku w tle; ostatnie to zawsze `Done`.
 pub fn start(
     folder: &Path,
     agent: &Agent,
     instructions: &str,
     prompt: &str,
     session: Option<&str>,
-    wake: impl Fn() + Send + 'static,
+    on_event: impl Fn(Event) + Send + 'static,
 ) -> Result<Run, String> {
     let tool = agent.tool;
     let role = if agent.role.is_empty() { "pomocnik programisty" } else { &agent.role };
     let system = format!(
-        "Twoja rola: {role}. {instructions}\nRozmawiasz po polsku w czacie, który nie renderuje markdowna, więc pisz \
-zwykłym tekstem. Na tym etapie możesz tylko czytać pliki projektu."
+        "Twoja rola: {role}. {instructions}\nRozmawiasz po polsku w czacie, który renderuje markdown. Na tym etapie możesz tylko czytać pliki projektu."
     );
     // Claude ma osobny parametr na instrukcję; pozostałym dokładamy ją do pierwszej wiadomości.
     let prompt = match (tool, session) {
@@ -477,7 +469,6 @@ zwykłym tekstem. Na tym etapie możesz tylko czytać pliki projektu."
     let stdout = child.stdout.take().expect("stdout jest potokiem");
     let mut stderr = child.stderr.take().expect("stderr jest potokiem");
     let child = Arc::new(Mutex::new(child));
-    let (tx, events) = channel();
     std::thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
     });
@@ -496,20 +487,18 @@ zwykłym tekstem. Na tym etapie możesz tylko czytać pliki projektu."
                     continue;
                 }
                 failed |= matches!(event, Event::Error(_));
-                let _ = tx.send(event);
-                wake();
+                on_event(event);
             }
         }
         // stdout zamknięty, więc proces kończy pracę
         let status = waiting.lock().ok().and_then(|mut c| c.wait().ok());
         let text = errors.join().unwrap_or_default();
         if !failed && !status.is_some_and(|s| s.success()) {
-            let _ = tx.send(Event::Error(format!("{} zakończył się błędem. {}", tool.name(), text.trim())));
+            on_event(Event::Error(format!("{} zakończył się błędem. {}", tool.name(), text.trim())));
         }
-        let _ = tx.send(Event::Done);
-        wake();
+        on_event(Event::Done);
     });
-    Ok(Run { events, child })
+    Ok(Run { child })
 }
 
 #[cfg(test)]
@@ -605,9 +594,11 @@ mod tests {
         ] {
             let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new() };
             let ask = |prompt: &str, session: Option<&str>| {
-                let run = start(Path::new("."), &agent, "", prompt, session, || {}).unwrap();
+                let (tx, events) = std::sync::mpsc::channel();
+                let send = move |event| drop(tx.send(event));
+                let _run = start(Path::new("."), &agent, "", prompt, session, send).unwrap();
                 let (mut text, mut id) = (String::new(), String::new());
-                for event in run.events.iter() {
+                for event in events.iter() {
                     match event {
                         Event::Text(t) => text += &t,
                         Event::Session(s) => id = s,
