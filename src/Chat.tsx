@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Cloud, Row } from './Cloud.tsx';
+import { Supabase } from './Supabase.tsx';
 import { Face } from './Face.tsx';
 import { GitHub } from './GitHub.tsx';
 import { t } from './i18n.ts';
@@ -222,7 +223,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { openCard: (kind: 'cloud' | 'github') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean }; closeCard: (kind: 'cloud' | 'github') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
@@ -376,7 +377,15 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
                   GitHub
                 </div>
                 <Row state="done" text={t('Code sent', 'Kod wysłany')} />
-                <Row state="now" text={project.auto ? t('Cloudflare is building and deploying…', 'Cloudflare buduje i wdraża…') : t('GitHub is running its checks…', 'GitHub sprawdza kod…')} />
+                <Row
+                  state="now"
+                  text={
+                    <>
+                      <Mark service={project.auto ? 'cloudflare' : 'github'} />
+                      {project.auto ? t('Cloudflare is building and deploying…', 'Cloudflare buduje i wdraża…') : t('GitHub is running its checks…', 'GitHub sprawdza kod…')}
+                    </>
+                  }
+                />
               </div>
             </div>
           </article>
@@ -395,6 +404,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
+        {cards.supabase && <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />}
         {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}

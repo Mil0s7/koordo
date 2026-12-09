@@ -11,6 +11,7 @@ mod update;
 mod mcp;
 mod server;
 mod skills;
+mod supabase;
 
 use engine::{Account, Agent, Config, Event, Tool};
 use serde::Serialize;
@@ -216,6 +217,39 @@ fn github_ci(folder: PathBuf, sha: String) -> Result<publish::Ci, String> {
     publish::ci(&folder, &sha)
 }
 
+#[derive(Serialize)]
+struct SupabaseStatus {
+    /// `None`: nie zalogowano
+    projects: Option<Vec<supabase::Project>>,
+    linked: Option<supabase::Project>,
+}
+
+#[tauri::command(async)]
+fn supabase_status(folder: PathBuf) -> SupabaseStatus {
+    SupabaseStatus { projects: supabase::projects(), linked: supabase::linked(&folder) }
+}
+
+/// Bez sieci: tylko to, co program zapamiętał, więc wystarczy do paska bocznego.
+#[tauri::command]
+fn supabase_linked(folder: PathBuf) -> Option<supabase::Project> {
+    supabase::linked(&folder)
+}
+
+#[tauri::command(async)]
+fn supabase_login(token: String) -> Result<(), String> {
+    supabase::login(&token)
+}
+
+#[tauri::command(async)]
+fn supabase_connect(folder: PathBuf, id: String) -> Result<supabase::Project, String> {
+    supabase::connect(&folder, &id)
+}
+
+#[tauri::command(async)]
+fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, String> {
+    supabase::create(&folder, &name)
+}
+
 #[tauri::command(async)]
 fn cloud_login(folder: PathBuf) -> Result<(), String> {
     cloud::login(&folder)
@@ -294,12 +328,12 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
     servers.stop(&folder);
 }
 
-/// Otwiera w przeglądarce tylko lokalne adresy i strony wdrożone na Cloudflare.
+/// Otwiera w przeglądarce tylko lokalne adresy, panele GitHub, Cloudflare i Supabase oraz strony wdrożone na Cloudflare.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
     std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(url).spawn().map(drop).map_err(|e| e.to_string())
@@ -432,7 +466,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

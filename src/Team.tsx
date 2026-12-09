@@ -32,7 +32,7 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github') => void;
+  openCard: (kind: 'cloud' | 'github' | 'supabase') => void;
   toggleServer: (running: boolean) => void;
 };
 
@@ -163,6 +163,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
+  const [base, setBase] = useState<{ id: string; name: string } | null>(null);
   const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
   useEffect(() => {
     const read = () => {
@@ -170,11 +171,13 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       invoke<string | null>('github', { folder: config.folder }).then(setRepo);
       invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
       invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
+      invoke<{ id: string; name: string } | null>('supabase_linked', { folder: config.folder }).then(setBase);
     };
     setServers([]);
     setRepo(null);
     setHosted(null);
     setSite({ config: false, url: null });
+    setBase(null);
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -190,7 +193,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   // serwer MCP Vercela ma już własny wiersz
   const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
   const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
-  if (!server && !repo && vercel === null && !cloudflare && !servers.length) return null;
+  if (!server && !repo && vercel === null && !cloudflare && !base && !servers.length) return null;
   return (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
@@ -260,6 +263,18 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             </span>
           </button>
           {site.url && <Web url={site.url} />}
+        </div>
+      )}
+      {base && (
+        <div className="mcp repo">
+          <button className="open" title={t('Change the project or sign in again.', 'Zmień projekt albo zaloguj się ponownie.')} onClick={() => openCard('supabase')}>
+            <span className="service"><Mark service="supabase" /></span>
+            <span className="who">
+              <b>Supabase</b>
+              <small>{base.name}</small>
+            </span>
+          </button>
+          <Web url={`https://supabase.com/dashboard/project/${base.id}`} />
         </div>
       )}
       {servers.map((m) => {

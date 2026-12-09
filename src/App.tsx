@@ -23,8 +23,8 @@ export function App() {
   const [role, setRole] = useState<RoleDraft>();
   const [settings, setSettings] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean }>>({});
-  const card = (dir: string, kind: 'cloud' | 'github', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean }>>({});
+  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -249,6 +249,7 @@ export function App() {
     if (!text && !images.length) return false;
     if (s.wantsCloud(text)) card(folder, 'cloud', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
+    if (s.wantsSupabase(text)) card(folder, 'supabase', true);
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })

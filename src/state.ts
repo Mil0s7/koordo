@@ -251,17 +251,26 @@ export function wantsRun(text: string): boolean {
 // pytanie o zdanie to nie prośba
 const OPINION = /\b(czy (uwazasz|myslisz|sadzisz|dobrze|warto|lepiej)|dlaczego|do you think|should (i|we)|is it (ok|good|better)|why)\b/;
 
-/** Prośba o wysłanie projektu na GitHuba. Otwiera tylko kartę; wysyła dopiero Twoje kliknięcie. */
-export function wantsGithub(text: string): boolean {
+// pytanie o wyjaśnienie to też nie prośba
+const EXPLAIN = /\b(jak (dziala|dzialaja|sie)|co to|czym (jest|sa)|wyjasnij|porownaj|roznica|what is|how (does|do)|explain|compare|difference)\b/;
+
+// W vibe codingu mówi się na wiele sposobów: „odpal”, „postaw”, „podepnij”, „zrób”. Karta tylko proponuje i nic nie robi bez Twojego kliknięcia,
+// więc lepiej otworzyć ją o raz za dużo: prośbą jest wszystko, co wymienia usługę i nie jest pytaniem o opinię ani wyjaśnienie.
+const ACTION = /\b(zalog|podlacz|podepn|polacz|pocz|dodac|dodaj|dodasz|dopisz|zaloz|stworz|utworz|zrob|nowy|nowego|nowym|postaw|odpal|wlacz|skonfiguruj|ustaw|zintegruj|integr|uzyj|wrzu|wdroz|opublikuj|hostuj|wyslij|wypch|wypush|push|upload|login|logow|connect|link|hook|wire|set ?up|spin|create|deploy|publish|host|put|send|integrate|enable|log ?in|sign ?in|(new|add|use|make|init|start)\b)/;
+
+const wants = (service: RegExp, text: string) => {
   const m = plain(text);
-  return !OPINION.test(m) && /github/.test(m) && /\b(wrzu|wypch|wypush|push|opublikuj|wyslij|zalog|upload|publish|put|send|log ?in|sign ?in)/.test(m);
-}
+  return !OPINION.test(m) && !EXPLAIN.test(m) && service.test(m) && ACTION.test(m);
+};
+
+/** Prośba o wysłanie projektu na GitHuba. Otwiera tylko kartę; wysyła dopiero Twoje kliknięcie. */
+export const wantsGithub = (text: string) => wants(/github/, text);
 
 /** Prośba o wrzucenie na Cloudflare albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
-export function wantsCloud(text: string): boolean {
-  const m = plain(text);
-  return !OPINION.test(m) && /cloudflare/.test(m) && /\b(wrzu|wdroz|opublikuj|postaw|hostuj|zalog|podlacz|polacz|deploy|publish|host|put|upload|connect|log ?in|sign ?in)/.test(m);
-}
+export const wantsCloud = (text: string) => wants(/cloudflare/, text);
+
+/** Prośba o połączenie z Supabase, zalogowanie albo nowy projekt. Otwiera tylko kartę; konto i projekt wybierasz Ty. */
+export const wantsSupabase = (text: string) => wants(/supabase/, text);
 
 /** Sama prośba, bez drugiego zadania: agent nie jest potrzebny. */
 export function onlyRun(text: string): boolean {
@@ -283,6 +292,15 @@ export function forAgent(text: string): string {
       'NIE commituj, NIE wypychaj i NIE zakładaj repozytorium sam. Robi to użytkownik na karcie GitHub w programie. Pomóż tylko z plikami, jeśli trzeba, np. .gitignore albo README.',
     );
     return `${text}\n\n[koordo: ${push}]`;
+  }
+  if (wantsSupabase(text)) {
+    const supabase = t(
+      'do NOT sign in, link or create a Supabase project yourself, and do not run the supabase CLI for that. The user does it with the Supabase card of the app. Only help with project files if needed.',
+      'NIE loguj się, NIE łącz i NIE zakładaj projektu Supabase sam ani przez CLI supabase. Robi to użytkownik na karcie Supabase w programie. Pomóż tylko z plikami projektu, jeśli trzeba.',
+    );
+    return `${text}
+
+[koordo: ${supabase}]`;
   }
   if (wantsCloud(text)) {
     const cloud = t(

@@ -247,6 +247,15 @@ test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
   for (const text of ['czy koordo wykrywa cloudflare?', 'wrzuć to na githuba', '@Claude 2 a czy uważasz, że dobrze że wrzucamy witrynę przez cloudflare?', 'should we deploy to cloudflare or vercel?']) assert.ok(!s.wantsCloud(text), text);
 });
 
+test('prośba o Supabase otwiera kartę, a agent nie łączy się sam', () => {
+  for (const text of ['połącz nas z supabase', 'zaloguj mnie do supabase', 'załóż nowy projekt w supabase', 'connect supabase to this project', '@ChatGPT czy mozesz dodac nowy projekt do supabase?', 'dodasz nowy projekt w supabase?']) {
+    assert.ok(s.wantsSupabase(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*Supabase/);
+  }
+  for (const text of ['odpal mi supabase', 'podepnij supabase do projektu', 'zrób nam nowy projekt na supabase', 'postaw nam bazę w supabase', 'set up supabase for this']) assert.ok(s.wantsSupabase(text), text);
+  for (const text of ['czy supabase jest lepszy od firebase?', 'jak działa supabase auth', 'wrzuć to na cloudflare']) assert.ok(!s.wantsSupabase(text), text);
+});
+
 test('prośba o GitHuba otwiera kartę, a agent nie wypycha sam', () => {
   for (const text of ['chcę wrzucić to na github', 'wypchnij projekt na GitHuba', 'push this to github']) {
     assert.ok(s.wantsGithub(text), text);

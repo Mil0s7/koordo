@@ -54,7 +54,7 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
             if !SKIP.contains(&name.as_str()) {
                 changed(root, &path, since, found);
             }
-        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json", "cloudflare.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
+        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json", "cloudflare.json", "supabase.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
             found.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }

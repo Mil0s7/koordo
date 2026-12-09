@@ -442,7 +442,7 @@ fn opencode_key(row: Option<&str>, auth: &str) -> Option<String> {
     (!key.is_empty() && key.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')).then(|| key.to_string())
 }
 
-fn hidden(program: &str) -> Command {
+pub fn hidden(program: &str) -> Command {
     let mut command = Command::new(program);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
