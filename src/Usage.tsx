@@ -12,7 +12,7 @@ export function Usage({ running }: { running: number }) {
 
   // co pół minuty i zaraz po tym, jak któryś agent skończy
   useEffect(() => {
-    const read = () => invoke<[string, string]>('usage').then((files) => setUsage(parseUsage(files, Date.now())));
+    const read = () => invoke<[string, string, string]>('usage').then((files) => setUsage(parseUsage(files, Date.now())));
     read();
     const timer = setInterval(read, 30_000);
     return () => clearInterval(timer);

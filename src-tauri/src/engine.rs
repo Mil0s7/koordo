@@ -418,13 +418,51 @@ fn home_file(path: &str) -> String {
     std::fs::read_to_string(home(path)).unwrap_or_default()
 }
 
-/// Limity zapisane na dysku: cache Claude (pisze go linia statusu Claude Code) i ostatni wpis z logów Codex.
-/// Bez sieci i bez kluczy.
-pub fn usage() -> (String, String) {
+/// Limity: cache Claude (pisze go linia statusu Claude Code) i ostatni wpis z logów Codex leżą na dysku,
+/// a OpenCode Go podaje je tylko przez sieć.
+pub fn usage() -> (String, String, String) {
     let mut logs = Vec::new();
     newest_files(&home(".codex/sessions"), 6, &mut logs);
     let codex = logs.iter().find_map(|log| last_limits(log)).unwrap_or_default();
-    (home_file(".claude/usage_cache.json"), codex)
+    (home_file(".claude/usage_cache.json"), codex, opencode_usage().unwrap_or_default())
+}
+
+/// Aktywny klucz z tabeli `credential` (OpenCode V2).
+const OPENCODE_CREDENTIAL: &str = "const {DatabaseSync}=require('node:sqlite');
+const db=new DatabaseSync(process.argv[1],{readOnly:true});
+const row=db.prepare(`select value from credential where integration_id in ('opencode','opencode-go') order by integration_id, coalesce(active,1) desc limit 1`).get();
+process.stdout.write(row?row.value:'{}')";
+
+/// Klucz z wpisu w bazie, a bez bazy (starsza wersja) z `auth.json`. Pusta baza to też odpowiedź.
+fn opencode_key(row: Option<&str>, auth: &str) -> Option<String> {
+    let json = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
+    let entry = row.map_or_else(|| json(auth)["opencode"].clone(), json);
+    let key = entry["key"].as_str()?;
+    // klucz trafia do pliku ustawień curl, więc nie może zawierać nic, co go rozbije
+    (!key.is_empty() && key.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')).then(|| key.to_string())
+}
+
+fn hidden(program: &str) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
+    command
+}
+
+/// Pyta opencode.ai o zużycie planu Go. Klucz idzie przez stdin, żeby nie było go widać na liście procesów.
+fn opencode_usage() -> Option<String> {
+    let db = hidden("node").args(["--no-warnings", "-e", OPENCODE_CREDENTIAL]).arg(home(".local/share/opencode/opencode.db")).output().ok();
+    let row = db.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let key = opencode_key(row.as_deref(), &home_file(".local/share/opencode/auth.json"))?;
+    let mut child = hidden("curl")
+        .args(["-s", "--max-time", "5", "-A", "Koordo", "-K", "-", "https://opencode.ai/zen/go/v1/usage"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(format!("header = \"Authorization: Bearer {key}\"\n").as_bytes()).ok()?;
+    Some(String::from_utf8_lossy(&child.wait_with_output().ok()?.stdout).into_owned())
 }
 
 /// Najnowsze pliki: foldery i nazwy Codex to daty, więc wystarczy sortować malejąco.
@@ -530,7 +568,7 @@ fn rule_path(dir: &Path) -> String {
 /// Czy polecenie otwiera osobne okno albo stawia serwer dla użytkownika.
 fn starts_server(command: &str) -> bool {
     let c = command.to_lowercase();
-    ["start-process", "start.bat", "cmd /c start", "start cmd", "npm run dev", "next dev", "wrangler deploy", "wrangler login", "wrangler pages deploy"].iter().any(|s| c.contains(s))
+    ["start-process", "start.bat", "cmd /c start", "start cmd", "npm run dev", "next dev", "wrangler deploy", "wrangler login", "wrangler pages deploy", "git push", "gh repo create", "gh auth login"].iter().any(|s| c.contains(s))
 }
 
 /// Hak Claude przed każdym poleceniem (`koordo --guard`): sama instrukcja nie wystarczała, bo agent
@@ -543,8 +581,8 @@ pub fn guard() -> i32 {
     eprintln!(
         "{} ```koordo {{\"uruchom\": true}} ```.",
         tr(
-            "Blocked by koordo: the app itself starts servers, opens windows, signs in to Cloudflare and deploys, when the user clicks. Do not try another way; write one sentence and end with the block",
-            "Zablokowane przez koordo: serwer, okna, logowanie do Cloudflare i wdrożenie robi sam program, gdy użytkownik kliknie. Nie próbuj inaczej; napisz jedno zdanie i zakończ blokiem",
+            "Blocked by koordo: the app itself starts servers, opens windows, signs in, deploys and pushes to GitHub, when the user clicks. Do not try another way; write one sentence and end with the block",
+            "Zablokowane przez koordo: serwer, okna, logowanie, wdrożenie i wysyłkę na GitHuba robi sam program, gdy użytkownik kliknie. Nie próbuj inaczej; napisz jedno zdanie i zakończ blokiem",
         )
     );
     2
@@ -559,7 +597,7 @@ fn guard_settings() -> Option<String> {
 /// Zdanie z instrukcji dowodzącego, który ma programistę (`HANDS_OFF` w state.ts).
 const HANDS_OFF: [&str; 2] = ["You do not write files", "Nie piszesz plików"];
 
-fn hands_off(system: &str) -> bool {
+pub fn hands_off(system: &str) -> bool {
     HANDS_OFF.iter().any(|s| system.contains(s))
 }
 
@@ -643,6 +681,26 @@ When the user wants to start, run or see the project or the site, do NOT start t
 {"uruchom": true}
 ```"#;
 
+/// Blok czyta `remove.rs`.
+const DELETE_EN: &str = r#"
+You cannot delete files yourself. To delete files or folders of the project, end your answer with the block below; the app removes them right away and keeps a copy. Do not empty or overwrite them instead, and do not ask the user to delete them.
+```koordo
+{"usun": ["relative/path"]}
+```"#;
+
+const DELETE_PL: &str = r#"
+Sam nie możesz usuwać plików. Żeby usunąć pliki lub foldery projektu, zakończ odpowiedź poniższym blokiem; program usunie je od razu i zachowa kopię. Nie opróżniaj ani nie nadpisuj ich zamiast tego i nie proś użytkownika o ręczne kasowanie.
+```koordo
+{"usun": ["ścieżka/względem/projektu"]}
+```"#;
+
+/// Opis commita; czyta go `sortOut` w state.ts i podpowiada na karcie GitHub.
+const COMMIT_EN: &str = r#"
+Whenever you changed files, put a commit message in the block: {"commit": "..."}. It is always in English, in the imperative, at most 72 characters, and says concretely what changed for the user of the project, e.g. "Add a navbar with the logo and a GitHub link". Never just file names or words like "update" or "changes"."#;
+
+const COMMIT_PL: &str = r#"
+Zawsze gdy zmieniłeś pliki, dodaj w bloku opis commita: {"commit": "..."}. Zawsze po angielsku, w trybie rozkazującym, do 72 znaków, konkretnie o tym, co się zmieniło dla użytkownika projektu, np. "Add a navbar with the logo and a GitHub link". Nigdy same nazwy plików ani słowa typu "update" czy "changes"."#;
+
 const CHANNELS_PL: &str = r#"
 Program ma kanały #pomysły, #budowa i #decyzje. Gdy z rozmowy wynika coś nowego do odłożenia, zakończ odpowiedź takim blokiem (puste listy pomiń):
 ```koordo
@@ -682,10 +740,14 @@ pub fn start(
     );
     system += tr(CHANNELS_EN, CHANNELS_PL);
     system += tr(SERVER_EN, SERVER_PL);
+    system += tr(COMMIT_EN, COMMIT_PL);
     system += tr(
         " There are no slash commands here (such as /add-dir). The user shares a folder outside the project by writing its full path in a message (in quotes if it has spaces).",
         " Nie ma tu komend ze slashem (np. /add-dir). Folder spoza projektu użytkownik udostępnia, wpisując w wiadomości jego pełną ścieżkę (ze spacjami: w cudzysłowie).",
     );
+    if tool == Tool::OpenCode && !hands_off(&system) {
+        system += tr(DELETE_EN, DELETE_PL);
+    }
     if !on.is_empty() {
         let names: Vec<&str> = on.iter().map(|s| s.name.as_str()).collect();
         system += &format!(
@@ -765,6 +827,12 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore] // pyta opencode.ai prawdziwym kluczem
+    fn opencode_usage_live() {
+        println!("{:?}", opencode_usage());
+    }
+
+    #[test]
     fn parsing() {
         use Event::*;
         let one = |tool, line| parse(tool, line);
@@ -782,6 +850,11 @@ mod tests {
         let failed = r#"{"type":"error","error":{"message":"region"}}"#;
         assert_eq!(one(Tool::OpenCode, failed), [Error("region".into())]);
         assert!(one(Tool::Codex, "nie json").is_empty());
+        let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
+        assert_eq!(opencode_key(Some(r#"{"type":"key","key":"sk-nowy"}"#), auth).as_deref(), Some("sk-nowy"));
+        assert_eq!(opencode_key(None, auth).as_deref(), Some("sk-stary"));
+        assert_eq!(opencode_key(Some("{}"), auth), None);
+        assert_eq!(opencode_key(None, r#"{"opencode":{"key":"a\"\nurl = x"}}"#), None);
         let mcp = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__supabase__list_tables","input":{}}]}}"#;
         assert_eq!(one(Tool::Claude, mcp), [Activity("supabase: list_tables".into())]);
     }
@@ -961,6 +1034,7 @@ mod tests {
         for bad in ["if (-not $x) { Start-Process start.bat }", "npm run dev", "cmd /c start npm start", "npx next dev -p 3000"] {
             assert!(super::starts_server(bad), "{bad}");
         }
+        assert!(super::starts_server("git push -u origin main"));
         for ok in ["npm run build", "npm start -- -p 3123", "npm test", "git status", "cat package.json"] {
             assert!(!super::starts_server(ok), "{ok}");
         }

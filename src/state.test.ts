@@ -83,10 +83,12 @@ test('projects and efforts', () => {
 test('usage limits', () => {
   const claude = JSON.stringify({ limit_5h: { pct: 42, resets_at: '1970-01-01T01:00:00Z' }, raw: { seven_day: { utilization: 7, resets_at: '1969-01-01T00:00:00Z' } } });
   const codex = JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 130, window_minutes: 300, resets_at: 7200 }, secondary: null } } });
-  const [a, b] = s.parseUsage([claude, codex], 1000);
+  const opencode = JSON.stringify({ usage: { rolling: { status: 'ok', percent: 30, resetsAt: '1970-01-01T01:00:00Z' } } });
+  const [a, b, c] = s.parseUsage([claude, codex, opencode], 1000);
+  assert.deepEqual([c.tool, c.limits], ['opencode', [{ minutes: 300, pct: 30, resets: 3_600_000 }]]);
   assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
   assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
-  assert.deepEqual(s.parseUsage(['', 'zepsute'], 0), []);
+  assert.deepEqual(s.parseUsage(['', 'zepsute', '{"error":{}}'], 0), []);
   assert.deepEqual([s.windowName(10080), s.until(7_200_000, 0)], ['7d', '2 h 0 min']);
 });
 
@@ -242,5 +244,54 @@ test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
     assert.ok(s.wantsCloud(text), text);
     assert.match(s.forAgent(text), /\[koordo:.*wrangler\.jsonc/);
   }
-  for (const text of ['czy koordo wykrywa cloudflare?', 'wrzuć to na githuba']) assert.ok(!s.wantsCloud(text), text);
+  for (const text of ['czy koordo wykrywa cloudflare?', 'wrzuć to na githuba', '@Claude 2 a czy uważasz, że dobrze że wrzucamy witrynę przez cloudflare?', 'should we deploy to cloudflare or vercel?']) assert.ok(!s.wantsCloud(text), text);
+});
+
+test('prośba o GitHuba otwiera kartę, a agent nie wypycha sam', () => {
+  for (const text of ['chcę wrzucić to na github', 'wypchnij projekt na GitHuba', 'push this to github']) {
+    assert.ok(s.wantsGithub(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*GitHub/);
+  }
+  for (const text of ['czy uważasz, że warto wrzucić to na github?', 'przycisk ma prowadzić do github']) assert.ok(!s.wantsGithub(text), text);
+});
+
+test('wiadomość do zajętego agenta czeka w kolejce przed zleceniami', () => {
+  const order = { from: 'Claude', to: 'Kodzik', text: 'zlecenie', left: 1 };
+  const base = { posts: [], queue: [order], chats: {}, config: { agents: [] } } as unknown as s.Project;
+  const next = s.queueMine(s.queueMine(base, 'Kodzik', 'pierwsza', [], 0), 'Kodzik', 'druga', ['a.png'], 0);
+  assert.deepEqual(next.queue.map((o) => o.text), ['pierwsza', 'druga', 'zlecenie']);
+  assert.deepEqual(next.posts.map((p) => p.text), ['@Kodzik pierwsza', '@Kodzik druga']);
+  assert.deepEqual(next.posts[1].images, ['a.png']);
+});
+
+test('nieudane testy GitHuba trafiają do programisty, najwyżej dwa razy', () => {
+  const config = { agents: [{ name: 'Kodzik', role: 'Programista' }] };
+  let p = { posts: [], queue: [], chats: {}, config, ci: { sha: 'a', since: 0 } } as unknown as s.Project;
+  const failed: s.Ci = { state: 'failed', name: 'CI', url: 'u', log: 'boom ``` x' };
+  assert.equal(s.ciResult(p, 'inny', failed, 1), p);
+  for (const round of [1, 2, 3]) {
+    p = s.ciResult({ ...p, ci: { sha: 'a', since: 0 } }, 'a', failed, 1);
+    assert.equal(p.ci, undefined);
+    assert.equal(p.queue.length, Math.min(round, 2));
+  }
+  assert.match(p.queue[0].text, /boom ~~~ x/);
+  p = s.ciResult({ ...p, ci: { sha: 'b', since: 0 } }, 'b', { ...failed, state: 'passed' }, 1);
+  assert.equal(p.ciFails, 0);
+  const slow = { ...p, ci: { sha: 'c', since: 0 } };
+  assert.equal(s.ciResult(slow, 'c', { ...failed, state: 'running' }, 60_000), slow);
+});
+
+test('opis commita pochodzi od agentów, a recenzent poprawia opis programisty', () => {
+  const raw = 'OK\n```koordo\n{"commit":"  Add a navbar\\nwith a logo "}\n```';
+  assert.deepEqual([s.sortOut(raw, 'R', 0).commit, s.sortOut(raw, 'R', 0).text], ['Add a navbar with a logo', 'OK']);
+  const one = [{ task: 'a', text: 'Add a navbar' }];
+  assert.equal(s.commitMessage(one, ['x.js']), 'Add a navbar');
+  assert.equal(s.commitMessage([...one, { task: 'b', text: 'Translate the site' }], []), 'Translate the site\n\n- Add a navbar\n- Translate the site');
+  assert.equal(s.commitMessage(undefined, ['app/a.js', 'b.css']), 'Update a.js, b.css');
+  const base = { posts: [], notes: [], queue: [], config: { agents: [{ name: 'K', role: '' }], roles: [] }, chats: { K: { run: 1, steps: [], started: 0, job: { task: 'zadanie' } } } };
+  let state = { projects: [base], current: 0 } as unknown as s.State;
+  for (const text of ['Fix it', 'Add the license page']) {
+    state = s.applyEvent(state, { run: 1, kind: 'text', data: `ok\n\`\`\`koordo\n{"commit":"${text}"}\n\`\`\`` }, 0);
+  }
+  assert.deepEqual(state.projects[0].commits, [{ task: 'zadanie', text: 'Add the license page' }]);
 });

@@ -27,7 +27,7 @@ Koordo is a desktop app that runs Claude Code, Codex and OpenCode as one team in
 - Agents keep their conversation between messages, and you see the steps they take.
 - Starts your project's dev server inside the app, with its log and a stop button.
 - Paste or drop images into the chat.
-- Shows the project's MCP servers (off until you switch them on), skills, and Claude and Codex usage limits when that data is on your computer.
+- Shows the project's MCP servers (off until you switch them on), skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key.
 - English and Polish interface.
 - Updates itself from GitHub: open settings (bottom left), see what is new and click **Update and restart**.
 

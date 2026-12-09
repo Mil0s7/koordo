@@ -54,7 +54,7 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
             if !SKIP.contains(&name.as_str()) {
                 changed(root, &path, since, found);
             }
-        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
+        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json", "cloudflare.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
             found.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }
@@ -132,6 +132,8 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
     let mut files = Vec::new();
     // czas pliku bywa o kilkanaście ms w tyle za zegarem
     changed(folder, folder, since - Duration::from_millis(100), &mut files);
+    // usunięcie też jest zmianą, choć żaden plik nie ma po nim nowej daty
+    files.extend(crate::remove::since(folder, since));
     let mut report = Report { files, checks: Vec::new(), note: None };
     if report.files.is_empty() {
         return report;

@@ -3,6 +3,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'rea
 import Markdown from 'react-markdown';
 import { Cloud } from './Cloud.tsx';
 import { Face } from './Face.tsx';
+import { GitHub } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { mentions, type Known } from './mentions.ts';
@@ -149,7 +150,7 @@ const Message = memo(function Message({ post, known }: { post: Post; known: Know
 });
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
-function Pending({ name, tool, color, chat }: { name: string; tool: Tool; color: string; chat: AgentChat }) {
+function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool; color: string; chat: AgentChat; queued: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -164,7 +165,10 @@ function Pending({ name, tool, color, chat }: { name: string; tool: Tool; color:
       <div className="body">
         <header>
           <strong style={{ color }}>{name}</strong>
-          <time>{duration(Math.max(0, Math.floor((now - chat.started) / 1000)))}</time>
+          <time>
+            {duration(Math.max(0, Math.floor((now - chat.started) / 1000)))}
+            {queued > 0 && ` · ${t('queued messages', 'wiadomości w kolejce')}: ${queued}`}
+          </time>
         </header>
         <div className="card">
           {done.map((step, i) => (
@@ -218,9 +222,9 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { cloud: boolean; closeCloud: () => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+type Props = { cards: { cloud?: boolean; github?: boolean }; closeCard: (kind: 'cloud' | 'github') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
 
-export function Chat({ cloud, closeCloud, server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
+export function Chat({ cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -309,6 +313,12 @@ export function Chat({ cloud, closeCloud, server, stopServer, project, folders, 
           </button>
         )}
         {project.posts.slice(hidden).map((post, i) => <Message key={hidden + i} post={post} known={known} />)}
+        {project.ci && (
+          <div className="checking">
+            <span className="dots"><i /><i /><i /></span>
+            <span className="shimmer">{t('GitHub is running its checks', 'GitHub sprawdza wysłany kod')}</span>
+          </div>
+        )}
         {project.checking && (
           <div className="checking">
             <span className="dots"><i /><i /><i /></span>
@@ -317,9 +327,10 @@ export function Chat({ cloud, closeCloud, server, stopServer, project, folders, 
         )}
         {
           working.map((a) => (
-            <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} />
+            <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
           ))}
-        {cloud && <Cloud key={project.config.folder} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={closeCloud} />}
+        {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
+        {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
@@ -342,7 +353,7 @@ export function Chat({ cloud, closeCloud, server, stopServer, project, folders, 
           value={draft}
           placeholder={
             busy
-              ? t(`${to} is working… you can pick someone else on the right`, `${to} pracuje… możesz wybrać kogoś innego po prawej`)
+              ? t(`${to} is working… write anyway, it will get this next`, `${to} pracuje… pisz śmiało, dostanie to zaraz po`)
               : t(`Message ${to}  (Shift+Enter: new line)`, `Napisz do: ${to}  (Shift+Enter: nowa linia)`)
           }
           onChange={(e) => setDraft(e.target.value)}

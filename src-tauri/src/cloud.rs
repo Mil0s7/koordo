@@ -3,14 +3,23 @@
 use crate::{check, engine::tr};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::time::Duration;
 
-/// Adresy wdrożone w tym uruchomieniu; tylko je (i workers.dev) wolno otworzyć.
-static DEPLOYED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Folder projektu → adres wdrożenia, obok koordo.json. Pusty adres: wdrożone, ale bez linku.
+const SITES: &str = "cloudflare.json";
 
+fn sites() -> HashMap<String, String> {
+    std::fs::read_to_string(SITES).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+pub fn site(folder: &Path) -> Option<String> {
+    sites().remove(folder.to_string_lossy().as_ref())
+}
+
+/// Poza lokalnymi i workers.dev wolno otworzyć tylko adresy własnych wdrożeń.
 pub fn deployed(url: &str) -> bool {
-    DEPLOYED.lock().unwrap().iter().any(|known| known == url)
+    sites().values().any(|known| known == url)
 }
 
 const CONFIGS: [&str; 3] = ["wrangler.toml", "wrangler.json", "wrangler.jsonc"];
@@ -69,7 +78,12 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     }
     let result = wrangler(&dir, "deploy");
     let url = address(&result.output).filter(|_| result.ok);
-    DEPLOYED.lock().unwrap().extend(url.clone());
+    if result.ok {
+        let mut all = sites();
+        all.insert(folder.to_string_lossy().into_owned(), url.clone().unwrap_or_default());
+        // nieudany zapis kosztuje tylko etykietę „wdrożone”
+        let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
+    }
     Ok(Deploy { ok: result.ok, url, log: result.output })
 }
 

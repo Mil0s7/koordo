@@ -32,11 +32,11 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
   server?: s.Server;
-  openCloud: () => void;
+  openCard: (kind: 'cloud' | 'github') => void;
   toggleServer: (running: boolean) => void;
 };
 
-export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer, openCloud }: Props) {
+export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer, openCard }: Props) {
   const { config } = project;
 
   const agentMenu = (agent: s.Agent) => (): Item[] => {
@@ -152,40 +152,44 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
           {free.map(member)}
         </section>
       )}
-      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCloud={openCloud} />
+      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} />
       <Skills folder={config.folder} />
     </aside>
   );
 }
 
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
-function Mcp({ config, change, server, toggleServer, openCloud }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer' | 'openCloud'>) {
+function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer' | 'openCard'>) {
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
-  const [wrangler, setWrangler] = useState(false);
+  const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
   useEffect(() => {
     const read = () => {
       invoke<s.McpServer[]>('mcp_servers', { folder: config.folder }).then(setServers);
       invoke<string | null>('github', { folder: config.folder }).then(setRepo);
       invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
-      invoke<boolean>('cloudflare', { folder: config.folder }).then(setWrangler);
+      invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
     };
     setServers([]);
     setRepo(null);
     setHosted(null);
-    setWrangler(false);
+    setSite({ config: false, url: null });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
-    return () => window.removeEventListener('focus', read);
+    window.addEventListener('project-changed', read);
+    return () => {
+      window.removeEventListener('focus', read);
+      window.removeEventListener('project-changed', read);
+    };
   }, [config.folder]);
 
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
   // serwer MCP Vercela ma już własny wiersz
   const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
-  const cloudflare = wrangler && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
+  const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
   if (!server && !repo && vercel === null && !cloudflare && !servers.length) return null;
   return (
     <section className="services">
@@ -224,13 +228,17 @@ function Mcp({ config, change, server, toggleServer, openCloud }: { config: s.Co
           </button>
         </div>
       )}
+      {/* jak przy Cloudflare: wiersz dopiero, gdy projekt coś z GitHubem ma; wcześniej wystarczy napisać na czacie */}
       {repo && (
-        <div className="mcp repo" title={`github.com/${repo}`}>
-          <span className="service"><Mark service="github" /></span>
-          <span className="who">
-            <b>GitHub</b>
-            <small>{t('repository', 'repozytorium')} · {repo.split('/')[1]}</small>
-          </span>
+        <div className="mcp repo">
+          <button className="open" title={`github.com/${repo}`} onClick={() => openCard('github')}>
+            <span className="service"><Mark service="github" /></span>
+            <span className="who">
+              <b>GitHub</b>
+              <small>{t('repository', 'repozytorium')} · {repo.split('/')[1]}</small>
+            </span>
+          </button>
+          <Web url={`https://github.com/${repo}`} />
         </div>
       )}
       {vercel !== null && (
@@ -243,13 +251,16 @@ function Mcp({ config, change, server, toggleServer, openCloud }: { config: s.Co
         </div>
       )}
       {cloudflare && (
-        <button className="mcp repo open" title={t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={openCloud}>
-          <span className="service"><Mark service="cloudflare" /></span>
-          <span className="who">
-            <b>Cloudflare</b>
-            <small>{t('deploy', 'wdróż')}</small>
-          </span>
-        </button>
+        <div className="mcp repo">
+          <button className="open" title={site.url || t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={() => openCard('cloud')}>
+            <span className="service"><Mark service="cloudflare" /></span>
+            <span className="who">
+              <b>Cloudflare</b>
+              <small>{site.url === null ? t('deploy', 'wdróż') : t('deployed', 'wdrożone')}</small>
+            </span>
+          </button>
+          {site.url && <Web url={site.url} />}
+        </div>
       )}
       {servers.map((m) => {
         const service = s.serviceOf(m);

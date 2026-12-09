@@ -5,6 +5,8 @@
 mod check;
 mod cloud;
 mod engine;
+mod publish;
+mod remove;
 mod update;
 mod mcp;
 mod server;
@@ -116,7 +118,7 @@ fn account(tool: Tool) -> Account {
 }
 
 #[tauri::command(async)]
-fn usage() -> (String, String) {
+fn usage() -> (String, String, String) {
     engine::usage()
 }
 
@@ -160,8 +162,15 @@ fn vercel(folder: PathBuf) -> Option<String> {
 
 /// Czy projekt ma konfigurację Cloudflare (wrangler) w swoim folderze albo o jeden niżej. Tylko nazwy plików.
 #[tauri::command(async)]
-fn cloudflare(folder: PathBuf) -> bool {
-    cloud::config_dir(&folder).is_some()
+fn cloudflare(folder: PathBuf) -> Site {
+    Site { config: cloud::config_dir(&folder).is_some(), url: cloud::site(&folder) }
+}
+
+#[derive(Serialize)]
+struct Site {
+    config: bool,
+    /// `None`: jeszcze nie wdrożone
+    url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -169,11 +178,32 @@ fn cloudflare(folder: PathBuf) -> bool {
 struct CloudStatus {
     config: bool,
     logged_in: bool,
+    url: Option<String>,
 }
 
 #[tauri::command(async)]
 fn cloud_status(folder: PathBuf) -> CloudStatus {
-    CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder) }
+    CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder), url: cloud::site(&folder) }
+}
+
+#[tauri::command(async)]
+fn github_status(folder: PathBuf) -> Result<publish::Status, String> {
+    publish::status(&folder)
+}
+
+#[tauri::command(async)]
+fn github_login(folder: PathBuf) -> Result<String, String> {
+    publish::login(&folder)
+}
+
+#[tauri::command(async)]
+fn github_publish(folder: PathBuf, name: String, private: bool, message: String) -> Result<publish::Published, String> {
+    publish::publish(&folder, &name, private, &message)
+}
+
+#[tauri::command(async)]
+fn github_ci(folder: PathBuf, sha: String) -> Result<publish::Ci, String> {
+    publish::ci(&folder, &sha)
 }
 
 #[tauri::command(async)]
@@ -259,7 +289,7 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
     std::process::Command::new("explorer.exe").arg(url).spawn().map(drop).map_err(|e| e.to_string())
@@ -318,8 +348,15 @@ fn send(
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
     let project = folder.clone();
+    // tylko OpenCode nie umie sam usuwać; rola bez pisania plików nie usuwa wcale
+    let removes = agent.tool == engine::Tool::OpenCode && !engine::hands_off(&instructions);
     let on_event = move |event: Event| {
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
+        if let Event::Text(text) = &event {
+            if let Some(note) = removes.then(|| remove::apply(&project, text)).flatten() {
+                let _ = handle.emit("agent", serde_json::json!({ "run": run, "kind": "note", "data": note }));
+            }
+        }
         if matches!(&event, Event::Text(text) if wants_server(text)) {
             // brak skryptu widać w sekcji „Projekt” (nie ma tam wiersza), więc błąd można pominąć
             let _ = handle.state::<Servers>().start(&project);
@@ -385,7 +422,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

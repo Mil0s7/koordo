@@ -279,5 +279,15 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .cloud .action { flex: none; padding: 4px 14px; font-size: 13px; border-radius: 6px; background: var(--blue); color: #fff; }
 .cloud .action:disabled { opacity: .45; }
 .cloud pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; background: var(--bar); border-radius: 6px; user-select: text; }
-button.mcp.open { width: 100%; text-align: left; cursor: pointer; }
-button.mcp.open:hover { background: var(--active); }
+.mcp .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: inherit; text-align: left; border-radius: 6px; }
+.mcp .open:hover { background: var(--active); }
+.cloud .after { display: flex; align-items: center; gap: 6px; }
+.card.github { --role: #8b949e; }
+.cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
+.cloud .fields input { flex: 1; min-width: 0; }
+.cloud .fields input, .cloud .fields select { padding: 5px 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--bar); border: 1px solid var(--line); border-radius: 6px; }
+.cloud .files { padding-left: 34px; font-size: 13px; color: var(--muted); }
+.cloud .files summary { cursor: pointer; }
+.cloud .files pre { margin-top: 6px; max-height: 160px; }
+.cloud small { padding-left: 34px; color: var(--yellow); }
+.cloud .fields textarea { flex: 1; min-width: 0; resize: vertical; padding: 5px 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--bar); border: 1px solid var(--line); border-radius: 6px; }

@@ -5,11 +5,11 @@ import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-type Status = { config: boolean; loggedIn: boolean };
+type Status = { config: boolean; loggedIn: boolean; url: string | null };
 type Deploy = { ok: boolean; url: string | null; log: string };
 type State = 'done' | 'now' | 'wait' | 'failed';
 
-function Row({ state, text, children }: { state: State; text: string; children?: React.ReactNode }) {
+export function Row({ state, text, children }: { state: State; text: string; children?: React.ReactNode }) {
   return (
     <div className="row">
       <div className={`step ${state}`}>
@@ -34,7 +34,6 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
   const [status, setStatus] = useState<Status>();
   const [doing, setDoing] = useState<'' | 'login' | 'deploy'>('');
   const [failed, setFailed] = useState<{ step: 'login' | 'deploy'; log: string }>();
-  const [deployed, setDeployed] = useState<Deploy>();
   const card = useRef<HTMLElement>(null);
 
   // po pracy agentów mógł pojawić się plik wrangler
@@ -45,12 +44,11 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
   // karta rośnie sama, więc lista wiadomości o tym nie wie
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, failed, deployed]);
+  }, [status, doing, failed]);
 
   const run = (step: 'login' | 'deploy', action: () => Promise<void>) => {
     setDoing(step);
     setFailed(undefined);
-    setDeployed(undefined);
     action()
       .catch((error) => setFailed({ step, log: String(error) }))
       .finally(() => setDoing(''));
@@ -63,8 +61,11 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
   const deploy = () =>
     run('deploy', async () => {
       const result = await invoke<Deploy>('cloud_deploy', { folder });
-      if (result.ok) setDeployed(result);
-      else setFailed({ step: 'deploy', log: result.log });
+      if (!result.ok) return setFailed({ step: 'deploy', log: result.log });
+      setStatus((old) => old && { ...old, url: result.url ?? '' });
+      window.dispatchEvent(new Event('project-changed'));
+      // chwila na zobaczenie ptaszka; potem stan i link i tak są po prawej
+      setTimeout(close, 4000);
     });
 
   return (
@@ -105,12 +106,19 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
 
           {doing === 'deploy' ? (
             <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
-          ) : deployed ? (
+          ) : status && status.url !== null && !failed ? (
             <Row state="done" text={t('Deployed', 'Wdrożone')}>
-              {deployed.url && <Web url={deployed.url} />}
+              <span className="after">
+                {status.url && <Web url={status.url} />}
+                {status.loggedIn && status.config && (
+                  <button className="action" disabled={busy} onClick={deploy}>
+                    {t('Deploy again', 'Wdróż ponownie')}
+                  </button>
+                )}
+              </span>
             </Row>
           ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : t('Deployment', 'Wdrożenie')}>
+            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Deployment', 'Wdrożenie')}>
               {status?.loggedIn && status.config && (
                 <button className="action" disabled={busy} onClick={deploy}>
                   {t('Deploy', 'Wdróż')}

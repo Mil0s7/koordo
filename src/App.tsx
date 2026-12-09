@@ -22,7 +22,9 @@ export function App() {
   const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft>();
   const [settings, setSettings] = useState(false);
-  const [clouds, setClouds] = useState<Record<string, boolean>>({});
+  // karty usług otwarte w czacie, osobno dla każdego projektu
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean }>>({});
+  const card = (dir: string, kind: 'cloud' | 'github', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -125,7 +127,7 @@ export function App() {
       return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job } } };
     });
     // foldery do odczytu otwierają tylko Twoje wiadomości, nigdy zlecenia agentów
-    const dirs = s.mentionedFolders(p.posts, order ? '' : text);
+    const dirs = s.mentionedFolders(p.posts, order && !order.mine ? '' : text);
     invoke('send', { run, folder, agent, instructions, prompt: s.withImages(s.forAgent(text), images) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
@@ -142,12 +144,46 @@ export function App() {
         update(p.config.folder, (now) => ({ ...now, queue: now.queue.filter((o) => o !== order) }));
         continue;
       }
+      // Twoja wiadomość jest już na czacie i nie ma zleceniodawcy
+      if (order.mine) {
+        launch(p, agent, order.text, { left: order.left }, undefined, order, order.images);
+        continue;
+      }
       const post: [string, string, string] | undefined = order.report
         ? undefined
         : [order.from, s.agentColor(p.config, order.from), `@${order.to} ${order.text}`];
       launch(p, agent, order.text, { left: order.left, boss: order.report ? undefined : order.from }, post, order);
     }
   }, [state]);
+
+  // po pushu z karty śledzimy testy GitHuba, także gdy karta już zniknęła
+  useEffect(() => {
+    const pushed = (e: Event) => {
+      const { folder, sha } = (e as CustomEvent<{ folder: string; sha: string }>).detail;
+      // wysłane zmiany mają już swój opis w historii
+      update(folder, (p) => ({ ...p, commits: [], ci: { sha, since: Date.now() } }));
+    };
+    window.addEventListener('pushed', pushed);
+    return () => window.removeEventListener('pushed', pushed);
+  }, [update]);
+  const pushes = JSON.stringify(state?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
+  useEffect(() => {
+    const list = JSON.parse(pushes) as [string, string][];
+    if (!list.length) return;
+    const timer = setInterval(() => {
+      for (const [folder, sha] of list) {
+        invoke<s.Ci>('github_ci', { folder, sha })
+          // brak sieci nie kończy śledzenia, tylko limit czasu
+          .catch((): s.Ci => ({ state: 'running', name: '', url: '', log: '' }))
+          .then((result) => {
+            update(folder, (p) => s.ciResult(p, sha, result, Date.now()));
+            // karta z przyciskiem „Wyślij” czeka na poprawkę
+            if (result.state === 'failed') card(folder, 'github', true);
+          });
+      }
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [pushes]);
 
   const verifying = useRef(new Set<number>());
   useEffect(() => {
@@ -188,7 +224,8 @@ export function App() {
   const send = (text: string, images: string[] = [], to = project.selected) => {
     const agent = project.config.agents.find((a) => a.name === to);
     if (!text && !images.length) return false;
-    if (s.wantsCloud(text)) setClouds((c) => ({ ...c, [folder]: true }));
+    if (s.wantsCloud(text)) card(folder, 'cloud', true);
+    if (s.wantsGithub(text)) card(folder, 'github', true);
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })
@@ -203,7 +240,10 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.'), Date.now()));
       return false;
     }
-    if (project.chats[agent.name]?.run !== undefined) return false;
+    if (project.chats[agent.name]?.run !== undefined) {
+      update(folder, (p) => s.queueMine(p, agent.name, text, images, Date.now()));
+      return true;
+    }
     launch(project, agent, text, { left: s.HANDOFFS }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images);
     return true;
   };
@@ -211,10 +251,7 @@ export function App() {
   /** Odpowiedź na pytanie idzie do tego, kto pytał; gdy go już nie ma, do wybranego. */
   const answer = (note: s.Note, text: string) => {
     const to = project.config.agents.some((a) => a.name === note.by) ? note.by : project.selected;
-    if (!send(t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`), [], to)) {
-      update(folder, (p) => s.say(p, 'koordo', s.YELLOW, t(`${to} is still working. Answer when it finishes.`, `${to} jeszcze pracuje. Odpowiedz, gdy skończy.`), Date.now()));
-      return false;
-    }
+    if (!send(t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`), [], to)) return false;
     update(folder, (p) => ({ ...p, channel: 'general', notes: p.notes.map((n) => (n.id === note.id ? { ...n, answer: text } : n)) }));
     return true;
   };
@@ -316,7 +353,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat cloud={!!clouds[folder]} closeCloud={() => setClouds((c) => ({ ...c, [folder]: false }))} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
+      <Chat cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
       {project.channel !== 'general' && (
         <Board
           project={project}
@@ -327,8 +364,8 @@ export function App() {
         />
       )}
       <Team
-        openCloud={() => {
-          setClouds((c) => ({ ...c, [folder]: true }));
+        openCard={(kind) => {
+          card(folder, kind, true);
           // karta mieszka w #ogólny
           update(folder, (p) => ({ ...p, channel: 'general' }));
         }}

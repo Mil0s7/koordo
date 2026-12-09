@@ -14,7 +14,7 @@ pub struct Update {
     news: Vec<String>,
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     // publiczne repozytorium nie wymaga hasła; bez okna nie ma gdzie o nie pytać
     command.args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
@@ -24,7 +24,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     if !out.status.success() {
         return Err(format!("git: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
 pub fn check(root: &Path) -> Result<Update, String> {
