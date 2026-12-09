@@ -295,3 +295,30 @@ test('opis commita pochodzi od agentów, a recenzent poprawia opis programisty',
   }
   assert.deepEqual(state.projects[0].commits, [{ task: 'zadanie', text: 'Add the license page' }]);
 });
+
+test('wynik Cloudflare po pushu: wdrożone, a bez lokalnego błędu sam link', () => {
+  const config = { agents: [{ name: 'Kodzik', role: 'Programista' }] };
+  const p = { posts: [], queue: [], chats: {}, config, ci: { sha: 'a', since: 0 } } as unknown as s.Project;
+  const build: s.Ci = { state: 'passed', name: 'Workers Builds: x', url: 'u', log: '', cloud: true };
+  const ok = s.ciResult(p, 'a', build, 1);
+  assert.deepEqual([ok.auto, ok.posts.at(-1)!.text.startsWith('✓ Cloudflare')], [true, true]);
+  const remote = s.ciResult(p, 'a', { ...build, state: 'failed' }, 1);
+  assert.deepEqual([remote.queue.length, remote.posts.at(-1)!.text.endsWith(': u')], [0, true]);
+  assert.equal(s.ciResult(p, 'a', { ...build, state: 'failed', log: 'boom' }, 1).queue.length, 1);
+  assert.equal(s.ciResult(p, 'a', { ...build, state: 'none', cloud: false }, 1), p);
+  assert.equal(s.ciResult({ ...p, auto: true }, 'a', { ...build, state: 'none', cloud: false }, 90_000).auto, false);
+});
+
+test('po udanej recenzji czekają przyciski wysyłki', () => {
+  const chat = { run: 1, steps: [], started: 0, said: 'OK', job: { task: 'a', author: 'K', review: true, round: 0, left: 0 } };
+  const base = { posts: [], notes: [], queue: [], config: { agents: [{ name: 'R', role: '' }], roles: [] }, chats: { R: chat } };
+  const state = s.applyEvent({ projects: [base], current: 0 } as unknown as s.State, { run: 1, kind: 'done' }, 0);
+  assert.deepEqual(state.projects[0].ready, ['github', 'cloud']);
+});
+
+test('jedno zdanie recenzenta zastępuje listę opisów', () => {
+  const chat = { run: 1, steps: [], started: 0, job: { task: 'b', review: true } };
+  const base = { posts: [], notes: [], queue: [], commits: [{ task: 'a', text: 'Add a footer' }, { task: 'b', text: 'Darken the navbar' }], config: { agents: [{ name: 'R', role: '' }], roles: [] }, chats: { R: chat } };
+  const state = s.applyEvent({ projects: [base], current: 0 } as unknown as s.State, { run: 1, kind: 'text', data: 'OK\n```koordo\n{"commit":"Redesign the homepage"}\n```' }, 0);
+  assert.equal(s.commitMessage(state.projects[0].commits, []), 'Redesign the homepage');
+});

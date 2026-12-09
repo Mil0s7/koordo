@@ -5,11 +5,11 @@ import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-type Status = { config: boolean; loggedIn: boolean; url: string | null };
+type Status = { config: boolean; loggedIn: boolean; url: string | null; connect: string | null };
 type Deploy = { ok: boolean; url: string | null; log: string };
 type State = 'done' | 'now' | 'wait' | 'failed';
 
-export function Row({ state, text, children }: { state: State; text: string; children?: React.ReactNode }) {
+export function Row({ state, text, children }: { state: State; text: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="row">
       <div className={`step ${state}`}>
@@ -30,10 +30,11 @@ export function Row({ state, text, children }: { state: State; text: string; chi
 }
 
 /** `busy`: agenci pracują, więc pliki mogą być w połowie zmiany. */
-export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; close: () => void }) {
+export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: boolean; busy: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [doing, setDoing] = useState<'' | 'login' | 'deploy'>('');
   const [failed, setFailed] = useState<{ step: 'login' | 'deploy'; log: string }>();
+  const [guide, setGuide] = useState(false);
   const card = useRef<HTMLElement>(null);
 
   // po pracy agentów mógł pojawić się plik wrangler
@@ -44,7 +45,7 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
   // karta rośnie sama, więc lista wiadomości o tym nie wie
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, failed]);
+  }, [status, doing, failed, guide]);
 
   const run = (step: 'login' | 'deploy', action: () => Promise<void>) => {
     setDoing(step);
@@ -64,6 +65,7 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
       if (!result.ok) return setFailed({ step: 'deploy', log: result.log });
       setStatus((old) => old && { ...old, url: result.url ?? '' });
       window.dispatchEvent(new Event('project-changed'));
+      window.dispatchEvent(new CustomEvent('deployed', { detail: { folder } }));
       // chwila na zobaczenie ptaszka; potem stan i link i tak są po prawej
       setTimeout(close, 4000);
     });
@@ -125,6 +127,32 @@ export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; 
                 </button>
               )}
             </Row>
+          )}
+
+          {auto ? (
+            <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>} />
+          ) : (
+            status?.connect && (
+              <Row state="wait" text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>}>
+                <button
+                  className="action"
+                  onClick={() => {
+                    if (guide) return void window.dispatchEvent(new CustomEvent('connected', { detail: { folder } }));
+                    setGuide(true);
+                    invoke('open_url', { url: status.connect }).catch((error) => setFailed({ step: 'deploy', log: String(error) }));
+                  }}
+                >
+                  {guide ? t('Done', 'Gotowe') : t('Turn on', 'Włącz')}
+                </button>
+              </Row>
+            )
+          )}
+          {guide && !auto && (
+            <ol className="hint">
+              <li>Settings → Builds → Connect</li>
+              <li>{t('Pick this repository', 'Wybierz to repozytorium')}</li>
+              <li>Build command: <code>npm run build</code></li>
+            </ol>
           )}
 
           {failed && <pre>{failed.log}</pre>}

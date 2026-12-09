@@ -159,23 +159,46 @@ export function App() {
   // po pushu z karty śledzimy testy GitHuba, także gdy karta już zniknęła
   useEffect(() => {
     const pushed = (e: Event) => {
-      const { folder, sha } = (e as CustomEvent<{ folder: string; sha: string }>).detail;
+      const { folder, sha, title } = (e as CustomEvent<{ folder: string; sha: string; title: string }>).detail;
       // wysłane zmiany mają już swój opis w historii
-      update(folder, (p) => ({ ...p, commits: [], ci: { sha, since: Date.now() } }));
+      const done = `✓ GitHub: ${t(`sent “${title}”`, `wysłane „${title}”`)}`;
+      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto && kind === 'cloud')), ci: { sha, since: Date.now() } }));
     };
     window.addEventListener('pushed', pushed);
-    return () => window.removeEventListener('pushed', pushed);
+    // Cloudflare podłączony w panelu; następny krok to wysyłka, więc od razu karta GitHub
+    const connected = (event: Event) => {
+      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+      update(folder, (p) => ({ ...p, auto: true }));
+      card(folder, 'github', true);
+    };
+    window.addEventListener('connected', connected);
+    // ręczne wdrożenie też zostawia ślad na czacie, jak wysyłka
+    const deployed = (event: Event) => {
+      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
+    };
+    window.addEventListener('deployed', deployed);
+    return () => {
+      window.removeEventListener('pushed', pushed);
+      window.removeEventListener('connected', connected);
+      window.removeEventListener('deployed', deployed);
+    };
   }, [update]);
   const pushes = JSON.stringify(state?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
+  // po nieudanym budowaniu odpowiedź trwa długo (sprawdzenia na miejscu), więc nie pytamy drugi raz
+  const asking = useRef(new Set<string>());
   useEffect(() => {
     const list = JSON.parse(pushes) as [string, string][];
     if (!list.length) return;
     const timer = setInterval(() => {
       for (const [folder, sha] of list) {
+        if (asking.current.has(sha)) continue;
+        asking.current.add(sha);
         invoke<s.Ci>('github_ci', { folder, sha })
           // brak sieci nie kończy śledzenia, tylko limit czasu
           .catch((): s.Ci => ({ state: 'running', name: '', url: '', log: '' }))
           .then((result) => {
+            asking.current.delete(sha);
             update(folder, (p) => s.ciResult(p, sha, result, Date.now()));
             // karta z przyciskiem „Wyślij” czeka na poprawkę
             if (result.state === 'failed') card(folder, 'github', true);
@@ -353,7 +376,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
+      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => update(folder, (p) => ({ ...p, ready: undefined }))} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
       {project.channel !== 'general' && (
         <Board
           project={project}

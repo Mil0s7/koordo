@@ -36,6 +36,23 @@ pub fn config_dir(folder: &Path) -> Option<PathBuf> {
     below.into_iter().find(|dir| !dir.ends_with("node_modules") && has(dir))
 }
 
+fn worker_name(config: &str) -> Option<&str> {
+    config.lines().find_map(|line| {
+        let line = line.trim().trim_start_matches('{').trim_start();
+        let rest = line.strip_prefix("\"name\"").or_else(|| line.strip_prefix("name"))?;
+        let name = rest.trim_start().strip_prefix([':', '='])?.trim_start().strip_prefix('"')?.split('"').next()?;
+        (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(name)
+    })
+}
+
+/// Strona w panelu Cloudflare, gdzie raz podłącza się repozytorium (Settings → Builds).
+pub fn settings_page(folder: &Path) -> Option<String> {
+    let dir = config_dir(folder)?;
+    let config = CONFIGS.iter().find_map(|file| std::fs::read_to_string(dir.join(file)).ok())?;
+    let name = worker_name(&config)?;
+    Some(format!("https://dash.cloudflare.com/?to=/:account/workers/services/view/{name}/production/settings"))
+}
+
 fn wrangler(dir: &Path, command: &str) -> check::Check {
     let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
     // npx pobiera wranglera przy pierwszym użyciu, jeśli projekt go nie ma
@@ -90,6 +107,13 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_worker_name() {
+        assert_eq!(worker_name("{\n  \"$schema\": \"x\",\n  \"name\": \"koordo\",\n}"), Some("koordo"));
+        assert_eq!(worker_name("name = \"my-site\""), Some("my-site"));
+        assert_eq!(worker_name("name = \"a/../b\""), None);
+    }
 
     #[test]
     fn config_and_address() {

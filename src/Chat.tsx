@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
-import { Cloud } from './Cloud.tsx';
+import { Cloud, Row } from './Cloud.tsx';
 import { Face } from './Face.tsx';
 import { GitHub } from './GitHub.tsx';
 import { t } from './i18n.ts';
@@ -222,9 +222,59 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { cards: { cloud?: boolean; github?: boolean }; closeCard: (kind: 'cloud' | 'github') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+type Props = { openCard: (kind: 'cloud' | 'github') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean }; closeCard: (kind: 'cloud' | 'github') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
 
-export function Chat({ cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
+/** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
+function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
+  const [has, setHas] = useState<{ github: boolean; cloud: boolean }>();
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder })])
+      // przy wdrażaniu po pushu osobny przycisk Cloudflare byłby drugim wdrożeniem tego samego
+      .then(([repo, site]) => setHas({ github: !!repo, cloud: site.config && !(auto && repo) }));
+  }, [folder, auto]);
+  const rows = left.filter((kind) => has?.[kind]);
+  useLayoutEffect(() => {
+    card.current?.scrollIntoView({ block: 'nearest' });
+  }, [rows.length]);
+  if (!rows.length) return null;
+  return (
+    <article className="message" ref={card}>
+      <Avatar name="koordo" color="" />
+      <div className="body">
+        <header>
+          <strong>koordo</strong>
+        </header>
+        <div className="card cloud">
+          <div className="title">
+            {t('Ready to ship', 'Gotowe do wysłania')}
+            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+              ✕
+            </button>
+          </div>
+          {rows.map((kind) => (
+            <Row
+              key={kind}
+              state="wait"
+              text={
+                <>
+                  <Mark service={kind === 'cloud' ? 'cloudflare' : 'github'} />
+                  {kind === 'cloud' ? 'Cloudflare' : auto ? t('GitHub, the site updates too', 'GitHub, strona też się zaktualizuje') : 'GitHub'}
+                </>
+              }
+            >
+              <button className="action" onClick={() => open(kind)}>
+                {kind === 'cloud' ? t('Deploy', 'Wdróż') : t('Send', 'Wyślij')}
+              </button>
+            </Row>
+          ))}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function Chat({ openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -314,10 +364,22 @@ export function Chat({ cards, closeCard, server, stopServer, project, folders, h
         )}
         {project.posts.slice(hidden).map((post, i) => <Message key={hidden + i} post={post} known={known} />)}
         {project.ci && (
-          <div className="checking">
-            <span className="dots"><i /><i /><i /></span>
-            <span className="shimmer">{t('GitHub is running its checks', 'GitHub sprawdza wysłany kod')}</span>
-          </div>
+          <article className="message">
+            <Avatar name="koordo" color="" />
+            <div className="body">
+              <header>
+                <strong>koordo</strong>
+              </header>
+              <div className="card cloud">
+                <div className="title">
+                  <Mark service="github" />
+                  GitHub
+                </div>
+                <Row state="done" text={t('Code sent', 'Kod wysłany')} />
+                <Row state="now" text={project.auto ? t('Cloudflare is building and deploying…', 'Cloudflare buduje i wdraża…') : t('GitHub is running its checks…', 'GitHub sprawdza kod…')} />
+              </div>
+            </div>
+          </article>
         )}
         {project.checking && (
           <div className="checking">
@@ -329,8 +391,11 @@ export function Chat({ cards, closeCard, server, stopServer, project, folders, h
           working.map((a) => (
             <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
           ))}
-        {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
-        {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
+        {project.ready && !working.length && !project.checking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
+          <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
+        )}
+        {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
+        {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">

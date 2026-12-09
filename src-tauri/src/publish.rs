@@ -236,6 +236,19 @@ pub struct Ci {
     name: String,
     url: String,
     log: String,
+    /// Cloudflare sam buduje i wdraża ten commit (Workers Builds)
+    cloud: bool,
+}
+
+/// Budowania Cloudflare to „check runs” na GitHubie, a nie przebiegi Actions.
+fn cloud_runs(checks: &serde_json::Value) -> Vec<serde_json::Value> {
+    checks["check_runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["app"]["slug"].as_str().is_some_and(|slug| slug.contains("cloudflare")))
+        .map(|c| serde_json::json!({ "status": c["status"], "conclusion": c["conclusion"], "name": c["name"], "url": c["details_url"] }))
+        .collect()
 }
 
 fn has_workflows(folder: &Path) -> bool {
@@ -250,6 +263,7 @@ fn judge(runs: &[serde_json::Value], workflows: bool) -> (Ci, Option<u64>) {
         name: run.and_then(|r| r["name"].as_str()).unwrap_or_default().into(),
         url: run.and_then(|r| r["url"].as_str()).unwrap_or_default().into(),
         log: String::new(),
+        cloud: false,
     };
     if runs.is_empty() {
         return (ci(if workflows { "waiting" } else { "none" }, None), None);
@@ -271,8 +285,24 @@ pub fn ci(folder: &Path, sha: &str) -> Result<Ci, String> {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
     let list = run(&["run", "list", "--commit", sha, "--json", "databaseId,status,conclusion,name,url"])?;
-    let runs: Vec<serde_json::Value> = serde_json::from_str(&list).map_err(|e| e.to_string())?;
-    let (mut result, failed) = judge(&runs, has_workflows(folder));
+    let mut runs: Vec<serde_json::Value> = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+    let checks = run(&["api", &format!("repos/{{owner}}/{{repo}}/commits/{sha}/check-runs")]).ok();
+    let cloud = cloud_runs(&checks.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default());
+    let workflows = has_workflows(folder);
+    let actions_missing = workflows && runs.is_empty();
+    let connected = !cloud.is_empty();
+    runs.extend(cloud);
+    let (mut result, failed) = judge(&runs, workflows);
+    result.cloud = connected;
+    // sam udany Cloudflare nie znaczy, że testy z Actions już przeszły
+    if actions_missing && result.state == "passed" {
+        result.state = "waiting";
+    }
+    // Cloudflare nie daje logu bez osobnego tokenu, więc powtarzamy sprawdzenia u siebie
+    if result.state == "failed" && failed.is_none() {
+        let dir = crate::cloud::config_dir(folder).unwrap_or_else(|| folder.to_path_buf());
+        result.log = crate::check::all(&dir).into_iter().find(|c| !c.ok).map(|c| format!("{}\n{}", c.name, c.output)).unwrap_or_default();
+    }
     if let Some(id) = failed {
         let log = run(&["run", "view", &id.to_string(), "--log-failed"]).unwrap_or_default();
         let lines: Vec<&str> = log.lines().collect();
@@ -285,6 +315,17 @@ pub fn ci(folder: &Path, sha: &str) -> Result<Ci, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sees_cloudflare_builds() {
+        let checks = serde_json::json!({ "check_runs": [
+            { "app": { "slug": "github-actions" }, "name": "test", "status": "completed", "conclusion": "success" },
+            { "app": { "slug": "cloudflare-workers-and-pages" }, "name": "Workers Builds: koordo", "status": "completed", "conclusion": "failure", "details_url": "u" },
+        ] });
+        let (ci, id) = judge(&cloud_runs(&checks), false);
+        assert_eq!((ci.state, ci.name.as_str(), ci.url.as_str(), id), ("failed", "Workers Builds: koordo", "u", None));
+        assert!(cloud_runs(&serde_json::Value::Null).is_empty());
+    }
 
     /// Wymaga zalogowanego `gh`; wysyła do lokalnego repozytorium podstawionego pod github.com.
     #[test]

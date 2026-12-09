@@ -179,11 +179,14 @@ struct CloudStatus {
     config: bool,
     logged_in: bool,
     url: Option<String>,
+    /// gdzie włączyć wdrażanie po pushu; tylko gdy projekt jest już na GitHubie
+    connect: Option<String>,
 }
 
 #[tauri::command(async)]
 fn cloud_status(folder: PathBuf) -> CloudStatus {
-    CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder), url: cloud::site(&folder) }
+    let connect = github(folder.clone()).and_then(|_| cloud::settings_page(&folder));
+    CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder), url: cloud::site(&folder), connect }
 }
 
 #[tauri::command(async)]
@@ -198,6 +201,13 @@ fn github_login(folder: PathBuf) -> Result<String, String> {
 
 #[tauri::command(async)]
 fn github_publish(folder: PathBuf, name: String, private: bool, message: String) -> Result<publish::Published, String> {
+    // push może od razu zmienić stronę (Workers Builds), więc najpierw sprawdzenia
+    if let Some(dir) = cloud::config_dir(&folder) {
+        if let Some(failed) = check::all(&dir).into_iter().find(|c| !c.ok) {
+            let why = engine::tr("Not sent, a check fails", "Nie wysyłam, nie przechodzi sprawdzenie");
+            return Err(format!("{why}: {}\n{}", failed.name, failed.output));
+        }
+    }
     publish::publish(&folder, &name, private, &message)
 }
 
@@ -289,10 +299,10 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
-    std::process::Command::new("explorer.exe").arg(url).spawn().map(drop).map_err(|e| e.to_string())
+    std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(url).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 const IMAGES: [&str; 4] = ["png", "jpg", "gif", "webp"];

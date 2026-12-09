@@ -22,7 +22,7 @@ type Status = {
 const DEVICE = 'https://github.com/login/device';
 
 /** `busy`: agenci pracują, więc pliki mogą być w połowie zmiany. */
-export function GitHub({ folder, commits, busy, close }: { folder: string; commits?: Commit[]; busy: boolean; close: () => void }) {
+export function GitHub({ folder, commits, auto, busy, close }: { folder: string; commits?: Commit[]; auto?: boolean; busy: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [code, setCode] = useState('');
   const [sending, setSending] = useState(false);
@@ -77,10 +77,9 @@ export function GitHub({ folder, commits, busy, close }: { folder: string; commi
       .then(
         ({ url, sha }) => {
           setSent(url);
-          window.dispatchEvent(new CustomEvent('pushed', { detail: { folder, sha } }));
+          window.dispatchEvent(new CustomEvent('pushed', { detail: { folder, sha, title: (message ?? suggested).split('\n')[0] } }));
           window.dispatchEvent(new Event('project-changed'));
-          // link zostaje po prawej, więc karta może zniknąć
-          setTimeout(close, 4000);
+          close();
         },
         (error) => setFailed(String(error)),
       )
@@ -160,6 +159,7 @@ export function GitHub({ folder, commits, busy, close }: { folder: string; commi
                       onChange={(e) => setMessage(e.target.value)}
                     />
                   </div>
+                  {auto && <p className="hint">{t('Sending also updates the live site on', 'Wysłanie od razu zaktualizuje też stronę na')} <Mark service="cloudflare" />Cloudflare.</p>}
                 </>
               )}
               {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w')}: ${status.blocked.join(', ')}`} />}
