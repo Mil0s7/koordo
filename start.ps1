@@ -1,6 +1,8 @@
 # Otwiera program od razu; buduje tylko wtedy, gdy kod zmienil sie od ostatniego budowania.
 # Tylko znaki ASCII: Windows PowerShell 5.1 czyta pliki bez BOM jako ANSI.
 Set-Location $PSScriptRoot
+# po aktualizacji: dzialajacego programu nie da sie podmienic, wiec czekamy, az sie zamknie
+if ($args[0] -eq '-Wait') { Wait-Process -Id $args[1] -Timeout 30 -ErrorAction SilentlyContinue }
 $exe = "src-tauri\target\release\koordo.exe"
 $stamp = "src-tauri\target\release\koordo.built"
 
@@ -10,7 +12,8 @@ $newest = ($sources | Measure-Object LastWriteTimeUtc -Maximum).Maximum
 
 if (-not (Test-Path $exe) -or -not (Test-Path $stamp) -or (Get-Item $stamp).LastWriteTimeUtc -lt $newest) {
     Write-Host "Building (a few minutes the first time)..." -ForegroundColor Cyan
-    if (-not (Test-Path node_modules)) { npm install }
+    $lock = (Get-Item package-lock.json).LastWriteTimeUtc
+    if (-not (Test-Path node_modules) -or -not (Test-Path $stamp) -or (Get-Item $stamp).LastWriteTimeUtc -lt $lock) { npm ci }
     npm run tauri build -- --no-bundle
     if ($LASTEXITCODE -ne 0) { exit 1 }
     Set-Content $stamp ""

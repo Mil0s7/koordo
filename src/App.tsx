@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
-import { lang, switchLang, t } from './i18n.ts';
+import { lang, t } from './i18n.ts';
+import { Settings } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -20,6 +21,7 @@ export function App() {
   const [menu, setMenu] = useState<MenuState>();
   const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft>();
+  const [settings, setSettings] = useState(false);
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -284,14 +286,11 @@ export function App() {
           <span>+</span>
         </button>
         <Usage running={s.runningIds(state).length} />
-        <button
-          className="lang"
-          title={t('Polski interfejs', 'English interface')}
-          // przeładowanie okna zgubiłoby trwającą pracę
-          disabled={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0)}
-          onClick={() => switchLang(lang === 'en' ? 'pl' : 'en')}
-        >
-          {lang.toUpperCase()}
+        <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2.5l1.2 2.6 2.8-.7.7 2.8 2.9.9-1.2 2.6 2.1 2-2.1 2 1.2 2.6-2.9.9-.7 2.8-2.8-.7L12 21.5l-1.2-2.6-2.8.7-.7-2.8-2.9-.9 1.2-2.6-2.1-2 2.1-2-1.2-2.6 2.9-.9.7-2.8 2.8.7z" />
+          </svg>
         </button>
       </nav>
       <div className="channels" style={{ width }}>
@@ -340,6 +339,9 @@ export function App() {
         editRole={setRole}
       />
       {menu && <Menu menu={menu} close={closeMenu} />}
+      {settings && (
+        <Settings busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0)} close={() => setSettings(false)} />
+      )}
       {role && <RoleWindow draft={role} config={project.config} change={change(folder)} close={() => setRole(undefined)} />}
     </div>
   );

@@ -4,6 +4,7 @@
 
 mod check;
 mod engine;
+mod update;
 mod mcp;
 mod server;
 mod skills;
@@ -33,6 +34,23 @@ struct Before(Mutex<HashMap<u64, serde_json::Value>>);
 fn verify(before: State<Before>, folder: PathBuf, run: u64, since: u64) -> check::Report {
     let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run));
     check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts)
+}
+
+// folderem programu jest bieżący folder: tam leżą ustawienia i start.bat
+#[tauri::command(async)]
+fn update_check() -> Result<update::Update, String> {
+    update::check(".".as_ref())
+}
+
+#[tauri::command(async)]
+fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
+    update::apply(".".as_ref())?;
+    // w trybie dev narzędzia same przebudują zmienione pliki
+    if !cfg!(debug_assertions) {
+        update::rebuild(".".as_ref())?;
+        app.exit(0);
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -336,7 +354,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
