@@ -6,9 +6,9 @@ Website: **[koordo.dev](https://koordo.dev)**
 
 Koordo is a desktop app that runs Claude Code, Codex and OpenCode as one team in a Discord-like window. You write what you want. A coordinator hands the work to a programmer, the app itself runs your project's checks, and a reviewer reads the change before it counts as done.
 
-![A real run: the coordinator hands out the task, the programmer writes the code, Koordo runs the tests and the reviewer checks the change](docs/demo.gif)
+![Demo with sample data: the programmer writes a shop page, a failing test and a review send it back, then it goes to GitHub and Cloudflare](docs/demo.webp)
 
-*A real run, sped up.*
+*The real app running a demo with stand-in agents and sample data.*
 
 > **Early alpha.** Windows only. Expect rough edges, and please report them.
 
