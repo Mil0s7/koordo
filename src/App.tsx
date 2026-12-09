@@ -22,6 +22,7 @@ export function App() {
   const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft>();
   const [settings, setSettings] = useState(false);
+  const [clouds, setClouds] = useState<Record<string, boolean>>({});
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -187,6 +188,7 @@ export function App() {
   const send = (text: string, images: string[] = [], to = project.selected) => {
     const agent = project.config.agents.find((a) => a.name === to);
     if (!text && !images.length) return false;
+    if (s.wantsCloud(text)) setClouds((c) => ({ ...c, [folder]: true }));
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })
@@ -314,7 +316,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
+      <Chat cloud={!!clouds[folder]} closeCloud={() => setClouds((c) => ({ ...c, [folder]: false }))} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
       {project.channel !== 'general' && (
         <Board
           project={project}
@@ -325,6 +327,11 @@ export function App() {
         />
       )}
       <Team
+        openCloud={() => {
+          setClouds((c) => ({ ...c, [folder]: true }));
+          // karta mieszka w #ogólny
+          update(folder, (p) => ({ ...p, channel: 'general' }));
+        }}
         project={project}
         server={servers.find((x) => x.folder === folder)}
         toggleServer={(running) =>

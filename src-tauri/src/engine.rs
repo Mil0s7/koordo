@@ -530,7 +530,7 @@ fn rule_path(dir: &Path) -> String {
 /// Czy polecenie otwiera osobne okno albo stawia serwer dla użytkownika.
 fn starts_server(command: &str) -> bool {
     let c = command.to_lowercase();
-    ["start-process", "start.bat", "cmd /c start", "start cmd", "npm run dev", "next dev"].iter().any(|s| c.contains(s))
+    ["start-process", "start.bat", "cmd /c start", "start cmd", "npm run dev", "next dev", "wrangler deploy", "wrangler login", "wrangler pages deploy"].iter().any(|s| c.contains(s))
 }
 
 /// Hak Claude przed każdym poleceniem (`koordo --guard`): sama instrukcja nie wystarczała, bo agent
@@ -543,8 +543,8 @@ pub fn guard() -> i32 {
     eprintln!(
         "{} ```koordo {{\"uruchom\": true}} ```.",
         tr(
-            "Blocked by koordo: the app itself starts servers and opens windows for the user. Do not try another way; write one sentence and end with the block",
-            "Zablokowane przez koordo: serwer i okna dla użytkownika włącza sam program. Nie próbuj inaczej; napisz jedno zdanie i zakończ blokiem",
+            "Blocked by koordo: the app itself starts servers, opens windows, signs in to Cloudflare and deploys, when the user clicks. Do not try another way; write one sentence and end with the block",
+            "Zablokowane przez koordo: serwer, okna, logowanie do Cloudflare i wdrożenie robi sam program, gdy użytkownik kliknie. Nie próbuj inaczej; napisz jedno zdanie i zakończ blokiem",
         )
     );
     2

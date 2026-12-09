@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod check;
+mod cloud;
 mod engine;
 mod update;
 mod mcp;
@@ -157,6 +158,34 @@ fn vercel(folder: PathBuf) -> Option<String> {
     Some(v["projectName"].as_str().unwrap_or_default().to_string())
 }
 
+/// Czy projekt ma konfigurację Cloudflare (wrangler) w swoim folderze albo o jeden niżej. Tylko nazwy plików.
+#[tauri::command(async)]
+fn cloudflare(folder: PathBuf) -> bool {
+    cloud::config_dir(&folder).is_some()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CloudStatus {
+    config: bool,
+    logged_in: bool,
+}
+
+#[tauri::command(async)]
+fn cloud_status(folder: PathBuf) -> CloudStatus {
+    CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder) }
+}
+
+#[tauri::command(async)]
+fn cloud_login(folder: PathBuf) -> Result<(), String> {
+    cloud::login(&folder)
+}
+
+#[tauri::command(async)]
+fn cloud_deploy(folder: PathBuf) -> Result<cloud::Deploy, String> {
+    cloud::deploy(&folder)
+}
+
 /// „właściciel/nazwa”, gdy origin projektu jest na GitHubie. Tylko odczyt `.git/config`.
 #[tauri::command]
 fn github(folder: PathBuf) -> Option<String> {
@@ -225,11 +254,13 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
     servers.stop(&folder);
 }
 
-/// Otwiera w przeglądarce tylko lokalne adresy.
+/// Otwiera w przeglądarce tylko lokalne adresy i strony wdrożone na Cloudflare.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start)) {
-        return Err("Otwieram tylko adresy lokalne.".into());
+    let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
+    let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
+    if !local && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
+        return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
     std::process::Command::new("explorer.exe").arg(url).spawn().map(drop).map_err(|e| e.to_string())
 }
@@ -354,7 +385,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

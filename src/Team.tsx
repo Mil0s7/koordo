@@ -32,10 +32,11 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
   server?: s.Server;
+  openCloud: () => void;
   toggleServer: (running: boolean) => void;
 };
 
-export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer }: Props) {
+export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer, openCloud }: Props) {
   const { config } = project;
 
   const agentMenu = (agent: s.Agent) => (): Item[] => {
@@ -151,26 +152,29 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
           {free.map(member)}
         </section>
       )}
-      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} />
+      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCloud={openCloud} />
       <Skills folder={config.folder} />
     </aside>
   );
 }
 
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
-function Mcp({ config, change, server, toggleServer }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer'>) {
+function Mcp({ config, change, server, toggleServer, openCloud }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer' | 'openCloud'>) {
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
+  const [wrangler, setWrangler] = useState(false);
   useEffect(() => {
     const read = () => {
       invoke<s.McpServer[]>('mcp_servers', { folder: config.folder }).then(setServers);
       invoke<string | null>('github', { folder: config.folder }).then(setRepo);
       invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
+      invoke<boolean>('cloudflare', { folder: config.folder }).then(setWrangler);
     };
     setServers([]);
     setRepo(null);
     setHosted(null);
+    setWrangler(false);
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -181,7 +185,8 @@ function Mcp({ config, change, server, toggleServer }: { config: s.Config; chang
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
   // serwer MCP Vercela ma już własny wiersz
   const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
-  if (!server && !repo && vercel === null && !servers.length) return null;
+  const cloudflare = wrangler && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
+  if (!server && !repo && vercel === null && !cloudflare && !servers.length) return null;
   return (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
@@ -195,6 +200,8 @@ function Mcp({ config, change, server, toggleServer }: { config: s.Config; chang
             <small>
               {server.url ? (
                 t('running', 'działa')
+              ) : server.installing ? (
+                t('installing…', 'instaluje paczki…')
               ) : server.running ? (
                 t('starting…', 'startuje…')
               ) : server.error ? (
@@ -234,6 +241,15 @@ function Mcp({ config, change, server, toggleServer }: { config: s.Config; chang
             <small>hosting</small>
           </span>
         </div>
+      )}
+      {cloudflare && (
+        <button className="mcp repo open" title={t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={openCloud}>
+          <span className="service"><Mark service="cloudflare" /></span>
+          <span className="who">
+            <b>Cloudflare</b>
+            <small>{t('deploy', 'wdróż')}</small>
+          </span>
+        </button>
       )}
       {servers.map((m) => {
         const service = s.serviceOf(m);

@@ -79,7 +79,7 @@ export type Order = { from: string; to: string; text: string; left: number; repo
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job } };
-export type Server = { folder: string; script: string; running: boolean; url: string | null; error: string | null; log: string };
+export type Server = { folder: string; script: string; running: boolean; installing: boolean; url: string | null; error: string | null; log: string };
 export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string };
@@ -219,6 +219,12 @@ export function wantsRun(text: string): boolean {
   return RUN.some((r) => r.test(t)) && !/\b(nie|jak|czemu|dlaczego|decyzja|not|don't|dont|how|why|decision)\b/.test(t);
 }
 
+/** Prośba o wrzucenie na Cloudflare albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
+export function wantsCloud(text: string): boolean {
+  const m = plain(text);
+  return /cloudflare/.test(m) && /\b(wrzu|wdroz|opublikuj|postaw|hostuj|zalog|podlacz|polacz|deploy|publish|host|put|upload|connect|log ?in|sign ?in)/.test(m);
+}
+
 /** Sama prośba, bez drugiego zadania: agent nie jest potrzebny. */
 export function onlyRun(text: string): boolean {
   const t = plain(text);
@@ -233,6 +239,13 @@ const plain = (text: string) => text.toLowerCase().replace(/ł/g, 'l').normalize
  */
 export function forAgent(text: string): string {
   const m = plain(text);
+  if (wantsCloud(text)) {
+    const cloud = t(
+      'do NOT sign in or deploy yourself. If the project has no wrangler config yet, prepare wrangler.jsonc for Cloudflare Workers (static assets for a static site). The user signs in and deploys with the buttons in the Cloudflare card of the app.',
+      'NIE loguj się i NIE wdrażaj sam. Jeśli projekt nie ma jeszcze pliku wrangler, przygotuj wrangler.jsonc dla Cloudflare Workers (static assets dla strony statycznej). Użytkownik loguje się i wdraża przyciskami na karcie Cloudflare w programie.',
+    );
+    return `${text}\n\n[koordo: ${cloud}]`;
+  }
   if (!/\b(wlacz|odpal|uruchom|run|start|launch)/.test(m) || !/\b(projekt|stron|serwer|aplikacj|apk|appk|project|site|website|server|app\b|page)/.test(m)) return text;
   const note = t(
     'do NOT start the server yourself (not through start.bat, not in the background, not in a separate window), even if that happened earlier in this conversation. If it has to be started, add "uruchom": true to the koordo block.',

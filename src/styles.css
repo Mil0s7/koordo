@@ -268,3 +268,16 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .choice { display: flex; gap: 8px; }
 .choice button { flex: 1; padding: 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
 .choice button.on { border-color: var(--blue); background: var(--active); color: #fff; }
+/* karta Cloudflare w czacie */
+.card.cloud { --role: #f38020; gap: 8px; }
+.cloud .title { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.cloud .title > :first-child { width: 14px; height: 14px; margin: 0 5px; }
+.cloud .title button { margin-left: auto; color: var(--muted); }
+.cloud .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; }
+.cloud .step.failed svg { stroke: var(--red); }
+.cloud .todo { width: 8px; height: 8px; margin: 0 8px; flex: none; border: 1px solid var(--muted); border-radius: 50%; }
+.cloud .action { flex: none; padding: 4px 14px; font-size: 13px; border-radius: 6px; background: var(--blue); color: #fff; }
+.cloud .action:disabled { opacity: .45; }
+.cloud pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; background: var(--bar); border-radius: 6px; user-select: text; }
+button.mcp.open { width: 100%; text-align: left; cursor: pointer; }
+button.mcp.open:hover { background: var(--active); }

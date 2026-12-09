@@ -9,10 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Serialize)]
 pub struct Check {
-    name: String,
-    ok: bool,
-    /// końcówka wyjścia, tylko gdy nie przeszło
-    output: String,
+    pub name: String,
+    pub ok: bool,
+    /// końcówka wyjścia
+    pub output: String,
 }
 
 #[derive(Serialize)]
@@ -22,10 +22,21 @@ pub struct Report {
     note: Option<String>,
 }
 
+fn package(folder: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(folder.join("package.json")).unwrap_or_default();
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default()
+}
+
+/// Projekt ma zależności, których nikt jeszcze nie zainstalował.
+pub fn needs_install(folder: &Path) -> bool {
+    let v = package(folder);
+    let wanted = ["dependencies", "devDependencies"].iter().any(|key| v[*key].as_object().is_some_and(|list| !list.is_empty()));
+    wanted && !folder.join("node_modules").is_dir()
+}
+
 /// Skrypty z package.json; zapamiętane przed pracą agenta.
 pub fn scripts(folder: &Path) -> serde_json::Value {
-    let text = std::fs::read_to_string(folder.join("package.json")).unwrap_or_default();
-    serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).unwrap_or_default()["scripts"].take()
+    package(folder)["scripts"].take()
 }
 
 const SKIP: [&str; 10] = [".git", ".koordo", ".next", ".turbo", ".vercel", "build", "coverage", "dist", "node_modules", "target"];
@@ -49,12 +60,16 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
     }
 }
 
-fn run(folder: &Path, program: &str, args: &[&str]) -> Check {
+/// `ci` wyłącza pytania w terminalu; logowanie musi działać bez tego.
+pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration) -> Check {
     let name = args.last().map(|a| a.to_string()).unwrap_or_default();
     let name = if program == "cargo" { format!("cargo {name}") } else { name };
     let fail = |output: String| Check { name: name.clone(), ok: false, output };
     let mut command = Command::new(program);
-    command.args(args).current_dir(folder).env("CI", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if ci {
+        command.env("CI", "1");
+    }
+    command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
     let mut child = match command.spawn() {
@@ -73,20 +88,43 @@ fn run(folder: &Path, program: &str, args: &[&str]) -> Check {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < Duration::from_secs(300) => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(100)),
             _ => break None,
         }
     };
     let Some(status) = status else {
         engine::kill_tree(&mut child);
-        return fail(engine::tr("Did not finish within 5 minutes.", "Nie skończyło się w 5 minut.").into());
+        return fail(engine::tr("Did not finish in time.", "Nie skończyło się na czas.").into());
     };
-    if status.success() {
-        return Check { name, ok: true, output: String::new() };
-    }
     let all = out.join().unwrap_or_default() + &err.join().unwrap_or_default();
     let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
-    fail(lines[lines.len().saturating_sub(40)..].join("\n"))
+    let output = lines[lines.len().saturating_sub(40)..].join("\n");
+    Check { name, ok: status.success(), output }
+}
+
+/// Wszystkie sprawdzenia projektu, do pierwszego błędu.
+pub fn all(folder: &Path) -> Vec<Check> {
+    let now = scripts(folder);
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let mut commands: Vec<(&str, Vec<&str>)> = ["typecheck", "lint", "test", "build"]
+        .into_iter()
+        .filter(|name| now[*name].as_str().is_some_and(|script| !script.contains("no test specified")))
+        .map(|name| (npm, vec!["run", name]))
+        .collect();
+    if folder.join("Cargo.toml").is_file() {
+        commands.push(("cargo", vec!["test"]));
+    }
+    let mut checks = Vec::new();
+    for (program, args) in commands {
+        let check = run(folder, program, &args, true, Duration::from_secs(300));
+        let ok = check.ok;
+        checks.push(check);
+        // po pierwszym błędzie reszta tylko wydłuża czekanie
+        if !ok {
+            break;
+        }
+    }
+    checks
 }
 
 /// `before` to skrypty sprzed pracy agenta: gdy je zmienił, koordo ich sam nie uruchamia.
@@ -107,24 +145,16 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
         report.note = Some(note.into());
         return report;
     }
-    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    let mut commands: Vec<(&str, Vec<&str>)> = ["typecheck", "lint", "test", "build"]
-        .into_iter()
-        .filter(|name| now[*name].as_str().is_some_and(|script| !script.contains("no test specified")))
-        .map(|name| (npm, vec!["run", name]))
-        .collect();
-    if folder.join("Cargo.toml").is_file() {
-        commands.push(("cargo", vec!["test"]));
+    // bez paczek każde sprawdzenie padłoby, a programista nie ma czego poprawiać
+    if needs_install(folder) {
+        let note = engine::tr(
+            "Dependencies are not installed, so I skipped the checks. Run the project once and I will install them.",
+            "Paczki nie są zainstalowane, więc pominąłem sprawdzenia. Uruchom raz projekt, a je zainstaluję.",
+        );
+        report.note = Some(note.into());
+        return report;
     }
-    for (program, args) in commands {
-        let check = run(folder, program, &args);
-        let ok = check.ok;
-        report.checks.push(check);
-        // po pierwszym błędzie reszta tylko wydłuża czekanie
-        if !ok {
-            break;
-        }
-    }
+    report.checks = all(folder);
     report
 }
 

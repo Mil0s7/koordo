@@ -236,3 +236,11 @@ test('po angielsku: role, włączanie projektu i recenzja', () => {
   assert.match(review.text, /start your answer with the word OK/);
   setLang('pl');
 });
+
+test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
+  for (const text of ['chcę wrzucić swój projekt na cloudflare', 'wdróż to na Cloudflare', 'deploy my site to cloudflare', 'zaloguj mnie do cloudflare']) {
+    assert.ok(s.wantsCloud(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*wrangler\.jsonc/);
+  }
+  for (const text of ['czy koordo wykrywa cloudflare?', 'wrzuć to na githuba']) assert.ok(!s.wantsCloud(text), text);
+});

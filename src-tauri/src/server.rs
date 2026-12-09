@@ -1,6 +1,6 @@
 //! Serwer projektu (`npm run dev`). Należy do koordo, więc widać, że działa, i da się go wyłączyć.
 
-use crate::engine;
+use crate::{check, engine};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -13,7 +13,12 @@ struct Output {
     url: Option<String>,
     /// ostatnie linie, pokazywane w czacie jako terminal
     tail: Vec<String>,
+    /// trwa `npm install` przed startem
+    installing: bool,
 }
+
+/// Tę linię wypisuje powłoka między instalacją a startem.
+const INSTALLED: &str = "koordo:installed";
 
 struct Server {
     child: Child,
@@ -34,6 +39,7 @@ pub struct Status {
     folder: PathBuf,
     script: &'static str,
     running: bool,
+    installing: bool,
     url: Option<String>,
     error: Option<String>,
     log: String,
@@ -71,7 +77,9 @@ fn follow(pipe: impl Read + Send + 'static, output: Arc<Mutex<Output>>) {
             let (plain, url) = address(&String::from_utf8_lossy(&line));
             let Ok(mut output) = output.lock() else { break };
             output.url = output.url.take().or(url);
-            if !plain.trim().is_empty() {
+            if plain.trim() == INSTALLED {
+                output.installing = false;
+            } else if !plain.trim().is_empty() {
                 output.tail.push(plain.trim().to_string());
                 if output.tail.len() > 60 {
                     output.tail.remove(0);
@@ -88,12 +96,22 @@ impl Servers {
         if list.get_mut(folder).is_some_and(|s| matches!(s.child.try_wait(), Ok(None))) {
             return Ok(());
         }
-        let mut command = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
-        command.args(["run", script]).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // `script` to zawsze "dev" albo "start", więc w linii poleceń nie ma nic od agenta
+        let installing = check::needs_install(folder);
+        let mut command = if installing {
+            let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+            command.args([if cfg!(windows) { "/c" } else { "-c" }, &format!("npm install --loglevel=http && echo {INSTALLED} && npm run {script}")]);
+            command
+        } else {
+            let mut command = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
+            command.args(["run", script]);
+            command
+        };
+        command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
         let mut child = command.spawn().map_err(|e| format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić")))?;
-        let output = Arc::new(Mutex::new(Output::default()));
+        let output = Arc::new(Mutex::new(Output { installing, ..Output::default() }));
         follow(child.stdout.take().expect("stdout jest potokiem"), output.clone());
         follow(child.stderr.take().expect("stderr jest potokiem"), output.clone());
         list.insert(folder.to_path_buf(), Server { child, output });
@@ -119,17 +137,18 @@ impl Servers {
             .into_iter()
             .filter_map(|folder| {
                 let script = script(&folder)?;
-                let (mut running, mut url, mut error, mut log) = (false, None, None, String::new());
+                let (mut running, mut installing, mut url, mut error, mut log) = (false, false, None, None, String::new());
                 if let Some(server) = list.get_mut(&folder) {
                     let exit = server.child.try_wait();
                     running = matches!(exit, Ok(None));
                     if let Ok(output) = server.output.lock() {
                         url = output.url.clone().filter(|_| running);
+                        installing = running && output.installing;
                         log = output.tail.join("\n");
                         error = matches!(exit, Ok(Some(code)) if !code.success()).then(|| log.clone());
                     }
                 }
-                Some(Status { folder, script, running, url, error, log })
+                Some(Status { folder, script, running, installing, url, error, log })
             })
             .collect()
     }
@@ -152,16 +171,31 @@ mod tests {
         assert_eq!(script(&dir), None);
     }
 
+    #[test]
+    fn missing_packages() {
+        let dir = std::env::temp_dir().join(format!("koordo-deps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"dev":"x"}}"#).unwrap();
+        assert!(!check::needs_install(&dir), "bez zależności nie ma czego instalować");
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"next":"^16"}}"#).unwrap();
+        assert!(check::needs_install(&dir));
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        assert!(!check::needs_install(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Prawdziwy serwer przez npm: `cargo test -- --ignored serves`
     #[test]
     #[ignore]
     fn live_serves_and_stops() {
         let dir = std::env::temp_dir().join("koordo-live-server");
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("s.js"), "require('http').createServer((q,r)=>r.end('ok')).listen(0,function(){console.log('http://localhost:'+this.address().port)})").unwrap();
-        std::fs::write(dir.join("package.json"), r#"{"scripts":{"dev":"node s.js"}}"#).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"dev":"node s.js"},"devDependencies":{"is-number":"^7"}}"#).unwrap();
         let servers = Servers::default();
         servers.start(&dir).unwrap();
+        assert!(servers.status(vec![dir.clone()])[0].installing, "ma być widać instalację");
         let mut url = None;
         for _ in 0..100 {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -170,6 +204,8 @@ mod tests {
                 break;
             }
         }
+        let status = &servers.status(vec![dir.clone()])[0];
+        assert!(!status.installing && status.log.contains("npm http") && !status.log.contains(INSTALLED), "{}", status.log);
         let port: u16 = url.expect("brak adresu").rsplit(':').next().unwrap().parse().unwrap();
         assert!(std::net::TcpStream::connect(("localhost", port)).is_ok());
         servers.stop(&dir);

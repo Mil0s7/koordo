@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
+import { Cloud } from './Cloud.tsx';
 import { Face } from './Face.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
@@ -195,11 +196,11 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   useLayoutEffect(() => {
     out.current!.scrollTop = out.current!.scrollHeight;
   });
-  const [light, status] = server.url ? ['on', t('running', 'działa')] : server.running ? ['busy', t('starting…', 'startuje…')] : ['off', t('did not start', 'nie wstała')];
+  const [light, status] = server.url ? ['on', t('running', 'działa')] : server.installing ? ['busy', t('installing packages…', 'instaluję paczki…')] : server.running ? ['busy', t('starting…', 'startuje…')] : ['off', t('did not start', 'nie wstała')];
   return (
     <div className="console">
-      {/* gdy nie wstał, od razu widać dlaczego */}
-      <details className="card steps terminal" open={light === 'off'} onToggle={() => (out.current!.scrollTop = out.current!.scrollHeight)}>
+      {/* przy instalacji widać postęp, a gdy nie wstał, dlaczego */}
+      <details className="card steps terminal" open={light === 'off' || server.installing} onToggle={() => (out.current!.scrollTop = out.current!.scrollHeight)}>
         <summary>
           <i className={`light ${light}`} title={status} />
           npm run {server.script}
@@ -217,9 +218,9 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+type Props = { cloud: boolean; closeCloud: () => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
 
-export function Chat({ server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
+export function Chat({ cloud, closeCloud, server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -318,6 +319,7 @@ export function Chat({ server, stopServer, project, folders, hidden: away, send,
           working.map((a) => (
             <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} />
           ))}
+        {cloud && <Cloud key={project.config.folder} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={closeCloud} />}
       </div>
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">

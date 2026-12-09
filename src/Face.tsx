@@ -8,7 +8,11 @@ const load = (folder: string) => {
   let icon = cache.get(folder);
   if (!icon) {
     icon = invoke<[string, number[]] | null>('project_icon', { folder }).then((found) => {
-      if (!found) return null;
+      // braku nie pamiętamy, bo agent może dopiero dodać logo
+      if (!found) {
+        cache.delete(folder);
+        return null;
+      }
       const [mime, bytes] = found;
       return `data:${mime};base64,${btoa(bytes.reduce((text, byte) => text + String.fromCharCode(byte), ''))}`;
     });
@@ -22,9 +26,19 @@ export function Face({ folder }: { folder: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = () =>
+      load(folder).then((icon) => {
+        if (!current) return;
+        setSrc(icon);
+        if (!icon) timer = setTimeout(look, 5000);
+      });
     setSrc(null);
-    load(folder).then((icon) => current && setSrc(icon));
-    return () => void (current = false);
+    look();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [folder]);
   return src ? <img className="face" src={src} alt="" /> : <>{folderName(folder).slice(0, 2)}</>;
 }

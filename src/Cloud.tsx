@@ -1,0 +1,127 @@
+// Karta Cloudflare w czacie, jak kroki agenta: logowanie, konfiguracja i wdrożenie po Twoim kliknięciu.
+import { invoke } from '@tauri-apps/api/core';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Avatar, Web } from './Chat.tsx';
+import { t } from './i18n.ts';
+import { Mark } from './Mark.tsx';
+
+type Status = { config: boolean; loggedIn: boolean };
+type Deploy = { ok: boolean; url: string | null; log: string };
+type State = 'done' | 'now' | 'wait' | 'failed';
+
+function Row({ state, text, children }: { state: State; text: string; children?: React.ReactNode }) {
+  return (
+    <div className="row">
+      <div className={`step ${state}`}>
+        {state === 'done' ? (
+          <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+        ) : state === 'failed' ? (
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        ) : state === 'now' ? (
+          <span className="dots"><i /><i /><i /></span>
+        ) : (
+          <i className="todo" />
+        )}
+        <span className={state === 'now' ? 'shimmer' : undefined}>{text}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** `busy`: agenci pracują, więc pliki mogą być w połowie zmiany. */
+export function Cloud({ folder, busy, close }: { folder: string; busy: boolean; close: () => void }) {
+  const [status, setStatus] = useState<Status>();
+  const [doing, setDoing] = useState<'' | 'login' | 'deploy'>('');
+  const [failed, setFailed] = useState<{ step: 'login' | 'deploy'; log: string }>();
+  const [deployed, setDeployed] = useState<Deploy>();
+  const card = useRef<HTMLElement>(null);
+
+  // po pracy agentów mógł pojawić się plik wrangler
+  useEffect(() => {
+    invoke<Status>('cloud_status', { folder }).then(setStatus);
+  }, [folder, busy]);
+
+  // karta rośnie sama, więc lista wiadomości o tym nie wie
+  useLayoutEffect(() => {
+    card.current?.scrollIntoView({ block: 'nearest' });
+  }, [status, doing, failed, deployed]);
+
+  const run = (step: 'login' | 'deploy', action: () => Promise<void>) => {
+    setDoing(step);
+    setFailed(undefined);
+    setDeployed(undefined);
+    action()
+      .catch((error) => setFailed({ step, log: String(error) }))
+      .finally(() => setDoing(''));
+  };
+  const login = () =>
+    run('login', async () => {
+      await invoke('cloud_login', { folder });
+      setStatus(await invoke<Status>('cloud_status', { folder }));
+    });
+  const deploy = () =>
+    run('deploy', async () => {
+      const result = await invoke<Deploy>('cloud_deploy', { folder });
+      if (result.ok) setDeployed(result);
+      else setFailed({ step: 'deploy', log: result.log });
+    });
+
+  return (
+    <article className="message" ref={card}>
+      <Avatar name="koordo" color="" />
+      <div className="body">
+        <header>
+          <strong>koordo</strong>
+        </header>
+        <div className="card cloud">
+          <div className="title">
+            <Mark service="cloudflare" />
+            Cloudflare
+            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+              ✕
+            </button>
+          </div>
+
+          {!status ? (
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…')} />
+          ) : status.loggedIn ? (
+            <Row state="done" text={t('Signed in', 'Zalogowano')} />
+          ) : doing === 'login' ? (
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…')} />
+          ) : (
+            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto')}>
+              <button className="action" onClick={login}>
+                {t('Sign in', 'Zaloguj')}
+              </button>
+            </Row>
+          )}
+
+          {status?.config ? (
+            <Row state="done" text={t('Project is configured', 'Projekt skonfigurowany')} />
+          ) : (
+            <Row state={busy ? 'now' : 'wait'} text={t('The team prepares wrangler.jsonc', 'Zespół przygotuje wrangler.jsonc')} />
+          )}
+
+          {doing === 'deploy' ? (
+            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
+          ) : deployed ? (
+            <Row state="done" text={t('Deployed', 'Wdrożone')}>
+              {deployed.url && <Web url={deployed.url} />}
+            </Row>
+          ) : (
+            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : t('Deployment', 'Wdrożenie')}>
+              {status?.loggedIn && status.config && (
+                <button className="action" disabled={busy} onClick={deploy}>
+                  {t('Deploy', 'Wdróż')}
+                </button>
+              )}
+            </Row>
+          )}
+
+          {failed && <pre>{failed.log}</pre>}
+        </div>
+      </div>
+    </article>
+  );
+}

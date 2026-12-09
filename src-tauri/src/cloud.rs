@@ -1,0 +1,96 @@
+//! Cloudflare przez `wrangler`. Logowanie i wdrożenie uruchamia program po Twoim kliknięciu, nigdy agent.
+
+use crate::{check, engine::tr};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Adresy wdrożone w tym uruchomieniu; tylko je (i workers.dev) wolno otworzyć.
+static DEPLOYED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn deployed(url: &str) -> bool {
+    DEPLOYED.lock().unwrap().iter().any(|known| known == url)
+}
+
+const CONFIGS: [&str; 3] = ["wrangler.toml", "wrangler.json", "wrangler.jsonc"];
+
+/// Folder z konfiguracją wranglera: sam projekt albo jeden niżej.
+pub fn config_dir(folder: &Path) -> Option<PathBuf> {
+    let has = |dir: &Path| CONFIGS.iter().any(|f| dir.join(f).is_file());
+    if has(folder) {
+        return Some(folder.to_path_buf());
+    }
+    let mut below: Vec<PathBuf> = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).collect();
+    below.sort();
+    // paczki w node_modules mają własne pliki wranglera, a te o projekcie nic nie mówią
+    below.into_iter().find(|dir| !dir.ends_with("node_modules") && has(dir))
+}
+
+fn wrangler(dir: &Path, command: &str) -> check::Check {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    // npx pobiera wranglera przy pierwszym użyciu, jeśli projekt go nie ma
+    check::run(dir, npx, &["--yes", "wrangler", command], false, Duration::from_secs(300))
+}
+
+pub fn logged_in(folder: &Path) -> bool {
+    let who = wrangler(folder, "whoami");
+    who.ok && !who.output.contains("not authenticated")
+}
+
+/// Wrangler sam otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
+pub fn login(folder: &Path) -> Result<(), String> {
+    let result = wrangler(folder, "login");
+    result.ok.then_some(()).ok_or(result.output)
+}
+
+#[derive(Serialize)]
+pub struct Deploy {
+    ok: bool,
+    url: Option<String>,
+    log: String,
+}
+
+fn address(output: &str) -> Option<String> {
+    // przy własnej domenie wrangler wypisuje „  nazwa.pl (custom domain)” bez adresu workers.dev
+    if let Some(host) = output.lines().find_map(|line| line.trim().strip_suffix(" (custom domain)")) {
+        return Some(format!("https://{host}"));
+    }
+    let start = output.split_whitespace().find(|word| word.starts_with("https://") && word.trim_end_matches('/').ends_with(".workers.dev"))?;
+    Some(start.to_string())
+}
+
+/// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
+pub fn deploy(folder: &Path) -> Result<Deploy, String> {
+    let dir = config_dir(folder).ok_or_else(|| tr("The project has no wrangler config yet.", "Projekt nie ma jeszcze pliku wrangler.").to_string())?;
+    if let Some(failed) = check::all(&dir).into_iter().find(|c| !c.ok) {
+        let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie");
+        return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
+    }
+    let result = wrangler(&dir, "deploy");
+    let url = address(&result.output).filter(|_| result.ok);
+    DEPLOYED.lock().unwrap().extend(url.clone());
+    Ok(Deploy { ok: result.ok, url, log: result.output })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_and_address() {
+        let dir = std::env::temp_dir().join(format!("koordo-cloud-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::create_dir_all(dir.join("website")).unwrap();
+        std::fs::write(dir.join("node_modules/wrangler.toml"), "").unwrap();
+        assert_eq!(config_dir(&dir), None);
+        std::fs::write(dir.join("website/wrangler.jsonc"), "{}").unwrap();
+        assert_eq!(config_dir(&dir), Some(dir.join("website")));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(address("Uploaded\n  https://moja.ktos.workers.dev\nDone").as_deref(), Some("https://moja.ktos.workers.dev"));
+        assert_eq!(address("https://developers.cloudflare.com/workers"), None);
+        assert_eq!(address("Deployed demo triggers
+  example.com (custom domain)
+").as_deref(), Some("https://example.com"));
+    }
+}
