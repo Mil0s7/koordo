@@ -67,7 +67,7 @@ export function App() {
         problem = t(`Could not load the history (${e}). Fix or delete historia.json; I will not overwrite it.`, `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`);
       }
       let first = projects.map((c) => s.restore(s.newProject(c), history.current[c.folder]));
-      if (problem) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
+      if (problem && first.length) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
       if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.')}`, Date.now()), ...first.slice(1)];
       setState({ projects: first, current: 0 });
     });
@@ -254,7 +254,7 @@ export function App() {
 
   if (!state) return null;
   const project = state.projects[state.current];
-  const folder = project.config.folder;
+  const folder = project?.config.folder;
 
   const openMenu = (e: React.MouseEvent, items: MenuState['items']) => {
     e.preventDefault();
@@ -338,6 +338,71 @@ export function App() {
     localStorage.setItem('channels', String(next));
   };
 
+  const rail = (
+    <nav className="rail">
+      {state.projects.map((p, i) => (
+        <button
+          key={p.config.folder}
+          className={i === state.current ? 'server active' : 'server'}
+          style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
+          title={`${s.folderName(p.config.folder)}\n${p.config.folder}\n${t('Right-click: add an agent or a role', 'Prawy klik: dodaj agenta lub rolę')}`}
+          onClick={() => setState({ ...state, current: i })}
+          onContextMenu={(e) => openMenu(e, projectMenu(i))}
+        >
+          <span><Face folder={p.config.folder} /></span>
+          {s.runningIds({ projects: [p], current: 0 }).length > 0 ? (
+            <i className="dot busy" />
+          ) : (
+            servers.some((x) => x.running && x.folder === p.config.folder) && <i className="dot on" />
+          )}
+        </button>
+      ))}
+      <button className="server add" title={t('Add project', 'Dodaj projekt')} onClick={addProject}>
+        <span>+</span>
+      </button>
+      <Usage running={s.runningIds(state).length} />
+      {account.config && (
+        <button
+          className={`account${account.state === 'online' ? ' online' : ''}`}
+          title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej')}
+          aria-label={account.email ?? t('Sign in', 'Zaloguj')}
+          onClick={() => setSettings(true)}
+        >
+          {account.email ? (
+            account.email[0].toUpperCase()
+          ) : (
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="8.5" r="3.5" />
+              <path d="M4.5 20c.8-4 4-6 7.5-6s6.7 2 7.5 6" />
+            </svg>
+          )}
+        </button>
+      )}
+      <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2.5l1.2 2.6 2.8-.7.7 2.8 2.9.9-1.2 2.6 2.1 2-2.1 2 1.2 2.6-2.9.9-.7 2.8-2.8-.7L12 21.5l-1.2-2.6-2.8.7-.7-2.8-2.9-.9 1.2-2.6-2.1-2 2.1-2-1.2-2.6 2.9-.9.7-2.8 2.8.7z" />
+        </svg>
+      </button>
+    </nav>
+  );
+
+  if (!project) {
+    return (
+      <div className="app">
+        {rail}
+        <div className="channels" style={{ width }} />
+        <main className="pick">
+          <h2>{t('Choose your project', 'Wybierz swój projekt')}</h2>
+          <p>{t('Pick a folder with your code. The team, channels and skills appear after that.', 'Wskaż folder z kodem. Zespół, kanały i skille pojawią się dopiero potem.')}</p>
+          <button onClick={addProject}>{t('Add project', 'Dodaj projekt')}</button>
+        </main>
+        <aside className="team" />
+        {menu && <Menu menu={menu} close={closeMenu} />}
+        {settings && <Settings busy={false} close={() => setSettings(false)} />}
+      </div>
+    );
+  }
   const open = project.notes.filter((n) => n.kind === 'decision' && !n.answer).length;
   return (
     <div
@@ -350,52 +415,7 @@ export function App() {
         if (!(e.target as Element).closest('input, textarea') && !window.getSelection()?.toString()) e.preventDefault();
       }}
     >
-      <nav className="rail">
-        {state.projects.map((p, i) => (
-          <button
-            key={p.config.folder}
-            className={i === state.current ? 'server active' : 'server'}
-            style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
-            title={`${s.folderName(p.config.folder)}\n${p.config.folder}\n${t('Right-click: add an agent or a role', 'Prawy klik: dodaj agenta lub rolę')}`}
-            onClick={() => setState({ ...state, current: i })}
-            onContextMenu={(e) => openMenu(e, projectMenu(i))}
-          >
-            <span><Face folder={p.config.folder} /></span>
-            {s.runningIds({ projects: [p], current: 0 }).length > 0 ? (
-              <i className="dot busy" />
-            ) : (
-              servers.some((x) => x.running && x.folder === p.config.folder) && <i className="dot on" />
-            )}
-          </button>
-        ))}
-        <button className="server add" title={t('Add project', 'Dodaj projekt')} onClick={addProject}>
-          <span>+</span>
-        </button>
-        <Usage running={s.runningIds(state).length} />
-        {account.config && (
-          <button
-            className={`account${account.state === 'online' ? ' online' : ''}`}
-            title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej')}
-            aria-label={account.email ?? t('Sign in', 'Zaloguj')}
-            onClick={() => setSettings(true)}
-          >
-            {account.email ? (
-              account.email[0].toUpperCase()
-            ) : (
-              <svg viewBox="0 0 24 24">
-                <circle cx="12" cy="8.5" r="3.5" />
-                <path d="M4.5 20c.8-4 4-6 7.5-6s6.7 2 7.5 6" />
-              </svg>
-            )}
-          </button>
-        )}
-        <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
-          <svg viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M12 2.5l1.2 2.6 2.8-.7.7 2.8 2.9.9-1.2 2.6 2.1 2-2.1 2 1.2 2.6-2.9.9-.7 2.8-2.8-.7L12 21.5l-1.2-2.6-2.8.7-.7-2.8-2.9-.9 1.2-2.6-2.1-2 2.1-2-1.2-2.6 2.9-.9.7-2.8 2.8.7z" />
-          </svg>
-        </button>
-      </nav>
+      {rail}
       <div className="channels" style={{ width }}>
         <button className="project" onClick={(e) => openMenu(e, projectMenu(state.current))} onContextMenu={(e) => openMenu(e, projectMenu(state.current))}>
           <i className="tile" style={{ '--color': s.ROLE_COLORS[state.current % s.ROLE_COLORS.length] } as React.CSSProperties}>

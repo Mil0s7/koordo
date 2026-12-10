@@ -75,9 +75,13 @@ struct AgentEvent<'a> {
 #[tauri::command]
 fn load(lang: String) -> Loaded {
     engine::POLISH.store(lang == "pl", std::sync::atomic::Ordering::Relaxed);
-    let (mut projects, error) = match engine::load(std::fs::read_to_string(CONFIG).ok().as_deref()) {
-        Ok(projects) => (projects, None),
-        Err(error) => (engine::load(None).expect("ustawienia domyślne"), Some(error)),
+    let (mut projects, error) = match std::fs::read_to_string(CONFIG).ok().as_deref() {
+        // pierwsze uruchomienie: bez projektu, bo bieżący folder to folder programu
+        None => (Vec::new(), None),
+        Some(text) => match engine::load(Some(text)) {
+            Ok(projects) => (projects, None),
+            Err(error) => (engine::load(None).expect("ustawienia domyślne"), Some(error)),
+        },
     };
     // „.” zamieniamy na pełną ścieżkę, żeby projekt miał nazwę
     for project in &mut projects {
