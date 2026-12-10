@@ -91,7 +91,13 @@ time { font-size: 12px; color: var(--muted); }
 .text h1, .text h2, .text h3 { font-size: 18px; color: #fff; margin-top: 12px; }
 .text code { font: 14px 'Cascadia Code', Consolas, monospace; background: var(--input); border-radius: 4px; padding: 1px 5px; }
 .text pre { background: var(--rail); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; white-space: pre; overflow-wrap: normal; }
-.text pre code { background: none; padding: 0; }
+.text pre code { background: none; padding: 0; font-size: 13px; line-height: 1.5; }
+.codebox { position: relative; }
+.codebox pre { margin: 0; background: var(--bar); padding: 12px 44px 12px 14px; }
+.codebox .copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
+.codebox:hover .copy, .codebox .copy:focus-visible { opacity: 1; }
+.codebox .copy:hover { color: var(--text); }
+.codebox .copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .text a { color: #8ea1ff; }
 .card.sheet { display: block; width: fit-content; max-width: 100%; margin: 8px 0; padding: 0; overflow-x: auto; animation: none; }
 .sheet table { border-collapse: collapse; font-size: 14px; }

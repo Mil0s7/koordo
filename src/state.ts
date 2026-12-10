@@ -322,8 +322,8 @@ export function forAgent(text: string): string {
   }
   if (wantsSupabase(text)) {
     const supabase = t(
-      'do NOT sign in, link or create a Supabase project yourself, and do not run the supabase CLI for that. The user does it with the Supabase card of the app. Only help with project files if needed.',
-      'NIE loguj się, NIE łącz i NIE zakładaj projektu Supabase sam ani przez CLI supabase. Robi to użytkownik na karcie Supabase w programie. Pomóż tylko z plikami projektu, jeśli trzeba.',
+      'do NOT sign in, link or create a Supabase project yourself. The user does it with the Supabase card of the app. Once a project is linked you do have the supabase tools for it (queries, migrations, logs): use them instead of asking the user to paste SQL.',
+      'NIE loguj się, NIE łącz i NIE zakładaj projektu Supabase sam. Robi to użytkownik na karcie Supabase w programie. Gdy projekt jest połączony, masz do niego narzędzia supabase (zapytania, migracje, logi): używaj ich zamiast prosić użytkownika o wklejanie SQL.',
     );
     return `${text}
 

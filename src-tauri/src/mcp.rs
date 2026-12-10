@@ -59,7 +59,26 @@ pub fn servers(folder: &Path) -> Vec<Server> {
             }
         }
     }
+    // projekt wybrany na karcie Supabase dostaje serwer ograniczony do tego jednego projektu, bez dopisywania czegokolwiek do plików projektu
+    if let (Some(project), true) = (crate::supabase::linked(folder), found.iter().all(|s| s.name != "supabase")) {
+        let run = ["npx", "-y", "@supabase/mcp-server-supabase@latest"].map(String::from);
+        // Windows uruchamia npx przez cmd
+        let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
+        found.push(Server { name: "supabase".into(), url: None, command: [command, vec![format!("--project-ref={}", project.id)]].concat(), headers: Map::new(), env: Map::new() });
+    }
     found
+}
+
+/// Token Supabase dochodzi dopiero przy starcie agenta i tylko do serwera z karty. Bez zalogowanego CLI serwera nie ma.
+pub fn secrets(all: &mut Vec<Server>) {
+    let ours = |s: &Server| s.name == "supabase" && s.env.is_empty() && s.command.last().is_some_and(|w| w.starts_with("--project-ref="));
+    if !all.iter().any(ours) {
+        return;
+    }
+    match crate::supabase::token() {
+        Some(token) => all.iter_mut().filter(|s| ours(s)).for_each(|s| drop(s.env.insert("SUPABASE_ACCESS_TOKEN".into(), json!(token)))),
+        None => all.retain(|s| !ours(s)),
+    }
 }
 
 /// Argumenty dla Claude: tylko wybrane serwery i zgoda na ich narzędzia.

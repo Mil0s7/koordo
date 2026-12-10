@@ -728,7 +728,11 @@ pub fn start(
 ) -> Result<Run, String> {
     let tool = agent.tool;
     let role = if agent.role.is_empty() { tr("programming helper", "pomocnik programisty") } else { &agent.role };
-    let all = mcp::servers(folder);
+    let mut all = mcp::servers(folder);
+    // token tylko wtedy, gdy serwer Supabase jest włączony (czytanie trwa chwilę)
+    if enabled.iter().any(|n| n == "supabase") {
+        mcp::secrets(&mut all);
+    }
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
     let mut system = format!(
         "{}: {role}. {instructions}\n{}",

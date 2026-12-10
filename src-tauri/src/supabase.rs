@@ -88,6 +88,38 @@ pub fn connect(folder: &Path, id: &str) -> Result<Project, String> {
     Ok(project)
 }
 
+/// Token zalogowanego CLI z Menedżera poświadczeń Windows. Czytany przy starcie agenta, tylko dla serwera MCP; nigdzie go nie zapisujemy.
+pub fn token() -> Option<String> {
+    // ponytail: PowerShell przy każdym starcie agenta (ok. pół sekundy); zapamiętać, gdyby przeszkadzało
+    const SCRIPT: &str = r#"
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public class Cred {
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CredRead(string t, int type, int f, out IntPtr p);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct C { public int Flags, Type; public string Target, Comment; public long Written; public int Size; public IntPtr Blob; public int Persist, Count; public IntPtr Attrs; public string Alias, User; }
+  public static string Hex() { IntPtr p; if (!CredRead("Supabase CLI:supabase", 1, 0, out p)) return ""; C c = (C)Marshal.PtrToStructure(p, typeof(C)); byte[] b = new byte[c.Size]; Marshal.Copy(c.Blob, b, 0, c.Size); return BitConverter.ToString(b).Replace("-", ""); }
+}
+"@
+[Cred]::Hex()
+"#;
+    let file = std::env::temp_dir().join("koordo-cred.ps1");
+    std::fs::write(&file, SCRIPT).ok()?;
+    let out = hidden("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).output().ok()?;
+    let _ = std::fs::remove_file(&file);
+    let hex = String::from_utf8_lossy(&out.stdout);
+    let bytes: Vec<u8> = (0..hex.trim().len() / 2).filter_map(|i| u8::from_str_radix(&hex.trim()[i * 2..i * 2 + 2], 16).ok()).collect();
+    find_token(&bytes)
+}
+
+/// Token `sbp_…` w zawartości wpisu, zapisanej jako UTF-16 (Windows) albo UTF-8.
+fn find_token(bytes: &[u8]) -> Option<String> {
+    let wide: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    [String::from_utf16_lossy(&wide), String::from_utf8_lossy(bytes).into_owned()].iter().find_map(|text| {
+        let start = text.find("sbp_")?;
+        Some(text[start..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
+    })
+}
+
 /// Hasło bazy: nowe, losowe i nigdzie nie zapisane; w panelu Supabase można je zresetować.
 fn password() -> String {
     (0..3).map(|_| format!("{:016x}", RandomState::new().build_hasher().finish())).collect()
@@ -118,6 +150,21 @@ mod tests {
         assert!(login("hello").is_err());
         assert!(login("sbp_x\"; calc").is_err());
         assert_eq!(password().len(), 48);
+    }
+
+    #[test]
+    fn finds_the_token_in_both_encodings() {
+        let wide: Vec<u8> = "sbp_abc123".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(find_token(&wide).as_deref(), Some("sbp_abc123"));
+        assert_eq!(find_token(b"x sbp_abc123 y").as_deref(), Some("sbp_abc123"));
+        assert_eq!(find_token(b"nothing"), None);
+    }
+
+    /// Wymaga zalogowanego CLI: `cargo test -- --ignored reads_the_cli_token`
+    #[test]
+    #[ignore]
+    fn reads_the_cli_token() {
+        assert!(token().is_some_and(|t| t.starts_with("sbp_") && t.len() > 20));
     }
 
     #[test]

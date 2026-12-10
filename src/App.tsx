@@ -193,7 +193,11 @@ export function App() {
     // projekt Supabase wybrany albo założony na karcie
     const linked = (event: Event) => {
       const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
-      update(folder, (p) => s.say(p, 'koordo', s.YELLOW, `✓ Supabase: ${created ? t('created and connected', 'założono i połączono') : t('connected', 'połączono')} “${name}”`, Date.now()));
+      // połączenie włącza agentom narzędzia Supabase dla tego jednego projektu (wyłączysz w pasku bocznym)
+      update(folder, (p) => ({
+        ...s.say(p, 'koordo', s.YELLOW, `✓ Supabase: ${created ? t('created and connected', 'założono i połączono') : t('connected', 'połączono')} “${name}”`, Date.now()),
+        config: { ...p.config, mcp: [...new Set([...p.config.mcp, 'supabase'])] },
+      }));
     };
     window.addEventListener('supabase-linked', linked);
     return () => {
