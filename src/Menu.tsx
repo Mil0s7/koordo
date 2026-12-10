@@ -1,6 +1,8 @@
 // Menu pod prawym klikiem jak na Discordzie, z podmenu i (dla modeli) szukaniem.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
+import type { Tool } from './state.ts';
 
 export type Item =
   | 'sep'
@@ -9,6 +11,8 @@ export type Item =
       onClick?: () => void;
       color?: string;
       checked?: boolean;
+      /** logo narzędzia przed napisem */
+      tool?: Tool;
       disabled?: boolean;
       children?: Item[];
       /** podmenu z polem szukania; wartość to „użyj tego, co wpisane” */
@@ -36,14 +40,16 @@ function List({ items, close, custom }: { items: Item[]; close: () => void; cust
             <div key={i} className="menu-row" onMouseEnter={() => setOpen(i)}>
               <button
                 disabled={item.disabled}
-                style={{ color: item.color }}
+                className={item.color ? 'danger' : undefined}
+                style={{ color: item.color, '--danger': item.color } as React.CSSProperties}
                 onClick={() => {
                   if (item.children) return setOpen(i);
                   item.onClick?.();
                   close();
                 }}
               >
-                <span>{item.label}</span>
+                {item.tool && <Avatar name="" color="" tool={item.tool} size={20} />}
+                <span className="label">{item.label}</span>
                 {item.checked !== undefined && <span className={item.checked ? 'check on' : 'check'} />}
                 {item.children && <span className="arrow">›</span>}
               </button>

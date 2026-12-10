@@ -305,6 +305,12 @@ export function onlyRun(text: string): boolean {
   return wantsRun(text) && t.split(/\s+/).length <= 12 && !/\b(i|oraz|potem|pozniej|ale|jesli|zeby|and|then|but|if|so)\b/.test(t);
 }
 
+/** „@Nazwa treść” kieruje wiadomość do tego agenta; dłuższa nazwa wygrywa („Claude 2” przed „Claude”). */
+export function addressee(agents: Agent[], text: string): { to?: string; text: string } {
+  const lead = [...agents].sort((a, b) => b.name.length - a.name.length).find((a) => text.toLowerCase().startsWith(`@${a.name.toLowerCase()} `));
+  return lead ? { to: lead.name, text: text.slice(lead.name.length + 2).trim() } : { text };
+}
+
 const plain = (text: string) => text.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, '');
 
 /**

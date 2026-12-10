@@ -95,7 +95,7 @@ function Step({ step, done }: { step: string; done?: boolean }) {
 }
 
 // memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
-const Message = memo(function Message({ post, known }: { post: Post; known: Known }) {
+export const Message = memo(function Message({ post, known }: { post: Post; known: Known }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => post.text.startsWith(`@${a.name} `)) : undefined;
   const text = (
@@ -320,6 +320,24 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
   const images = attached[project.config.folder] ?? [];
   const setImages = (folder: string, change: (old: string[]) => string[]) => setAttached((a) => ({ ...a, [folder]: change(a[folder] ?? []) }));
   const [problem, setProblem] = useState('');
+  // podpowiedzi po „@”: wybór agenta, do którego piszesz
+  const [at, setAt] = useState<{ start: number; query: string; index: number } | null>(null);
+  const options = at ? project.config.agents.filter((a) => a.name.toLowerCase().startsWith(at.query.toLowerCase())) : [];
+  const watch = (value: string, caret: number) => {
+    const before = value.slice(0, caret);
+    const start = before.lastIndexOf('@');
+    const query = before.slice(start + 1);
+    const ok = start >= 0 && (start === 0 || /\s/.test(before[start - 1])) && !query.includes('\n') && project.config.agents.some((a) => a.name.toLowerCase().startsWith(query.toLowerCase()));
+    setAt(ok ? { start, query, index: 0 } : null);
+  };
+  const choose = (name: string) => {
+    if (!at) return;
+    // program sam dopisuje „@nick” do wiadomości, więc wpisany fragment znika
+    setDraft(draft.slice(0, at.start) + draft.slice(at.start + 1 + at.query.length));
+    select(name);
+    setAt(null);
+    input.current?.focus();
+  };
   const attach = (files: FileList) => {
     const folder = project.config.folder;
     setProblem('');
@@ -446,16 +464,28 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             {problem && <small>{problem}</small>}
           </div>
         )}
+        {at && options.length > 0 && (
+          <div className="mention-list" role="listbox" onMouseDown={(e) => e.preventDefault()}>
+            {options.map((a, i) => (
+              <button key={a.name} role="option" aria-selected={i === at.index} className={i === at.index ? 'on' : ''} onMouseEnter={() => setAt({ ...at, index: i })} onClick={() => choose(a.name)}>
+                <Avatar name={a.name} color={agentColor(project.config, a.name)} tool={a.tool} size={22} />
+                <b style={{ color: agentColor(project.config, a.name) }}>{a.name}</b>
+                <small>{a.role}</small>
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           ref={input}
           rows={1}
           value={draft}
           placeholder={
             busy
-              ? t(`${to} is working… write anyway, it will get this next`, `${to} pracuje… pisz śmiało, dostanie to zaraz po`)
-              : t(`Message ${to}  (Shift+Enter: new line)`, `Napisz do: ${to}  (Shift+Enter: nowa linia)`)
+              ? t(`@${to} is working… write anyway, it will get this next`, `@${to} pracuje… pisz śmiało, dostanie to zaraz po`)
+              : t(`@${to}  (Shift+Enter: new line)`, `@${to}  (Shift+Enter: nowa linia)`)
           }
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => (setDraft(e.target.value), watch(e.target.value, e.target.selectionStart))}
+          onBlur={() => setAt(null)}
           onPaste={(e) => {
             // gdy w schowku jest też tekst (np. z arkusza), wkleja się tekst
             if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;
@@ -463,6 +493,12 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             attach(e.clipboardData.files);
           }}
           onKeyDown={(e) => {
+            if (at && options.length) {
+              const move = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+              if (move) return e.preventDefault(), setAt({ ...at, index: (at.index + move + options.length) % options.length });
+              if (e.key === 'Enter' || e.key === 'Tab') return e.preventDefault(), choose(options[at.index].name);
+              if (e.key === 'Escape') return e.preventDefault(), setAt(null);
+            }
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
             bottom.current = true;

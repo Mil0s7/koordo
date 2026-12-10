@@ -131,7 +131,7 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
 
 /// Konfiguracja dla OpenCode (`OPENCODE_CONFIG_CONTENT`): wybrane włączone, reszta z projektu wyłączona.
 /// Pisać może, ale poleceń nie uruchamia i nie wychodzi poza projekt, bo nie ma piaskownicy ani kontroli.
-pub fn opencode_config(all: &[Server], on: &[String]) -> String {
+pub fn opencode_config(all: &[Server], on: &[String], read_only: bool) -> String {
     let list: Map<String, Value> = all
         .iter()
         .map(|s| {
@@ -143,7 +143,9 @@ pub fn opencode_config(all: &[Server], on: &[String]) -> String {
             (s.name.clone(), v)
         })
         .collect();
-    json!({ "mcp": list, "permission": { "edit": "allow", "bash": "deny", "external_directory": "deny" } }).to_string()
+    // ta rola ma nie pisać (dowodzący i recenzent przy Programiście), więc edycję blokuje samo narzędzie, nie tylko instrukcja
+    let edit = if read_only { "deny" } else { "allow" };
+    json!({ "mcp": list, "permission": { "edit": edit, "bash": "deny", "external_directory": "deny" } }).to_string()
 }
 
 #[cfg(test)]
@@ -163,7 +165,9 @@ mod tests {
         assert!(claude_args(&[]).is_empty() && codex_args(&[]).is_empty());
         assert_eq!(claude_args(&all[1..])[3], "mcp__cli");
         assert!(codex_args(&all[1..]).contains(&r#"mcp_servers.cli.args=["-y","srv"]"#.to_string()));
-        let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()])).unwrap();
+        let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()], false)).unwrap();
         assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
+        let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();
+        assert_eq!((&locked["permission"]["edit"], &config["permission"]["edit"]), (&json!("deny"), &json!("allow")));
     }
 }

@@ -17,6 +17,7 @@ export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c
     const note = !account ? t(' (checking…)', ' (sprawdzam…)') : account.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)');
     return {
       label: s.TITLES[tool] + note,
+      tool,
       disabled: !account?.loggedIn,
       onClick: () =>
         change({ ...config, agents: [...config.agents, { name: s.freeName(config, s.TITLES[tool]), tool, model: '', effort: '', role: '' }] }),

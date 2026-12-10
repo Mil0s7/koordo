@@ -344,3 +344,12 @@ test('jedno zdanie recenzenta zastępuje listę opisów', () => {
   const state = s.applyEvent({ projects: [base], current: 0 } as unknown as s.State, { run: 1, kind: 'text', data: 'OK\n```koordo\n{"commit":"Redesign the homepage"}\n```' }, 0);
   assert.equal(s.commitMessage(state.projects[0].commits, []), 'Redesign the homepage');
 });
+
+test('„@Nazwa treść” kieruje wiadomość do agenta, dłuższa nazwa wygrywa', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const agents = [agent('Claude', 'Koordynator'), agent('Claude 2', 'Programista')];
+  assert.deepEqual(s.addressee(agents, '@Claude 2 popraw to'), { to: 'Claude 2', text: 'popraw to' });
+  assert.deepEqual(s.addressee(agents, '@claude cześć'), { to: 'Claude', text: 'cześć' });
+  assert.deepEqual(s.addressee(agents, 'bez adresata @Claude'), { text: 'bez adresata @Claude' });
+  assert.deepEqual(s.addressee(agents, '@Nikt hej'), { text: '@Nikt hej' });
+});

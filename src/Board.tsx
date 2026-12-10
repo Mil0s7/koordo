@@ -1,8 +1,10 @@
 // Kanały #pomysły, #budowa i #decyzje: listy tego, co agenci odłożyli z rozmowy.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { t } from './i18n.ts';
 import type { Item, MenuState } from './Menu.tsx';
-import { RED, type Kind, type Note, type Project } from './state.ts';
+import { Message } from './Chat.tsx';
+import type { Known } from './mentions.ts';
+import { agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project } from './state.ts';
 
 export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
   ideas: { kind: 'idea', empty: t('Ideas from the #general chat land here.', 'Tu trafią pomysły z rozmowy na #ogólny.') },
@@ -24,6 +26,12 @@ type Props = {
 export function Board({ project, channel, change, answer, openMenu }: Props) {
   const board = BOARDS[channel];
   const notes = project.notes.filter((n) => n.kind === board.kind);
+  const key = JSON.stringify({
+    agents: project.config.agents.map((a) => ({ name: a.name, color: agentColor(project.config, a.name) })),
+    projects: [{ folder: project.config.folder, color: ROLE_COLORS[0] }],
+  });
+  const [draft, setDraft] = useState('');
+  const known = useMemo(() => JSON.parse(key) as Known, [key]);
 
   const menu = (note: Note) => (): Item[] => {
     const move = (label: string, kind: Kind): Item => ({
@@ -43,22 +51,43 @@ export function Board({ project, channel, change, answer, openMenu }: Props) {
         <span className="hash">#</span>
         {channelName(channel)}
       </div>
-      <div className="board">
+      <div className="messages board">
         {notes.length === 0 && <p className="empty">{board.empty}</p>}
-        {notes.map((note) => (
-          <article className="note" key={note.id} onContextMenu={(e) => openMenu(e, menu(note))}>
-            <div className="text">{note.text}</div>
-            <small>
-              {note.by}
-              {note.kind === 'task' && t(' · waiting', ' · czeka')}
-            </small>
-            {note.kind === 'decision' && <Answer note={note} answer={answer} />}
-            <button className="more" title={t('More', 'Więcej')} onClick={(e) => openMenu(e, menu(note))}>
-              ⋯
-            </button>
-          </article>
-        ))}
+        {notes.map((note) => {
+          const agent = project.config.agents.find((x) => x.name === note.by);
+          // czas bierzemy z numeru notatki, który zaczyna się od chwili zapisu
+          const at = Number(note.id.split('-')[0]);
+          const time = at > 1e12 ? `${new Date(at).toLocaleDateString(t('en-GB', 'pl-PL'), { day: 'numeric', month: 'short', year: 'numeric' })}, ${clock(at)}` : '';
+          const post = { author: note.by, color: agentColor(project.config, note.by), tool: agent?.tool, time, text: note.text };
+          return (
+            <div className="note" key={note.id} onContextMenu={(e) => openMenu(e, menu(note))}>
+              <Message post={post} known={known} />
+              {note.kind === 'task' && <small className="waiting">{t('waiting', 'czeka')}</small>}
+              {note.kind === 'decision' && (note.answer ? <Message post={{ author: ME, color: '#fff', time: '', text: note.answer }} known={known} /> : <Answer note={note} answer={answer} />)}
+              <button className="more" title={t('More', 'Więcej')} onClick={(e) => openMenu(e, menu(note))}>
+                ⋯
+              </button>
+            </div>
+          );
+        })}
       </div>
+      {board.kind === 'idea' && (
+        <div className="composer">
+          <textarea
+            rows={1}
+            value={draft}
+            placeholder={t('Write an idea and press Enter', 'Wpisz pomysł i naciśnij Enter')}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              if (!draft.trim()) return;
+              change([...project.notes, { id: `${Date.now()}-0`, kind: 'idea', text: draft.trim(), by: ME }]);
+              setDraft('');
+            }}
+          />
+        </div>
+      )}
     </main>
   );
 }

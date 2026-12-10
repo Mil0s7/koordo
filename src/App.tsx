@@ -267,7 +267,9 @@ export function App() {
       return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
     });
 
-  const send = (text: string, images: string[] = [], to = project.selected) => {
+  const send = (typed: string, images: string[] = [], chosen = project.selected) => {
+    // napisane „@Nazwa …” kieruje wiadomość do tego agenta
+    const { to = chosen, text } = s.addressee(project.config.agents, typed);
     const agent = project.config.agents.find((a) => a.name === to);
     if (!text && !images.length) return false;
     if (s.wantsCloud(text)) card(folder, 'cloud', true);
