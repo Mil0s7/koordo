@@ -43,12 +43,18 @@ fn verify(before: State<Before>, folder: PathBuf, run: u64, since: u64) -> check
 
 // folderem programu jest bieżący folder: tam leżą ustawienia i start.bat
 #[tauri::command(async)]
-fn update_check() -> Result<update::Update, String> {
-    update::check(".".as_ref())
+fn update_check(app: tauri::AppHandle) -> Result<update::Update, String> {
+    update::check(".".as_ref(), &app.package_info().version.to_string())
 }
 
 #[tauri::command(async)]
 fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
+    // zainstalowany z instalatora: pobieramy nowy instalator i zamykamy program
+    if !update::installed_from_git(".".as_ref()) {
+        update::install()?;
+        app.exit(0);
+        return Ok(());
+    }
     update::apply(".".as_ref())?;
     // w trybie dev narzędzia same przebudują zmienione pliki
     if !cfg!(debug_assertions) {

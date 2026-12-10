@@ -21,7 +21,6 @@ function RemoteWork() {
       .catch((error) => setMessage(String(error.message ?? error)))
       .finally(() => setBusy(false));
   };
-  if (!r.config) return <p>{t('Not available: remote.json is missing next to koordo.json.', 'Niedostępne: brakuje pliku remote.json obok koordo.json.')}</p>;
   if (!r.email)
     return (
       <>
@@ -93,8 +92,12 @@ export function Settings({ busy, close }: { busy: boolean; close: () => void }) 
             </button>
           ))}
         </div>
-        <h3>{t('Remote work', 'Praca zdalna')}</h3>
-        <RemoteWork />
+        {remote.useRemote().config && (
+          <>
+            <h3>{t('Remote work', 'Praca zdalna')}</h3>
+            <RemoteWork />
+          </>
+        )}
         <h3>
           {t('Updates', 'Aktualizacje')}
           {update && <small> · {update.current}</small>}
