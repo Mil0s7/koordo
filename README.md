@@ -26,21 +26,24 @@ Koordo is a desktop app that runs Claude Code, Codex and OpenCode as one team in
 - Ideas, tasks and open questions are filed into `#ideas`, `#build` and `#decisions`.
 - Agents keep their conversation between messages, and you see the steps they take.
 - Starts your project's dev server inside the app, with its log and a stop button.
+- When work is done, **Ready to ship** cards send it to GitHub and deploy it to Cloudflare with one click. A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project.
+- Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.
 - Shows the project's MCP servers (off until you switch them on), skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key.
 - English and Polish interface.
-- Updates itself from GitHub: open settings (bottom left), see what is new and click **Update and restart**.
+- Updates itself from GitHub when installed from source: open settings (bottom left), see what is new and click **Update and restart**. The installer does not update itself yet, so download the new release.
 
-## Requirements
+## Install
 
-- Windows 10 or 11 with WebView2 (already there on Windows 11)
-- [Node.js](https://nodejs.org) 24 or newer
-- [Rust](https://rustup.rs) with the MSVC build tools
-- At least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai)
+Download the Windows installer from the [latest release](https://github.com/Mil0s7/koordo/releases/latest) and run it. It is not code-signed yet, so Windows SmartScreen may warn on the first run.
+
+You need at least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai). Windows 10 or 11 with WebView2 (already there on Windows 11).
 
 Koordo uses your own accounts through those command-line tools. It has no server of its own.
 
-## Run it
+## Run it from source
+
+You also need [Node.js](https://nodejs.org) 24 or newer and [Rust](https://rustup.rs) with the MSVC build tools.
 
 ```bat
 git clone https://github.com/Mil0s7/koordo.git
