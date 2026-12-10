@@ -5,6 +5,7 @@ import { Board, BOARDS, channelName } from './Board.tsx';
 import { Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { lang, t } from './i18n.ts';
+import * as remote from './remote.ts';
 import { Settings } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
@@ -17,6 +18,7 @@ let lastRun = Date.now();
 
 export function App() {
   const [state, setState] = useState<s.State>();
+  const account = remote.useRemote();
   const [accounts, setAccounts] = useState<s.Accounts>({});
   const [menu, setMenu] = useState<MenuState>();
   const [servers, setServers] = useState<s.Server[]>([]);
@@ -39,6 +41,16 @@ export function App() {
   const update = useCallback((folder: string, change: (p: s.Project) => s.Project) => {
     setState((st) => st && { ...st, projects: st.projects.map((p) => (p.config.folder === folder ? change(p) : p)) });
   }, []);
+
+  // praca zdalna: raz przy starcie, a potem przeglądarka dostaje świeży stan po każdej zmianie
+  useEffect(() => {
+    void remote.init();
+  }, []);
+  useEffect(() => {
+    if (!state) return;
+    remote.setSource(() => s.snapshot(state));
+    remote.changed();
+  }, [state]);
 
   useEffect(() => {
     const unlisten = listen<s.AgentEvent>('agent', (e) => setState((st) => st && s.applyEvent(st, e.payload, Date.now())));
@@ -178,7 +190,14 @@ export function App() {
       update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
     };
     window.addEventListener('deployed', deployed);
+    // projekt Supabase wybrany albo założony na karcie
+    const linked = (event: Event) => {
+      const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
+      update(folder, (p) => s.say(p, 'koordo', s.YELLOW, `✓ Supabase: ${created ? t('created and connected', 'założono i połączono') : t('connected', 'połączono')} “${name}”`, Date.now()));
+    };
+    window.addEventListener('supabase-linked', linked);
     return () => {
+      window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('connected', connected);
       window.removeEventListener('deployed', deployed);
@@ -349,6 +368,23 @@ export function App() {
           <span>+</span>
         </button>
         <Usage running={s.runningIds(state).length} />
+        {account.config && (
+          <button
+            className={`account${account.state === 'online' ? ' online' : ''}`}
+            title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej')}
+            aria-label={account.email ?? t('Sign in', 'Zaloguj')}
+            onClick={() => setSettings(true)}
+          >
+            {account.email ? (
+              account.email[0].toUpperCase()
+            ) : (
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="8.5" r="3.5" />
+                <path d="M4.5 20c.8-4 4-6 7.5-6s6.7 2 7.5 6" />
+              </svg>
+            )}
+          </button>
+        )}
         <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
           <svg viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="3" />

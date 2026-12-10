@@ -105,6 +105,18 @@ export type AgentEvent =
 export type Limit = { minutes: number; pct: number; resets: number };
 export type Usage = { tool: Tool; limits: Limit[] };
 
+/** To, co widzi przeglądarka przy pracy zdalnej: ostatnie wiadomości i stan agentów. Bez obrazów i kroków agentów. */
+export type Shot = { projects: { name: string; posts: { author: string; text: string; time: string }[]; agents: { name: string; tool: string; model: string; working: boolean }[] }[] };
+export function snapshot(state: State): Shot {
+  return {
+    projects: state.projects.map((p) => ({
+      name: folderName(p.config.folder),
+      posts: p.posts.slice(-40).map(({ author, text, time }) => ({ author, text: text.slice(0, 4000), time })),
+      agents: p.config.agents.map((a) => ({ name: a.name, tool: a.tool, model: a.model, working: p.chats[a.name]?.run !== undefined })),
+    })),
+  };
+}
+
 /** Czyta cache Claude, linię z logu Codex i odpowiedź OpenCode Go. Okno po terminie resetu liczy od zera. */
 export function parseUsage([claude, codex, opencode]: [string, string, string], now: number): Usage[] {
   const json = (text: string) => {
@@ -258,19 +270,34 @@ const EXPLAIN = /\b(jak (dziala|dzialaja|sie)|co to|czym (jest|sa)|wyjasnij|poro
 // więc lepiej otworzyć ją o raz za dużo: prośbą jest wszystko, co wymienia usługę i nie jest pytaniem o opinię ani wyjaśnienie.
 const ACTION = /\b(zalog|podlacz|podepn|polacz|pocz|dodac|dodaj|dodasz|dopisz|zaloz|stworz|utworz|zrob|nowy|nowego|nowym|postaw|odpal|wlacz|skonfiguruj|ustaw|zintegruj|integr|uzyj|wrzu|wdroz|opublikuj|hostuj|wyslij|wypch|wypush|push|upload|login|logow|connect|link|hook|wire|set ?up|spin|create|deploy|publish|host|put|send|integrate|enable|log ?in|sign ?in|(new|add|use|make|init|start)\b)/;
 
-const wants = (service: RegExp, text: string) => {
+/** Odległość z zamianą sąsiednich liter, więc „suapabse” jest o 2 od „supabase”. */
+function typos(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  return d[a.length][b.length];
+}
+
+// przy literówkach („suapabse”, „cloudfalre”, „gihtub”) nazwa usługi nadal jest nazwą usługi
+const named = (m: string, service: string) => (m.match(/[a-z]+/g) ?? []).some((word) => typos(word, service) <= (service.length > 7 ? 2 : 1));
+
+const wants = (service: string, text: string) => {
   const m = plain(text);
-  return !OPINION.test(m) && !EXPLAIN.test(m) && service.test(m) && ACTION.test(m);
+  return !OPINION.test(m) && !EXPLAIN.test(m) && named(m, service) && ACTION.test(m);
 };
 
 /** Prośba o wysłanie projektu na GitHuba. Otwiera tylko kartę; wysyła dopiero Twoje kliknięcie. */
-export const wantsGithub = (text: string) => wants(/github/, text);
+export const wantsGithub = (text: string) => wants('github', text);
 
 /** Prośba o wrzucenie na Cloudflare albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
-export const wantsCloud = (text: string) => wants(/cloudflare/, text);
+export const wantsCloud = (text: string) => wants('cloudflare', text);
 
 /** Prośba o połączenie z Supabase, zalogowanie albo nowy projekt. Otwiera tylko kartę; konto i projekt wybierasz Ty. */
-export const wantsSupabase = (text: string) => wants(/supabase/, text);
+export const wantsSupabase = (text: string) => wants('supabase', text);
 
 /** Sama prośba, bez drugiego zadania: agent nie jest potrzebny. */
 export function onlyRun(text: string): boolean {

@@ -31,12 +31,14 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
     setDoing(step);
     setError('');
     action()
-      .then(read)
-      .then(() => {
+      .then(async (result) => {
+        await read();
         setToken('');
         setChanging(false);
         if (step !== 'login') {
           window.dispatchEvent(new Event('project-changed'));
+          // ślad na czacie, jak przy wdrożeniu na Cloudflare
+          window.dispatchEvent(new CustomEvent('supabase-linked', { detail: { folder, name: (result as Project).name, created: step === 'create' } }));
           setTimeout(close, 4000);
         }
       })

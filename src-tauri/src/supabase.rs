@@ -28,7 +28,8 @@ fn cli(args: &[&str], stdin: &str) -> Result<String, String> {
         npx.args(["--yes", "supabase"]);
         npx
     };
-    let mut child = command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    // z folderu tymczasowego: CLI zostawia po sobie `supabase/.temp`, a to nie ma trafić do folderów projektów
+    let mut child = command.current_dir(std::env::temp_dir()).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     if let Some(mut pipe) = child.stdin.take() {
         let _ = pipe.write_all(stdin.as_bytes());
     }
@@ -62,6 +63,16 @@ pub fn login(token: &str) -> Result<(), String> {
 
 fn links() -> HashMap<String, Project> {
     std::fs::read_to_string(LINKS).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Czy projekt jest przygotowany pod Supabase: pakiet, folder `supabase` albo zmienna w `.env*`. Z plików `.env` czytamy tylko nazwy.
+pub fn prepared(folder: &Path) -> bool {
+    let package = std::fs::read_to_string(folder.join("package.json")).is_ok_and(|text| text.contains("\"@supabase/"));
+    let env = std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        file.starts_with(".env") && std::fs::read_to_string(entry.path()).is_ok_and(|text| text.lines().any(|l| l.split('=').next().is_some_and(|name| name.to_ascii_uppercase().contains("SUPABASE"))))
+    });
+    package || env || folder.join("supabase/config.toml").is_file()
 }
 
 pub fn linked(folder: &Path) -> Option<Project> {
@@ -107,5 +118,20 @@ mod tests {
         assert!(login("hello").is_err());
         assert!(login("sbp_x\"; calc").is_err());
         assert_eq!(password().len(), 48);
+    }
+
+    #[test]
+    fn detects_a_prepared_project() {
+        let dir = std::env::temp_dir().join(format!("koordo-sb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!prepared(&dir));
+        std::fs::write(dir.join(".env.local.example"), "# komentarz
+NEXT_PUBLIC_SUPABASE_URL=
+").unwrap();
+        assert!(prepared(&dir));
+        std::fs::remove_file(dir.join(".env.local.example")).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"@supabase/supabase-js":"^2"}}"#).unwrap();
+        assert!(prepared(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -163,7 +163,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
-  const [base, setBase] = useState<{ id: string; name: string } | null>(null);
+  const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
   const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
   useEffect(() => {
     const read = () => {
@@ -171,13 +171,13 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       invoke<string | null>('github', { folder: config.folder }).then(setRepo);
       invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
       invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
-      invoke<{ id: string; name: string } | null>('supabase_linked', { folder: config.folder }).then(setBase);
+      invoke<typeof base>('supabase_linked', { folder: config.folder }).then(setBase);
     };
     setServers([]);
     setRepo(null);
     setHosted(null);
     setSite({ config: false, url: null });
-    setBase(null);
+    setBase({ prepared: false, linked: null });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -193,7 +193,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   // serwer MCP Vercela ma już własny wiersz
   const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
   const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
-  if (!server && !repo && vercel === null && !cloudflare && !base && !servers.length) return null;
+  if (!server && !repo && vercel === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
   return (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
@@ -265,16 +265,16 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
           {site.url && <Web url={site.url} />}
         </div>
       )}
-      {base && (
+      {(base.prepared || base.linked) && (
         <div className="mcp repo">
-          <button className="open" title={t('Change the project or sign in again.', 'Zmień projekt albo zaloguj się ponownie.')} onClick={() => openCard('supabase')}>
+          <button className="open" title={t('Sign in, pick or create a project with your own click.', 'Logowanie, wybór albo założenie projektu Twoim kliknięciem.')} onClick={() => openCard('supabase')}>
             <span className="service"><Mark service="supabase" /></span>
             <span className="who">
               <b>Supabase</b>
-              <small>{base.name}</small>
+              <small>{base.linked?.name ?? t('connect', 'połącz')}</small>
             </span>
           </button>
-          <Web url={`https://supabase.com/dashboard/project/${base.id}`} />
+          {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
         </div>
       )}
       {servers.map((m) => {

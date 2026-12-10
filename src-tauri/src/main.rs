@@ -15,6 +15,7 @@ mod supabase;
 
 use engine::{Account, Agent, Config, Event, Tool};
 use serde::Serialize;
+use serde_json::Value;
 use server::Servers;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -229,10 +230,24 @@ fn supabase_status(folder: PathBuf) -> SupabaseStatus {
     SupabaseStatus { projects: supabase::projects(), linked: supabase::linked(&folder) }
 }
 
-/// Bez sieci: tylko to, co program zapamiętał, więc wystarczy do paska bocznego.
+#[derive(Serialize)]
+struct SupabaseSide {
+    prepared: bool,
+    linked: Option<supabase::Project>,
+}
+
+/// Bez sieci: tylko pliki projektu i to, co program zapamiętał, więc wystarczy do paska bocznego.
+#[tauri::command(async)]
+fn supabase_linked(folder: PathBuf) -> SupabaseSide {
+    SupabaseSide { prepared: supabase::prepared(&folder), linked: supabase::linked(&folder) }
+}
+
+/// Adres i klucz publiczny (anon) Supabase, przez który komputer łączy się z przeglądarką. Z pliku obok koordo.json, nie z kodu.
 #[tauri::command]
-fn supabase_linked(folder: PathBuf) -> Option<supabase::Project> {
-    supabase::linked(&folder)
+fn remote_config() -> Option<Value> {
+    let config: Value = serde_json::from_str(&std::fs::read_to_string("remote.json").ok()?).ok()?;
+    let url = config["url"].as_str().filter(|u| u.starts_with("https://") && u.ends_with(".supabase.co"))?;
+    Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()? }))
 }
 
 #[tauri::command(async)]
@@ -466,7 +481,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

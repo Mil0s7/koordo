@@ -8,4 +8,7 @@ historia.json
 historia.json.tmp
 cloudflare.json
 supabase.json
+remote.json
 keld.json
+.env*
+!.env.example

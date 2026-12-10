@@ -247,12 +247,25 @@ test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
   for (const text of ['czy koordo wykrywa cloudflare?', 'wrzuć to na githuba', '@Claude 2 a czy uważasz, że dobrze że wrzucamy witrynę przez cloudflare?', 'should we deploy to cloudflare or vercel?']) assert.ok(!s.wantsCloud(text), text);
 });
 
+test('migawka dla pracy zdalnej: ostatnie wiadomości, bez obrazów i kroków', () => {
+  const post = (n: number) => ({ author: 'You', color: '#fff', text: `m${n}`, time: '10:00', images: ['data:x'], steps: ['a'] });
+  const state = { current: 0, projects: [{ config: { folder: 'C:\\Users\\x\\shop', roles: [], agents: [{ name: 'Claude', tool: 'claude', model: 'm', effort: 'high', role: 'r' }], mcp: [] }, posts: Array.from({ length: 50 }, (_, i) => post(i)), chats: { Claude: { run: 3 } } }] } as unknown as s.State;
+  const shot = s.snapshot(state);
+  assert.equal(shot.projects[0].name, 'shop');
+  assert.equal(shot.projects[0].posts.length, 40);
+  assert.equal(shot.projects[0].posts[39].text, 'm49');
+  assert.deepEqual(Object.keys(shot.projects[0].posts[0]), ['author', 'text', 'time']);
+  assert.equal(shot.projects[0].agents[0].working, true);
+});
+
 test('prośba o Supabase otwiera kartę, a agent nie łączy się sam', () => {
   for (const text of ['połącz nas z supabase', 'zaloguj mnie do supabase', 'załóż nowy projekt w supabase', 'connect supabase to this project', '@ChatGPT czy mozesz dodac nowy projekt do supabase?', 'dodasz nowy projekt w supabase?']) {
     assert.ok(s.wantsSupabase(text), text);
     assert.match(s.forAgent(text), /\[koordo:.*Supabase/);
   }
   for (const text of ['odpal mi supabase', 'podepnij supabase do projektu', 'zrób nam nowy projekt na supabase', 'postaw nam bazę w supabase', 'set up supabase for this']) assert.ok(s.wantsSupabase(text), text);
+  for (const text of ['chce dodac baze danych suapabse do projektu i chce przy okazji istworzyc nowy projekt', 'zaloguj mnie do cloudfalre', 'wrzuc na gihtub']) assert.ok(s.wantsSupabase(text) || s.wantsCloud(text) || s.wantsGithub(text), text);
+  assert.ok(!s.wantsSupabase('dodaj mi database do projektu'));
   for (const text of ['czy supabase jest lepszy od firebase?', 'jak działa supabase auth', 'wrzuć to na cloudflare']) assert.ok(!s.wantsSupabase(text), text);
 });
 

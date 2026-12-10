@@ -2,8 +2,56 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { lang, switchLang, t, type Lang } from './i18n.ts';
+import * as remote from './remote.ts';
 
 type Update = { current: string; news: string[] };
+
+/** Logowanie na konto Supabase i udostępnianie czatu przeglądarce. */
+function RemoteWork() {
+  const r = remote.useRemote();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = (action: () => Promise<string | void>) => {
+    setBusy(true);
+    setMessage('');
+    action()
+      .then((text) => text && setMessage(text))
+      .catch((error) => setMessage(String(error.message ?? error)))
+      .finally(() => setBusy(false));
+  };
+  if (!r.config) return <p>{t('Not available: remote.json is missing next to koordo.json.', 'Niedostępne: brakuje pliku remote.json obok koordo.json.')}</p>;
+  if (!r.email)
+    return (
+      <>
+        <input type="email" aria-label="E-mail" placeholder="E-mail" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input type="password" aria-label={t('Password', 'Hasło')} placeholder={t('Password', 'Hasło')} value={password} onChange={(e) => setPassword(e.target.value)} />
+        {message && <p>{message}</p>}
+        <div className="buttons">
+          <button disabled={busy || !email || !password} onClick={() => go(() => remote.signUp(email, password).then((now) => (now ? undefined : t('Check your e-mail to confirm the account.', 'Sprawdź e-mail, żeby potwierdzić konto.'))))}>
+            {t('Create account', 'Załóż konto')}
+          </button>
+          <button className="primary" disabled={busy || !email || !password} onClick={() => go(() => remote.signIn(email, password))}>
+            {t('Sign in', 'Zaloguj')}
+          </button>
+        </div>
+      </>
+    );
+  const state = { off: t('Off', 'Wyłączone'), connecting: t('Connecting…', 'Łączę…'), online: t('Online. Open the site and sign in with this account.', 'Połączono. Otwórz stronę i zaloguj się tym kontem.'), error: `${t('Error', 'Błąd')}: ${r.error}` }[r.state];
+  return (
+    <>
+      <p>{t('Signed in as', 'Zalogowano jako')} {r.email}</p>
+      <label className="choice">
+        <input type="checkbox" checked={r.share} onChange={(e) => remote.setShare(e.target.checked)} /> {t('Let my browser see this chat', 'Pokazuj ten czat w mojej przeglądarce')}
+      </label>
+      <p>{state}</p>
+      <div className="buttons">
+        <button onClick={() => void remote.signOut()}>{t('Sign out', 'Wyloguj')}</button>
+      </div>
+    </>
+  );
+}
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
 export function Settings({ busy, close }: { busy: boolean; close: () => void }) {
@@ -45,6 +93,8 @@ export function Settings({ busy, close }: { busy: boolean; close: () => void }) 
             </button>
           ))}
         </div>
+        <h3>{t('Remote work', 'Praca zdalna')}</h3>
+        <RemoteWork />
         <h3>
           {t('Updates', 'Aktualizacje')}
           {update && <small> · {update.current}</small>}
