@@ -105,7 +105,7 @@ test('reply is sorted into channels', () => {
   let state = s.applyEvent(running(), { run: 1, kind: 'text', data: answer }, 5000);
   const [project] = state.projects;
   assert.deepEqual(project.notes.map((n) => [n.kind, n.text, n.by]), [['idea', 'motyw', 'Claude'], ['task', 'dodać przycisk', 'Claude'], ['decision', 'Kolor?', 'Claude']]);
-  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.', '#pomysły: 1 · #budowa: 1 · #decyzje: 1']);
+  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.\n\n❓ Kolor? (czarny / szary)', '#pomysły: 1 · #budowa: 1 · #decyzje: 1']);
   state = s.applyEvent(state, { run: 1, kind: 'text', data: answer }, 6000);
   assert.equal(state.projects[0].notes.length, 3, 'bez powtórek');
   assert.equal(s.sortOut('```koordo\nzepsute\n```', 'x', 0).text, '```koordo\nzepsute\n```');
@@ -138,7 +138,7 @@ test('dowodzący zleca, a raport do niego wraca', () => {
   const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
   const roles = [{ name: 'Koordynator', instructions: '' }, { name: 'Programista', instructions: '' }];
   const config = { folder: 'C:\\p', roles, agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista')], mcp: [] };
-  assert.match(s.briefing(config, 'Szef'), /Koder \(Programista\)/);
+  assert.match(s.briefing(config, 'Szef'), /Koder \(Programista, /);
   assert.equal(s.briefing(config, 'Koder'), '');
 
   const block = (to: string) => 'Daję to dalej.\n```koordo\n{"zlec":{"komu":"' + to + '","zadanie":"zbuduj"}}\n```';
@@ -206,7 +206,9 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.deepEqual([broken.to, broken.job?.round], ['Koder', 1]);
   assert.match(broken.text, /TS2304/);
   const gaveUp = s.checked(finish(s.newProject(config), 'Koder', { ...job, round: s.ROUNDS }, 'x'), 7, result(false), 0);
-  assert.equal(gaveUp.queue.length, 0);
+  // utknięta praca wraca do koordynatora, który decyduje, co dalej
+  assert.deepEqual([gaveUp.queue.length, gaveUp.queue[0].to, gaveUp.queue[0].report], [1, 'Szef', true]);
+  assert.match(gaveUp.queue[0].text, /TS2304/);
   assert.match(gaveUp.posts.at(-1)!.text, /zatrzymuję/);
 
   const review = s.checked(done, 7, result(true), 0).queue[0];
@@ -216,6 +218,10 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   const good = finish(s.newProject(config), 'Rec', review.job!, 'OK, bez uwag.');
   assert.deepEqual([good.queue[0].to, good.queue[0].report], ['Szef', true]);
   assert.equal(good.posts.at(-1)!.text, '✓ build ✓ recenzja');
+  // uwagi po OK nie blokują, ale trafiają do koordynatora, który decyduje
+  const noted = finish(s.newProject(config), 'Rec', review.job!, 'OK\n- a.ts:3 powielony kod');
+  assert.match(noted.queue[0].text, /powielony kod[\s\S]*Zdecyduj/);
+  assert.deepEqual([noted.queue[0].to, noted.queue.length], ['Szef', 1]);
 
   const nothing = s.checked(done, 7, { files: [], checks: [] }, 0).queue[0];
   assert.deepEqual([nothing.to, nothing.report], ['Szef', true]);
@@ -352,4 +358,94 @@ test('„@Nazwa treść” kieruje wiadomość do agenta, dłuższa nazwa wygryw
   assert.deepEqual(s.addressee(agents, '@claude cześć'), { to: 'Claude', text: 'cześć' });
   assert.deepEqual(s.addressee(agents, 'bez adresata @Claude'), { text: 'bez adresata @Claude' });
   assert.deepEqual(s.addressee(agents, '@Nikt hej'), { text: '@Nikt hej' });
+});
+
+test('zadanie programisty trafia do #budowa i samo oznacza się jako zrobione', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Lead', 'Koordynator'), agent('Dev', 'Programista')] };
+  const { project, id } = s.track(s.newProject(config), 'Dodaj stopkę\nz linkami', 'Lead', 1);
+  assert.deepEqual(project.notes.map((n) => [n.kind, n.text, n.by, n.done]), [['task', 'Dodaj stopkę', 'Lead', undefined]]);
+  // to samo zadanie nie dubluje wpisu
+  assert.equal(s.track(project, 'Dodaj stopkę', 'Lead', 2).project.notes.length, 1);
+  // bez recenzenta praca przechodzi od razu po sprawdzeniach
+  const work = { task: 'Dodaj stopkę', author: 'Dev', left: 0, round: 0, note: id };
+  const done = s.checked({ ...project, checking: { run: 1, since: 0, job: work } }, 1, { files: ['a.ts'], checks: [] }, 0);
+  assert.equal(done.notes[0].done, true);
+});
+
+test('pomysł puszczony przyciskiem Uruchom: zlecenie koordynatora niesie ten sam wpis aż do programisty', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Lead', 'Koordynator'), agent('Dev', 'Programista')] };
+  const base = s.newProject(config);
+  const project = { ...base, chats: { ...base.chats, Lead: { run: 7, steps: [], started: 0, left: 3, note: 'n1' } } };
+  const block = '```koordo\n{"zlec":{"komu":"Dev","zadanie":"Zrób to"}}\n```';
+  const next = s.applyEvent({ projects: [project], current: 0 }, { run: 7, kind: 'text', data: `Biorę się za to.\n${block}` }, 1).projects[0];
+  assert.equal(next.queue[0].to, 'Dev');
+  assert.equal(next.queue[0].note, 'n1');
+});
+
+test('błąd agenta zostawia zlecenie do ponowienia', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const config = { folder: 'p', mcp: [], roles: [{ name: 'Koordynator', instructions: '' }], agents: [agent('Lead', 'Koordynator')] };
+  const last = { from: 'Ty', to: 'Lead', text: 'hej', left: 3, mine: true };
+  const base = s.newProject(config);
+  const project = { ...base, chats: { ...base.chats, Lead: { run: 5, steps: [], started: 0, last } } };
+  const next = s.applyEvent({ projects: [project], current: 0 }, { run: 5, kind: 'error', data: 'boom' }, 1).projects[0];
+  assert.deepEqual(next.posts.at(-1)?.retry, last);
+});
+
+test('starszy błąd agenta też da się ponowić, z ostatniej wiadomości do niego', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const config = { folder: 'p', mcp: [], roles: [{ name: 'Recenzent', instructions: '' }], agents: [agent('Rev', 'Recenzent')] };
+  let project = s.newProject(config);
+  project = s.say(project, 'koordo', s.MUTED, '@Rev Sprawdź zmianę', 1);
+  project = s.say(project, 'koordo', s.RED, 'Rev: codex ended with an error', 2);
+  const post = project.posts.at(-1)!;
+  assert.ok(s.isFailure(post));
+  assert.deepEqual(s.retryOrder(project, post), { from: 'koordo', to: 'Rev', text: 'Sprawdź zmianę', left: 0 });
+  assert.ok(!s.isFailure(project.posts[0]));
+});
+
+test('przerwana praca po przeładowaniu okna dostaje komunikat z Ponów', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const config = { folder: 'p', mcp: [], roles: [{ name: 'Recenzent', instructions: '' }], agents: [agent('Rev', 'Recenzent')] };
+  const last = { from: 'koordo', to: 'Rev', text: 'Sprawdź', left: 0 };
+  const base = s.newProject(config);
+  const working = { ...base, chats: { Rev: { run: 4, steps: [], started: 0, last } } };
+  const saved = s.remember({}, [working]).p;
+  assert.deepEqual(saved.running, { Rev: last });
+  const back = s.restore(s.newProject(config), saved);
+  assert.ok(s.isFailure(back.posts.at(-1)!));
+  assert.deepEqual(back.posts.at(-1)?.retry, last);
+  // po zakończeniu pracy nic nie zostaje do przywrócenia
+  assert.equal(s.remember({}, [base]).p.running, undefined);
+});
+
+test('projekt przeciągnięty na pasku zmienia miejsce, a wybrany zostaje wybrany', () => {
+  const mk = (folder: string) => s.newProject({ folder, mcp: [], roles: [], agents: [] });
+  const st = { projects: [mk('a'), mk('b'), mk('c')], current: 1 };
+  const moved = s.moveProject(st, 2, 0);
+  assert.deepEqual(moved.projects.map((p) => p.config.folder), ['c', 'a', 'b']);
+  assert.equal(moved.projects[moved.current].config.folder, 'b');
+  assert.equal(s.moveProject(st, 1, 1), st);
+});
+
+test('hand-off finds the agent by name, role or tool, whatever the team', () => {
+  const agents = [
+    { name: 'Claude', role: 'Programista', tool: 'claude' },
+    { name: 'Zed', role: 'Recenzent', tool: 'opencode' },
+  ] as s.Config['agents'];
+  assert.equal(s.findAgent(agents, 'claude')?.name, 'Claude');
+  assert.equal(s.findAgent(agents, 'programista')?.name, 'Claude');
+  assert.equal(s.findAgent(agents, 'OpenCode')?.name, 'Zed');
+  assert.equal(s.findAgent(agents, 'Codex'), undefined);
+});
+
+test('roleLabel tłumaczy domyślne role, a własne zostawia', () => {
+  setLang('en');
+  assert.deepEqual(['Koordynator', 'programista', 'Tester'].map(s.roleLabel), ['Coordinator', 'Programmer', 'Tester']);
+  setLang('pl');
+  assert.equal(s.roleLabel('Reviewer'), 'Recenzent');
 });

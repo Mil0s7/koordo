@@ -593,7 +593,14 @@ fn reads_only(command: &str) -> bool {
 pub fn guard() -> i32 {
     let input: Value = serde_json::from_reader(std::io::stdin()).unwrap_or_default();
     let command = input["tool_input"]["command"].as_str().unwrap_or_default();
+    // the hook runs in the agent's folder, which is the project
+    let blocked = |why: &str| {
+        if let Ok(folder) = std::env::current_dir() {
+            crate::trace::write(&folder, "blocked", serde_json::json!({ "command": command, "why": why }));
+        }
+    };
     if std::env::args().nth(3).as_deref() == Some("ro") && !reads_only(command) {
+        blocked("read-only role");
         eprintln!(
             "{}",
             tr(
@@ -606,6 +613,7 @@ pub fn guard() -> i32 {
     if !starts_server(command) {
         return 0;
     }
+    blocked("the app does this itself");
     eprintln!(
         "{} ```koordo {{\"uruchom\": true}} ```.",
         tr(

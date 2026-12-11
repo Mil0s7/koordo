@@ -14,7 +14,7 @@ import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
 import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
-import { agentColor, duration, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Post, type Project, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Post, type Project, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode };
@@ -95,7 +95,7 @@ function Step({ step, done }: { step: string; done?: boolean }) {
 }
 
 // memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
-export const Message = memo(function Message({ post, known }: { post: Post; known: Known }) {
+export const Message = memo(function Message({ post, known, again }: { post: Post; known: Known; again?: boolean }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => post.text.startsWith(`@${a.name} `)) : undefined;
   const text = (
@@ -168,6 +168,11 @@ export const Message = memo(function Message({ post, known }: { post: Post; know
           text
         )}
         {post.images?.map((path) => <Shot key={path} path={path} />)}
+        {(post.retry || isFailure(post) || again) && (
+          <button className={post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
+            ↻ {t('Retry', 'Ponów')}
+          </button>
+        )}
         {post.filed && <small className="filed">{t('Saved', 'Zapisano')} → {post.filed}</small>}
       </div>
     </article>
@@ -353,6 +358,9 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef(true);
   const to = project.selected;
+  // indeks ostatniej odpowiedzi każdego agenta
+  const lastReply = new Map<string, number>();
+  project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
   const busy = project.chats[to]?.run !== undefined;
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined);
 
@@ -405,7 +413,10 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             {t('Show older', 'Pokaż starsze')} ({hidden})
           </button>
         )}
-        {project.posts.slice(hidden).map((post, i) => <Message key={hidden + i} post={post} known={known} />)}
+        {project.posts.slice(hidden).map((post, i) => (
+          // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
+          <Message key={hidden + i} post={post} known={known} again={lastReply.get(post.author) === hidden + i} />
+        ))}
         {project.ci && (
           <article className="message">
             <Avatar name="koordo" color="" />
@@ -475,14 +486,18 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             ))}
           </div>
         )}
+        {/* adresat jest widoczny cały czas, także gdy piszesz; wpisane z ręki „@Imię ” go zmienia */}
+        <span className={busy ? 'to busy' : 'to'} style={{ '--color': agentColor(project.config, addressee(project.config.agents, draft).to ?? to) } as React.CSSProperties}>
+          @{addressee(project.config.agents, draft).to ?? to}
+        </span>
         <textarea
           ref={input}
           rows={1}
           value={draft}
           placeholder={
             busy
-              ? t(`@${to} is working… write anyway, it will get this next`, `@${to} pracuje… pisz śmiało, dostanie to zaraz po`)
-              : t(`@${to}  (Shift+Enter: new line)`, `@${to}  (Shift+Enter: nowa linia)`)
+              ? t('is working… write anyway, it will get this next', 'pracuje… pisz śmiało, dostanie to zaraz po')
+              : t('Message… (Shift+Enter: new line)', 'Napisz… (Shift+Enter: nowa linia)')
           }
           onChange={(e) => (setDraft(e.target.value), watch(e.target.value, e.target.selectionStart))}
           onBlur={() => setAt(null)}

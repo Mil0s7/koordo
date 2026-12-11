@@ -52,7 +52,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
         label: t('Role', 'Rola'),
         children: [
           ...config.roles.map((role, i) => ({
-            label: role.name,
+            label: s.roleLabel(role.name),
             color: s.ROLE_COLORS[i % s.ROLE_COLORS.length],
             checked: agent.role === role.name,
             onClick: () => set({ role: agent.role === role.name ? '' : role.name }),
@@ -112,7 +112,9 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
       ? (chat.steps.at(-1) ?? t('Thinking…', 'Myśli…'))
       : account && !account.loggedIn
         ? t('not signed in', 'niezalogowany')
-        : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny'), agent.effort].filter(Boolean).join(' · ');
+        : !account
+          ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
+          : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny'), agent.effort].filter(Boolean).join(' · ');
     return (
       <button
         key={agent.name}
@@ -141,7 +143,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
         return (
           <section key={role.name}>
             <h3 onContextMenu={(e) => openMenu(e, roleMenu(role))}>
-              {role.name} — {members.length}
+              {s.roleLabel(role.name)} — {members.length}
             </h3>
             {members.map(member)}
           </section>
@@ -195,7 +197,8 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
   const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
   if (!server && !repo && vercel === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
-  return (
+  const hasProject = server || repo || vercel !== null || cloudflare || base.prepared || base.linked;
+  const project = hasProject ? (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
       {server && (
@@ -219,7 +222,6 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               )}
             </small>
           </span>
-          {server.url && <Web url={server.url} />}
           <button
             className={server.running ? 'run stop' : 'run'}
             title={server.running ? t('Stop', 'Zatrzymaj') : t('Run', 'Uruchom')}
@@ -230,18 +232,20 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               {server.running ? <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /> : <path d="M4.5 3l9 5-9 5z" />}
             </svg>
           </button>
+          {server.url && <Web url={server.url} />}
         </div>
       )}
       {/* jak przy Cloudflare: wiersz dopiero, gdy projekt coś z GitHubem ma; wcześniej wystarczy napisać na czacie */}
       {repo && (
         <div className="mcp repo">
-          <button className="open" title={`github.com/${repo}`} onClick={() => openCard('github')}>
+          <span className="open" title={`github.com/${repo}`}>
             <span className="service"><Mark service="github" /></span>
             <span className="who">
               <b>GitHub</b>
-              <small>{t('repository', 'repozytorium')} · {repo.split('/')[1]}</small>
+              <small>{repo.split('/')[1]}</small>
             </span>
-          </button>
+          </span>
+          <button className="act" onClick={() => openCard('github')}>{t('Manage', 'Zarządzaj')}</button>
           <Web url={`https://github.com/${repo}`} />
         </div>
       )}
@@ -256,28 +260,39 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       )}
       {cloudflare && (
         <div className="mcp repo">
-          <button className="open" title={site.url || t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={() => openCard('cloud')}>
+          <span className="open" title={site.url ?? undefined}>
             <span className="service"><Mark service="cloudflare" /></span>
             <span className="who">
               <b>Cloudflare</b>
-              <small>{site.url === null ? t('deploy', 'wdróż') : t('deployed', 'wdrożone')}</small>
+              <small>{site.url === null ? t('not deployed', 'niewdrożone') : t('deployed', 'wdrożone')}</small>
             </span>
+          </span>
+          <button className="act" title={t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={() => openCard('cloud')}>
+            {site.url === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')}
           </button>
           {site.url && <Web url={site.url} />}
         </div>
       )}
       {(base.prepared || base.linked) && (
         <div className="mcp repo">
-          <button className="open" title={t('Sign in, pick or create a project with your own click.', 'Logowanie, wybór albo założenie projektu Twoim kliknięciem.')} onClick={() => openCard('supabase')}>
+          <span className="open">
             <span className="service"><Mark service="supabase" /></span>
             <span className="who">
               <b>Supabase</b>
-              <small>{base.linked?.name ?? t('connect', 'połącz')}</small>
+              <small>{base.linked?.name ?? t('not connected', 'niepołączone')}</small>
             </span>
+          </span>
+          <button className="act" title={t('Sign in, pick or create a project with your own click.', 'Logowanie, wybór albo założenie projektu Twoim kliknięciem.')} onClick={() => openCard('supabase')}>
+            {base.linked ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')}
           </button>
           {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
         </div>
       )}
+    </section>
+  ) : null;
+  const mcp = servers.length > 0 ? (
+    <section className="services">
+      <h3>MCP</h3>
       {servers.map((m) => {
         const service = s.serviceOf(m);
         return (
@@ -292,6 +307,12 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
         );
       })}
     </section>
+  ) : null;
+  return (
+    <>
+      {project}
+      {mcp}
+    </>
   );
 }
 

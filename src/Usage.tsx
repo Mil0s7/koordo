@@ -6,6 +6,10 @@ import { parseUsage, TITLES, until, windowName, type Usage as Data } from './sta
 
 const tone = (pct: number) => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--yellow)' : 'var(--green)');
 
+/** Karta ma stać przy ikonie, nad którą jesteś, a nie zawsze w tym samym miejscu. */
+const nearIcon = (e: React.SyntheticEvent<HTMLElement>) =>
+  e.currentTarget.style.setProperty('--below', `${window.innerHeight - e.currentTarget.getBoundingClientRect().bottom}px`);
+
 /** Limity w lewym dolnym rogu: pierścień pokazuje najpełniejsze okno, najechanie wszystkie. */
 export function Usage({ running }: { running: number }) {
   const [usage, setUsage] = useState<Data[]>([]);
@@ -23,7 +27,7 @@ export function Usage({ running }: { running: number }) {
       {usage.map(({ tool, limits }) => {
         const top = limits.reduce((a, l) => (l.pct > a.pct ? l : a));
         return (
-          <div className="limit" key={tool} tabIndex={0} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna')} ${windowName(top.minutes)}`}>
+          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna')} ${windowName(top.minutes)}`}>
             <span className="ring" style={{ background: `conic-gradient(${tone(top.pct)} ${top.pct}%, var(--active) 0)` }}>
               <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={24} />
             </span>
@@ -34,7 +38,9 @@ export function Usage({ running }: { running: number }) {
                   <span>
                     {t('Window', 'Okno')} {windowName(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}%</b>
                   </span>
-                  <meter min={0} max={100} value={l.pct} />
+                  <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
+                    <i style={{ width: `${Math.min(100, l.pct)}%`, background: tone(l.pct) }} />
+                  </div>
                   <small>{l.resets > Date.now() ? `${t('resets in', 'reset za')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane')}</small>
                 </div>
               ))}

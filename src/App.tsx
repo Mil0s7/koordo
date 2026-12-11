@@ -2,11 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, BOARDS, channelName } from './Board.tsx';
-import { Chat } from './Chat.tsx';
+import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { lang, t } from './i18n.ts';
 import * as remote from './remote.ts';
-import { Settings } from './Settings.tsx';
+import { RemoteLogin, Settings } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -16,14 +16,31 @@ const CHANNELS = ['general', ...Object.keys(BOARDS)];
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
 
+/** Flow log in the project folder (`.koordo/log.jsonl`); never allowed to disturb the work. */
+const trace = (folder: string, kind: string, data: unknown) => void invoke('trace', { folder, kind, data }).catch(() => {});
+
 export function App() {
   const [state, setState] = useState<s.State>();
+  // projekt przeciągany na pasku (indeks)
+  const dragged = useRef<number | undefined>(undefined);
   const account = remote.useRemote();
-  const [accounts, setAccounts] = useState<s.Accounts>({});
+  // ostatnio znane konta i modele: dzięki nim lista zespołu od razu pokazuje ładne nazwy, a świeże dane dochodzą po chwili
+  const [accounts, setAccounts] = useState<s.Accounts>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('accounts') ?? '{}') as s.Accounts;
+    } catch {
+      return {};
+    }
+  });
   const [menu, setMenu] = useState<MenuState>();
+  // podpowiedź nad ikoną projektu w pasku po lewej
+  const [tip, setTip] = useState<{ i: number; x: number; y: number }>();
   const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft>();
   const [settings, setSettings] = useState(false);
+  // karta telefonu: odległość od dołu okna, tuż przy ikonie
+  const [phone, setPhone] = useState<number>();
+  const [login, setLogin] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
   const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean }>>({});
   const card = (dir: string, kind: 'cloud' | 'github' | 'supabase', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
@@ -35,6 +52,9 @@ export function App() {
   const written = useRef('');
   const lastPosts = useRef<unknown[]>([]);
   const historyBroken = useRef(false);
+  const latest = useRef<s.State | undefined>(undefined);
+  const seen = useRef(new WeakSet<object>());
+  const primed = useRef(false);
   const closeMenu = useCallback(() => setMenu(undefined), []);
 
   /** Zmienia projekt wskazany folderem (bieżący może się zmienić w międzyczasie). */
@@ -53,7 +73,15 @@ export function App() {
   }, [state]);
 
   useEffect(() => {
-    const unlisten = listen<s.AgentEvent>('agent', (e) => setState((st) => st && s.applyEvent(st, e.payload, Date.now())));
+    const unlisten = listen<s.AgentEvent>('agent', (e) => {
+      // what the app made of the reply: the raw text itself is logged by the backend
+      if (e.payload.kind === 'text') {
+        const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === e.payload.run));
+        const parsed = s.sortOut(e.payload.data, '', 0);
+        if (project) trace(project.config.folder, 'parsed', { run: e.payload.run, notes: parsed.notes.map((n) => [n.kind, n.text]), order: parsed.order, commit: parsed.commit, blockLeftInText: /```koordo/.test(parsed.text) });
+      }
+      setState((st) => st && s.applyEvent(st, e.payload, Date.now()));
+    });
     unlisten.then(async () => {
       const { projects, error } = await invoke<{ projects: s.Config[]; error?: string }>('load', { lang });
       broken.current = !!error;
@@ -72,7 +100,13 @@ export function App() {
       setState({ projects: first, current: 0 });
     });
     for (const tool of s.TOOLS) {
-      invoke<s.Account>('account', { tool }).then((account) => setAccounts((a) => ({ ...a, [tool]: account })));
+      invoke<s.Account>('account', { tool }).then((account) =>
+        setAccounts((a) => {
+          const next = { ...a, [tool]: account };
+          localStorage.setItem('accounts', JSON.stringify(next));
+          return next;
+        }),
+      );
     }
     return () => void unlisten.then((stop) => stop());
   }, []);
@@ -107,6 +141,19 @@ export function App() {
     );
   }, [state, update]);
 
+  // karta telefonu zamyka się kliknięciem obok i klawiszem Escape
+  useEffect(() => {
+    if (phone === undefined) return;
+    const close = (e: Event) => !(e instanceof MouseEvent && (e.target as Element).closest('.pop, .phone')) && setPhone(undefined);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setPhone(undefined);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', key);
+    };
+  }, [phone]);
+
   const ready = !!state;
   useEffect(() => {
     if (!ready) return;
@@ -125,18 +172,26 @@ export function App() {
     const chat = p.chats[agent.name];
     const run = ++lastRun;
     // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
-    const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0 } : undefined);
+    const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note } : undefined);
     const session = job?.review ? undefined : chat?.session;
+    trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, review: !!job?.review, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
     const instructions = (p.config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + s.briefing(p.config, agent.name);
     update(folder, (now) => {
       let next = { ...now, queue: now.queue.filter((o) => o !== order) };
+      let work = job;
+      // nowe zadanie programisty trafia do #budowa i samo oznaczy się jako zrobione po recenzji
+      if (job && !job.note && !job.review) {
+        const filed = s.track(next, job.task, order?.from ?? s.ME, Date.now());
+        next = filed.project;
+        work = { ...job, note: filed.id };
+      }
       if (post) {
         next = s.say(next, ...post, Date.now());
         // czas pracy należy do odpowiedzi, nie do zlecenia
         next.posts[next.posts.length - 1].took = undefined;
         if (images.length) next.posts[next.posts.length - 1].images = images;
       }
-      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job } } };
+      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images } } } };
     });
     // foldery do odczytu otwierają tylko Twoje wiadomości, nigdy zlecenia agentów
     const dirs = s.mentionedFolders(p.posts, order && !order.mine ? '' : text);
@@ -145,6 +200,20 @@ export function App() {
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
     });
   };
+
+  // „Ponów” pod błędem agenta: to samo zlecenie wraca do kolejki
+  useEffect(() => {
+    const again = (e: Event) => {
+      const post = (e as CustomEvent<s.Post>).detail;
+      setState((st) => st && { ...st, projects: st.projects.map((p) => {
+        const order = p.posts.includes(post) ? s.retryOrder(p, post) : undefined;
+        // po kliknięciu przycisk znika, bo błąd jest już obsłużony
+        return order ? { ...p, queue: [...p.queue, order], posts: s.isFailure(post) || post.retry ? p.posts.map((x) => (x === post ? { ...x, retry: undefined, color: s.MUTED } : x)) : p.posts } : p;
+      }) });
+    };
+    window.addEventListener('retry', again);
+    return () => window.removeEventListener('retry', again);
+  }, []);
 
   // zlecenia i raporty ruszają, gdy adresat jest wolny
   useEffect(() => {
@@ -244,6 +313,28 @@ export function App() {
     }
   }, [state]);
 
+  // flow log: new messages (not the agents' own, the backend logs those raw) and every order entering the queue
+  useEffect(() => {
+    latest.current = state;
+    if (!state) return;
+    const log = primed.current;
+    primed.current = true;
+    for (const p of state.projects) {
+      const { folder } = p.config;
+      const agents = p.config.agents.map((a) => a.name);
+      for (const post of p.posts) {
+        if (seen.current.has(post)) continue;
+        seen.current.add(post);
+        if (log && !agents.includes(post.author)) trace(folder, 'post', { author: post.author, text: post.text, filed: post.filed });
+      }
+      for (const o of p.queue) {
+        if (seen.current.has(o)) continue;
+        seen.current.add(o);
+        if (log) trace(folder, 'queued', { from: o.from, to: o.to, text: o.text, report: !!o.report, mine: !!o.mine, review: !!o.job?.review, round: o.job?.round, left: o.left });
+      }
+    }
+  }, [state]);
+
   const folders = JSON.stringify(state?.projects.map((p) => p.config.folder) ?? []);
   const readServers = useCallback(() => void invoke<s.Server[]>('server_status', { folders: JSON.parse(folders) }).then(setServers), [folders]);
   useEffect(() => {
@@ -258,6 +349,7 @@ export function App() {
 
   const openMenu = (e: React.MouseEvent, items: MenuState['items']) => {
     e.preventDefault();
+    setTip(undefined);
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
@@ -267,7 +359,7 @@ export function App() {
       return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
     });
 
-  const send = (typed: string, images: string[] = [], chosen = project.selected) => {
+  const send = (typed: string, images: string[] = [], chosen = project.selected, note?: string) => {
     // napisane „@Nazwa …” kieruje wiadomość do tego agenta
     const { to = chosen, text } = s.addressee(project.config.agents, typed);
     const agent = project.config.agents.find((a) => a.name === to);
@@ -293,7 +385,7 @@ export function App() {
       update(folder, (p) => s.queueMine(p, agent.name, text, images, Date.now()));
       return true;
     }
-    launch(project, agent, text, { left: s.HANDOFFS }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images);
+    launch(project, agent, text, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images);
     return true;
   };
 
@@ -305,10 +397,23 @@ export function App() {
     return true;
   };
 
+  // „Uruchom” przy pomyśle lub zadaniu: zadanie idzie prosto do programisty (wtedy zostaje tym samym wpisem), pomysł do koordynatora
+  const runNote = (note: s.Note) => {
+    const agents = project.config.agents;
+    const find = (kind: 'programmer' | 'coordinator') => agents.find((a) => s.isRole(a.role, kind));
+    const target = (note.kind === 'task' ? find('programmer') : undefined) ?? find('coordinator') ?? agents.find((a) => a.name === project.selected) ?? agents[0];
+    if (!target) return;
+    const text = note.kind === 'idea' ? t(`Implement this idea: ${note.text}`, `Zrealizuj ten pomysł: ${note.text}`) : note.text;
+    // pomysł zostaje w #pomysły ze statusem „w toku”; do #budowa przejdzie po zakończeniu pracy
+    if (send(text, [], target.name, note.id)) update(folder, (p) => ({ ...p, channel: 'general', selected: target.name }));
+  };
+
   const projectMenu = (index: number) => (): Item[] => {
     const target = state.projects[index].config;
     const open = () => setState((st) => st && { ...st, current: index });
     return [
+      { label: t('Open project folder', 'Otwórz folder projektu'), onClick: () => invoke('open_folder', { folder: target.folder }).catch((error) => update(target.folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now()))) },
+      'sep',
       { label: t('Add agent', 'Dodaj agenta'), children: addAgentItems(target, accounts, (c) => (open(), change(target.folder)(c))) },
       { label: t('Add role…', 'Dodaj rolę…'), onClick: () => (open(), setRole({ name: '', instructions: '' })) },
       'sep',
@@ -340,6 +445,8 @@ export function App() {
     localStorage.setItem('channels', String(next));
   };
 
+  // podpowiedź nie ma sensu pod otwartym menu, które otwiera się w tym samym miejscu
+  const tipped = !menu && tip && state.projects[tip.i];
   const rail = (
     <nav className="rail">
       {state.projects.map((p, i) => (
@@ -347,7 +454,16 @@ export function App() {
           key={p.config.folder}
           className={i === state.current ? 'server active' : 'server'}
           style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
-          title={`${s.folderName(p.config.folder)}\n${p.config.folder}\n${t('Right-click: add an agent or a role', 'Prawy klik: dodaj agenta lub rolę')}`}
+          aria-label={s.folderName(p.config.folder)}
+          onMouseEnter={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            setTip({ i, x: box.right + 14, y: box.top });
+          }}
+          onMouseLeave={() => setTip(undefined)}
+          draggable
+          onDragStart={() => { dragged.current = i; setTip(undefined); }}
+          onDragOver={(e) => dragged.current !== undefined && e.preventDefault()}
+          onDrop={() => { const from = dragged.current; dragged.current = undefined; if (from !== undefined) setState((st) => st && s.moveProject(st, from, i)); }}
           onClick={() => setState({ ...state, current: i })}
           onContextMenu={(e) => openMenu(e, projectMenu(i))}
         >
@@ -362,13 +478,69 @@ export function App() {
       <button className="server add" title={t('Add project', 'Dodaj projekt')} onClick={addProject}>
         <span>+</span>
       </button>
+      {tipped && (
+        <div className="tip" style={{ left: tip.x, top: tip.y }}>
+          <b>{s.folderName(tipped.config.folder)}</b>
+          <small>{tipped.config.folder}</small>
+          {tipped.config.agents.filter((a) => tipped.chats[a.name]?.run !== undefined).map((a) => (
+            <span key={a.name} className="working">
+              <Avatar name={a.name} color={s.agentColor(tipped.config, a.name)} tool={a.tool} size={20} />
+              {a.name} <em>{t('is working', 'pracuje')}</em>
+            </span>
+          ))}
+        </div>
+      )}
       <Usage running={s.runningIds(state).length} />
+      {/* na razie tylko ikona; funkcja telefonu dojdzie później */}
+      <button
+        className="gear phone"
+        title={t('Phone', 'Telefon')}
+        aria-label={t('Phone', 'Telefon')}
+        onClick={(e) => setPhone(phone === undefined ? window.innerHeight - e.currentTarget.getBoundingClientRect().bottom : undefined)}
+      >
+        <svg viewBox="0 0 24 24">
+          <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+          <path d="M11 18.5h2" />
+        </svg>
+      </button>
+      <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
+        <svg viewBox="0 0 24 24">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+      {phone !== undefined && (
+        <div className="pop" style={{ '--below': `${phone}px` } as React.CSSProperties}>
+          <strong>{t('How do you want to work remotely?', 'W jaki sposób chcesz pracować zdalnie?')}</strong>
+          {/* przyciski na razie bez działania */}
+          <section>
+            <button>
+              <svg viewBox="0 0 24 24">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
+              </svg>
+              {t('Locally', 'Lokalnie')}
+            </button>
+            <p>{t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi')}</p>
+          </section>
+          <section>
+            <button onClick={() => { setPhone(undefined); setLogin(true); }}>
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+              {t('Online', 'Online')}
+            </button>
+            <p>{t('From anywhere, with your account', 'Z dowolnego miejsca, przez Twoje konto')}</p>
+          </section>
+        </div>
+      )}
+      {login && <RemoteLogin close={() => setLogin(false)} />}
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}
           title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej')}
           aria-label={account.email ?? t('Sign in', 'Zaloguj')}
-          onClick={() => setSettings(true)}
+          onClick={() => setLogin(true)}
         >
           {account.email ? (
             account.email[0].toUpperCase()
@@ -380,12 +552,6 @@ export function App() {
           )}
         </button>
       )}
-      <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
-        <svg viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M12 2.5l1.2 2.6 2.8-.7.7 2.8 2.9.9-1.2 2.6 2.1 2-2.1 2 1.2 2.6-2.9.9-.7 2.8-2.8-.7L12 21.5l-1.2-2.6-2.8.7-.7-2.8-2.9-.9 1.2-2.6-2.1-2 2.1-2-1.2-2.6 2.9-.9.7-2.8 2.8.7z" />
-        </svg>
-      </button>
     </nav>
   );
 
@@ -446,6 +612,7 @@ export function App() {
           channel={project.channel}
           change={(notes) => update(folder, (p) => ({ ...p, notes }))}
           answer={answer}
+          run={runNote}
           openMenu={openMenu}
         />
       )}

@@ -108,7 +108,8 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
     };
     let mut args = Vec::new();
     for s in on {
-        let mut set = |key: &str, value: String| args.extend(["-c".to_string(), format!("mcp_servers.{}.{key}={value}", s.name)]);
+        // własny przedrostek, bo globalny config.toml użytkownika może mieć serwer o tej samej nazwie (np. zdalny url), a Codex scala wpisy i odrzuca url razem z command
+        let mut set = |key: &str, value: String| args.extend(["-c".to_string(), format!("mcp_servers.koordo_{}.{key}={value}", s.name)]);
         match &s.url {
             Some(url) => {
                 set("url", json!(url).to_string());
@@ -164,7 +165,7 @@ mod tests {
 
         assert!(claude_args(&[]).is_empty() && codex_args(&[]).is_empty());
         assert_eq!(claude_args(&all[1..])[3], "mcp__cli");
-        assert!(codex_args(&all[1..]).contains(&r#"mcp_servers.cli.args=["-y","srv"]"#.to_string()));
+        assert!(codex_args(&all[1..]).contains(&r#"mcp_servers.koordo_cli.args=["-y","srv"]"#.to_string()));
         let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()], false)).unwrap();
         assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
         let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();

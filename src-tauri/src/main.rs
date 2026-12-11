@@ -12,6 +12,7 @@ mod mcp;
 mod server;
 mod skills;
 mod supabase;
+mod trace;
 
 use engine::{Account, Agent, Config, Event, Tool};
 use serde::Serialize;
@@ -38,7 +39,15 @@ struct Before(Mutex<HashMap<u64, serde_json::Value>>);
 #[tauri::command(async)]
 fn verify(before: State<Before>, folder: PathBuf, run: u64, since: u64) -> check::Report {
     let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run));
-    check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts)
+    let report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts);
+    trace::write(&folder, "verify", serde_json::json!({ "run": run, "report": report }));
+    report
+}
+
+/// Flow-log entry from the window (decisions that only the window knows about).
+#[tauri::command]
+fn trace(folder: PathBuf, kind: String, data: Value) {
+    trace::write(&folder, &kind, data);
 }
 
 // folderem programu jest bieżący folder: tam leżą ustawienia i start.bat
@@ -364,6 +373,15 @@ fn open_url(url: String) -> Result<(), String> {
     std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(url).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// Otwiera folder projektu w Eksploratorze; tylko istniejący folder, nic innego.
+#[tauri::command]
+fn open_folder(folder: PathBuf) -> Result<(), String> {
+    if !folder.is_dir() {
+        return Err(engine::tr("That folder does not exist.", "Ten folder nie istnieje.").into());
+    }
+    std::process::Command::new("explorer.exe").arg(folder).spawn().map(drop).map_err(|e| e.to_string())
+}
+
 const IMAGES: [&str; 4] = ["png", "jpg", "gif", "webp"];
 
 /// Obraz z czatu ląduje w projekcie, bo tylko tam wszystkie narzędzia mogą czytać.
@@ -421,8 +439,10 @@ fn send(
     let removes = agent.tool == engine::Tool::OpenCode && !engine::hands_off(&instructions);
     let on_event = move |event: Event| {
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
+        trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
         if let Event::Text(text) = &event {
             if let Some(note) = removes.then(|| remove::apply(&project, text)).flatten() {
+                trace::write(&project, "removed", serde_json::json!({ "run": run, "note": note }));
                 let _ = handle.emit("agent", serde_json::json!({ "run": run, "kind": "note", "data": note }));
             }
         }
@@ -439,6 +459,7 @@ fn send(
     if let Ok(mut all) = before.0.lock() {
         all.insert(run, check::scripts(&folder));
     }
+    trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
     let process = engine::start(&folder, &agent, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
     running.insert(run, process);
     Ok(())
@@ -491,7 +512,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, stop, pick_folder, server_status, server_start, server_stop, open_url, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

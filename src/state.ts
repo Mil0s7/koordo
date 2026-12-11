@@ -53,10 +53,12 @@ export type Account = { loggedIn: boolean; models: Model[] };
 /** brak wpisu = jeszcze sprawdzam */
 export type Accounts = Partial<Record<Tool, Account>>;
 
-export type Post = { author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[] };
+export type Post = { author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[];
+  /** błąd agenta: to samo zlecenie do ponowienia jednym kliknięciem */
+  retry?: Order };
 /** Rzecz odłożona na kanał: pomysł, zadanie albo pytanie do Ciebie. */
 export type Kind = 'idea' | 'task' | 'decision';
-export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string };
+export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean };
 export type Chat = {
   session?: string;
   run?: number;
@@ -64,6 +66,10 @@ export type Chat = {
   started: number;
   /** kto zlecił bieżącą pracę i do kogo wróci raport */
   boss?: string;
+  /** to, co agent dostał na starcie, żeby po błędzie dało się to ponowić */
+  last?: Order;
+  /** wpis z #pomysły lub #budowa, nad którym ta praca się toczy (przechodzi na zlecenia i zadanie) */
+  note?: string;
   /** ile zleceń może jeszcze paść */
   left?: number;
   /** ostatnia odpowiedź, czyli treść raportu */
@@ -72,10 +78,10 @@ export type Chat = {
   /** praca programisty, którą po zakończeniu sprawdza koordo i recenzent */
   job?: Job;
 };
-export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean; said?: string; marks?: string };
+export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean; said?: string; marks?: string; note?: string };
 export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null };
 /** Zlecenie czekające, aż adresat będzie wolny. */
-export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job;
+export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[] };
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
@@ -95,7 +101,9 @@ export type Server = { folder: string; script: string; running: boolean; install
 export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Commit = { task: string; text: string };
-export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: boolean };
+export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: boolean;
+  /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
+  running?: Record<string, Order> };
 export type History = Record<string, Saved>;
 export type AgentEvent =
   | { run: number; kind: 'session' | 'text' | 'activity' | 'error' | 'note'; data: string }
@@ -186,7 +194,22 @@ export function restore(project: Project, saved: Saved | undefined): Project {
       .map(([name, session]) => [name, { session, steps: [], started: 0 }]),
   );
   const selected = agents.includes(saved.selected) ? saved.selected : project.selected;
-  return { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto };
+  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto };
+  // przerwana praca dostaje komunikat z przyciskiem „Ponów”
+  return Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).reduce((p, [name, order]) => {
+    const next = say(p, 'koordo', RED, `${name}: ${t('The work was interrupted (the window was reloaded or closed).', 'Praca została przerwana (okno zostało przeładowane lub zamknięte).')}`, Date.now());
+    next.posts[next.posts.length - 1].retry = order;
+    return next;
+  }, back);
+}
+
+/** Przesuwa projekt na pasku; wybrany projekt zostaje wybrany. */
+export function moveProject(state: State, from: number, to: number): State {
+  if (from === to) return state;
+  const projects = [...state.projects];
+  projects.splice(to, 0, ...projects.splice(from, 1));
+  const folder = state.projects[state.current].config.folder;
+  return { ...state, projects, current: projects.findIndex((p) => p.config.folder === folder) };
 }
 
 /** Dopisuje bieżące projekty do historii. Usunięte z listy zostają, żeby wróciły po ponownym dodaniu. */
@@ -194,7 +217,8 @@ export function remember(history: History, projects: Project[]): History {
   const next = { ...history };
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }) };
+    const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last ? [[name, c.last]] : [])));
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -208,7 +232,19 @@ export function agentColor(config: Config, name: string): string {
   return index < 0 ? MUTED : ROLE_COLORS[index % ROLE_COLORS.length];
 }
 
-export const clock = (at: number) => new Date(at).toLocaleTimeString(t('en-GB', 'pl-PL'), { hour: '2-digit', minute: '2-digit' });
+export type HourFormat = 'auto' | '12' | '24';
+
+// node (tests) has no localStorage; „auto” means the locale decides
+const savedHourFormat = globalThis.localStorage?.getItem('hourFormat');
+export let hourFormat: HourFormat = savedHourFormat === '12' || savedHourFormat === '24' ? savedHourFormat : 'auto';
+
+export function setHourFormat(next: HourFormat) {
+  hourFormat = next;
+  globalThis.localStorage?.setItem('hourFormat', next);
+}
+
+export const clock = (at: number) =>
+  new Date(at).toLocaleTimeString(t('en-GB', 'pl-PL'), { hour: '2-digit', minute: '2-digit', ...(hourFormat !== 'auto' && { hour12: hourFormat === '12' }) });
 
 /** „12 s”, „2 min 5 s”. */
 export const duration = (seconds: number) =>
@@ -219,6 +255,26 @@ export function say(project: Project, author: string, color: string, text: strin
   const chat = project.chats[author];
   const took = chat ? Math.floor((now - chat.started) / 1000) : undefined;
   return { ...project, posts: [...project.posts, { author, color, text, tool, time: clock(now), took }] };
+}
+
+/** Błąd agenta od programu: „Nazwa: komunikat”. */
+export const isFailure = (post: Post) => post.author === 'koordo' && post.color === RED && /^[^:\n]{1,40}: /.test(post.text);
+
+/**
+ * Zlecenie do ponowienia po błędzie. Nowsze błędy niosą je ze sobą; w starszych wpisach bierzemy ostatnią
+ * wiadomość skierowaną do tego agenta („@Nazwa treść”), bez kontekstu sprawdzeń.
+ */
+export function retryOrder(project: Project, post: Post): Order | undefined {
+  if (post.retry) return post.retry;
+  // błąd zaczyna się od „Nazwa: ”; zwykła odpowiedź agenta ma go w polu autora
+  const name = isFailure(post) ? post.text.split(': ')[0] : post.author;
+  const at = project.posts.indexOf(post);
+  for (let i = at - 1; i >= 0; i--) {
+    const before = project.posts[i];
+    if (!before.text.startsWith(`@${name} `)) continue;
+    const text = before.text.slice(name.length + 2);
+    return before.author === ME ? { from: ME, to: name, text, left: HANDOFFS, mine: true } : { from: before.author, to: name, text, left: 0 };
+  }
 }
 
 /** Tak w historii podpisane są Twoje wiadomości, w każdym języku. */
@@ -356,6 +412,16 @@ export const withImages = (prompt: string, images: string[]) =>
 /** Ile zleceń może paść po jednej Twojej wiadomości. */
 export const HANDOFFS = 6;
 
+/** Adresat zlecenia: po nazwie, potem po roli, potem po narzędziu (tylko gdy trafia w jednego). Wielkość liter nie gra roli. */
+export function findAgent(agents: Agent[], key: string): Agent | undefined {
+  const k = key.trim().toLowerCase();
+  const by = (pick: (a: Agent) => string) => {
+    const hits = agents.filter((a) => pick(a).toLowerCase() === k);
+    return hits.length === 1 ? hits[0] : undefined;
+  };
+  return agents.find((a) => a.name.toLowerCase() === k) ?? by((a) => a.role) ?? by((a) => a.tool);
+}
+
 /** Dowodzi pierwsza rola na liście. */
 const leads = (config: Config, name: string) => {
   const role = config.agents.find((a) => a.name === name)?.role;
@@ -365,9 +431,12 @@ const leads = (config: Config, name: string) => {
 /** Po tym zdaniu engine.rs poznaje, że agent ma nie dostać narzędzi do pisania. */
 export const handsOff = () => t('You do not write files', 'Nie piszesz plików');
 
-const ROLES = { programmer: /^(programmer|programista)$/i, reviewer: /^(reviewer|recenzent)$/i };
+const ROLES = { coordinator: /^(coordinator|koordynator)$/i, programmer: /^(programmer|programista)$/i, reviewer: /^(reviewer|recenzent)$/i };
 /** Po nazwie roli, w obu językach. */
 export const isRole = (role: string, kind: keyof typeof ROLES) => ROLES[kind].test(role.trim());
+/** Nazwa roli do pokazania: domyślne role są w języku programu, własne bez zmian. */
+export const roleLabel = (role: string) =>
+  isRole(role, 'coordinator') ? t('Coordinator', 'Koordynator') : isRole(role, 'programmer') ? t('Programmer', 'Programista') : isRole(role, 'reviewer') ? t('Reviewer', 'Recenzent') : role;
 
 /** Pole zlecenia w bloku; nazwy kluczy są częścią protokołu i nie zależą od języka. */
 const orderBlock = (to: string) =>
@@ -380,7 +449,7 @@ export function briefing(config: Config, name: string): string {
   const programmer = team.some((a) => isRole(a.role, 'programmer'));
   if (isRole(role, 'reviewer') && programmer) return `\n\n${handsOff()}${t(': you only read and judge.', ': tylko czytasz i oceniasz.')}`;
   if (!leads(config, name) || !team.length) return '';
-  const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli')}${a.tool === 'opencode' ? t(', cannot run commands', ', nie uruchamia poleceń') : ''})`).join('\n');
+  const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli')}, ${a.tool}${a.tool === 'opencode' ? t(', cannot run commands', ', nie uruchamia poleceń') : ''})`).join('\n');
   // z Programistą w zespole dowodzący traci narzędzia do pisania (engine.rs), bo sama prośba nie wystarczała
   const work = programmer
     ? handsOff() +
@@ -460,7 +529,9 @@ function reply(project: Project, name: string, raw: string, now: number): Projec
   const filed = ([['idea', t('#ideas', '#pomysły')], ['task', t('#build', '#budowa')], ['decision', t('#decisions', '#decyzje')]] as const)
     .flatMap(([kind, channel]) => (count(kind) ? [`${channel}: ${count(kind)}`] : []))
     .join(' · ');
-  const said = say(project, name, agentColor(project.config, name), text, now);
+  // decyzja zostaje też w rozmowie, żeby można było odpowiedzieć od razu; #decyzje to historia budowy
+  const asked = fresh.filter((n) => n.kind === 'decision').map((n) => `❓ ${n.text}${n.options?.length ? ` (${n.options.join(' / ')})` : ''}`);
+  const said = say(project, name, agentColor(project.config, name), [text, ...asked].filter(Boolean).join('\n\n'), now);
   if (!fresh.length) return said;
   const posts = [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, filed }];
   return { ...said, posts, notes: [...project.notes, ...fresh] };
@@ -506,17 +577,29 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         // zrobione kroki zostają przy odpowiedzi, którą poprzedziły
         if (chat.steps.length) said = { ...said, posts: [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, steps: chat.steps }] };
         const { config } = said;
-        const known = order && order.to !== name && config.agents.some((a) => a.name === order.to);
-        if (!order || !known || chat.ordered || !leads(config, name)) return said;
+        if (!order || chat.ordered || !leads(config, name)) return said;
+        const target = findAgent(config.agents.filter((a) => a.name !== name), order.to);
+        if (!target) {
+          const team = config.agents.filter((a) => a.name !== name).map((a) => `${a.name} (${a.role || a.tool})`).join(', ');
+          const warn = t(`${name} tried to hand off to "${order.to}", but nobody matches. Team: ${team}.`, `${name} chciał zlecić pracę „${order.to}”, ale nikt taki nie pasuje. Zespół: ${team}.`);
+          const bounce = t(`[koordo: nobody matches "${order.to}". Your team: ${team}. Hand it over again, with "komu" set to one of these names.]`, `[koordo: nikt nie pasuje do „${order.to}”. Twój zespół: ${team}. Zleć jeszcze raz, w polu "komu" wpisz jedną z tych nazw.]`);
+          const back = chat.left ? { ...said, queue: [...said.queue, { from: 'koordo', to: name, text: bounce, left: chat.left - 1 }] } : said;
+          return say(back, 'koordo', YELLOW, warn, now);
+        }
+        order.to = target.name;
         if (!chat.left) return say(said, 'koordo', YELLOW, t('The hand-off limit is used up. Write if they should go on.', 'Limit zleceń wyczerpany. Napisz, jeśli mają działać dalej.'), now);
         return {
           ...said,
-          queue: [...said.queue, { from: name, to: order.to, text: order.text, left: chat.left - 1 }],
+          queue: [...said.queue, { from: name, to: order.to, text: order.text, left: chat.left - 1, ...(chat.note && { note: chat.note }) }],
           chats: { ...said.chats, [name]: { ...said.chats[name], ordered: true } },
         };
       }
       case 'error':
-        return say(update({ said: errorSaid(event.data), ...(LOST_SESSION.test(event.data) && { session: undefined }) }), 'koordo', RED, `${name}: ${event.data}`, now);
+{
+        const failed = say(update({ said: errorSaid(event.data), ...(LOST_SESSION.test(event.data) && { session: undefined }) }), 'koordo', RED, `${name}: ${event.data}`, now);
+        if (chat.last) failed.posts[failed.posts.length - 1].retry = chat.last;
+        return failed;
+      }
     }
   });
   return { ...state, projects };
@@ -527,17 +610,40 @@ export const ROUNDS = 2;
 
 const sendBack = (project: Project, job: Job, why: string, text: string, now: number): Project => {
   if (job.round >= ROUNDS) {
-    return say(project, 'koordo', RED, `${why} ${t(`Still not right after ${ROUNDS} fixes, so I am stopping. Decide what next.`, `Po ${ROUNDS} poprawkach nadal nie jest dobrze, więc zatrzymuję. Zdecyduj, co dalej.`)}\n\n${text}`, now);
+    const stopped = say(project, 'koordo', RED, `${why} ${t(`Still not right after ${ROUNDS} fixes, so I am stopping. Decide what next.`, `Po ${ROUNDS} poprawkach nadal nie jest dobrze, więc zatrzymuję. Zdecyduj, co dalej.`)}\n\n${text}`, now);
+    // zlecający koordynator decyduje, co dalej, zamiast zostawiać pracę bez opieki
+    if (!job.boss) return stopped;
+    const ask = t(
+      `Work on this stopped: after ${ROUNDS} fix rounds it is still not right (${why}). Decide: if the remarks are minor, accept the work and tell the user what is left; if the task needs rewording, delegate it again in a clearer way; if you need the user, ask them.\n\nRemarks:\n${text}\n\nThe task was:\n${job.task}`,
+      `Praca się zatrzymała: po ${ROUNDS} rundach poprawek nadal nie jest dobrze (${why}). Zdecyduj: jeśli uwagi są drobne, przyjmij pracę i powiedz użytkownikowi, co zostało; jeśli zadanie trzeba inaczej sformułować, zleć je ponownie jaśniej; jeśli potrzebujesz użytkownika, zapytaj go.\n\nUwagi:\n${text}\n\nZadanie było takie:\n${job.task}`,
+    );
+    return { ...stopped, queue: [...stopped.queue, { from: job.author, to: job.boss, text: ask, left: job.left, report: true }] };
   }
   const order = { from: 'koordo', to: job.author, left: job.left, job: { ...job, review: false, round: job.round + 1 } };
   return { ...project, queue: [...project.queue, { ...order, text: `${text}\n\n${t('Fix this. The task was:', 'Popraw to. Zadanie było takie:')}\n${job.task}` }] };
 };
 
+/** Zadanie programisty ląduje w #budowa (albo wraca do już zapisanego), żeby samo oznaczyło się jako zrobione. */
+export function track(project: Project, text: string, by: string, now: number): { project: Project; id: string } {
+  const first = (x: string) => x.split('\n').find((l) => l.trim())?.trim().slice(0, 140) ?? x.slice(0, 140);
+  const line = first(text);
+  const old = project.notes.find((n) => n.kind === 'task' && !n.done && first(n.text) === line);
+  if (old) return { project, id: old.id };
+  const id = `${now}-t`;
+  return { project: { ...project, notes: [...project.notes, { id, kind: 'task', text: line, by }] }, id };
+}
+
+// zrobiony pomysł przechodzi do #budowa dopiero teraz, razem z oznaczeniem „zrobione”
+const finish = (project: Project, job: Job): Project =>
+  job.note ? { ...project, notes: project.notes.map((n) => (n.id === job.note ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n)) } : project;
+
 /** Praca przeszła: podsumowanie dla Ciebie i raport do tego, kto zlecał. */
-const passed = (project: Project, job: Job, marks: string, now: number): Project => {
-  const next: Project = { ...say(project, 'koordo', MUTED, marks, now), ready: ['github', 'cloud'] };
+const passed = (project: Project, job: Job, marks: string, now: number, remarks = ''): Project => {
+  const head = remarks ? `${marks}\n\n${t('Reviewer notes (not blocking):', 'Uwagi recenzenta (nie blokują):')}\n${remarks}` : marks;
+  const next: Project = finish({ ...say(project, 'koordo', MUTED, marks, now), ready: ['github', 'cloud'] }, job);
   if (!job.boss) return next;
-  const text = `${report(job.author, job.said || t('Finished without a description.', 'Koniec pracy bez opisu.'))}\n\n${t('Checked', 'Sprawdzone')}: ${marks}`;
+  const advice = remarks ? `\n\n${t('Decide: order the Programmer to apply the notes that are worth it, or accept the work as it is.', 'Zdecyduj: zleć Programiście te uwagi, które warto wprowadzić, albo przyjmij pracę taką, jaka jest.')}` : '';
+  const text = `${report(job.author, job.said || t('Finished without a description.', 'Koniec pracy bez opisu.'))}\n\n${t('Checked', 'Sprawdzone')}: ${head}${advice}`;
   return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text, left: job.left, report: true }] };
 };
 
@@ -560,8 +666,8 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   const list = result.files.map((f) => `- ${f}`).join('\n');
   const unsent = (project.commits ?? []).map((c) => `- ${c.text}`).join('\n');
   const text = t(
-    `Review a change in the project. Do not fix anything.\n\nThe task was:\n${job.task}\n\nChanged files (git diff shows the details if this is a repository):\n${list}\n\nJudge whether the change does what was asked, whether it has bugs or security holes, and whether it holds unneeded, duplicated or overcomplicated code. Report only what really has to be fixed. If there is nothing, start your answer with the word OK. Otherwise start with the word FIX and list the remarks with file and line. When it is OK, put in the block {"commit": "..."}: one line of at most 72 characters that sums up everything not yet committed, not just this task. Descriptions so far:\n${unsent}`,
-    `Przejrzyj zmianę w projekcie. Niczego nie poprawiaj.\n\nZadanie było takie:\n${job.task}\n\nZmienione pliki (szczegóły pokaże git diff, jeśli to repozytorium):\n${list}\n\nOceń, czy zmiana robi to, o co proszono, czy ma błędy lub dziury w bezpieczeństwie i czy nie ma w niej zbędnego, powielonego albo przekombinowanego kodu. Zgłaszaj tylko to, co naprawdę trzeba poprawić. Gdy nic, zacznij odpowiedź słowem OK. Inaczej zacznij słowem POPRAW i wypisz uwagi z plikiem i linią. Gdy jest OK, dodaj w bloku {"commit": "..."}: jedną linię do 72 znaków, która streszcza wszystko, co nie jest jeszcze w commicie, nie tylko to zadanie. Dotychczasowe opisy:\n${unsent}`,
+    `Review a change in the project. Do not fix anything.\n\nThe task was:\n${job.task}\n\nChanged files (git diff shows the details if this is a repository):\n${list}\n\nJudge whether the change does what was asked, whether it has bugs or security holes, and whether it holds unneeded, duplicated or overcomplicated code. Report FIX only for what breaks behavior or security or clearly does not do what was asked; style, preferences and small improvements go after OK in a short list of notes. Do not report what you cannot check in the files (for example which version of a package exists online). If there is nothing, start your answer with the word OK. Otherwise start with the word FIX and list the remarks with file and line. When it is OK, put in the block {"commit": "..."}: one line of at most 72 characters that sums up everything not yet committed, not just this task. Descriptions so far:\n${unsent}`,
+    `Przejrzyj zmianę w projekcie. Niczego nie poprawiaj.\n\nZadanie było takie:\n${job.task}\n\nZmienione pliki (szczegóły pokaże git diff, jeśli to repozytorium):\n${list}\n\nOceń, czy zmiana robi to, o co proszono, czy ma błędy lub dziury w bezpieczeństwie i czy nie ma w niej zbędnego, powielonego albo przekombinowanego kodu. POPRAW zgłaszaj tylko za to, co psuje działanie lub bezpieczeństwo albo wyraźnie nie robi tego, o co proszono; styl, upodobania i drobne ulepszenia dopisz po OK jako krótką listę uwag. Nie zgłaszaj tego, czego nie da się sprawdzić w plikach (np. jaka wersja pakietu istnieje w sieci). Gdy nic, zacznij odpowiedź słowem OK. Inaczej zacznij słowem POPRAW i wypisz uwagi z plikiem i linią. Gdy jest OK, dodaj w bloku {"commit": "..."}: jedną linię do 72 znaków, która streszcza wszystko, co nie jest jeszcze w commicie, nie tylko to zadanie. Dotychczasowe opisy:\n${unsent}`,
   );
   return { ...noted, queue: [...noted.queue, { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks, review: true } }] };
 }
@@ -569,7 +675,9 @@ export function checked(project: Project, run: number, result: Verified, now: nu
 function reviewed(project: Project, job: Job, verdict: string, now: number): Project {
   const ok = /^\W*OK\b/i.test(verdict);
   const marks = [job.marks, `${ok ? '✓' : '✗'} ${t('review', 'recenzja')}`].filter(Boolean).join(' ');
-  if (ok) return passed(project, job, marks, now);
+  // po OK zostają uwagi o jakości: idą do koordynatora (albo do Ciebie), a nie od razu do programisty
+  const notes = verdict.replace(/^\W*OK\b[\s.:,;!-]*/i, '').trim();
+  if (ok) return passed(project, job, marks, now, /^(bez uwag|no (remarks|notes|issues|comments))\W*$/i.test(notes) ? '' : notes);
   return sendBack(project, job, marks, `${t('Reviewer remarks:', 'Uwagi recenzenta:')}\n${verdict}`, now);
 }
 

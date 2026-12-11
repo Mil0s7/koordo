@@ -24,7 +24,7 @@ jobs:
         shell: pwsh
         run: |
           $config = Join-Path $env:RUNNER_TEMP 'installer.json'
-          Set-Content $config '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["nsis"]}}'
+          Set-Content $config '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["nsis"],"windows":{"nsis":{"template":"installer.nsi"}}}}'
           npm run tauri build -- --config $config
       - name: Publish release
         shell: pwsh
