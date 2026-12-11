@@ -537,6 +537,14 @@ fn main() {
     if std::env::current_dir().is_ok_and(|dir| dir.ends_with("src-tauri")) {
         let _ = std::env::set_current_dir("..");
     }
+    // aplikacja z Findera startuje w „/”, gdzie nie da się zapisać ustawień; trzymamy je u użytkownika
+    #[cfg(target_os = "macos")]
+    if std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/")) {
+        let data = std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Koordo");
+        if std::fs::create_dir_all(&data).is_ok() {
+            let _ = std::env::set_current_dir(data);
+        }
+    }
     // program nazywał się „keld”; jego ustawienia przechodzą pod nową nazwę
     if !std::path::Path::new(CONFIG).exists() {
         let _ = std::fs::rename("keld.json", CONFIG);
