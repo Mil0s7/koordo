@@ -1,4 +1,5 @@
 Required Notice: Copyright 2026 Mil0s7 (https://github.com/Mil0s7/koordo)
+Licensor Line of Business: Koordo, a desktop app for running a team of AI coding agents (https://github.com/Mil0s7/koordo)
 
 # PolyForm Shield License 1.0.0
 
