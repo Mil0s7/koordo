@@ -42,8 +42,8 @@ export function App() {
   const [phone, setPhone] = useState<number>();
   const [login, setLogin] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean }>>({});
-  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean }>>({});
+  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -365,6 +365,7 @@ export function App() {
     const agent = project.config.agents.find((a) => a.name === to);
     if (!text && !images.length) return false;
     if (s.wantsCloud(text)) card(folder, 'cloud', true);
+    if (s.wantsVercel(text)) card(folder, 'vercel', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
     if (s.wantsSupabase(text)) card(folder, 'supabase', true);
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania

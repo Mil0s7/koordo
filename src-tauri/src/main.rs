@@ -13,6 +13,7 @@ mod server;
 mod skills;
 mod supabase;
 mod trace;
+mod vercel;
 
 use engine::{Account, Agent, Config, Event, Tool};
 use serde::Serialize;
@@ -284,6 +285,32 @@ fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, S
     supabase::create(&folder, &name)
 }
 
+/// Adres wdrożenia na Vercelu, jeśli program już tam wdrażał ten projekt.
+#[tauri::command]
+fn vercel_site(folder: PathBuf) -> Option<String> {
+    vercel::site(&folder)
+}
+
+#[tauri::command(async)]
+fn vercel_login(folder: PathBuf) -> Result<(), String> {
+    vercel::login(&folder)
+}
+
+#[tauri::command(async)]
+fn vercel_deploy(folder: PathBuf) -> Result<vercel::Deploy, String> {
+    vercel::deploy(&folder)
+}
+
+#[tauri::command(async)]
+fn vercel_connect(folder: PathBuf) -> Result<(), String> {
+    vercel::connect_git(&folder)
+}
+
+#[tauri::command(async)]
+fn vercel_logged_in(folder: PathBuf) -> bool {
+    vercel::logged_in(&folder)
+}
+
 #[tauri::command(async)]
 fn cloud_login(folder: PathBuf) -> Result<(), String> {
     cloud::login(&folder)
@@ -367,7 +394,7 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "vercel.com" && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
     #[cfg(windows)]
@@ -518,7 +545,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

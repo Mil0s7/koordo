@@ -33,7 +33,7 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github' | 'supabase') => void;
+  openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel') => void;
   toggleServer: (running: boolean) => void;
 };
 
@@ -166,6 +166,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
+  const [vercelUrl, setVercelUrl] = useState<string | null>(null);
   const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
   const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
   useEffect(() => {
@@ -173,12 +174,14 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       invoke<s.McpServer[]>('mcp_servers', { folder: config.folder }).then(setServers);
       invoke<string | null>('github', { folder: config.folder }).then(setRepo);
       invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
+      invoke<string | null>('vercel_site', { folder: config.folder }).then(setVercelUrl);
       invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
       invoke<typeof base>('supabase_linked', { folder: config.folder }).then(setBase);
     };
     setServers([]);
     setRepo(null);
     setHosted(null);
+    setVercelUrl(null);
     setSite({ config: false, url: null });
     setBase({ prepared: false, linked: null });
     read();
@@ -193,11 +196,9 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
 
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
-  // serwer MCP Vercela ma już własny wiersz
-  const vercel = servers.some((m) => s.serviceOf(m) === 'vercel') ? null : hosted;
   const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
-  if (!server && !repo && vercel === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
-  const hasProject = server || repo || vercel !== null || cloudflare || base.prepared || base.linked;
+  if (!server && !repo && hosted === null && vercelUrl === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
+  const hasProject = server || repo || hosted !== null || vercelUrl !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
@@ -249,13 +250,19 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
           <Web url={`https://github.com/${repo}`} />
         </div>
       )}
-      {vercel !== null && (
-        <div className="mcp repo" title={t('From the project files (vercel.json, .vercel). This gives agents no access to the account.', 'Z plików projektu (vercel.json, .vercel). Agenci nie dostają przez to dostępu do konta.')}>
-          <span className="service"><Mark service="vercel" /></span>
-          <span className="who">
-            <b>Vercel</b>
-            <small>hosting</small>
+      {(hosted !== null || vercelUrl !== null) && (
+        <div className="mcp repo">
+          <span className="open" title={vercelUrl ?? undefined}>
+            <span className="service"><Mark service="vercel" /></span>
+            <span className="who">
+              <b>Vercel</b>
+              <small>{vercelUrl === null ? t('not deployed', 'niewdrożone') : t('deployed', 'wdrożone')}</small>
+            </span>
           </span>
+          <button className="act" title={t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={() => openCard('vercel')}>
+            {vercelUrl === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')}
+          </button>
+          {vercelUrl && <Web url={vercelUrl} />}
         </div>
       )}
       {cloudflare && (

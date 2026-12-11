@@ -352,6 +352,9 @@ export const wantsGithub = (text: string) => wants('github', text);
 /** Prośba o wrzucenie na Cloudflare albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
 export const wantsCloud = (text: string) => wants('cloudflare', text);
 
+/** Prośba o wrzucenie na Vercel albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
+export const wantsVercel = (text: string) => wants('vercel', text);
+
 /** Prośba o połączenie z Supabase, zalogowanie albo nowy projekt. Otwiera tylko kartę; konto i projekt wybierasz Ty. */
 export const wantsSupabase = (text: string) => wants('supabase', text);
 
@@ -390,6 +393,13 @@ export function forAgent(text: string): string {
     return `${text}
 
 [koordo: ${supabase}]`;
+  }
+  if (wantsVercel(text)) {
+    const vercel = t(
+      'do NOT sign in or deploy yourself and do not run the vercel CLI. Vercel needs no config file for a typical site. The user signs in and deploys with the buttons in the Vercel card of the app.',
+      'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI vercel. Typowa strona nie potrzebuje pliku konfiguracji. Użytkownik loguje się i wdraża przyciskami na karcie Vercel w programie.',
+    );
+    return `${text}\n\n[koordo: ${vercel}]`;
   }
   if (wantsCloud(text)) {
     const cloud = t(

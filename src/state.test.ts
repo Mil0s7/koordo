@@ -449,3 +449,8 @@ test('roleLabel tłumaczy domyślne role, a własne zostawia', () => {
   setLang('pl');
   assert.equal(s.roleLabel('Reviewer'), 'Recenzent');
 });
+
+test('prośba o Vercel otwiera kartę, pytanie o Vercel nie', () => {
+  for (const text of ['wrzuć to na vercel', 'zaloguj mnie do vercela', 'deploy to vercel']) assert.ok(s.wantsVercel(text), text);
+  for (const text of ['should we use vercel or cloudflare?', 'wrzuć to na githuba']) assert.ok(!s.wantsVercel(text), text);
+});

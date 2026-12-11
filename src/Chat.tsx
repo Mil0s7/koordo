@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Cloud, Row } from './Cloud.tsx';
+import { Vercel } from './Vercel.tsx';
 import { Supabase } from './Supabase.tsx';
 import { Face } from './Face.tsx';
 import { GitHub } from './GitHub.tsx';
@@ -252,7 +253,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
@@ -457,6 +458,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
+        {cards.vercel && <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />}
         {cards.supabase && <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />}
         {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>
