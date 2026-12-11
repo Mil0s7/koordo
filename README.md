@@ -1,16 +1,44 @@
+<div align="center">
+
+<img src="docs/logo.png" width="140" alt="Koordo logo, a gradient letter K">
+
 # Koordo
 
 **A team of AI coding agents that can't just claim "it works".**
 
-Website: **[koordo.dev](https://koordo.dev)**
+[![Latest release](https://img.shields.io/github/v/release/Mil0s7/koordo?label=latest&color=2ea44f)](https://github.com/Mil0s7/koordo/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
+[![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%20%2B%20Rust-FFC131?logo=tauri&logoColor=white)](https://tauri.app)
+[![License](https://img.shields.io/badge/license-PolyForm%20Shield-blue)](LICENSE.md)
+[![Status](https://img.shields.io/badge/status-early%20alpha-orange)](#install)
 
-Koordo is a desktop app that runs Claude Code, Codex and OpenCode as one team in a Discord-like window. You write what you want. A coordinator hands the work to a programmer, the app itself runs your project's checks, and a reviewer reads the change before it counts as done.
+[![Download for Windows](https://img.shields.io/badge/Download%20for%20Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mil0s7/koordo/releases/latest)
+
+**[koordo.dev](https://koordo.dev)**
+
+</div>
+
+---
+
+## What is Koordo?
+
+**Koordo is a Windows desktop app that runs Claude Code, Codex and OpenCode as one team** in a Discord-like window. You write what you want. A coordinator hands the work to a programmer, the app itself runs your project's checks, and a reviewer reads the change before it counts as done.
+
+### At a glance
+
+| | |
+|---|---|
+| Category | Desktop app that coordinates AI coding agents |
+| Agents | Claude Code, Codex CLI, OpenCode, mixed in one team |
+| Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
+| Ship | One click to GitHub and Cloudflare, plus a Supabase card |
+| Accounts | Your own, through the CLIs. It has no server of its own |
+| Platform | Windows 10 / 11 (early alpha) |
+| License | [PolyForm Shield 1.0.0](LICENSE.md), source-available |
 
 ![Demo with sample data: the programmer writes a shop page, a failing test and a review send it back, then it goes to GitHub and Cloudflare](docs/demo.webp)
 
 *The real app running a demo with stand-in agents and sample data.*
-
-> **Early alpha.** Windows only. Expect rough edges, and please report them.
 
 ## How the quality loop works
 
