@@ -370,7 +370,13 @@ fn open_url(url: String) -> Result<(), String> {
     if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && !host.ends_with(".workers.dev") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
-    std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(url).spawn().map(drop).map_err(|e| e.to_string())
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("rundll32.exe");
+    #[cfg(windows)]
+    command.arg("url.dll,FileProtocolHandler");
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+    command.arg(url).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 /// Otwiera folder projektu w Eksploratorze; tylko istniejący folder, nic innego.
@@ -379,7 +385,7 @@ fn open_folder(folder: PathBuf) -> Result<(), String> {
     if !folder.is_dir() {
         return Err(engine::tr("That folder does not exist.", "Ten folder nie istnieje.").into());
     }
-    std::process::Command::new("explorer.exe").arg(folder).spawn().map(drop).map_err(|e| e.to_string())
+    std::process::Command::new(if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(folder).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 const IMAGES: [&str; 4] = ["png", "jpg", "gif", "webp"];

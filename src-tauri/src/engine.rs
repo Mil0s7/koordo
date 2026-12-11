@@ -323,7 +323,7 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
 /// Pełna ścieżka do .exe. OpenCode z npm to skrypt .cmd, więc sięgamy do jego .exe,
 /// żeby argumenty nie przechodziły przez cmd.exe.
 fn program(tool: Tool) -> PathBuf {
-    let exe = format!("{}.exe", tool.name());
+    let exe = format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .flat_map(|dir| [dir.join(&exe), dir.join("node_modules/@opencode/cli/bin").join(&exe)])
