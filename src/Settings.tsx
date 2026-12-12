@@ -129,107 +129,120 @@ export function RemoteLogin({ close }: { close: () => void }) {
   );
 }
 
-/** Karta nowej wersji Koordo: sprawdza przy starcie i co godzinę, aktualizuje jednym kliknięciem. */
-export function AppToast({ busy }: { busy: boolean }) {
-  const [news, setNews] = useState<string[]>([]);
-  const [closed, setClosed] = useState('');
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState('');
+/** Zamknięte karty pamiętamy z wersją, więc nie wracają po restarcie, tylko przy nowszej. */
+const CLOSED = 'koordo.closedUpdates';
+function useClosed() {
+  const read = (): string[] => JSON.parse(localStorage.getItem(CLOSED) ?? '[]');
+  const [closed, setClosed] = useState(read);
+  // lista jest wspólna dla kart Koordo i agentów, więc dopisujemy do tego, co leży w pamięci
+  const close = (...keys: string[]) => {
+    const next = [...read(), ...keys].slice(-20);
+    localStorage.setItem(CLOSED, JSON.stringify(next));
+    setClosed(next);
+  };
+  return [closed, close] as const;
+}
+
+/** Jeden panel w prawym górnym rogu: po wierszu na Koordo i na każdego agenta z nowszą wersją. */
+export function UpdateToasts({ busy, clis, updateCli }: { busy: boolean; clis?: Cli[]; updateCli: (tool: Tool) => Promise<void> }) {
+  const [app, setApp] = useState<Update>();
+  const [closed, close] = useClosed();
+  const [done, setDone] = useState<Tool[]>([]);
+  const [working, setWorking] = useState('');
+  const [error, setError] = useState<{ key: string; text: string }>();
   useEffect(() => {
-    const check = () => invoke<Update>('update_check').then((found) => setNews(found.news)).catch((e) => console.error(e));
+    const check = () => invoke<Update>('update_check').then(setApp).catch((e) => console.error(e));
     void check();
     const timer = setInterval(check, 3_600_000);
     return () => clearInterval(timer);
   }, []);
-  // zamknięta karta wraca dopiero, gdy pojawi się coś nowszego
-  if (!news.length || closed === news[0]) return null;
-  const apply = () => {
-    setWorking(true);
-    setError('');
-    invoke('update_apply')
-      .then(() => setNews([]))
-      .catch((e) => setError(String(e)))
-      .finally(() => setWorking(false));
-  };
-  return (
-    <div className="toast">
-      <img src={logo} width={40} height={40} alt="" />
-      <div>
-        <b>Koordo</b>
-        <span>{error ? t('Could not update', 'Nie udało się zaktualizować') : t('Update available', 'Dostępna aktualizacja')}</span>
-        {error && <em>{error}</em>}
-        <footer>
-          <code title={news.join('\n')}>{news[0].startsWith('Koordo ') ? `v${news[0].slice(7)}` : `${t('changes', 'zmiany')}: ${news.length}`}</code>
-          <button className="go" disabled={busy || working} title={busy ? t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.') : undefined} onClick={apply}>
-            {working ? t('Updating…', 'Aktualizuję…') : navigator.userAgent.includes('Windows') ? t('Update and restart', 'Zaktualizuj i uruchom ponownie') : t('Download', 'Pobierz')}
-          </button>
-        </footer>
-      </div>
-      <button className="x" aria-label={t('Close', 'Zamknij')} onClick={() => setClosed(news[0])}>
-        <svg viewBox="0 0 24 24">
-          <path d="M6 6l12 12M18 6L6 18" />
-        </svg>
-      </button>
-    </div>
-  );
-}
 
-/** Karty w prawym górnym rogu, po jednej na agenta z nowszą wersją (układ z Bociana). Zamknięta wraca po ponownym uruchomieniu. */
-export function CliToasts({ busy, clis, updateCli }: { busy: boolean; clis?: Cli[]; updateCli: (tool: Tool) => Promise<void> }) {
-  const [closed, setClosed] = useState<Tool[]>([]);
-  const [done, setDone] = useState<Tool[]>([]);
-  const [working, setWorking] = useState<Tool>();
-  const [error, setError] = useState<{ tool: Tool; text: string }>();
-  const shown = clis?.filter((c) => (c.newer || done.includes(c.tool)) && !closed.includes(c.tool)) ?? [];
-  const update = (tool: Tool) => {
-    setWorking(tool);
+  const release = app?.news[0]?.startsWith('Koordo ') ? app.news[0].slice(7) : undefined;
+  const rows = [
+    ...(app?.news.length
+      ? [{
+          key: `koordo@${app.news[0]}`,
+          name: 'Koordo',
+          icon: <img src={logo} width={32} height={32} alt="" />,
+          from: app.current,
+          to: release,
+          // z kodu nie ma numeru wersji, są za to nowe commity
+          note: `${t('New changes', 'Nowe zmiany')}: ${app.news.length}`,
+          done: false,
+          button: release && !navigator.userAgent.includes('Windows') ? t('Download', 'Pobierz') : t('Update', 'Zaktualizuj'),
+          apply: () => invoke('update_apply').then(() => setApp(undefined)),
+        }]
+      : []),
+    ...(clis ?? [])
+      .filter((c) => c.newer || done.includes(c.tool))
+      .map((c) => ({
+        key: `${c.tool}@${c.newer ?? c.current}`,
+        name: TITLES[c.tool],
+        icon: <Avatar name={TITLES[c.tool]} color="" tool={c.tool} size={32} />,
+        from: c.current,
+        to: c.newer ?? undefined,
+        note: '',
+        done: !c.newer,
+        button: t('Update', 'Zaktualizuj'),
+        apply: () =>
+          updateCli(c.tool).then(() => {
+            setDone((list) => [...list, c.tool]);
+            setTimeout(() => setDone((list) => list.filter((d) => d !== c.tool)), 4000);
+          }),
+      })),
+  ].filter((row) => row.done || !closed.includes(row.key));
+  if (!rows.length) return null;
+
+  const run = (key: string, apply: () => Promise<unknown>) => {
+    setWorking(key);
     setError(undefined);
-    updateCli(tool)
-      .then(() => setDone((list) => [...list, tool]))
-      .catch((e) => setError({ tool, text: String(e) }))
-      .finally(() => setWorking(undefined));
+    apply()
+      .catch((e) => setError({ key, text: String(e) }))
+      .finally(() => setWorking(''));
   };
   return (
-    <>
-      {shown.map((c) => {
-        const failed = error?.tool === c.tool;
-        const title = !c.newer
-          ? t('Updated', 'Zaktualizowano')
-          : failed
-            ? t('Could not update', 'Nie udało się zaktualizować')
-            : t('Update available', 'Dostępna aktualizacja');
-        return (
-          <div className="toast" key={c.tool}>
-            <Avatar name={TITLES[c.tool]} color="" tool={c.tool} size={40} />
-            <div>
-              <b>{TITLES[c.tool]}</b>
-              <span>{title}</span>
-              {failed && <em>{error.text}</em>}
-              <footer>
-              <code>{c.newer ? `v${c.current} → v${c.newer}` : `v${c.current}`}</code>
-              {c.newer ? (
-                <button
-                  className="go"
-                  disabled={busy || !!working}
-                  title={busy ? t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.') : undefined}
-                  onClick={() => update(c.tool)}
-                >
-                  {working === c.tool ? t('Updating…', 'Aktualizuję…') : failed ? t('Try again', 'Ponów') : t('Update', 'Zaktualizuj')}
-                </button>
+    <div className="toasts" role="status">
+      <header>
+        {t('Updates', 'Aktualizacje')}
+        {!working && (
+          <button className="x" aria-label={t('Close', 'Zamknij')} onClick={() => close(...rows.map((row) => row.key))}>
+            <svg viewBox="0 0 24 24">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        )}
+      </header>
+      {busy && <p>{t('Waiting for the agents to finish', 'Czeka, aż agenci skończą')}</p>}
+      {rows.map((row) => (
+        <div className={working === row.key ? 'update working' : 'update'} key={row.key}>
+          {row.icon}
+          <div>
+            <b>{row.name}</b>
+            <small>
+              {row.done ? (
+                row.from
+              ) : working === row.key ? (
+                t('Updating…', 'Aktualizuję…')
+              ) : row.to ? (
+                <>
+                  {row.from} → <strong>{row.to}</strong>
+                </>
               ) : (
-                <strong>✓ {t('Done', 'Gotowe')}</strong>
+                row.note
               )}
-              </footer>
-            </div>
-            <button className="x" aria-label={t('Close', 'Zamknij')} onClick={() => setClosed((list) => [...list, c.tool])}>
-              <svg viewBox="0 0 24 24">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
-            </button>
+            </small>
           </div>
-        );
-      })}
-    </>
+          {row.done ? (
+            <span className="ok">✓ {t('Done', 'Gotowe')}</span>
+          ) : (
+            <button className="go" disabled={busy || !!working} onClick={() => run(row.key, row.apply)}>
+              {error?.key === row.key ? t('Try again', 'Ponów') : row.button}
+            </button>
+          )}
+          {error?.key === row.key && <em>{error.text}</em>}
+        </div>
+      ))}
+    </div>
   );
 }
 

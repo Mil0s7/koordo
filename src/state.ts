@@ -922,12 +922,14 @@ export function dropWrongEfforts(config: Config, accounts: Accounts): Config {
 
 const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
 
-/** Dodaje folder z kopią zespołu bieżącego projektu; już dodany tylko otwiera. */
-export function addProject(state: State, folder: string): State {
+/** Dodaje folder z kopią zespołu bieżącego projektu (pierwszy projekt dostaje `first`); już dodany tylko otwiera. */
+export function addProject(state: State, folder: string, first?: Config): State {
   const found = state.projects.findIndex((p) => samePath(p.config.folder, folder));
   if (found >= 0) return { ...state, current: found };
   // zgoda na MCP dotyczy jednego projektu, więc kopia zespołu jej nie przenosi
-  const config = { ...state.projects[state.current].config, folder, mcp: [] };
+  const team = state.projects[state.current]?.config ?? first;
+  if (!team) return state;
+  const config = { ...team, folder, mcp: [] };
   return { projects: [...state.projects, newProject(config)], current: state.projects.length };
 }
 

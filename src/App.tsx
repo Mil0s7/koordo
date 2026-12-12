@@ -6,7 +6,7 @@ import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { lang, t } from './i18n.ts';
 import * as remote from './remote.ts';
-import { AppToast, CliToasts, RemoteLogin, Settings } from './Settings.tsx';
+import { RemoteLogin, Settings, UpdateToasts } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -464,12 +464,19 @@ export function App() {
   const addProject = async () => {
     const picked = await invoke<string | null>('pick_folder');
     if (!picked) return;
+    // pierwszy projekt nie ma z czego skopiować zespołu: układa go zaplecze z programów, które tu są
+    const [team, none] = state?.projects.length ? [] : await invoke<[s.Config, boolean]>('first_team');
     setState((st) => {
       if (!st) return st;
-      const next = s.addProject(st, picked);
+      const next = s.addProject(st, picked, team);
       if (next.projects.length === st.projects.length) return next;
       // projekt dodany ponownie dostaje swoją dawną rozmowę
-      return { ...next, projects: next.projects.map((p, i) => (i === next.current ? s.restore(p, history.current[picked]) : p)) };
+      const hint = t('I found no agent program on this computer. Install at least one of them (Claude Code, Codex, OpenCode, Antigravity or Qwen Code), sign in and start Koordo again.', 'Nie znalazłem na tym komputerze żadnego programu agenta. Zainstaluj przynajmniej jeden (Claude Code, Codex, OpenCode, Antigravity albo Qwen Code), zaloguj się i uruchom Koordo ponownie.');
+      return { ...next, projects: next.projects.map((p, i) => {
+        if (i !== next.current) return p;
+        const restored = s.restore(p, history.current[picked]);
+        return none ? s.say(restored, 'koordo', s.YELLOW, hint, Date.now()) : restored;
+      }) };
     });
   };
 
@@ -576,10 +583,7 @@ export function App() {
         </div>
       )}
       {login && <RemoteLogin close={() => setLogin(false)} />}
-      <div className="toasts" role="status">
-        <AppToast busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0))} />
-        <CliToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
-      </div>
+      <UpdateToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}

@@ -313,22 +313,28 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .gear { position: relative; }
 .gear .dot { position: absolute; right: -2px; top: -2px; border-color: var(--bar); }
 
-.toasts { position: fixed; top: 56px; right: 16px; z-index: 30; width: 340px; display: flex; flex-direction: column; gap: 10px; }
-.toast { position: relative; flex: none; display: flex; align-items: flex-start; gap: 14px; padding: 16px; background: var(--active); border-radius: 14px; box-shadow: 0 12px 32px #000a, inset 0 0 0 1px #ffffff12; text-align: left; animation: appear 0.15s ease-out; }
-.toast .avatar.qwen { background: #fff; }
-.toast > div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.toast b { font-size: 15px; color: #fff; }
-.toast span:not(.avatar) { font-size: 13px; color: var(--muted); }
-.toast footer { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
-.toast code { padding: 2px 8px; border-radius: 6px; background: var(--rail); font-size: 12px; color: var(--text); }
-.toast em { margin-top: 8px; font-style: normal; font-size: 12px; color: var(--red); overflow-wrap: anywhere; }
-.toast .go { flex: none; padding: 7px 16px; border-radius: 8px; background: #fff; color: #111; font-size: 13px; font-weight: 600; }
-.toast .go:hover:not(:disabled) { background: #d9dade; }
-.toast .go:disabled { opacity: .45; }
-.toast strong { font-size: 13px; color: var(--green); }
-.toast .x { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
-.toast .x:hover { background: #ffffff14; color: #fff; }
-.toast .x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* panel aktualizacji: nagłówek i po wierszu na program; wersja, do której idziemy, jest jaśniejsza */
+.toasts { position: fixed; top: 18px; right: 18px; z-index: 30; width: 340px; overflow: hidden; background: var(--bar); border-radius: 12px; box-shadow: 0 2px 8px #0003, inset 0 0 0 1px #ffffff14; text-align: left; animation: appear 0.15s ease-out; }
+.toasts header { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 10px 0 14px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+.toasts p { margin: 0; padding: 0 14px 8px; font-size: 12px; color: var(--muted); }
+.toasts .x { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
+.toasts .x:hover { background: #ffffff14; color: #fff; }
+.toasts .x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.update { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 10px 14px; border-top: 1px solid #ffffff0f; }
+.update .avatar.qwen { background: #fff; }
+.update > div { display: flex; flex-direction: column; min-width: 0; }
+.update b { font-size: 14px; color: #fff; }
+.update small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.update small strong { font-weight: 600; color: var(--text); }
+.update em { grid-column: 2 / -1; margin-top: 6px; font-style: normal; font-size: 12px; color: var(--red); overflow-wrap: anywhere; }
+.update .go { padding: 6px 12px; border-radius: 8px; background: #fff; color: #111; font-size: 13px; font-weight: 600; }
+.update .go:hover:not(:disabled) { background: #d9dade; }
+.update .go:disabled { opacity: .45; }
+.update .ok { font-size: 13px; font-weight: 600; color: var(--green); }
+/* pasek pracy pod wierszem: instalator nie mówi, ile zostało */
+.update.working { overflow: hidden; }
+.update.working::after { content: ''; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; background: var(--blue); animation: toast-working 1.2s ease-in-out infinite; }
+@keyframes toast-working { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .gear svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .settings h3 { margin: 6px 0 0; font-size: 12px; color: var(--muted); text-transform: uppercase; }
 .settings p, .settings ul { margin: 0; }

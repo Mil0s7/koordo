@@ -66,6 +66,12 @@ test('history survives restart', () => {
   assert.equal(qwen.projects[0].chats.Claude.session, undefined, 'Qwen też gubi starą sesję');
 });
 
+test('first project on a fresh install', () => {
+  const empty = { projects: [], current: 0 };
+  assert.equal(s.addProject(empty, 'C:\\x\\nowy', config).projects[0].config.folder, 'C:\\x\\nowy');
+  assert.equal(s.addProject(empty, 'C:\\x\\nowy'), empty);
+});
+
 test('projects and efforts', () => {
   let state = s.addProject(running(), 'C:\\x\\inny');
   assert.deepEqual(state.projects[1].config.mcp, [], 'nowy projekt bez włączonych MCP');

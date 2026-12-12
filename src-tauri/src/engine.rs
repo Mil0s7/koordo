@@ -129,6 +129,29 @@ fn default_config() -> Config {
     }
 }
 
+/// Programy agentów, które da się tu uruchomić.
+pub fn installed() -> Vec<Tool> {
+    let all = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen];
+    let found = all.map(|tool| std::thread::spawn(move || version(&output_within(command(tool).arg("--version"), 20)?).map(|_| tool)));
+    found.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+}
+
+/// Zespół na pierwszy projekt: role programów, których tu nie ma, dostaje pierwszy zainstalowany.
+/// Bez żadnego zostaje zespół domyślny, a okno mówi, co zainstalować.
+pub fn first_team(installed: &[Tool]) -> Config {
+    let mut config = default_config();
+    let Some(&fallback) = installed.first() else { return config };
+    for agent in config.agents.iter_mut().filter(|a| !installed.contains(&a.tool)) {
+        (agent.tool, agent.model, agent.effort) = (fallback, String::new(), String::new());
+    }
+    for i in 0..config.agents.len() {
+        let tool = config.agents[i].tool;
+        let same = config.agents[..i].iter().filter(|a| a.tool == tool).count();
+        config.agents[i].name = if same == 0 { tool.title().into() } else { format!("{} {}", tool.title(), same + 1) };
+    }
+    config
+}
+
 /// Ustawienia wszystkich projektów. Brak pliku to jeden projekt (bieżący folder);
 /// zepsuty plik to błąd (nie zgadujemy i nie nadpisujemy).
 pub fn load(json: Option<&str>) -> Result<Vec<Config>, String> {
@@ -1100,6 +1123,15 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_team_uses_only_installed_tools() {
+        let team = first_team(&[Tool::Codex]);
+        assert!(team.agents.iter().all(|a| a.tool == Tool::Codex));
+        let names: std::collections::HashSet<_> = team.agents.iter().map(|a| &a.name).collect();
+        assert_eq!(names.len(), 3, "nazwy agentów się nie powtarzają");
+        assert_eq!(first_team(&[]).agents.len(), 3);
+    }
 
     #[test]
     fn cli_versions() {
