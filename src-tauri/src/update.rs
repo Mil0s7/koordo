@@ -70,7 +70,8 @@ pub fn install() -> Result<(), String> {
     if !done.success() || std::fs::metadata(&file).map_or(true, |m| m.len() < 1_000_000) {
         return Err(tr("Could not download the installer.", "Nie udało się pobrać instalatora.").into());
     }
-    Command::new(&file).spawn().map(drop).map_err(|e| e.to_string())
+    // bez kreatora: sam pasek postępu, a po instalacji program uruchamia się ponownie
+    Command::new(&file).args(["/P", "/UPDATE", "/R"]).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 /// Tylko do przodu: własnych zmian w kodzie nie nadpisze, zamiast tego zwróci błąd.

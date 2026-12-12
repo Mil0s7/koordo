@@ -63,6 +63,10 @@ fn update_check(app: tauri::AppHandle) -> Result<update::Update, String> {
 fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
     // zainstalowany z instalatora: pobieramy nowy instalator i zamykamy program
     if !update::installed_from_git(".".as_ref()) {
+        // poza Windows nie ma czego uruchomić: otwieramy stronę z wydaniem
+        if !cfg!(windows) {
+            return open_url("https://github.com/Mil0s7/koordo/releases/latest".into());
+        }
         update::install()?;
         app.exit(0);
         return Ok(());
@@ -141,8 +145,22 @@ fn account(tool: Tool) -> Account {
     engine::account(tool)
 }
 
+/// Zainstalowani agenci z informacją o nowszych wersjach; każdy sprawdzany osobnym wątkiem.
 #[tauri::command(async)]
-fn usage() -> (String, String, String) {
+fn cli_versions() -> Vec<engine::Cli> {
+    std::thread::scope(|scope| {
+        let checks: Vec<_> = Tool::ALL.into_iter().map(|tool| scope.spawn(move || engine::cli(tool))).collect();
+        checks.into_iter().filter_map(|check| check.join().ok().flatten()).collect()
+    })
+}
+
+#[tauri::command(async)]
+fn cli_update(tool: Tool) -> Result<engine::Cli, String> {
+    engine::cli_update(tool)
+}
+
+#[tauri::command(async)]
+fn usage() -> (String, String, String, String) {
     engine::usage()
 }
 
@@ -544,6 +562,7 @@ fn send(
     app: tauri::AppHandle,
     runs: State<Runs>,
     before: State<Before>,
+    servers: State<Servers>,
     run: u64,
     folder: PathBuf,
     agent: Agent,
@@ -554,6 +573,20 @@ fn send(
     dirs: Vec<PathBuf>,
 ) -> Result<(), String> {
     // blokada na czas startu, żeby „Done” nie wyprzedziło wpisania procesu na listę
+    // z włączoną przeglądarką agent musi znać adres strony i wiedzieć, że wolno mu ją otworzyć
+    let instructions = if mcp.iter().any(|name| name == mcp::BROWSER) {
+        let site = match servers.status(vec![folder.clone()]).pop().and_then(|status| status.url) {
+            Some(url) => format!("{} {url}.", engine::tr("The site is running at", "Strona działa pod adresem")),
+            None => engine::tr("The site is not running; ask the app to start it with the uruchom block.", "Strona nie działa; poproś program o włączenie blokiem uruchom.").into(),
+        };
+        let rules = engine::tr(
+            "You have browser tools: use them to check your work on the running site. Visit only this project's local and deployed addresses unless the user asks for another.",
+            "Masz narzędzia przeglądarki: sprawdzaj nimi swoją pracę na działającej stronie. Otwieraj tylko lokalne i wdrożone adresy tego projektu, chyba że użytkownik poprosi o inny.",
+        );
+        format!("{instructions}\n{rules} {site}")
+    } else {
+        instructions
+    };
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
     let project = folder.clone();
@@ -651,7 +684,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

@@ -40,7 +40,7 @@ pub struct Status {
     script: &'static str,
     running: bool,
     installing: bool,
-    url: Option<String>,
+    pub url: Option<String>,
     error: Option<String>,
     log: String,
 }

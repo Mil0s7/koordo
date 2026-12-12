@@ -5,7 +5,8 @@ import type { Note } from './state.ts';
 /** Przyciski z opcjami pytania agenta i pole na własną odpowiedź; ten sam wygląd na #ogólny i #decyzje. */
 export function Answer({ note, answer }: { note: Note; answer: (note: Note, text: string) => boolean }) {
   const [own, setOwn] = useState('');
-  if (note.answer) return <p className="answered">{t('Your answer', 'Twoja odpowiedź')}: {note.answer}</p>;
+  // odpowiedź widać już w Twojej wiadomości pod spodem
+  if (note.answer) return null;
   return (
     <div className="options">
       {note.options?.map((option) => (

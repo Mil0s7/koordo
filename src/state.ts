@@ -2,9 +2,11 @@
 
 import { t } from './i18n.ts';
 
-export type Tool = 'claude' | 'codex' | 'opencode';
-export const TOOLS: Tool[] = ['claude', 'codex', 'opencode'];
-export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode' };
+export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen';
+/** Zainstalowany program agenta; `newer` to wersja do pobrania. */
+export type Cli = { tool: Tool; current: string; newer: string | null };
+export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen'];
+export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code' };
 
 export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string };
@@ -31,17 +33,22 @@ export const stepService = (step: string): Service | undefined => serviceOf({ na
 export const serviceOf = ({ name, target }: McpServer): Service | undefined =>
   (Object.keys(SERVICES) as Service[]).find((key) => `${name} ${target}`.toLowerCase().includes(key));
 
+/** Wbudowana przeglądarka (mcp.rs): Claude in Chrome dla Claude, Playwright dla pozostałych. */
+export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
+
 const TITLES_OF_SERVICES: Record<Service, string> = {
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', cloudflare: 'Cloudflare', github: 'GitHub', figma: 'Figma', sentry: 'Sentry',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
 export function serverTitle(server: McpServer): string {
+  if (isBrowser(server)) return t('Browser', 'Przeglądarka');
   const service = serviceOf(server);
   return service && server.name.toLowerCase() === service ? TITLES_OF_SERVICES[service] : server.name;
 }
 
 export function categoryOf(server: McpServer): string {
+  if (isBrowser(server)) return t('sees the site', 'ogląda stronę');
   const service = serviceOf(server);
   if (!service) return t('MCP server', 'serwer MCP');
   const [en, pl] = SERVICES[service].category;
@@ -83,7 +90,9 @@ export type Verified = { files: string[]; checks: { name: string; ok: boolean; o
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
   /** Twoja wiadomość czekająca, aż adresat skończy */
-  mine?: boolean; images?: string[] };
+  mine?: boolean; images?: string[];
+  /** rola adresata w chwili zlecenia: po zmianie zespołu wiadomo, komu przekazać to samo zadanie */
+  role?: string };
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job };
@@ -125,8 +134,11 @@ export function snapshot(state: State): Shot {
   };
 }
 
-/** Czyta cache Claude, linię z logu Codex i odpowiedź OpenCode Go. Okno po terminie resetu liczy od zera. */
-export function parseUsage([claude, codex, opencode]: [string, string, string], now: number): Usage[] {
+/** Okna limitów Antigravity (`agy usage`): nazwa okna na minuty. */
+const AGY_WINDOWS: Record<string, number> = { hourly: 60, daily: 1440, weekly: 10080, monthly: 43200 };
+
+/** Czyta cache Claude, linię z logu Codex oraz odpowiedzi OpenCode Go i Antigravity. Okno po terminie resetu liczy od zera. */
+export function parseUsage([claude, codex, opencode, agy]: [string, string, string, string], now: number): Usage[] {
   const json = (text: string) => {
     try {
       return JSON.parse(text);
@@ -139,6 +151,9 @@ export function parseUsage([claude, codex, opencode]: [string, string, string], 
   const c = json(claude);
   const x = json(codex)?.payload?.rate_limits;
   const o = json(opencode)?.usage;
+  // `agy` podaje, ile limitu zostało, a panel pokazuje, ile zużyto
+  const groups = json(agy)?.command?.data?.groups;
+  const buckets = (Array.isArray(groups) ? groups : []).flatMap((group) => (Array.isArray(group?.buckets) ? group.buckets : []));
   const all: Usage[] = [
     {
       tool: 'claude',
@@ -152,6 +167,13 @@ export function parseUsage([claude, codex, opencode]: [string, string, string], 
       limits: ([[300, o?.rolling], [10080, o?.weekly], [43200, o?.monthly]] as const).flatMap(
         ([minutes, w]) => limit(minutes, w?.percent, Date.parse(w?.resetsAt) || 0),
       ),
+    },
+    {
+      tool: 'agy',
+      limits: buckets.flatMap((w) => {
+        const minutes = AGY_WINDOWS[w?.window] ?? 0;
+        return minutes ? limit(minutes, typeof w?.remaining_fraction === 'number' ? (1 - w.remaining_fraction) * 100 : undefined, Date.parse(w?.reset_time) || 0) : [];
+      }),
     },
   ];
   return all.filter((u) => u.limits.length > 0);
@@ -224,7 +246,7 @@ export function remember(history: History, projects: Project[]): History {
 }
 
 // narzędzie nie zna już zapisanej sesji (np. wyczyszczona), więc kolejna wiadomość zaczyna nową
-const LOST_SESSION = /no conversation found|(session|thread|conversation)\b.*not found/i;
+const LOST_SESSION = /no conversation found|no saved session|(session|thread|conversation)\b.*not found/i;
 
 export function agentColor(config: Config, name: string): string {
   const role = config.agents.find((a) => a.name === name)?.role;
@@ -472,6 +494,36 @@ export const isRole = (role: string, kind: keyof typeof ROLES) => ROLES[kind].te
 /** Nazwa roli do pokazania: domyślne role są w języku programu, własne bez zmian. */
 export const roleLabel = (role: string) =>
   isRole(role, 'coordinator') ? t('Coordinator', 'Koordynator') : isRole(role, 'programmer') ? t('Programmer', 'Programista') : isRole(role, 'reviewer') ? t('Reviewer', 'Recenzent') : role;
+
+/**
+ * Rola, do której szło zlecenie: zapisana przy zleceniu, potem z rodzaju pracy, a na końcu
+ * z koloru ostatniej odpowiedzi adresata (kolor to miejsce roli na liście ról).
+ */
+export function orderRole(project: Project, order: Order): string | undefined {
+  if (order.role && project.config.roles.some((r) => r.name === order.role)) return order.role;
+  const kind = order.job?.review ? 'reviewer' : order.job ? 'programmer' : undefined;
+  if (kind) {
+    const found = project.config.roles.find((r) => isRole(r.name, kind));
+    if (found) return found.name;
+  }
+  // raport wraca do dowodzącego, a dowodzi pierwsza rola
+  if (order.report) return project.config.roles[0]?.name;
+  const last = [...project.posts].reverse().find((p) => p.author === order.to);
+  const i = last ? ROLE_COLORS.indexOf(last.color) : -1;
+  return i < 0 ? undefined : project.config.roles[i]?.name;
+}
+
+/** Kto dziś robi tę samą rolę, czyli następca agenta, którego nie ma już w zespole. */
+export function successor(project: Project, order: Order): Agent | undefined {
+  const role = orderRole(project, order);
+  return role ? project.config.agents.find((a) => a.role === role) : undefined;
+}
+
+/** To samo zadanie dla następcy; praca, którą robił poprzedni agent, liczy się jako jego. */
+export function transfer(order: Order, agent: Agent): Order {
+  const job = order.job && { ...order.job, ...(order.job.author === order.to && { author: agent.name }) };
+  return { ...order, to: agent.name, ...(order.from === order.to && { from: agent.name }), ...(job && { job }), role: agent.role };
+}
 
 /** Pole zlecenia w bloku; nazwy kluczy są częścią protokołu i nie zależą od języka. */
 const orderBlock = (to: string) =>
@@ -783,18 +835,59 @@ export function checkConfig(config: Config): string | undefined {
   }
 }
 
+/** Zmiana dostawcy podmienia agenta w tym samym miejscu listy, więc para „stara → nowa nazwa” to zmiana nazwy, nie usunięcie. */
+function renames(before: Agent[], after: Agent[]): Map<string, string> {
+  const moved = new Map<string, string>();
+  before.forEach((agent, i) => {
+    const next = after[i];
+    if (!next || next.name === agent.name) return;
+    // tylko podmiana w miejscu: nowa nazwa nie istniała, a stara zniknęła
+    if (before.some((a) => a.name === next.name) || after.some((a) => a.name === agent.name)) return;
+    moved.set(agent.name, next.name);
+  });
+  return moved;
+}
+
 /** Zmiana z listy zespołu. Rozmowę kończy tylko usunięcie agenta albo inne narzędzie; rola i model ją zachowują. */
 export function changeConfig(project: Project, config: Config): Project {
-  const key = (agents: Agent[], name: string) => agents.find((a) => a.name === name)?.tool;
+  const moved = renames(project.config.agents, config.agents);
+  const name = (n: string) => moved.get(n) ?? n;
+  // zmiana nazwy nie gubi zleceń w kolejce ani „Ponów” czekających na agenta
+  const order = (o: Order): Order =>
+    moved.size ? { ...o, from: name(o.from), to: name(o.to), ...(o.job && { job: { ...o.job, author: name(o.job.author), ...(o.job.boss && { boss: name(o.job.boss) }) } }) } : o;
+  const key = (agents: Agent[], n: string) => agents.find((a) => a.name === n)?.tool;
   const chats = Object.fromEntries(
-    Object.entries(project.chats).filter(([name]) => {
-      const before = key(project.config.agents, name);
-      return before !== undefined && before === key(config.agents, name);
+    Object.entries(project.chats).flatMap(([n, chat]) => {
+      const to = name(n);
+      const before = key(project.config.agents, n);
+      return before !== undefined && before === key(config.agents, to) ? ([[to, chat]] as [string, Chat][]) : [];
     }),
   );
   // po usunięciu zaznaczonego piszesz do pierwszego z zespołu
-  const selected = config.agents.some((a) => a.name === project.selected) ? project.selected : (config.agents[0]?.name ?? '');
-  return { ...project, config, chats, selected };
+  const picked = name(project.selected);
+  const selected = config.agents.some((a) => a.name === picked) ? picked : (config.agents[0]?.name ?? '');
+  return {
+    ...project,
+    config,
+    chats,
+    selected,
+    ...(moved.size && {
+      queue: project.queue.map(order),
+      posts: project.posts.map((p) => (p.retry ? { ...p, retry: order(p.retry) } : p)),
+    }),
+  };
+}
+
+/**
+ * Inny dostawca dla agenta. Model i wysiłek wracają do domyślnych (modele jednego dostawcy nie istnieją u drugiego);
+ * nazwa nadana automatycznie („Claude”, „Claude 2”) zmienia się na nazwę nowego dostawcy, własna zostaje.
+ */
+export function switchTool(config: Config, agent: Agent, tool: Tool): Config {
+  if (agent.tool === tool) return config;
+  const others = { ...config, agents: config.agents.filter((a) => a !== agent) };
+  const automatic = new RegExp(`^${TITLES[agent.tool]}( \\d+)?$`).test(agent.name);
+  const name = automatic ? freeName(others, TITLES[tool]) : agent.name;
+  return { ...config, agents: config.agents.map((a) => (a === agent ? { ...a, tool, model: '', effort: '', name } : a)) };
 }
 
 export function freeName(config: Config, base: string): string {
@@ -813,8 +906,8 @@ export const modelLabel = (accounts: Accounts, agent: Agent) =>
 export function effortsFor(accounts: Accounts, tool: Tool, model: string): string[] {
   const known = findModel(accounts, tool, model);
   if (known) return known.efforts;
-  // w OpenCode wysiłek dokleja się do nazwy modelu, więc bez modelu go nie ma
-  if (tool === 'opencode') return [];
+  // w OpenCode wysiłek dokleja się do nazwy modelu, więc bez modelu go nie ma; w Antigravity jest częścią nazwy modelu, a Qwen go nie przyjmuje
+  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen') return [];
   return tool === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high', 'xhigh'];
 }
 

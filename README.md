@@ -22,14 +22,14 @@
 
 ## What is Koordo?
 
-**Koordo is a Windows desktop app that runs Claude Code, Codex and OpenCode as one team** in a Discord-like window. You write what you want. A coordinator hands the work to a programmer, the app itself runs your project's checks, and a reviewer reads the change before it counts as done.
+**Koordo is a Windows desktop app that runs Claude Code, Codex, OpenCode and Qwen Code as one team** in a Discord-like window. You write what you want. A coordinator hands the work to a programmer, the app itself runs your project's checks, and a reviewer reads the change before it counts as done.
 
 ### At a glance
 
 | | |
 |---|---|
 | Category | Desktop app that coordinates AI coding agents |
-| Agents | Claude Code, Codex CLI, OpenCode, mixed in one team |
+| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, mixed in one team |
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
 | Ship | One click to GitHub and Cloudflare, plus a Supabase card |
 | Accounts | Your own, through the CLIs. It has no server of its own |
@@ -59,13 +59,14 @@
 - Paste or drop images into the chat.
 - Shows the project's MCP servers (off until you switch them on), skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key.
 - English and Polish interface.
-- Updates itself from GitHub when installed from source: open settings (bottom left), see what is new and click **Update and restart**. The installer does not update itself yet, so download the new release.
+- Tells you when a new version is out. On Windows one click installs it and restarts the app; on macOS and Linux it opens the release page.
+- Tells you when an agent CLI has an update and runs it for you.
 
 ## Install
 
 Download the Windows installer (or the macOS `.dmg`, Apple Silicon or Intel, or the Linux `.deb` / `.AppImage`) from the [latest release](https://github.com/Mil0s7/koordo/releases/latest) and run it. It is not code-signed yet, so Windows SmartScreen may warn on the first run, and on macOS you need to right-click the app and choose Open. On Linux, `chmod +x` the `.AppImage` before running it, or install the `.deb` with `sudo apt install ./koordo_*.deb`.
 
-You need at least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai). Windows 10 or 11 with WebView2 (already there on Windows 11).
+You need at least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [Qwen Code](https://github.com/QwenLM/qwen-code). Windows 10 or 11 with WebView2 (already there on Windows 11).
 
 Koordo uses your own accounts through those command-line tools. It has no server of its own.
 
@@ -102,4 +103,4 @@ The UI is React (`src/`), the engine is Rust (`src-tauri/src/`). Code comments a
 
 [PolyForm Shield 1.0.0](LICENSE.md). The source is public and free to use, including for paid work. You may **not** use it to build a product that competes with Koordo. This is source-available, not open source.
 
-The Claude, OpenAI, OpenCode, GitHub, Vercel and other logos belong to their owners and only show which tool or service is involved. Koordo is not affiliated with them.
+The Claude, OpenAI, OpenCode, Qwen, GitHub, Vercel and other logos belong to their owners and only show which tool or service is involved. Koordo is not affiliated with them.

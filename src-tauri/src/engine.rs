@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Język komunikatów i instrukcji dla agentów; okno ustawia go przy starcie.
 pub static POLISH: AtomicBool = AtomicBool::new(false);
@@ -22,16 +23,22 @@ pub enum Tool {
     Claude,
     Codex,
     OpenCode,
+    /// Antigravity CLI (`agy`), następca Gemini CLI
+    Agy,
+    /// Qwen Code (`qwen`)
+    Qwen,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::Claude, Tool::Codex, Tool::OpenCode];
+    pub const ALL: [Tool; 5] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen];
 
     pub fn name(self) -> &'static str {
         match self {
             Tool::Claude => "claude",
             Tool::Codex => "codex",
             Tool::OpenCode => "opencode",
+            Tool::Agy => "agy",
+            Tool::Qwen => "qwen",
         }
     }
 
@@ -41,6 +48,8 @@ impl Tool {
             Tool::Claude => "Claude",
             Tool::Codex => "ChatGPT",
             Tool::OpenCode => "OpenCode",
+            Tool::Agy => "Antigravity",
+            Tool::Qwen => "Qwen Code",
         }
     }
 }
@@ -229,12 +238,12 @@ fn step(tool: &str, input: &Value) -> Event {
         return Event::Activity(format!("{server}: {name}"));
     }
     let verb = match tool.to_lowercase().as_str() {
-        "read" => tr("Reads", "Czyta"),
-        "glob" | "list" => tr("Looks for files", "Szuka plików"),
-        "grep" => tr("Searches code", "Szuka w kodzie"),
-        "edit" | "patch" => tr("Edits", "Zmienia"),
-        "write" => tr("Writes", "Pisze"),
-        "bash" | "shell" | "powershell" | "command_execution" => tr("Runs", "Uruchamia"),
+        "read" | "read_file" | "view_file" => tr("Reads", "Czyta"),
+        "glob" | "list" | "list_dir" | "find_by_name" => tr("Looks for files", "Szuka plików"),
+        "grep" | "grep_search" => tr("Searches code", "Szuka w kodzie"),
+        "edit" | "patch" | "replace_file_content" | "multi_replace_file_content" | "sed_file" => tr("Edits", "Zmienia"),
+        "write" | "write_file" | "write_to_file" => tr("Writes", "Pisze"),
+        "bash" | "shell" | "powershell" | "command_execution" | "run_command" => tr("Runs", "Uruchamia"),
         "reasoning" => tr("Thinks", "Myśli"),
         "file_change" => {
             let paths = input["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str());
@@ -244,10 +253,10 @@ fn step(tool: &str, input: &Value) -> Event {
         "skill" => return Event::Activity(format!("{}: {}", tr("Uses skill", "Używa skilla"), input["skill"].as_str().unwrap_or("?"))),
         _ => return Event::Activity(format!("{}: {tool}", tr("Uses", "Używa"))),
     };
-    let path = ["file_path", "filePath"].iter().find_map(|key| input[*key].as_str());
+    let path = ["file_path", "filePath", "Path"].iter().find_map(|key| input[*key].as_str());
     // ze ścieżki wystarczy nazwa pliku
     let target = path.and_then(|p| p.rsplit(['/', '\\']).next());
-    let target = target.or_else(|| ["pattern", "command", "path"].iter().find_map(|key| input[*key].as_str()));
+    let target = target.or_else(|| ["pattern", "command", "CommandLine", "path"].iter().find_map(|key| input[*key].as_str()));
     Event::Activity(match target {
         Some(target) => format!("{verb}: {}", target.chars().take(70).collect::<String>()),
         None => verb.to_string(),
@@ -288,10 +297,13 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let error = |v: &Value| vec![Event::Error(v.as_str().unwrap_or(tr("unknown error", "nieznany błąd")).into())];
+    if tool == Tool::Agy {
+        return parse_agy(&v);
+    }
     let kind = v["type"].as_str().unwrap_or_default();
     match (tool, kind) {
-        (Tool::Claude, "system") if v["subtype"] == "init" => vec![Event::Session(text(&v["session_id"]))],
-        (Tool::Claude, "assistant") => v["message"]["content"]
+        (Tool::Claude | Tool::Qwen, "system") if v["subtype"] == "init" => vec![Event::Session(text(&v["session_id"]))],
+        (Tool::Claude | Tool::Qwen, "assistant") => v["message"]["content"]
             .as_array()
             .into_iter()
             .flatten()
@@ -301,9 +313,10 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
                 _ => None,
             })
             .collect(),
-        (Tool::Claude, "result") if v["is_error"] == true => {
-            error(if v["result"].is_string() { &v["result"] } else { &v["subtype"] })
-        }
+        // Claude podaje błąd w `result`, Qwen w `error.message`
+        (Tool::Claude | Tool::Qwen, "result") if v["is_error"] == true => error(
+            if v["result"].is_string() { &v["result"] } else if v["error"]["message"].is_string() { &v["error"]["message"] } else { &v["subtype"] },
+        ),
         (Tool::Codex, "thread.started") => vec![Event::Session(text(&v["thread_id"]))],
         (Tool::Codex, "item.completed") if v["item"]["type"] == "agent_message" => {
             vec![Event::Text(text(&v["item"]["text"]))]
@@ -320,6 +333,115 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
     }
 }
 
+/// Strumień `agy --output-format stream-json`: `init` daje numer rozmowy, kroki narzędzi idą jako `step_update`,
+/// a odpowiedź przychodzi w `result` (jej fragmenty w trakcie pomijamy, bo `result` ma całość).
+fn parse_agy(v: &Value) -> Vec<Event> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    match v["event"].as_str().unwrap_or_default() {
+        "init" => vec![Event::Session(text(&v["conversation_id"]))],
+        "step_update" if v["step_update"]["step_type"] == "tool" && v["step_update"]["state"] == "ACTIVE" => {
+            vec![step(&text(&v["step_update"]["tool_name"]), &v["step_update"]["tool_info"]["parameters"])]
+        }
+        "result" if v["result"]["status"] == "SUCCESS" => {
+            let answer = text(&v["result"]["response"]);
+            if answer.trim().is_empty() { vec![] } else { vec![Event::Text(answer.trim().to_string())] }
+        }
+        "result" => vec![Event::Error(v["result"]["error"].as_str().unwrap_or(tr("unknown error", "nieznany błąd")).lines().next().unwrap_or_default().into())],
+        _ => vec![],
+    }
+}
+
+/// `agy models`: wiersze „id<TAB>Nazwa”; pierwszy wiersz („Fetching…”) i puste nie mają tabulatora.
+fn agy_models(list: &str) -> Vec<Model> {
+    list.lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(id, label)| !id.trim().is_empty() && !label.trim().is_empty())
+        .map(|(id, label)| Model { id: id.trim().into(), label: label.trim().into(), efforts: vec![] })
+        .collect()
+}
+
+/// `~/.qwen/settings.json`: modele wypisane przy dostawcach (`modelProviders.*[].models`),
+/// a gdy ich nie ma (np. dostawca lokalny) bieżący model z `model.name`.
+fn qwen_models(settings: &str) -> Vec<Model> {
+    let v: Value = serde_json::from_str(settings).unwrap_or_default();
+    let mut models: Vec<Model> = Vec::new();
+    for providers in v["modelProviders"].as_object().into_iter().flat_map(|map| map.values()) {
+        for model in providers.as_array().into_iter().flatten().flat_map(|p| p["models"].as_array().into_iter().flatten()) {
+            let Some(id) = model["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+            if models.iter().any(|m| m.id == id) {
+                continue;
+            }
+            let label = model["name"].as_str().filter(|label| !label.is_empty()).unwrap_or(id);
+            models.push(Model { id: id.into(), label: label.into(), efforts: vec![] });
+        }
+    }
+    if models.is_empty() {
+        if let Some(id) = v["model"]["name"].as_str().filter(|id| !id.is_empty()) {
+            models.push(Model { id: id.into(), label: id.into(), efforts: vec![] });
+        }
+    }
+    models
+}
+
+/// Zainstalowana i najnowsza wersja programu agenta.
+#[derive(Serialize)]
+pub struct Cli {
+    tool: Tool,
+    current: String,
+    /// `None`, gdy nie ma nowszej albo nie udało się sprawdzić
+    newer: Option<String>,
+}
+
+/// Pierwsze „1.2.3” w tekście: „codex-cli 0.172.0”, „v2.4.3”, „2.1.346 (Claude Code)”.
+fn version(text: &str) -> Option<String> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .map(|part| part.trim_matches('.'))
+        .find(|part| part.contains('.'))
+        .map(String::from)
+}
+
+fn newer(latest: &str, current: &str) -> bool {
+    let numbers = |v: &str| v.split('.').map(|n| n.parse().unwrap_or(0)).collect::<Vec<u64>>();
+    numbers(latest) > numbers(current)
+}
+
+fn latest_version(tool: Tool) -> Option<String> {
+    let url = match tool {
+        Tool::Claude => "https://registry.npmjs.org/@anthropic-ai/claude-code/latest",
+        Tool::Codex => "https://registry.npmjs.org/@openai/codex/latest",
+        Tool::OpenCode => "https://registry.npmjs.org/@opencode/cli/latest",
+        Tool::Qwen => "https://registry.npmjs.org/@qwen-code/qwen-code/latest",
+        Tool::Agy => "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
+    };
+    let output = hidden("curl").args(["-s", "--max-time", "8", "-A", "Koordo", url]).output().ok()?;
+    let v: Value = serde_json::from_slice(&output.stdout).ok()?;
+    version(v["version"].as_str().or_else(|| v["tag_name"].as_str())?)
+}
+
+/// `None`, gdy programu nie ma na tym komputerze.
+pub fn cli(tool: Tool) -> Option<Cli> {
+    let current = version(&output_within(command(tool).arg("--version"), 20)?)?;
+    let newer = latest_version(tool).filter(|latest| newer(latest, &current));
+    Some(Cli { tool, current, newer })
+}
+
+/// Aktualizuje program jego własnym poleceniem.
+// ponytail: bez limitu czasu; dodać, gdyby któryś aktualizator wisiał
+pub fn cli_update(tool: Tool) -> Result<Cli, String> {
+    let verb = if tool == Tool::OpenCode { "upgrade" } else { "update" };
+    let output = command(tool).arg(verb).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let after = cli(tool);
+    match after {
+        Some(after) if output.status.success() && after.newer.is_none() => Ok(after),
+        _ => {
+            let text = [output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n");
+            let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(3).collect();
+            lines.reverse();
+            Err(format!("{} {}: {}", tr("Could not update", "Nie udało się zaktualizować"), tool.title(), lines.join(" ")))
+        }
+    }
+}
+
 /// Pełna ścieżka do .exe. OpenCode z npm to skrypt .cmd, więc sięgamy do jego .exe,
 /// żeby argumenty nie przechodziły przez cmd.exe.
 fn program(tool: Tool) -> PathBuf {
@@ -331,8 +453,40 @@ fn program(tool: Tool) -> PathBuf {
         .unwrap_or_else(|| tool.name().into())
 }
 
+/// Qwen to skrypt Node (`.cmd`), którego Windows nie uruchomi bez cmd.exe. Szukamy `cli-entry.js`
+/// obok `qwen` na PATH i uruchamiamy go tym samym Node, więc długie argumenty nie przechodzą przez powłokę.
+fn qwen_launcher() -> Option<(PathBuf, PathBuf)> {
+    let node = |dir: &Path| {
+        let exe = dir.join(format!("node{}", std::env::consts::EXE_SUFFIX));
+        if exe.is_file() { exe } else { PathBuf::from("node") }
+    };
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        // instalacja npm: <dir>/node_modules/@qwen-code/qwen-code/cli-entry.js
+        let npm = dir.join("node_modules/@qwen-code/qwen-code/cli-entry.js");
+        if npm.is_file() {
+            return Some((node(&dir), npm));
+        }
+        // instalator samodzielny: <dir>/bin/qwen.cmd, a kod w <dir>/qwen-code/lib/cli-entry.js
+        for root in [dir.clone(), dir.join(".."), dir.join("../qwen-code")] {
+            let script = root.join("lib/cli-entry.js");
+            if script.is_file() {
+                return Some((node(&root.join("node")), script));
+            }
+        }
+    }
+    None
+}
+
 fn command(tool: Tool) -> Command {
-    let mut command = Command::new(program(tool));
+    let mut command = match (tool, qwen_launcher()) {
+        (Tool::Qwen, Some((node, script))) => {
+            let mut command = Command::new(node);
+            command.arg(script);
+            command
+        }
+        _ => Command::new(program(tool)),
+    };
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
     command
@@ -356,6 +510,12 @@ pub fn account(tool: Tool) -> Account {
             let list = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
             opencode_models(&list, &home_file(".cache/opencode/models.json"))
         }
+        Tool::Agy => {
+            let output = command(tool).arg("models").stdin(Stdio::null()).output();
+            agy_models(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
+        }
+        // Qwen nie ma polecenia z listą modeli; modele są w ustawieniach dostawców.
+        Tool::Qwen => qwen_models(&home_file(".qwen/settings.json")),
     };
     let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
     let logged_in = match tool {
@@ -363,8 +523,10 @@ pub fn account(tool: Tool) -> Account {
             serde_json::from_slice::<Value>(&o.stdout).is_ok_and(|v| v["loggedIn"] == true)
         }),
         Tool::Codex => status(&["login", "status"]).is_some_and(|o| o.status.success()),
-        // OpenCode wymienia tylko modele dostawców, których ma podłączonych
-        Tool::OpenCode => !models.is_empty(),
+        // OpenCode i Antigravity wymieniają modele tylko po zalogowaniu
+        Tool::OpenCode | Tool::Agy => !models.is_empty(),
+        // Qwen ma ustawione modele, gdy jest skonfigurowany (OAuth albo własny dostawca)
+        Tool::Qwen => !models.is_empty() && status(&["--version"]).is_some_and(|o| o.status.success()),
     };
     Account { logged_in, models }
 }
@@ -419,12 +581,48 @@ fn home_file(path: &str) -> String {
 }
 
 /// Limity: cache Claude (pisze go linia statusu Claude Code) i ostatni wpis z logów Codex leżą na dysku,
-/// a OpenCode Go podaje je tylko przez sieć.
-pub fn usage() -> (String, String, String) {
+/// a OpenCode Go i Antigravity podają je tylko przez sieć.
+pub fn usage() -> (String, String, String, String) {
     let mut logs = Vec::new();
     newest_files(&home(".codex/sessions"), 6, &mut logs);
     let codex = logs.iter().find_map(|log| last_limits(log)).unwrap_or_default();
-    (home_file(".claude/usage_cache.json"), codex, opencode_usage().unwrap_or_default())
+    (home_file(".claude/usage_cache.json"), codex, opencode_usage().unwrap_or_default(), agy_usage().unwrap_or_default())
+}
+
+/// `agy usage --json` trwa kilka sekund (sieć), a panel pyta co pół minuty, więc wynik trzymamy 2 minuty.
+fn agy_usage() -> Option<String> {
+    static CACHE: std::sync::OnceLock<Mutex<Option<(Instant, String)>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Some((at, text)) = cache.lock().ok().and_then(|c| (*c).clone()) {
+        if at.elapsed() < Duration::from_secs(120) {
+            return Some(text);
+        }
+    }
+    let text = output_within(command(Tool::Agy).args(["usage", "--json"]), 20)?;
+    if !text.trim().is_empty() {
+        if let Ok(mut c) = cache.lock() {
+            *c = Some((Instant::now(), text.clone()));
+        }
+    }
+    Some(text)
+}
+
+/// Wynik polecenia, ale bez czekania w nieskończoność: bez sieci `agy` potrafi zawisnąć.
+fn output_within(command: &mut Command, secs: u64) -> Option<String> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let start = Instant::now();
+    loop {
+        if child.try_wait().ok()?.is_some() {
+            let mut out = String::new();
+            child.stdout.take()?.read_to_string(&mut out).ok()?;
+            return Some(out);
+        }
+        if start.elapsed() > Duration::from_secs(secs) {
+            kill_tree(&mut child);
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Aktywny klucz z tabeli `credential` (OpenCode V2).
@@ -688,6 +886,43 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             }
             add(&["-"]);
         }
+        Tool::Agy => {
+            // polecenie idzie przez stdin (bez -p); wiadomość z `--output-format` po -p byłaby wzięta za jego treść
+            add(&["--output-format", "stream-json"]);
+            // tryb planowania nie zmienia plików projektu, więc służy rolom bez pisania
+            if hands_off(system) {
+                add(&["--mode", "plan"]);
+            }
+            for dir in dirs.iter().filter(|d| d.is_absolute() && d.parent().is_some() && d.is_dir()) {
+                add(&["--add-dir", &dir.to_string_lossy()]);
+            }
+            if !model.is_empty() {
+                add(&["--model", model]);
+            }
+            if !effort.is_empty() {
+                add(&["--effort", effort]);
+            }
+            if let Some(id) = session {
+                add(&["--conversation", id]);
+            }
+        }
+        Tool::Qwen => {
+            add(&["--output-format", "stream-json"]);
+            // bez okna nie ma kogo pytać: `auto` sam przepuszcza bezpieczne rzeczy i blokuje ryzykowne
+            add(&["--approval-mode", if hands_off(system) { "plan" } else { "auto" }]);
+            for dir in dirs.iter().filter(|d| d.is_absolute() && d.parent().is_some() && d.is_dir()) {
+                add(&["--add-dir", &dir.to_string_lossy()]);
+            }
+            // instrukcja idzie osobnym parametrem, więc rola działa też w trwającej rozmowie
+            add(&["--append-system-prompt", system]);
+            if !model.is_empty() {
+                add(&["-m", model]);
+            }
+            if let Some(id) = session {
+                add(&["--resume", id]);
+            }
+            args.extend(mcp::qwen_args(on));
+        }
         Tool::OpenCode => {
             add(&["run", "--standalone", "--format", "json", "--agent", "build"]);
             // wysiłek w OpenCode to wariant modelu, więc wymaga wybranego modelu
@@ -797,11 +1032,11 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.")
         );
     }
-    // Claude ma osobny parametr na instrukcję. Pozostałym dokładamy ją do każdej wiadomości,
+    // Claude i Qwen mają osobny parametr na instrukcję. Pozostałym dokładamy ją do każdej wiadomości,
     // żeby zmiana roli działała też w trwającej rozmowie.
     // ponytail: kilkaset tokenów na wiadomość; wysyłać tylko po zmianie, gdyby zaczęło to ważyć
     let prompt = match tool {
-        Tool::Claude => prompt.to_string(),
+        Tool::Claude | Tool::Qwen => prompt.to_string(),
         _ => format!("{system}\n\n{}:\n{prompt}", tr("The user's message", "Wiadomość użytkownika")),
     };
     let mut process = command(tool);
@@ -867,6 +1102,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cli_versions() {
+        assert_eq!(super::version("codex-cli 0.172.0").as_deref(), Some("0.172.0"));
+        assert_eq!(super::version("opencode v2.4.3").as_deref(), Some("2.4.3"));
+        assert_eq!(super::version("rust-v0.180.0").as_deref(), Some("0.180.0"));
+        assert!(super::version("brak").is_none());
+        assert!(super::newer("2.10.0", "2.9.9") && !super::newer("1.5.30", "1.5.30"));
+    }
+
+    #[test]
     #[ignore] // pyta opencode.ai prawdziwym kluczem
     fn opencode_usage_live() {
         println!("{:?}", opencode_usage());
@@ -890,6 +1134,22 @@ mod tests {
         let failed = r#"{"type":"error","error":{"message":"region"}}"#;
         assert_eq!(one(Tool::OpenCode, failed), [Error("region".into())]);
         assert!(one(Tool::Codex, "nie json").is_empty());
+        // Antigravity
+        assert_eq!(one(Tool::Agy, r#"{"event":"init","conversation_id":"c1","init":{}}"#), [Session("c1".into())]);
+        let tool = r#"{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"C:\\a\\main.rs"}}}}"#;
+        assert_eq!(one(Tool::Agy, tool), [Activity("Reads: main.rs".into())]);
+        let done = tool.replace("ACTIVE", "DONE");
+        assert!(one(Tool::Agy, &done).is_empty());
+        assert!(one(Tool::Agy, r#"{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text_delta":"ce"}}"#).is_empty());
+        assert_eq!(one(Tool::Agy, r#"{"event":"result","result":{"status":"SUCCESS","response":"cześć\n"}}"#), [Text("cześć".into())]);
+        assert_eq!(one(Tool::Agy, r#"{"event":"result","result":{"status":"ERROR","error":"zły model\nDostępne: x"}}"#), [Error("zły model".into())]);
+        // Qwen używa formatu Claude'a, a błąd niesie w error.message
+        assert_eq!(one(Tool::Qwen, r#"{"type":"system","subtype":"init","session_id":"q1"}"#), [Session("q1".into())]);
+        let qwen = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","name":"read_file","input":{"file_path":"C:\\a\\x.rs"}}]}}"#;
+        assert_eq!(one(Tool::Qwen, qwen), [Text("ok".into()), Activity("Reads: x.rs".into())]);
+        assert_eq!(one(Tool::Qwen, r#"{"type":"result","is_error":true,"error":{"message":"brak klucza"}}"#), [Error("brak klucza".into())]);
+        let models = agy_models("Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n");
+        assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (1, "gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"));
         let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
         assert_eq!(opencode_key(Some(r#"{"type":"key","key":"sk-nowy"}"#), auth).as_deref(), Some("sk-nowy"));
         assert_eq!(opencode_key(None, auth).as_deref(), Some("sk-stary"));
@@ -918,6 +1178,12 @@ mod tests {
         let models = opencode_models("go/flash\ngo/inny\n", cache);
         assert_eq!(models[0].efforts, ["low", "max"]);
         assert!(models[1].efforts.is_empty());
+        let qwen = r#"{"modelProviders":{"openai":[{"models":[{"id":"qwen3-coder-plus","name":"Qwen3 Coder Plus"},{"id":"qwen3-coder-plus"}]}]},"model":{"name":"local"}}"#;
+        let models = qwen_models(qwen);
+        assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (1, "qwen3-coder-plus", "Qwen3 Coder Plus"));
+        let local = qwen_models(r#"{"model":{"name":"local"}}"#);
+        assert_eq!((local.len(), local[0].id.as_str(), local[0].label.as_str()), (1, "local", "local"));
+        assert!(qwen_models("śmieci").is_empty());
     }
 
     #[test]

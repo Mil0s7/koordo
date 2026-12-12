@@ -1,10 +1,11 @@
 // Ustawienia programu: język i aktualizacja z GitHuba.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
+import { Avatar } from './Chat.tsx';
 import { lang, switchLang, t, type Lang } from './i18n.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
-import { hourFormat, setHourFormat, type HourFormat } from './state.ts';
+import { hourFormat, setHourFormat, TITLES, type Cli, type HourFormat, type Tool } from './state.ts';
 
 type Update = { current: string; news: string[] };
 
@@ -128,8 +129,112 @@ export function RemoteLogin({ close }: { close: () => void }) {
   );
 }
 
+/** Karta nowej wersji Koordo: sprawdza przy starcie i co godzinę, aktualizuje jednym kliknięciem. */
+export function AppToast({ busy }: { busy: boolean }) {
+  const [news, setNews] = useState<string[]>([]);
+  const [closed, setClosed] = useState('');
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const check = () => invoke<Update>('update_check').then((found) => setNews(found.news)).catch((e) => console.error(e));
+    void check();
+    const timer = setInterval(check, 3_600_000);
+    return () => clearInterval(timer);
+  }, []);
+  // zamknięta karta wraca dopiero, gdy pojawi się coś nowszego
+  if (!news.length || closed === news[0]) return null;
+  const apply = () => {
+    setWorking(true);
+    setError('');
+    invoke('update_apply')
+      .then(() => setNews([]))
+      .catch((e) => setError(String(e)))
+      .finally(() => setWorking(false));
+  };
+  return (
+    <div className="toast">
+      <img src={logo} width={40} height={40} alt="" />
+      <div>
+        <b>Koordo</b>
+        <span>{error ? t('Could not update', 'Nie udało się zaktualizować') : t('Update available', 'Dostępna aktualizacja')}</span>
+        {error && <em>{error}</em>}
+        <footer>
+          <code title={news.join('\n')}>{news[0].startsWith('Koordo ') ? `v${news[0].slice(7)}` : `${t('changes', 'zmiany')}: ${news.length}`}</code>
+          <button className="go" disabled={busy || working} title={busy ? t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.') : undefined} onClick={apply}>
+            {working ? t('Updating…', 'Aktualizuję…') : navigator.userAgent.includes('Windows') ? t('Update and restart', 'Zaktualizuj i uruchom ponownie') : t('Download', 'Pobierz')}
+          </button>
+        </footer>
+      </div>
+      <button className="x" aria-label={t('Close', 'Zamknij')} onClick={() => setClosed(news[0])}>
+        <svg viewBox="0 0 24 24">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/** Karty w prawym górnym rogu, po jednej na agenta z nowszą wersją (układ z Bociana). Zamknięta wraca po ponownym uruchomieniu. */
+export function CliToasts({ busy, clis, updateCli }: { busy: boolean; clis?: Cli[]; updateCli: (tool: Tool) => Promise<void> }) {
+  const [closed, setClosed] = useState<Tool[]>([]);
+  const [done, setDone] = useState<Tool[]>([]);
+  const [working, setWorking] = useState<Tool>();
+  const [error, setError] = useState<{ tool: Tool; text: string }>();
+  const shown = clis?.filter((c) => (c.newer || done.includes(c.tool)) && !closed.includes(c.tool)) ?? [];
+  const update = (tool: Tool) => {
+    setWorking(tool);
+    setError(undefined);
+    updateCli(tool)
+      .then(() => setDone((list) => [...list, tool]))
+      .catch((e) => setError({ tool, text: String(e) }))
+      .finally(() => setWorking(undefined));
+  };
+  return (
+    <>
+      {shown.map((c) => {
+        const failed = error?.tool === c.tool;
+        const title = !c.newer
+          ? t('Updated', 'Zaktualizowano')
+          : failed
+            ? t('Could not update', 'Nie udało się zaktualizować')
+            : t('Update available', 'Dostępna aktualizacja');
+        return (
+          <div className="toast" key={c.tool}>
+            <Avatar name={TITLES[c.tool]} color="" tool={c.tool} size={40} />
+            <div>
+              <b>{TITLES[c.tool]}</b>
+              <span>{title}</span>
+              {failed && <em>{error.text}</em>}
+              <footer>
+              <code>{c.newer ? `v${c.current} → v${c.newer}` : `v${c.current}`}</code>
+              {c.newer ? (
+                <button
+                  className="go"
+                  disabled={busy || !!working}
+                  title={busy ? t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.') : undefined}
+                  onClick={() => update(c.tool)}
+                >
+                  {working === c.tool ? t('Updating…', 'Aktualizuję…') : failed ? t('Try again', 'Ponów') : t('Update', 'Zaktualizuj')}
+                </button>
+              ) : (
+                <strong>✓ {t('Done', 'Gotowe')}</strong>
+              )}
+              </footer>
+            </div>
+            <button className="x" aria-label={t('Close', 'Zamknij')} onClick={() => setClosed((list) => [...list, c.tool])}>
+              <svg viewBox="0 0 24 24">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ busy, close }: { busy: boolean; close: () => void }) {
+export function Settings({ busy, clis, checkClis, updateCli, close }: { busy: boolean; clis?: Cli[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
@@ -248,6 +353,29 @@ export function Settings({ busy, close }: { busy: boolean; close: () => void }) 
                   </div>
                   {status && <p className="note">{status}</p>}
                   {busy && <p className="note">{t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.')}</p>}
+                  <h4>{t('Agents', 'Agenci')}</h4>
+                  {!clis && <p className="note">{t('Checking…', 'Sprawdzam…')}</p>}
+                  {clis?.map((c) => (
+                    <div className="row" key={c.tool}>
+                      <div>
+                        <b>{TITLES[c.tool]}</b>
+                        <small>{c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
+                      </div>
+                      {c.newer && (
+                        <button className="act primary" disabled={busy || working} onClick={() => run(`${t('Updating', 'Aktualizuję')} ${TITLES[c.tool]}…`, () => updateCli(c.tool).then(() => setStatus('')))}>
+                          {t('Update', 'Zaktualizuj')}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {clis && (
+                    <div className="row">
+                      <div />
+                      <button className="act" disabled={working} onClick={() => run(t('Checking…', 'Sprawdzam…'), () => checkClis().then(() => setStatus('')))}>
+                        {t('Check agents again', 'Sprawdź agentów ponownie')}
+                      </button>
+                    </div>
+                  )}
                   {update && update.news.length > 0 && (
                     <>
                       <h4>{t('What is new', 'Co nowego')}</h4>

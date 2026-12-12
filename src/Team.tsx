@@ -12,7 +12,7 @@ import * as s from './state.ts';
 /** `original` pusty = nowa rola */
 export type RoleDraft = { original?: string; name: string; instructions: string };
 
-export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void): Item[] {
+export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
   return s.TOOLS.map((tool) => {
     const account = accounts[tool];
     const note = !account ? t(' (checking…)', ' (sprawdzam…)') : account.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)');
@@ -21,7 +21,7 @@ export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c
       tool,
       disabled: !account?.loggedIn,
       onClick: () =>
-        change({ ...config, agents: [...config.agents, { name: s.freeName(config, s.TITLES[tool]), tool, model: '', effort: '', role: '' }] }),
+        change({ ...config, agents: [...config.agents, { name: s.freeName(config, s.TITLES[tool]), tool, model: '', effort: '', role }] }),
     };
   });
 }
@@ -63,6 +63,20 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
         ],
       },
       {
+        label: t('Provider', 'Dostawca'),
+        children: s.TOOLS.map((tool) => {
+          const other = accounts[tool];
+          const note = !other ? t(' (checking…)', ' (sprawdzam…)') : other.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)');
+          return {
+            label: s.TITLES[tool] + note,
+            tool,
+            checked: agent.tool === tool,
+            disabled: agent.tool !== tool && !other?.loggedIn,
+            onClick: () => change(s.switchTool(config, agent, tool)),
+          };
+        }),
+      },
+      {
         label: 'Model',
         custom: model,
         children: account
@@ -91,6 +105,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
   };
 
   const roleMenu = (role: s.Role) => (): Item[] => [
+    { label: t('Add agent', 'Dodaj agenta'), children: addAgentItems(config, accounts, change, role.name) },
     { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję'), onClick: () => editRole({ original: role.name, ...role }) },
     {
       label: t('Delete role', 'Usuń rolę'),
@@ -357,8 +372,14 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       {servers.map((m) => {
         const service = s.serviceOf(m);
         return (
-          <label className="mcp" key={m.name} title={`MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.')}`}>
-            <span className="service">{service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
+          <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.')}`}>
+            <span className="service">{s.isBrowser(m) ? (
+              <svg className="globe" viewBox="0 0 16 16">
+                <circle cx="8" cy="8" r="6.4" />
+                <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
+                <path d="M1.6 8h12.8" />
+              </svg>
+            ) : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
             <span className="who">
               <b>{s.serverTitle(m)}</b>
               <small>{s.categoryOf(m)}</small>

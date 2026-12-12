@@ -62,6 +62,8 @@ test('history survives restart', () => {
   const lost = { projects: [{ ...back, chats: { Claude: { ...back.chats.Claude, run: 2 } } }], current: 0 };
   const after = s.applyEvent(lost, { run: 2, kind: 'error', data: 'No conversation found with session ID: abc' }, 0);
   assert.equal(after.projects[0].chats.Claude.session, undefined);
+  const qwen = s.applyEvent(lost, { run: 2, kind: 'error', data: 'No saved session found for id abc' }, 0);
+  assert.equal(qwen.projects[0].chats.Claude.session, undefined, 'Qwen też gubi starą sesję');
 });
 
 test('projects and efforts', () => {
@@ -77,6 +79,7 @@ test('projects and efforts', () => {
   assert.equal(s.dropWrongEfforts(config, accounts).agents[0].effort, '');
   assert.equal(s.dropWrongEfforts(config, {}), config);
   assert.deepEqual(s.effortsFor({}, 'opencode', ''), []);
+  assert.deepEqual(s.effortsFor({}, 'qwen', ''), []);
   assert.equal(s.duration(125), '2 min 5 s');
 });
 
@@ -84,11 +87,13 @@ test('usage limits', () => {
   const claude = JSON.stringify({ limit_5h: { pct: 42, resets_at: '1970-01-01T01:00:00Z' }, raw: { seven_day: { utilization: 7, resets_at: '1969-01-01T00:00:00Z' } } });
   const codex = JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 130, window_minutes: 300, resets_at: 7200 }, secondary: null } } });
   const opencode = JSON.stringify({ usage: { rolling: { status: 'ok', percent: 30, resetsAt: '1970-01-01T01:00:00Z' } } });
-  const [a, b, c] = s.parseUsage([claude, codex, opencode], 1000);
+  const agy = JSON.stringify({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.25, reset_time: '1970-01-01T01:00:00Z' }] }] } } });
+  const [a, b, c, d] = s.parseUsage([claude, codex, opencode, agy], 1000);
   assert.deepEqual([c.tool, c.limits], ['opencode', [{ minutes: 300, pct: 30, resets: 3_600_000 }]]);
+  assert.deepEqual([d.tool, d.limits], ['agy', [{ minutes: 10080, pct: 75, resets: 3_600_000 }]]);
   assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
   assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
-  assert.deepEqual(s.parseUsage(['', 'zepsute', '{"error":{}}'], 0), []);
+  assert.deepEqual(s.parseUsage(['', 'zepsute', '{"error":{}}', ''], 0), []);
   assert.deepEqual([s.windowName(10080), s.until(7_200_000, 0)], ['7d', '2 h 0 min']);
 });
 
@@ -130,6 +135,7 @@ test('nicki, projekty i programy w tekście', () => {
   const hits = (text: string) => find.split(text).flatMap((p) => (p.hit ? [`${p.hit.kind}:${p.text}`] : []));
   assert.deepEqual(hits('@Claude 2 zobacz projekt/mysl i Vercel.'), ['agent:@Claude 2', 'project:projekt/mysl', 'program:Vercel']);
   assert.deepEqual(hits('w C:\\a\\projekt\\mysl'), ['project:C:\\a\\projekt\\mysl']);
+  assert.deepEqual(hits('Qwen Code i Antigravity'), ['program:Qwen Code', 'program:Antigravity']);
   assert.deepEqual(hits('vercel.json, .vercel/x, mail@github.com, mysl'), []);
   assert.equal(find.code('mysl')?.kind, 'project');
 });
@@ -467,4 +473,69 @@ test('błędy z Sentry na czacie: lista albo brak błędów', () => {
   assert.match(report, /^✗ Sentry: 1/);
   assert.match(report, /`TypeError: 'x'` · app\/page\.tsx · 12× · 3/);
   assert.match(report, /2 /);
+});
+
+test('switchTool changes the provider and resets model and effort', () => {
+  const agent = { name: 'Claude', tool: 'claude' as const, model: 'opus', effort: 'high', role: 'Programista' };
+  const custom = { name: 'Janek', tool: 'claude' as const, model: 'x', effort: '', role: '' };
+  const config = { folder: 'f', roles: [], mcp: [], agents: [agent, custom] };
+  const next = s.switchTool(config, agent, 'codex');
+  assert.deepEqual(next.agents[0], { name: 'ChatGPT', tool: 'codex', model: '', effort: '', role: 'Programista' });
+  // własna nazwa zostaje, a ta sama wartość nic nie zmienia
+  assert.equal(s.switchTool(config, custom, 'opencode').agents[1].name, 'Janek');
+  assert.equal(s.switchTool(config, agent, 'claude'), config);
+  // zajęta nazwa dostawcy dostaje numer
+  const two = { ...config, agents: [agent, { ...agent, name: 'ChatGPT', tool: 'codex' as const }] };
+  assert.equal(s.switchTool(two, agent, 'codex').agents[0].name, 'ChatGPT 2');
+});
+
+test('zmiana dostawcy przenosi zlecenia i ponowienia na nową nazwę', () => {
+  const reviewer = { name: 'ChatGPT', tool: 'codex' as const, model: '', effort: '', role: 'Recenzent' };
+  const agent = { name: 'Claude 2', tool: 'claude' as const, model: 'sonnet', effort: 'high', role: 'Koordynator' };
+  const base = { folder: 'f', roles: [], mcp: [], agents: [reviewer, agent] };
+  const retry = { from: 'Ty', to: 'Claude 2', text: 'zadanie', left: 6, mine: true };
+  const project = {
+    ...s.newProject(base),
+    selected: 'Claude 2',
+    posts: [{ author: 'koordo', color: s.RED, text: 'Claude 2: limit', time: '', retry }],
+    queue: [{ from: 'koordo', to: 'Claude 2', text: 'popraw', left: 2, job: { task: 'popraw', author: 'Claude 2', boss: 'Claude 2', left: 2, round: 0 } }],
+  } as unknown as s.Project;
+  const next = s.switchTool(base, agent, 'codex');
+  const changed = s.changeConfig(project, next);
+  assert.equal(next.agents[1].name, 'ChatGPT 2');
+  // bez przeniesienia zaznaczony byłby pierwszy agent, a zlecenia zostałyby bez adresata
+  assert.equal(changed.selected, 'ChatGPT 2');
+  assert.deepEqual([changed.queue[0].to, changed.queue[0].job?.author, changed.queue[0].job?.boss], ['ChatGPT 2', 'ChatGPT 2', 'ChatGPT 2']);
+  assert.deepEqual([changed.posts[0].retry?.from, changed.posts[0].retry?.to], ['Ty', 'ChatGPT 2']);
+});
+
+test('po agencie, którego nie ma, zadanie przechodzi do następcy jego roli', () => {
+  const team: s.Config = {
+    folder: 'f',
+    roles: [{ name: 'Koordynator', instructions: '' }, { name: 'Programista', instructions: '' }, { name: 'Recenzent', instructions: '' }],
+    agents: [
+      { name: 'ChatGPT 2', tool: 'codex', model: '', effort: '', role: 'Koordynator' },
+      { name: 'OpenCode', tool: 'opencode', model: '', effort: '', role: 'Programista' },
+      { name: 'ChatGPT', tool: 'codex', model: '', effort: '', role: 'Recenzent' },
+    ],
+    mcp: [],
+  };
+  const project = {
+    ...s.newProject(team),
+    // kolor wpisu mówi, jaką rolę miał agent, gdy pracował
+    posts: [{ author: 'Claude 2', color: s.ROLE_COLORS[0], text: 'limit', time: '04:13' }],
+  } as unknown as s.Project;
+  const mine: s.Order = { from: 'Ty', to: 'Claude 2', text: 'zadanie', left: 6, mine: true };
+  assert.equal(s.orderRole(project, mine), 'Koordynator');
+  const heir = s.successor(project, mine);
+  assert.equal(heir?.name, 'ChatGPT 2');
+  assert.deepEqual([s.transfer(mine, heir!).to, s.transfer(mine, heir!).role, s.transfer(mine, heir!).mine], ['ChatGPT 2', 'Koordynator', true]);
+  // rola zapisana przy zleceniu jest pewniejsza niż kolor
+  assert.equal(s.orderRole(project, { ...mine, role: 'Programista' }), 'Programista');
+  // zadanie programisty idzie do programisty, a autor zadania zmienia się razem z wykonawcą
+  const job = { task: 'x', author: 'Claude', boss: 'Claude 2', left: 2, round: 0 };
+  const jobOrder: s.Order = { from: 'koordo', to: 'Claude', text: 'popraw', left: 2, job };
+  const coder = s.successor(project, jobOrder);
+  assert.equal(coder?.name, 'OpenCode');
+  assert.deepEqual(s.transfer(jobOrder, coder!).job, { ...job, author: 'OpenCode' });
 });

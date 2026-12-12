@@ -87,7 +87,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; background:
 .message:hover { background: #17171a; }
 .older { display: block; margin: 12px auto 4px; padding: 6px 14px; border-radius: 8px; background: var(--input); color: var(--muted); font-size: 14px; }
 .older:hover { background: var(--active); color: var(--text); }
-.body { flex: 1; min-width: 0; max-width: 900px; }
+.body { flex: 1; min-width: 0; }
 .body header { display: flex; align-items: baseline; gap: 8px; }
 .body header strong { font-weight: 600; }
 time { font-size: 12px; color: var(--muted); }
@@ -116,6 +116,8 @@ time { font-size: 12px; color: var(--muted); }
 
 .avatar { flex: none; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: #2f3340; }
 .avatar.claude { background: #d97757; }
+.avatar.agy { background: none; }
+.avatar.agy img { width: 100%; height: 100%; }
 .avatar img { width: 60%; height: 60%; }
 
 /* dwie klasy, żeby wygrać z regułą .card zapisaną niżej */
@@ -177,7 +179,7 @@ main[hidden] { display: none; }
 .filter button { padding: 3px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; font-weight: 400; }
 .filter button:hover { color: #fff; }
 .filter button.on { background: var(--active); color: #fff; }
-.note .options { margin: 6px 24px 8px 76px; max-width: 900px; }
+.note .options { margin: 6px 24px 8px 76px; }
 .more { position: absolute; top: 16px; right: 24px; opacity: 0; padding: 0 6px; border-radius: 6px; color: var(--muted); }
 .note:hover .more, .more:focus { opacity: 1; }
 .more:hover { background: var(--active); color: #fff; }
@@ -185,15 +187,18 @@ main[hidden] { display: none; }
 .options button { padding: 6px 14px; border-radius: 8px; background: var(--active); }
 .options button:hover { background: var(--blue); color: #fff; }
 .options input { flex: 1; min-width: 200px; padding: 6px 10px; background: var(--rail); border: 1px solid var(--line); border-radius: 8px; outline: 0; }
-.ask { margin: -4px 24px 10px 76px; max-width: 900px; }
+.ask { margin: -4px 24px 10px 76px; }
 .reply { position: relative; display: flex; align-items: center; gap: 6px; margin: 4px 24px -4px 76px; font-size: 13px; color: var(--muted); min-width: 0; }
 .reply::before { content: ''; position: absolute; left: -32px; top: 50%; width: 26px; height: 55%; border-left: 2px solid var(--line); border-top: 2px solid var(--line); border-top-left-radius: 6px; }
 .reply b { flex: none; font-weight: 600; }
 .reply span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.answered { margin: 8px 0 0; color: var(--green); font-size: 14px; }
+.quoted { display: flex; gap: 6px; margin: 2px 0 4px; padding-left: 8px; border-left: 2px solid var(--line); font-size: 13px; color: var(--muted); }
+.quoted b { flex: none; font-weight: 600; }
+.quoted span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ask:empty { display: none; }
 
 /* zespół */
-.team { width: 264px; flex: none; overflow-y: auto; background: var(--chat); border: 1px solid var(--line); border-width: 1px 0 0 1px; padding: 0 8px 16px; }
+.team { width: clamp(200px, 18vw, 264px); flex: none; overflow-y: auto; background: var(--chat); border: 1px solid var(--line); border-width: 1px 0 0 1px; padding: 0 8px 16px; }
 .team h3 { margin: 0; padding: 18px 12px 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .member { width: 100%; display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-radius: 8px; }
 .member:hover { background: var(--hover); }
@@ -220,6 +225,7 @@ main[hidden] { display: none; }
 .mcp.repo { cursor: default; }
 .service { display: grid; place-items: center; flex: none; width: 26px; height: 26px; margin: 0 3px; border-radius: 8px; background: #2f3340; font-size: 13px; font-weight: 600; }
 .service img.face { padding: 3px; }
+.service .globe { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; }
 .mark { flex: none; width: 14px; height: 14px; mask-size: contain; mask-position: center; mask-repeat: no-repeat; }
 .mcp input { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 4px; background: #4a4b52; cursor: pointer; transition: background 0.15s; }
 .mcp input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 2px; background: #fff; transition: left 0.15s; }
@@ -304,6 +310,25 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .account svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .gear { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--muted); }
 .gear:hover { background: var(--active); color: #fff; }
+.gear { position: relative; }
+.gear .dot { position: absolute; right: -2px; top: -2px; border-color: var(--bar); }
+
+.toasts { position: fixed; top: 56px; right: 16px; z-index: 30; width: 340px; display: flex; flex-direction: column; gap: 10px; }
+.toast { position: relative; flex: none; display: flex; align-items: flex-start; gap: 14px; padding: 16px; background: var(--active); border-radius: 14px; box-shadow: 0 12px 32px #000a, inset 0 0 0 1px #ffffff12; text-align: left; animation: appear 0.15s ease-out; }
+.toast .avatar.qwen { background: #fff; }
+.toast > div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.toast b { font-size: 15px; color: #fff; }
+.toast span:not(.avatar) { font-size: 13px; color: var(--muted); }
+.toast footer { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.toast code { padding: 2px 8px; border-radius: 6px; background: var(--rail); font-size: 12px; color: var(--text); }
+.toast em { margin-top: 8px; font-style: normal; font-size: 12px; color: var(--red); overflow-wrap: anywhere; }
+.toast .go { flex: none; padding: 7px 16px; border-radius: 8px; background: #fff; color: #111; font-size: 13px; font-weight: 600; }
+.toast .go:hover:not(:disabled) { background: #d9dade; }
+.toast .go:disabled { opacity: .45; }
+.toast strong { font-size: 13px; color: var(--green); }
+.toast .x { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
+.toast .x:hover { background: #ffffff14; color: #fff; }
+.toast .x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .gear svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .settings h3 { margin: 6px 0 0; font-size: 12px; color: var(--muted); text-transform: uppercase; }
 .settings p, .settings ul { margin: 0; }

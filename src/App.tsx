@@ -6,7 +6,7 @@ import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { lang, t } from './i18n.ts';
 import * as remote from './remote.ts';
-import { RemoteLogin, Settings } from './Settings.tsx';
+import { AppToast, CliToasts, RemoteLogin, Settings } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -111,6 +111,17 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
+  // nowsze wersje programów agentów: sprawdzane przy starcie i na żądanie w ustawieniach
+  const [clis, setClis] = useState<s.Cli[]>();
+  const checkClis = useCallback(() => invoke<s.Cli[]>('cli_versions').then(setClis), []);
+  useEffect(() => void checkClis().catch((error) => console.error(error)), [checkClis]);
+  const updateCli = (tool: s.Tool) =>
+    invoke<s.Cli>('cli_update', { tool }).then((done) => {
+      setClis((list) => list?.map((c) => (c.tool === tool ? done : c)));
+      // nowsza wersja może mieć nowe modele
+      invoke<s.Account>('account', { tool }).then((account) => setAccounts((a) => ({ ...a, [tool]: account })));
+    });
+
   // zapis ustawień po każdej zmianie i zatrzymanie agentów, którzy zniknęli ze stanu
   useEffect(() => {
     if (!state) return;
@@ -191,7 +202,7 @@ export function App() {
         next.posts[next.posts.length - 1].took = undefined;
         if (images.length) next.posts[next.posts.length - 1].images = images;
       }
-      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images } } } };
+      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images }), role: agent.role } } } };
     });
     // foldery do odczytu otwierają tylko Twoje wiadomości, nigdy zlecenia agentów
     const dirs = s.mentionedFolders(p.posts, order && !order.mine ? '' : text);
@@ -207,8 +218,20 @@ export function App() {
       const post = (e as CustomEvent<s.Post>).detail;
       setState((st) => st && { ...st, projects: st.projects.map((p) => {
         const order = p.posts.includes(post) ? s.retryOrder(p, post) : undefined;
-        // po kliknięciu przycisk znika, bo błąd jest już obsłużony
-        return order ? { ...p, queue: [...p.queue, order], posts: s.isFailure(post) || post.retry ? p.posts.map((x) => (x === post ? { ...x, retry: undefined, color: s.MUTED } : x)) : p.posts } : p;
+        if (!order) return p;
+        // po kliknięciu przycisk znika, bo sprawa jest obsłużona
+        const cleared = s.isFailure(post) || post.retry ? { ...p, posts: p.posts.map((x) => (x === post ? { ...x, retry: undefined, color: s.MUTED } : x)) } : p;
+        // adresat mógł zniknąć z zespołu przez zmianę koordynatora: przekaż tę samą pracę następcy jego roli
+        if (!p.config.agents.some((a) => a.name === order.to)) {
+          const heir = s.successor(p, order);
+          if (heir) {
+            const moved = s.transfer(order, heir);
+            return s.say({ ...cleared, queue: [...cleared.queue, moved] }, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team. Handing the task to @${heir.name} (${s.roleLabel(heir.role)}).`, `${order.to} nie ma już w zespole. Przekazuję zadanie do @${heir.name} (${s.roleLabel(heir.role)}).`), Date.now());
+          }
+          const team = p.config.agents.map((a) => a.name).join(', ');
+          return s.say(cleared, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team, so this task has no addressee. Write it to one of: ${team}.`, `${order.to} nie ma już w zespole, więc to zadanie nie ma adresata. Napisz je do jednego z: ${team}.`), Date.now());
+        }
+        return { ...cleared, queue: [...p.queue, order] };
       }) });
     };
     window.addEventListener('retry', again);
@@ -222,7 +245,9 @@ export function App() {
       if (!order) continue;
       const agent = p.config.agents.find((a) => a.name === order.to);
       if (!agent) {
-        update(p.config.folder, (now) => ({ ...now, queue: now.queue.filter((o) => o !== order) }));
+        // zlecenie do kogoś, kogo już nie ma w zespole, nie może przepaść bez śladu
+        const team = p.config.agents.map((a) => a.name).join(', ') || t('nobody', 'nikt');
+        update(p.config.folder, (now) => s.say({ ...now, queue: now.queue.filter((o) => o !== order) }, 'koordo', s.YELLOW, t(`The task for ${order.to} was dropped: ${order.to} is no longer on the team. The team now: ${team}.`, `Zlecenie dla ${order.to} przepadło: ${order.to} nie ma już w zespole. Zespół teraz: ${team}.`), Date.now()));
         continue;
       }
       // Twoja wiadomość jest już na czacie i nie ma zleceniodawcy
@@ -513,7 +538,13 @@ export function App() {
           <path d="M11 18.5h2" />
         </svg>
       </button>
-      <button className="gear" title={t('Settings', 'Ustawienia')} aria-label={t('Settings', 'Ustawienia')} onClick={() => setSettings(true)}>
+      <button
+        className="gear"
+        title={clis?.some((c) => c.newer) ? t('Settings: agent updates available', 'Ustawienia: są aktualizacje agentów') : t('Settings', 'Ustawienia')}
+        aria-label={t('Settings', 'Ustawienia')}
+        onClick={() => setSettings(true)}
+      >
+        {clis?.some((c) => c.newer) && <i className="dot busy" />}
         <svg viewBox="0 0 24 24">
           <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
           <circle cx="12" cy="12" r="3" />
@@ -545,6 +576,10 @@ export function App() {
         </div>
       )}
       {login && <RemoteLogin close={() => setLogin(false)} />}
+      <div className="toasts" role="status">
+        <AppToast busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0))} />
+        <CliToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
+      </div>
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}
@@ -577,7 +612,7 @@ export function App() {
         </main>
         <aside className="team" />
         {menu && <Menu menu={menu} close={closeMenu} />}
-        {settings && <Settings busy={false} close={() => setSettings(false)} />}
+        {settings && <Settings busy={false} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
     );
   }
@@ -647,7 +682,7 @@ export function App() {
       />
       {menu && <Menu menu={menu} close={closeMenu} />}
       {settings && (
-        <Settings busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0)} close={() => setSettings(false)} />
+        <Settings busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role && <RoleWindow draft={role} config={project.config} change={change(folder)} close={() => setRole(undefined)} />}
     </div>

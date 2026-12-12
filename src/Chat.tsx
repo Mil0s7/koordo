@@ -18,10 +18,15 @@ import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
 import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
+import agy from './logos/agy.svg';
+import qwen from './logos/qwen.svg';
 import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
-const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode };
+const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen };
+
+/** Programy spoza czwórki narzędzi: nazwa w tekście i jej znak w kolorze marki. */
+const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' } };
 
 export function Avatar({ name, color, tool, size = 40 }: { name: string; color: string; tool?: Tool; size?: number }) {
   // wiadomości od samego programu mają jego logo
@@ -40,7 +45,7 @@ const PAGE = 100;
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
   const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
   const style = { '--color': color } as React.CSSProperties;
-  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode' } as Record<string, Tool>)[name];
+  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen' } as Record<string, Tool>)[name];
   return (
     <span
       className={`mention m-${kind}`}
@@ -50,7 +55,13 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
     >
       {kind === 'project' && <i className="tile"><Face folder={name} /></i>}
       {kind === 'program' &&
-        (tool || name === 'koordo' ? <Avatar name={name} color="" tool={tool} size={17} /> : name in SERVICES && <Mark service={name as keyof typeof SERVICES} />)}
+        (tool || name === 'koordo' ? (
+          <Avatar name={name} color="" tool={tool} size={17} />
+        ) : PROGRAM_MARKS[name] ? (
+          <i className="mark" title={name} style={{ background: PROGRAM_MARKS[name].color, maskImage: `url("${PROGRAM_MARKS[name].icon}")` }} />
+        ) : (
+          name in SERVICES && <Mark service={name as keyof typeof SERVICES} />
+        ))}
       {children}
     </span>
   );
@@ -102,6 +113,8 @@ function Step({ step, done }: { step: string; done?: boolean }) {
 export const Message = memo(function Message({ post, known, again }: { post: Post; known: Known; again?: boolean }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => post.text.startsWith(`@${a.name} `)) : undefined;
+  // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
+  const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
       <div className="text">
         <Markdown
@@ -129,7 +142,7 @@ export const Message = memo(function Message({ post, known, again }: { post: Pos
             ),
           }}
         >
-          {to ? post.text.slice(to.name.length + 2) : post.text}
+          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : post.text}
         </Markdown>
       </div>
   );
@@ -144,6 +157,12 @@ export const Message = memo(function Message({ post, known, again }: { post: Pos
             {post.took !== undefined && ` · ${t('after', 'po')} ${duration(post.took)}`}
           </time>
         </header>
+        {decision && (
+          <div className="quoted" title={decision[2]}>
+            {decision[1] && <b style={{ color: known.agents.find((a) => a.name === decision[1])?.color }}>@{decision[1]}</b>}
+            <span>{decision[2]}</span>
+          </div>
+        )}
         {post.steps && (
           // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
           <details className="card steps">

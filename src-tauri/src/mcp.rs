@@ -66,7 +66,23 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
         found.push(Server { name: "supabase".into(), url: None, command: [command, vec![format!("--project-ref={}", project.id)]].concat(), headers: Map::new(), env: Map::new() });
     }
+    // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
+    if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
+        // `--isolated`: agenci pracują naraz, więc każdy ma osobny profil; zrzuty poza projekt, żeby nie trafiły do zmian
+        let out = std::env::temp_dir().join("koordo-browser").to_string_lossy().into_owned();
+        let run = ["npx", "-y", PLAYWRIGHT, "--isolated", "--output-dir", &out].map(String::from);
+        let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
+        found.push(Server { name: BROWSER.into(), url: None, command, headers: Map::new(), env: Map::new() });
+    }
     found
+}
+
+pub const BROWSER: &str = "browser";
+const PLAYWRIGHT: &str = "@playwright/mcp@latest";
+
+/// Wbudowana przeglądarka: Claude używa zamiast niej Claude in Chrome, pozostali Playwright.
+fn built_in_browser(s: &Server) -> bool {
+    s.name == BROWSER && s.command.iter().any(|w| w == PLAYWRIGHT)
 }
 
 /// Token Supabase dochodzi dopiero przy starcie agenta i tylko do serwera z karty. Bez zalogowanego CLI serwera nie ma.
@@ -81,10 +97,18 @@ pub fn secrets(all: &mut Vec<Server>) {
     }
 }
 
-/// Argumenty dla Claude: tylko wybrane serwery i zgoda na ich narzędzia.
+/// Argumenty dla Claude: tylko wybrane serwery i zgoda na ich narzędzia. Bez włączonej przeglądarki
+/// Chrome jest wyłączony, nawet gdy użytkownik ma go włączonego domyślnie.
 pub fn claude_args(on: &[Server]) -> Vec<String> {
+    let chrome = on.iter().any(built_in_browser);
+    let mut args: Vec<String> = if chrome {
+        vec!["--chrome".into(), "--allowedTools".into(), "mcp__claude-in-chrome".into()]
+    } else {
+        vec!["--no-chrome".into()]
+    };
+    let on: Vec<&Server> = on.iter().filter(|s| !built_in_browser(s)).collect();
     if on.is_empty() {
-        return vec![];
+        return args;
     }
     let list: Map<String, Value> = on
         .iter()
@@ -97,7 +121,27 @@ pub fn claude_args(on: &[Server]) -> Vec<String> {
         })
         .collect();
     let allowed: Vec<String> = on.iter().map(|s| format!("mcp__{}", s.name)).collect();
-    vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string(), "--allowedTools".into(), allowed.join(",")]
+    args.extend(["--mcp-config".into(), json!({ "mcpServers": list }).to_string(), "--allowedTools".into(), allowed.join(",")]);
+    args
+}
+
+/// Argumenty dla Qwen Code: `--mcp-config` w formacie `.qwen/settings.json`
+/// (`httpUrl` dla zdalnych, `command`/`args`/`env` dla lokalnych).
+pub fn qwen_args(on: &[Server]) -> Vec<String> {
+    if on.is_empty() {
+        return vec![];
+    }
+    let list: Map<String, Value> = on
+        .iter()
+        .map(|s| {
+            let v = match &s.url {
+                Some(url) => json!({ "httpUrl": url, "headers": s.headers }),
+                None => json!({ "command": s.command[0], "args": s.command[1..], "env": s.env }),
+            };
+            (s.name.clone(), v)
+        })
+        .collect();
+    vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string()]
 }
 
 /// Nadpisania `-c` dla Codex. Napisy i tablice z JSON są też poprawnym TOML.
@@ -154,6 +198,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn browser_is_chrome_for_claude_and_playwright_for_the_rest() {
+        let dir = std::env::temp_dir().join(format!("koordo-browser-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        let all = servers(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(claude_args(&all), ["--chrome", "--allowedTools", "mcp__claude-in-chrome"]);
+        assert!(codex_args(&all).iter().any(|a| a.contains(PLAYWRIGHT)));
+    }
+
+    #[test]
     fn project_servers_reach_every_tool() {
         let dir = std::env::temp_dir().join(format!("koordo-mcp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -163,9 +218,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(all.iter().map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into())]);
 
-        assert!(claude_args(&[]).is_empty() && codex_args(&[]).is_empty());
-        assert_eq!(claude_args(&all[1..])[3], "mcp__cli");
+        assert!(claude_args(&[]) == ["--no-chrome"] && codex_args(&[]).is_empty());
+        assert_eq!(claude_args(&all[1..])[4], "mcp__cli");
         assert!(codex_args(&all[1..]).contains(&r#"mcp_servers.koordo_cli.args=["-y","srv"]"#.to_string()));
+        // Qwen: zdalny jako httpUrl, lokalny jako command/args
+        assert!(qwen_args(&all[..1])[1].contains(r#""httpUrl":"https://x/mcp""#));
+        assert!(qwen_args(&all[1..])[1].contains(r#""command":"npx""#));
         let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()], false)).unwrap();
         assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
         let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();
