@@ -17,6 +17,23 @@ pub fn site(folder: &Path) -> Option<String> {
     sites().remove(folder.to_string_lossy().as_ref())
 }
 
+fn remember(folder: &Path, url: &str) {
+    let mut all = sites();
+    all.insert(folder.to_string_lossy().into_owned(), url.to_string());
+    // nieudany zapis kosztuje tylko etykietę „wdrożone”
+    let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
+}
+
+/// Wpis z adresem wdrożenia (sprzed ustalania domeny) zamieniamy na domenę produkcyjną projektu.
+pub fn refresh(folder: &Path) -> Option<String> {
+    let stored = site(folder).filter(|url| !url.is_empty())?;
+    let current = domain(folder)?;
+    if current != stored {
+        remember(folder, &current);
+    }
+    Some(current)
+}
+
 fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
     let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
     let mut all = vec!["--yes", "vercel"];
@@ -56,7 +73,8 @@ fn urls(output: &str) -> Vec<String> {
 /// Adres jednego wdrożenia Vercel chroni logowaniem. Publiczna jest domena produkcyjna projektu:
 /// własna, a bez niej `nazwa.vercel.app`. Odpowiedź API `/v9/projects/{id}/domains`.
 fn production_domain(api: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(api).ok()?;
+    // `npx` dopisuje do wyniku własne linie („npm notice …”), więc bierzemy samą linię z JSON-em
+    let v: serde_json::Value = serde_json::from_str(api.lines().find(|l| l.trim_start().starts_with('{'))?).ok()?;
     let mut names: Vec<&str> = v["domains"].as_array()?.iter().filter(|d| d["verified"] == true && d["redirect"].is_null() && d["gitBranch"].is_null()).filter_map(|d| d["name"].as_str()).collect();
     names.sort_by_key(|name| name.ends_with(".vercel.app"));
     names.first().map(|name| format!("https://{name}"))
@@ -70,7 +88,7 @@ fn domain(folder: &Path) -> Option<String> {
 
 /// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
 pub fn deploy(folder: &Path) -> Result<Deploy, String> {
-    if let Some(failed) = check::all(folder).into_iter().find(|c| !c.ok) {
+    if let Some(failed) = check::before_deploy(folder).into_iter().find(|c| !c.ok) {
         let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }
@@ -79,10 +97,7 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     // gdy nie da się ustalić domeny, zostaje adres wdrożenia (może wymagać logowania)
     let url = url.map(|one| domain(folder).unwrap_or(one));
     if let Some(url) = &url {
-        let mut all = sites();
-        all.insert(folder.to_string_lossy().into_owned(), url.clone());
-        // nieudany zapis kosztuje tylko etykietę „wdrożone”
-        let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
+        remember(folder, url);
     }
     Ok(Deploy { ok: result.ok, url, log: result.output })
 }
@@ -98,5 +113,8 @@ mod tests {
         assert_eq!(production_domain(api).as_deref(), Some("https://b.pl"));
         assert_eq!(production_domain(&api.replace("b.pl", "b.vercel.app")).as_deref(), Some("https://b.vercel.app"));
         assert_eq!(production_domain("błąd"), None);
+        // wynik z `npx` ma przed i po JSON-ie linie z komunikatami
+        let noisy = format!("npm notice run vc\n{}\nnpm notice done", api.replace("b.pl", "b.vercel.app"));
+        assert_eq!(production_domain(&noisy).as_deref(), Some("https://b.vercel.app"));
     }
 }

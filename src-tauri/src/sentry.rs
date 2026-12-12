@@ -1,0 +1,341 @@
+//! Sentry: wykrywanie w projekcie i odczyt nierozwiązanych błędów przez API.
+//! Token czytamy tylko z plików użytkownika i wysyłamy tylko do sentry.io, nigdy do agenta ani na czat.
+
+use crate::engine::{hidden, home, tr};
+use serde::Serialize;
+use serde_json::Value;
+use std::io::Write;
+use std::path::Path;
+use std::process::Stdio;
+
+const ENV_FILES: [&str; 4] = [".env.sentry-build-plugin", ".env.local", ".env.production.local", ".env"];
+
+/// Pliki, po których poznajemy, że projekt używa Sentry (obok paczki `@sentry/*`).
+const MARKERS: [&str; 8] = [
+    "sentry.client.config.ts", "sentry.client.config.js", "sentry.server.config.ts", "sentry.server.config.js",
+    "sentry.edge.config.ts", "sentry.edge.config.js", "sentry.properties", ".sentryclirc",
+];
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Setup {
+    org: Option<String>,
+    project: Option<String>,
+}
+
+/// `KLUCZ=wartość` z pliku `.env`: bez `export`, cudzysłowów i pustych wartości.
+fn env_value(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let line = line.trim().trim_start_matches("export ").trim();
+        let value = line.strip_prefix(key)?.trim_start().strip_prefix('=')?;
+        let value = value.trim().trim_matches(['"', '\'']);
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+fn from_files(folder: &Path, key: &str) -> Option<String> {
+    let dir = place(folder);
+    ENV_FILES.iter().find_map(|file| env_value(&std::fs::read_to_string(dir.join(file)).ok()?, key))
+}
+
+fn marked(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("package.json")).is_ok_and(|text| text.contains("\"@sentry/")) || MARKERS.iter().any(|f| dir.join(f).is_file())
+}
+
+/// Folder z Sentry: sam projekt albo jeden niżej (aplikacja bywa w podfolderze); bez tego sam projekt.
+fn place(folder: &Path) -> std::path::PathBuf {
+    if marked(folder) {
+        return folder.to_path_buf();
+    }
+    let mut below: Vec<std::path::PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    below.sort();
+    // paczki w node_modules mają własne pliki, a te o projekcie nic nie mówią
+    below.into_iter().find(|dir| !dir.ends_with("node_modules") && marked(dir)).unwrap_or_else(|| folder.to_path_buf())
+}
+
+/// Wartość po `klucz:` w pliku konfiguracji, w cudzysłowie (np. `org: "moja-firma"` w next.config).
+fn quoted_after(text: &str, key: &str) -> Option<String> {
+    let rest = text[text.find(key)? + key.len()..].trim_start();
+    let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    Some(rest[1..].split(quote).next()?.to_string()).filter(|v| !v.is_empty())
+}
+
+/// `*` zamiast projektu znaczy „wszystkie projekty organizacji”.
+const ALL: &str = "*";
+
+fn slug(value: Option<String>) -> Option<String> {
+    if value.as_deref() == Some(ALL) {
+        return value;
+    }
+    value.filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
+/// Folder projektu → „organizacja/projekt” wybrane na karcie, obok koordo.json. Bez sekretów.
+const CHOICES: &str = "sentry-projects.json";
+
+fn chosen(folder: &Path) -> Option<(String, String)> {
+    let all: std::collections::HashMap<String, String> = serde_json::from_str(&std::fs::read_to_string(CHOICES).ok()?).ok()?;
+    let (org, project) = all.get(folder.to_string_lossy().as_ref())?.split_once('/')?;
+    Some((slug(Some(org.into()))?, slug(Some(project.into()))?))
+}
+
+pub fn detect(folder: &Path) -> Option<Setup> {
+    let dir = place(folder);
+    if !marked(&dir) {
+        return None;
+    }
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+    let next = ["next.config.ts", "next.config.js", "next.config.mjs"].iter().map(|f| read(f)).find(|t| t.contains("withSentryConfig")).unwrap_or_default();
+    let (properties, rc) = (read("sentry.properties"), read(".sentryclirc"));
+    let find = |env: &str, props: &str, next_key: &str| {
+        slug(from_files(folder, env).or_else(|| env_value(&properties, props)).or_else(|| env_value(&rc, &env.to_lowercase().replace("sentry_", ""))).or_else(|| quoted_after(&next, next_key)))
+    };
+    let (mut org, mut project) = (find("SENTRY_ORG", "defaults.org", "org:"), find("SENTRY_PROJECT", "defaults.project", "project:"));
+    // wybór z karty jest świadomy, więc wygrywa z plikami projektu (które często nie mówią nic, bo projekt bierze hosting)
+    if let Some((o, p)) = chosen(folder) {
+        (org, project) = (Some(o), Some(p));
+    }
+    Some(Setup { org, project })
+}
+
+/// Token tylko do odczytu `SENTRY_READ_TOKEN` (osobny, żeby nie ruszać tokenu budowania `SENTRY_AUTH_TOKEN`,
+/// który zwykle ma inne uprawnienia), potem token z logowania przez przeglądarkę, stary `~/.sentryclirc`, na końcu token budowania. Znaki, które rozbiłyby nagłówek, odrzucamy.
+fn token(folder: &Path) -> Option<String> {
+    let rc = std::fs::read_to_string(home(".sentryclirc")).ok().and_then(|text| env_value(&text, "token"));
+    from_files(folder, "SENTRY_READ_TOKEN").or_else(cli_token).or(rc).or_else(|| from_files(folder, "SENTRY_AUTH_TOKEN")).filter(|t| t.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)))
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Issue {
+    title: String,
+    culprit: String,
+    count: String,
+    user_count: u64,
+    last_seen: String,
+    permalink: String,
+    level: String,
+    /// z którego projektu pochodzi błąd (przydatne, gdy czytamy całą organizację)
+    project: String,
+}
+
+fn parse(body: &str) -> Option<Vec<Issue>> {
+    let list: Value = serde_json::from_str(body).ok()?;
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    Some(list.as_array()?.iter().map(|i| Issue {
+        title: text(&i["title"]), culprit: text(&i["culprit"]), count: text(&i["count"]), user_count: i["userCount"].as_u64().unwrap_or(0),
+        last_seen: text(&i["lastSeen"]), permalink: text(&i["permalink"]), level: text(&i["level"]), project: text(&i["project"]["slug"]),
+    }).collect())
+}
+
+/// Zapytanie do API. Konta w USA i w UE mają osobne adresy, więc przy 404 albo pustej liście próbujemy drugiego
+/// (organizacja z serwera UE na adresie USA daje pustą listę projektów zamiast błędu).
+/// Nagłówek z tokenem idzie przez stdin, żeby nie było go widać na liście procesów.
+fn get(token: &str, path: &str) -> Result<String, String> {
+    let mut empty = None;
+    for base in ["https://sentry.io", "https://de.sentry.io"] {
+        let url = format!("{base}/api/0/{path}");
+        let mut child = hidden("curl").args(["-s", "--max-time", "20", "-A", "Koordo", "-w", "\n%{http_code}", "-K", "-", &url])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        child.stdin.take().ok_or("curl")?.write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes()).map_err(|e| e.to_string())?;
+        let out = String::from_utf8_lossy(&child.wait_with_output().map_err(|e| e.to_string())?.stdout).into_owned();
+        let (body, status) = out.rsplit_once('\n').unwrap_or((&out, ""));
+        match status.trim() {
+            "200" if body.trim() == "[]" => empty = Some(body.to_string()),
+            "200" => return Ok(body.to_string()),
+            "401" | "403" => return Err(tr("The token was refused: it needs the event:read and project:read scopes, which a build token usually lacks. Sign in in the Sentry card (the pulse icon).", "Token został odrzucony: potrzebuje uprawnień event:read i project:read, których token do budowania zwykle nie ma. Zaloguj się w karcie Sentry (ikona pulsu).").into()),
+            "404" => continue,
+            other => return Err(format!("Sentry: HTTP {other}")),
+        }
+    }
+    if let Some(body) = empty {
+        return Ok(body);
+    }
+    Err(tr("Sentry does not know this organization and project.", "Sentry nie zna tej organizacji i projektu.").into())
+}
+
+/// Numer projektu z DSN (`https://klucz@o123.ingest.sentry.io/456` daje 456).
+fn dsn_project(folder: &Path) -> Option<String> {
+    let dsn = from_files(folder, "NEXT_PUBLIC_SENTRY_DSN").or_else(|| from_files(folder, "SENTRY_DSN"))?;
+    Some(dsn.rsplit('/').next()?.to_string()).filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Gdy plik projektu nie podaje organizacji i projektu (bo biorą je ze zmiennych środowiska hostingu),
+/// ustalamy je z listy projektów tokenu: ten z DSN, a bez DSN jedyny.
+fn pick_project(list: &str, dsn_id: Option<&str>) -> Option<(String, String)> {
+    let v: Value = serde_json::from_str(list).ok()?;
+    let projects = v.as_array()?;
+    let found = match dsn_id {
+        Some(id) => projects.iter().find(|p| p["id"].as_str() == Some(id)),
+        None => (projects.len() == 1).then(|| &projects[0]),
+    }?;
+    Some((slug(found["organization"]["slug"].as_str().map(String::from))?, slug(found["slug"].as_str().map(String::from))?))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    logged_in: bool,
+    /// nazwa projektu w Sentry, gdy da się ją ustalić
+    project: Option<String>,
+    /// czemu token nie działa, gdy jakiś jest
+    error: Option<String>,
+}
+
+/// Czy mamy działający token i który to projekt. Bez tokenu nie pytamy sieci.
+pub fn status(folder: &Path) -> Status {
+    let Some(token) = token(folder) else { return Status { logged_in: false, project: None, error: None } };
+    match get(&token, "projects/") {
+        Err(error) => Status { logged_in: false, project: None, error: Some(error) },
+        Ok(list) => {
+            let setup = detect(folder);
+            let project = setup.as_ref().and_then(|s| s.project.clone()).or_else(|| pick_project(&list, dsn_project(folder).as_deref()).map(|(_, project)| project));
+            Status { logged_in: true, project, error: None }
+        }
+    }
+}
+
+fn cli(args: &[&str], limit: u64) -> crate::check::Check {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    let mut all = vec!["--yes", "sentry"];
+    all.extend(args);
+    crate::check::run(Path::new("."), npx, &all, false, std::time::Duration::from_secs(limit))
+}
+
+/// Token z logowania przez przeglądarkę (OAuth), który trzyma CLI Sentry.
+fn cli_token() -> Option<String> {
+    // `npx` startuje kilka sekund, a token jest potrzebny przy każdym kliknięciu, więc trzymamy go w pamięci 10 minut
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> = std::sync::Mutex::new(None);
+    if let Some((at, token)) = CACHE.lock().ok()?.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(600) {
+            return Some(token.clone());
+        }
+    }
+    let out = cli(&["auth", "token"], 90);
+    let token = out.ok.then(|| token_line(&out.output)).flatten()?;
+    *CACHE.lock().ok()? = Some((std::time::Instant::now(), token.clone()));
+    Some(token)
+}
+
+/// Token to jedyna linia bez spacji i dość długa; `npx` dopisuje do wyniku własne komunikaty („npm notice …”).
+fn token_line(output: &str) -> Option<String> {
+    output.lines().map(str::trim).find(|l| l.len() >= 20 && l.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))).map(String::from)
+}
+
+/// Logowanie przez przeglądarkę: CLI samo otwiera stronę z kodem i czeka na zgodę; hasła program nie widzi.
+/// `--read-only`: dostajemy tylko odczyt, bo tylko czytamy błędy.
+pub fn login() -> Result<(), String> {
+    let result = cli(&["auth", "login", "--read-only"], 300);
+    result.ok.then_some(()).ok_or(result.output)
+}
+
+#[derive(Serialize)]
+pub struct Choice {
+    org: String,
+    project: String,
+    name: String,
+    all: bool,
+}
+
+/// Projekty, które widzi zalogowane konto, do wyboru na karcie.
+pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
+    let token = token(folder).ok_or_else(|| tr("Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).", "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).").to_string())?;
+    let v: Value = serde_json::from_str(&get(&token, "projects/")?).map_err(|e| e.to_string())?;
+    Ok(v.as_array().map(|list| list.iter().filter_map(|p| {
+        let (org, project) = (slug(p["organization"]["slug"].as_str().map(String::from))?, slug(p["slug"].as_str().map(String::from))?);
+        Some(Choice { name: p["name"].as_str().unwrap_or(&project).to_string(), org, project, all: false })
+    }).collect::<Vec<_>>()).unwrap_or_default().into_iter().fold(Vec::new(), |mut all, c| {
+        // przed pierwszym projektem organizacji dokładamy „wszystkie projekty tej organizacji”
+        if !all.iter().any(|a: &Choice| a.org == c.org) {
+            all.push(Choice { name: tr("All projects", "Wszystkie projekty").to_string(), org: c.org.clone(), project: ALL.into(), all: true });
+        }
+        all.push(c);
+        all
+    }))
+}
+
+pub fn choose(folder: &Path, org: &str, project: &str) -> Result<(), String> {
+    let (Some(org), Some(project)) = (slug(Some(org.into())), slug(Some(project.into()))) else {
+        return Err(tr("That is not a valid Sentry project.", "To nie jest poprawny projekt Sentry.").into());
+    };
+    let mut all: std::collections::HashMap<String, String> = std::fs::read_to_string(CHOICES).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    all.insert(folder.to_string_lossy().into_owned(), format!("{org}/{project}"));
+    std::fs::write(CHOICES, serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+/// Nierozwiązane błędy z ostatnich 14 dni, od ostatnio widzianych.
+pub fn issues(folder: &Path) -> Result<Vec<Issue>, String> {
+    let setup = detect(folder).ok_or_else(|| tr("This project does not use Sentry.", "Ten projekt nie używa Sentry.").to_string())?;
+    let token = token(folder).ok_or_else(|| tr(
+        "Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).",
+        "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).",
+    ).to_string())?;
+    let (org, project) = match (setup.org, setup.project) {
+        (Some(org), Some(project)) => (org, project),
+        _ => pick_project(&get(&token, "projects/")?, dsn_project(folder).as_deref()).ok_or_else(|| tr(
+            "I could not tell which Sentry project this is. Set SENTRY_ORG and SENTRY_PROJECT in .env.local.",
+            "Nie wiem, który to projekt w Sentry. Ustaw SENTRY_ORG i SENTRY_PROJECT w .env.local.",
+        ).to_string())?,
+    };
+    let query = "query=is%3Aunresolved&statsPeriod=14d&sort=date";
+    let body = if project == ALL {
+        // wszystkie projekty organizacji naraz (`project=-1`)
+        get(&token, &format!("organizations/{org}/issues/?{query}&project=-1&limit=25"))?
+    } else {
+        get(&token, &format!("projects/{org}/{project}/issues/?{query}&limit=10"))?
+    };
+    parse(&body).ok_or_else(|| tr("Unexpected answer from Sentry.", "Nieoczekiwana odpowiedź Sentry.").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_setup_from_the_project() {
+        let dir = std::env::temp_dir().join(format!("koordo-sentry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(detect(&dir), None);
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"@sentry/nextjs":"^9"}}"#).unwrap();
+        assert_eq!(detect(&dir), Some(Setup { org: None, project: None }));
+        // aplikacja w podfolderze też jest wykrywana
+        let outer = dir.join("outer");
+        std::fs::create_dir_all(outer.join("app")).unwrap();
+        std::fs::write(outer.join("app/sentry.server.config.ts"), "").unwrap();
+        assert_eq!(detect(&outer), Some(Setup { org: None, project: None }));
+        std::fs::write(dir.join("next.config.ts"), "export default withSentryConfig(c, { org: \"moja-firma\", project: 'strona' });").unwrap();
+        std::fs::write(dir.join(".env.local"), "export SENTRY_PROJECT=\"koncert\"\nSENTRY_AUTH_TOKEN=sntrys_abc\n").unwrap();
+        assert_eq!(detect(&dir), Some(Setup { org: Some("moja-firma".into()), project: Some("koncert".into()) }));
+        assert_eq!(from_files(&dir, "SENTRY_AUTH_TOKEN").as_deref(), Some("sntrys_abc"));
+        assert_eq!(env_value("SENTRY_ORG=\n", "SENTRY_ORG"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn picks_the_token_line() {
+        let out = "sntryu_0123456789abcdef0123456789abcdef\nnpm notice run npx\nnpm notice run sentry auth token\n";
+        assert_eq!(token_line(out).as_deref(), Some("sntryu_0123456789abcdef0123456789abcdef"));
+        assert_eq!(token_line("npm notice run npx\nError: Not authenticated.\n"), None);
+    }
+
+    #[test]
+    fn parses_issues() {
+        let body = r#"[{"title":"TypeError: x","culprit":"app/page.tsx","count":"12","userCount":3,"lastSeen":"2026-12-12T10:00:00Z","permalink":"https://o.sentry.io/issues/1/","level":"error","project":{"slug":"web"}}]"#;
+        let issues = parse(body).unwrap();
+        assert_eq!(issues[0].project, "web");
+        assert_eq!((issues[0].title.as_str(), issues[0].user_count), ("TypeError: x", 3));
+        assert_eq!(parse("{\"detail\":\"x\"}"), None);
+    }
+
+    #[test]
+    fn picks_the_project() {
+        let list = r#"[{"id":"1","slug":"inny","organization":{"slug":"firma"}},{"id":"456","slug":"koncert","organization":{"slug":"firma"}}]"#;
+        assert_eq!(pick_project(list, Some("456")), Some(("firma".into(), "koncert".into())));
+        assert_eq!(pick_project(list, None), None);
+        assert_eq!(pick_project(r#"[{"id":"7","slug":"jedyny","organization":{"slug":"o"}}]"#, None), Some(("o".into(), "jedyny".into())));
+        let dir = std::env::temp_dir().join(format!("koordo-dsn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".env.local"), "NEXT_PUBLIC_SENTRY_DSN=https://abc@o1.ingest.sentry.io/456\n").unwrap();
+        assert_eq!(dsn_project(&dir).as_deref(), Some("456"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

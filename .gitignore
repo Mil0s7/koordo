@@ -8,6 +8,9 @@ historia.json
 historia.json.tmp
 cloudflare.json
 vercel-sites.json
+railway-sites.json
+sentry-projects.json
+/tools
 supabase.json
 remote.json
 keld.json

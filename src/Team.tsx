@@ -5,6 +5,7 @@ import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
+import { Face } from './Face.tsx';
 import * as s from './state.ts';
 
 
@@ -33,7 +34,7 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel') => void;
+  openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry') => void;
   toggleServer: (running: boolean) => void;
 };
 
@@ -161,12 +162,36 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
   );
 }
 
+/** Sama domena do podpisu wiersza: bez https i ukośnika na końcu. */
+const host = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+
+const ICONS = {
+  manage: <path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 3a1.5 1.5 0 100 3 1.5 1.5 0 000-3zM5.5 10a1.5 1.5 0 100 3 1.5 1.5 0 000-3z" />,
+  // puls: sprawdzenie, czy są błędy
+  pulse: <path d="M1.5 8h3l2-5 3 10 2-5h3" />,
+  // rakieta: wdrożenie
+  deploy: <path d="M8 1.8c2.2 1.2 3.4 3.4 3.4 6V11H4.6V7.8c0-2.6 1.2-4.8 3.4-6zM4.6 9.5l-1.8 2 1.8.3M11.4 9.5l1.8 2-1.8.3M8 12.8v1.6M8 5.3a1 1 0 100 2 1 1 0 000-2z" />,
+  // strzałka do drzwi: logowanie i łączenie z kontem
+  connect: <path d="M6.5 3H3.5v10h3M7 8h6.5M10.5 5l3 3-3 3" />,
+};
+
+/** Akcja wiersza usługi jako ikona; opis w podpowiedzi i dla czytników ekranu. */
+function Act({ kind, label, onClick }: { kind: keyof typeof ICONS; label: string; onClick: () => void }) {
+  return (
+    <button className="act" title={label} aria-label={label} onClick={onClick}>
+      <svg viewBox="0 0 16 16">{ICONS[kind]}</svg>
+    </button>
+  );
+}
+
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
 function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer' | 'openCard'>) {
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
   const [vercelUrl, setVercelUrl] = useState<string | null>(null);
+  const [railway, setRailway] = useState<string | null>(null);
+  const [sentry, setSentry] = useState<{ org: string | null; project: string | null } | null>(null);
   const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
   const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
   useEffect(() => {
@@ -175,6 +200,8 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       invoke<string | null>('github', { folder: config.folder }).then(setRepo);
       invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
       invoke<string | null>('vercel_site', { folder: config.folder }).then(setVercelUrl);
+      invoke<string | null>('railway', { folder: config.folder }).then(setRailway);
+      invoke<typeof sentry>('sentry', { folder: config.folder }).then(setSentry);
       invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
       invoke<typeof base>('supabase_linked', { folder: config.folder }).then(setBase);
     };
@@ -182,6 +209,8 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
     setRepo(null);
     setHosted(null);
     setVercelUrl(null);
+    setRailway(null);
+    setSentry(null);
     setSite({ config: false, url: null });
     setBase({ prepared: false, linked: null });
     read();
@@ -194,18 +223,23 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
     };
   }, [config.folder]);
 
+  // adres sprzed ustalania domeny zamieniamy na domenę produkcyjną, raz na projekt
+  useEffect(() => {
+    invoke<string | null>('vercel_refresh', { folder: config.folder }).then((domain) => domain && setVercelUrl(domain));
+  }, [config.folder]);
+
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
   const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
-  if (!server && !repo && hosted === null && vercelUrl === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
-  const hasProject = server || repo || hosted !== null || vercelUrl !== null || cloudflare || base.prepared || base.linked;
+  if (!server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
+  const hasProject = server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
       {server && (
         <div className="mcp repo" title={server.error ?? `npm run ${server.script}`}>
           <span className="service">
-            <i className={server.running ? 'dot on' : 'dot'} />
+            <Face folder={config.folder} fallback={<i className={server.running ? 'dot on' : 'dot'} />} />
           </span>
           <span className="who">
             <b>{t('Site', 'Strona')}</b>
@@ -246,7 +280,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{repo.split('/')[1]}</small>
             </span>
           </span>
-          <button className="act" onClick={() => openCard('github')}>{t('Manage', 'Zarządzaj')}</button>
+          <Act kind="manage" label={t('Manage', 'Zarządzaj')} onClick={() => openCard('github')} />
           <Web url={`https://github.com/${repo}`} />
         </div>
       )}
@@ -256,13 +290,37 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="vercel" /></span>
             <span className="who">
               <b>Vercel</b>
-              <small>{vercelUrl === null ? t('not deployed', 'niewdrożone') : t('deployed', 'wdrożone')}</small>
+              <small>{vercelUrl === null ? t('not deployed', 'niewdrożone') : vercelUrl ? host(vercelUrl) : t('deployed', 'wdrożone')}</small>
             </span>
           </span>
-          <button className="act" title={t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={() => openCard('vercel')}>
-            {vercelUrl === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')}
-          </button>
+          <Act kind={vercelUrl === null ? 'deploy' : 'manage'} label={vercelUrl === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')} onClick={() => openCard('vercel')} />
           {vercelUrl && <Web url={vercelUrl} />}
+        </div>
+      )}
+      {railway !== null && (
+        <div className="mcp repo">
+          <span className="open" title={railway || undefined}>
+            <span className="service"><Mark service="railway" /></span>
+            <span className="who">
+              <b>Railway</b>
+              <small>{railway ? host(railway) : t('not deployed', 'niewdrożone')}</small>
+            </span>
+          </span>
+          <Act kind={railway ? 'manage' : 'deploy'} label={railway ? t('Manage', 'Zarządzaj') : t('Deploy', 'Wdróż')} onClick={() => openCard('railway')} />
+          {railway && <Web url={railway} />}
+        </div>
+      )}
+      {sentry !== null && (
+        <div className="mcp repo">
+          <span className="open" title={t('Reads unresolved errors from Sentry. The token stays on this computer.', 'Czyta nierozwiązane błędy z Sentry. Token zostaje na tym komputerze.')}>
+            <span className="service"><Mark service="sentry" /></span>
+            <span className="who">
+              <b>Sentry</b>
+              <small>{sentry.project ?? t('errors', 'błędy')}</small>
+            </span>
+          </span>
+          <Act kind="pulse" label={t('Check errors', 'Sprawdź błędy')} onClick={() => openCard('sentry')} />
+          {sentry.org && <Web url={`https://sentry.io/organizations/${sentry.org}/issues/`} />}
         </div>
       )}
       {cloudflare && (
@@ -271,12 +329,10 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="cloudflare" /></span>
             <span className="who">
               <b>Cloudflare</b>
-              <small>{site.url === null ? t('not deployed', 'niewdrożone') : t('deployed', 'wdrożone')}</small>
+              <small>{site.url === null ? t('not deployed', 'niewdrożone') : site.url ? host(site.url) : t('deployed', 'wdrożone')}</small>
             </span>
           </span>
-          <button className="act" title={t('Sign in and deploy with your own click.', 'Logowanie i wdrożenie Twoim kliknięciem.')} onClick={() => openCard('cloud')}>
-            {site.url === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')}
-          </button>
+          <Act kind={site.url === null ? 'deploy' : 'manage'} label={site.url === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')} onClick={() => openCard('cloud')} />
           {site.url && <Web url={site.url} />}
         </div>
       )}
@@ -289,9 +345,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{base.linked?.name ?? t('not connected', 'niepołączone')}</small>
             </span>
           </span>
-          <button className="act" title={t('Sign in, pick or create a project with your own click.', 'Logowanie, wybór albo założenie projektu Twoim kliknięciem.')} onClick={() => openCard('supabase')}>
-            {base.linked ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')}
-          </button>
+          <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')} onClick={() => openCard('supabase')} />
           {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
         </div>
       )}

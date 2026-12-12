@@ -89,7 +89,7 @@ fn address(output: &str) -> Option<String> {
 /// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
 pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     let dir = config_dir(folder).ok_or_else(|| tr("The project has no wrangler config yet.", "Projekt nie ma jeszcze pliku wrangler.").to_string())?;
-    if let Some(failed) = check::all(&dir).into_iter().find(|c| !c.ok) {
+    if let Some(failed) = check::before_deploy(&dir).into_iter().find(|c| !c.ok) {
         let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }

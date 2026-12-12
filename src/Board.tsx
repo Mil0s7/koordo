@@ -2,6 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from './i18n.ts';
 import type { Item, MenuState } from './Menu.tsx';
+import { Answer } from './Answer.tsx';
 import { Message } from './Chat.tsx';
 import type { Known } from './mentions.ts';
 import { agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project } from './state.ts';
@@ -99,7 +100,19 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
                   {note.done ? `✓ ${t('Done', 'Zrobione')}` : working(note) ? `◔ ${t('In progress', 'W toku')}` : `○ ${t('To do', 'Do zrobienia')}`}
                 </button>
               )}
-              {note.kind === 'decision' && (note.answer ? <Message post={{ author: ME, color: '#fff', time: '', text: note.answer }} known={known} /> : <Answer note={note} answer={answer} />)}
+              {note.kind === 'decision' &&
+                (note.answer ? (
+                  <>
+                    {/* Twoja odpowiedź z cytatem pytania nad nią, jak odpowiedź na Discordzie */}
+                    <div className="reply" title={note.text}>
+                      <b style={{ color: post.color }}>@{note.by}</b>
+                      <span>{note.text}</span>
+                    </div>
+                    <Message post={{ author: ME, color: '#fff', time, text: note.answer }} known={known} />
+                  </>
+                ) : (
+                  <Answer note={note} answer={answer} />
+                ))}
               <button className="more" title={t('More', 'Więcej')} onClick={(e) => openMenu(e, menu(note))}>
                 ⋯
               </button>
@@ -128,22 +141,4 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
   );
 }
 
-function Answer({ note, answer }: { note: Note; answer: Props['answer'] }) {
-  const [own, setOwn] = useState('');
-  if (note.answer) return <p className="answered">{t('Your answer', 'Twoja odpowiedź')}: {note.answer}</p>;
-  return (
-    <div className="options">
-      {note.options?.map((option) => (
-        <button key={option} onClick={() => answer(note, option)}>
-          {option}
-        </button>
-      ))}
-      <input
-        placeholder={t('Your own answer + Enter', 'Własna odpowiedź + Enter')}
-        value={own}
-        onChange={(e) => setOwn(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && own.trim() && answer(note, own.trim())}
-      />
-    </div>
-  );
-}
+

@@ -1,7 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
+import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
+import { Railway } from './Railway.tsx';
+import { Sentry } from './Sentry.tsx';
 import { Vercel } from './Vercel.tsx';
 import { Supabase } from './Supabase.tsx';
 import { Face } from './Face.tsx';
@@ -15,7 +18,7 @@ import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
 import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
-import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Post, type Project, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode };
@@ -253,7 +256,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void };
+type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
@@ -305,7 +308,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
   );
 }
 
-export function Chat({ openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll }: Props) {
+export function Chat({ openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -382,6 +385,9 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
   return (
     <main
       hidden={away}
+      tabIndex={-1}
+      // Esc w czacie robi to samo co przycisk zatrzymania; listy z @ i menu, które same obsłużyły Esc, są pomijane
+      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (working.length > 0 || project.checking) && (e.preventDefault(), stopAll())}
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
@@ -416,7 +422,15 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         )}
         {project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
-          <Message key={hidden + i} post={post} known={known} again={lastReply.get(post.author) === hidden + i} />
+          <Fragment key={hidden + i}>
+            <Message post={post} known={known} again={lastReply.get(post.author) === hidden + i} />
+            {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
+            {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
+              <div className="ask" key={note.id}>
+                <Answer note={note} answer={answer} />
+              </div>
+            ))}
+          </Fragment>
         ))}
         {project.ci && (
           <article className="message">
@@ -458,7 +472,9 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
-        {cards.vercel && <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />}
+        {cards.vercel && <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />}
+        {cards.sentry && <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('sentry')} />}
+        {cards.railway && <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />}
         {cards.supabase && <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />}
         {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>
@@ -525,8 +541,8 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           }}
         />
         {(working.length > 0 || project.checking) && (
-          <button className="stop" onClick={stopAll}>
-            ■ {t('Stop all', 'Stop wszystko')}
+          <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko')} onClick={stopAll}>
+            ■
           </button>
         )}
       </div>

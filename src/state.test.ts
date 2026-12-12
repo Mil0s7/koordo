@@ -454,3 +454,17 @@ test('prośba o Vercel otwiera kartę, pytanie o Vercel nie', () => {
   for (const text of ['wrzuć to na vercel', 'zaloguj mnie do vercela', 'deploy to vercel']) assert.ok(s.wantsVercel(text), text);
   for (const text of ['should we use vercel or cloudflare?', 'wrzuć to na githuba']) assert.ok(!s.wantsVercel(text), text);
 });
+
+test('prośba o Railway otwiera kartę, pytanie o Railway nie', () => {
+  for (const text of ['wrzuć to na railway', 'deploy to railway']) assert.ok(s.wantsRailway(text), text);
+  for (const text of ['should we use railway or vercel?', 'wrzuć to na githuba']) assert.ok(!s.wantsRailway(text), text);
+});
+
+test('błędy z Sentry na czacie: lista albo brak błędów', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  assert.match(s.sentryReport([], now), /^✓ Sentry/);
+  const report = s.sentryReport([{ title: 'TypeError: `x`', culprit: 'app/page.tsx', count: '12', userCount: 3, lastSeen: '2026-12-12T10:00:00Z', permalink: '', level: 'error' }], now);
+  assert.match(report, /^✗ Sentry: 1/);
+  assert.match(report, /`TypeError: 'x'` · app\/page\.tsx · 12× · 3/);
+  assert.match(report, /2 /);
+});

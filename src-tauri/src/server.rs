@@ -180,6 +180,8 @@ mod tests {
         std::fs::write(dir.join("package.json"), r#"{"dependencies":{"next":"^16"}}"#).unwrap();
         assert!(check::needs_install(&dir));
         std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        assert!(check::needs_install(&dir), "pusty folder zostaje po nieudanej instalacji");
+        std::fs::write(dir.join("node_modules/next.js"), "x").unwrap();
         assert!(!check::needs_install(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }

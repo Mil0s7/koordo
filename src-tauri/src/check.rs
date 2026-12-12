@@ -31,7 +31,8 @@ fn package(folder: &Path) -> serde_json::Value {
 pub fn needs_install(folder: &Path) -> bool {
     let v = package(folder);
     let wanted = ["dependencies", "devDependencies"].iter().any(|key| v[*key].as_object().is_some_and(|list| !list.is_empty()));
-    wanted && !folder.join("node_modules").is_dir()
+    // pusty folder zostaje po nieudanej instalacji, a nie jest zainstalowanymi paczkami
+    wanted && std::fs::read_dir(folder.join("node_modules")).map_or(true, |mut dir| dir.next().is_none())
 }
 
 /// Skrypty z package.json; zapamiętane przed pracą agenta.
@@ -54,7 +55,7 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
             if !SKIP.contains(&name.as_str()) {
                 changed(root, &path, since, found);
             }
-        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json", "cloudflare.json", "vercel-sites.json", "supabase.json", "remote.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
+        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json", "cloudflare.json", "vercel-sites.json", "railway-sites.json", "sentry-projects.json", "supabase.json", "remote.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
             found.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }
@@ -100,6 +101,19 @@ pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duratio
     let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
     let output = lines[lines.len().saturating_sub(40)..].join("\n");
     Check { name, ok: status.success(), output }
+}
+
+/// Sprawdzenia przed wdrożeniem lub wysyłką, które Ty uruchomiłeś: brakujące paczki instalujemy,
+/// bo bez nich `typecheck` czy `build` padną z powodu braku programów, a nie błędu w kodzie.
+pub fn before_deploy(folder: &Path) -> Vec<Check> {
+    if needs_install(folder) {
+        let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+        let install = run(folder, npm, &["install"], true, Duration::from_secs(600));
+        if !install.ok {
+            return vec![install];
+        }
+    }
+    all(folder)
 }
 
 /// Wszystkie sprawdzenia projektu, do pierwszego błędu.

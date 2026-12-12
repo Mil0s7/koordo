@@ -6,6 +6,8 @@ mod check;
 mod cloud;
 mod engine;
 mod publish;
+mod railway;
+mod sentry;
 mod remove;
 mod update;
 mod mcp;
@@ -222,15 +224,15 @@ fn github_login(folder: PathBuf) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-fn github_publish(folder: PathBuf, name: String, private: bool, message: String) -> Result<publish::Published, String> {
+fn github_publish(folder: PathBuf, name: String, private: bool, message: String, hold: bool) -> Result<publish::Published, String> {
     // push może od razu zmienić stronę (Workers Builds), więc najpierw sprawdzenia
     if let Some(dir) = cloud::config_dir(&folder) {
-        if let Some(failed) = check::all(&dir).into_iter().find(|c| !c.ok) {
+        if let Some(failed) = check::before_deploy(&dir).into_iter().find(|c| !c.ok) {
             let why = engine::tr("Not sent, a check fails", "Nie wysyłam, nie przechodzi sprawdzenie");
             return Err(format!("{why}: {}\n{}", failed.name, failed.output));
         }
     }
-    publish::publish(&folder, &name, private, &message)
+    publish::publish(&folder, &name, private, &message, hold)
 }
 
 #[tauri::command(async)]
@@ -285,10 +287,97 @@ fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, S
     supabase::create(&folder, &name)
 }
 
+/// Czy projekt ma konfigurację Railwaya albo był już z programu wdrażany; adres, gdy jest.
+#[tauri::command]
+fn railway(folder: PathBuf) -> Option<String> {
+    railway::site(&folder).or_else(|| railway::configured(&folder).then(String::new))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RailwayStatus {
+    installed: bool,
+    logged_in: bool,
+}
+
+#[tauri::command(async)]
+fn railway_status(folder: PathBuf) -> RailwayStatus {
+    let installed = railway::installed(&folder);
+    RailwayStatus { installed, logged_in: installed && railway::logged_in(&folder) }
+}
+
+#[tauri::command(async)]
+fn railway_install() -> Result<(), String> {
+    railway::install()
+}
+
+#[tauri::command(async)]
+fn railway_login(folder: PathBuf) -> Result<(), String> {
+    railway::login(&folder)
+}
+
+#[tauri::command(async)]
+fn railway_deploy(folder: PathBuf) -> Result<railway::Deploy, String> {
+    railway::deploy(&folder)
+}
+
 /// Adres wdrożenia na Vercelu, jeśli program już tam wdrażał ten projekt.
 #[tauri::command]
 fn vercel_site(folder: PathBuf) -> Option<String> {
     vercel::site(&folder)
+}
+
+/// Czy projekt używa Sentry i jaka to organizacja i projekt. Tylko odczyt plików.
+#[tauri::command]
+fn sentry(folder: PathBuf) -> Option<sentry::Setup> {
+    sentry::detect(&folder)
+}
+
+#[tauri::command(async)]
+fn sentry_status(folder: PathBuf) -> sentry::Status {
+    sentry::status(&folder)
+}
+
+#[tauri::command(async)]
+fn sentry_projects(folder: PathBuf) -> Result<Vec<sentry::Choice>, String> {
+    sentry::projects(&folder)
+}
+
+#[tauri::command]
+fn sentry_choose(folder: PathBuf, org: String, project: String) -> Result<(), String> {
+    sentry::choose(&folder, &org, &project)
+}
+
+/// Logowanie przez przeglądarkę (OAuth) na Twoje kliknięcie.
+#[tauri::command(async)]
+fn sentry_login() -> Result<(), String> {
+    sentry::login()
+}
+
+/// Nierozwiązane błędy projektu z Sentry; sieć, więc poza wątkiem okna.
+#[tauri::command(async)]
+fn sentry_issues(folder: PathBuf) -> Result<Vec<sentry::Issue>, String> {
+    sentry::issues(&folder)
+}
+
+/// Zgoda użytkownika na paczki, które npm domyślnie blokuje; zapis tylko w `.npmrc` jego projektu.
+#[tauri::command]
+fn npm_allow(folder: PathBuf, setting: String) -> Result<(), String> {
+    if !["allow-remote", "allow-git"].contains(&setting.as_str()) || !folder.join("package.json").is_file() {
+        return Err(engine::tr("Not an npm project.", "To nie jest projekt npm.").into());
+    }
+    let path = folder.join(".npmrc");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    if old.lines().any(|line| line.trim().starts_with(&format!("{setting}="))) {
+        return Ok(());
+    }
+    let sep = if old.is_empty() || old.ends_with('\n') { "" } else { "\n" };
+    std::fs::write(&path, format!("{old}{sep}{setting}=all\n")).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn vercel_refresh(folder: PathBuf) -> Option<String> {
+    vercel::refresh(&folder)
 }
 
 #[tauri::command(async)]
@@ -394,7 +483,7 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "vercel.com" && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
     #[cfg(windows)]
@@ -545,6 +634,15 @@ fn main() {
             let _ = std::env::set_current_dir(data);
         }
     }
+    // z AppImage albo z paczki w /usr (ikona w menu) nie ma gdzie zapisywać w bieżącym folderze; trzymamy ustawienia u użytkownika
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() || std::env::current_exe().is_ok_and(|exe| exe.starts_with("/usr")) {
+        let base = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share"))).unwrap_or_default();
+        let data = base.join("koordo");
+        if std::fs::create_dir_all(&data).is_ok() {
+            let _ = std::env::set_current_dir(data);
+        }
+    }
     // program nazywał się „keld”; jego ustawienia przechodzą pod nową nazwę
     if !std::path::Path::new(CONFIG).exists() {
         let _ = std::fs::rename("keld.json", CONFIG);
@@ -553,7 +651,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, save, load_history, save_history, account, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {

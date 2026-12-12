@@ -3,18 +3,21 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
+import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
 type Deploy = { ok: boolean; url: string | null; log: string };
 type Step = 'login' | 'deploy' | 'connect';
 
-export function Vercel({ folder, busy, close }: { folder: string; busy: boolean; close: () => void }) {
+export function Vercel({ folder, busy, openGithub, close }: { folder: string; busy: boolean; openGithub: () => void; close: () => void }) {
   const [loggedIn, setLoggedIn] = useState<boolean>();
   const [url, setUrl] = useState<string | null>(null);
   const [doing, setDoing] = useState<Step | ''>('');
   const [failed, setFailed] = useState<{ step: Step; log: string }>();
   const [connected, setConnected] = useState(false);
+  // projekt bez repozytorium: najpierw karta GitHub, po wysyłce łączymy dalej
+  const [waiting, setWaiting] = useState(false);
   const card = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -47,9 +50,20 @@ export function Vercel({ folder, busy, close }: { folder: string; busy: boolean;
     });
   const connect = () =>
     run('connect', async () => {
+      setWaiting(false);
       await invoke('vercel_connect', { folder });
       setConnected(true);
     });
+  const turnOn = async () => {
+    if (await invoke<string | null>('github', { folder })) return connect();
+    setWaiting(true);
+    openGithub();
+  };
+  useEffect(() => {
+    const pushed = (e: Event) => (e as CustomEvent<{ folder: string }>).detail.folder === folder && waiting && connect();
+    window.addEventListener('pushed', pushed);
+    return () => window.removeEventListener('pushed', pushed);
+  });
 
   return (
     <article className="message" ref={card}>
@@ -107,17 +121,20 @@ export function Vercel({ folder, busy, close }: { folder: string; busy: boolean;
           {url !== null &&
             (connected ? (
               <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>} />
+            ) : waiting ? (
+              <Row state="now" text={t('Waiting for the GitHub repository…', 'Czekam na repozytorium na GitHubie…')} />
             ) : doing === 'connect' ? (
               <Row state="now" text={t('Connecting the repository…', 'Łączę repozytorium…')} />
             ) : (
               <Row state={failed?.step === 'connect' ? 'failed' : 'wait'} text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>}>
-                <button className="action" onClick={connect}>
+                <button className="action" onClick={turnOn}>
                   {t('Turn on', 'Włącz')}
                 </button>
               </Row>
             ))}
 
-          {failed && <pre>{failed.log}</pre>}
+          {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
+          {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
         </div>
       </div>
     </article>

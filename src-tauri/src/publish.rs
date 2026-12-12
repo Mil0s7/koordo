@@ -176,7 +176,8 @@ pub struct Published {
 }
 
 /// Commit i push, a gdy projekt nie ma repozytorium, najpierw je zakłada.
-pub fn publish(folder: &Path, name: &str, private: bool, message: &str) -> Result<Published, String> {
+/// `hold`: zmiany idą na gałąź `koordo-preview` zamiast na główną, więc Cloudflare nie wdraża produkcji.
+pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bool) -> Result<Published, String> {
     let (id, login) = account(folder).1.ok_or_else(|| tr("Not signed in to GitHub.", "Nie jesteś zalogowany do GitHuba.").to_string())?;
     let changes = changes(folder)?;
     if !changes.blocked.is_empty() {
@@ -225,7 +226,8 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str) -> Resul
         }
     };
     // hasło daje `gh`, więc wysyłka idzie z konta pokazanego na karcie
-    git(folder, &["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "-q", "-u", "origin", "HEAD"])?;
+    let push: &[&str] = if hold { &["push", "-q", "origin", "HEAD:refs/heads/koordo-preview"] } else { &["push", "-q", "-u", "origin", "HEAD"] };
+    git(folder, &[&["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"][..], push].concat())?;
     Ok(Published { url: format!("https://github.com/{repo}"), sha: git(folder, &["rev-parse", "HEAD"])? })
 }
 
@@ -344,14 +346,14 @@ mod tests {
         for path in ["index.html", "spacja w nazwie [1].txt", ".env", "node_modules/a.js"] {
             std::fs::write(project.join(path), "x").unwrap();
         }
-        assert_eq!(publish(&project, "", true, "First").unwrap().url, "https://github.com/koordo-test/demo");
+        assert_eq!(publish(&project, "", true, "First", false).unwrap().url, "https://github.com/koordo-test/demo");
         let sent = git(&remote, &["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "main"]).unwrap();
         assert_eq!(sent, "index.html\nspacja w nazwie [1].txt");
         let author = git(&remote, &["log", "-1", "--format=%ae %s", "main"]).unwrap();
         assert!(author.ends_with("@users.noreply.github.com First"), "{author}");
         // prywatny plik dodany ręcznie zatrzymuje wysyłkę
         git(&project, &["add", "-f", ".env"]).unwrap();
-        assert!(publish(&project, "", true, "Second").err().unwrap().contains(".env"));
+        assert!(publish(&project, "", true, "Second", false).err().unwrap().contains(".env"));
         let _ = std::fs::remove_dir_all(root);
     }
 

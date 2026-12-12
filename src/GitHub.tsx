@@ -32,6 +32,8 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const [name, setName] = useState<string>();
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<string>();
+  const [deploy, setDeploy] = useState(true);
+  const [held, setHeld] = useState(false);
   const card = useRef<HTMLElement>(null);
 
   const read = () =>
@@ -73,9 +75,11 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const publish = () => {
     setSending(true);
     setFailed('');
-    invoke<{ url: string; sha: string }>('github_publish', { folder, name: repoName, private: !open, message: message ?? suggested })
+    invoke<{ url: string; sha: string }>('github_publish', { folder, name: repoName, private: !open, message: message ?? suggested, hold: !!auto && !deploy })
       .then(
         ({ url, sha }) => {
+          // bez wdrożenia: zmiany czekają na gałęzi koordo-preview, główna i strona bez zmian
+          if (auto && !deploy) return setHeld(true);
           setSent(url);
           window.dispatchEvent(new CustomEvent('pushed', { detail: { folder, sha, title: (message ?? suggested).split('\n')[0] } }));
           window.dispatchEvent(new Event('project-changed'));
@@ -159,7 +163,15 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
                       onChange={(e) => setMessage(e.target.value)}
                     />
                   </div>
-                  {auto && <p className="hint">{t('Sending also updates the live site on', 'Wysłanie od razu zaktualizuje też stronę na')} <Mark service="cloudflare" />Cloudflare.</p>}
+                  {auto && (
+                    <div className="row">
+                      <label className="step">
+                        <input type="checkbox" checked={deploy} onChange={(e) => (setDeploy(e.target.checked), setHeld(false))} />
+                        <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na')} <Mark service="cloudflare" />Cloudflare</span>
+                      </label>
+                    </div>
+                  )}
+                  {held && <p className="hint">{t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.')}</p>}
                 </>
               )}
               {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w')}: ${status.blocked.join(', ')}`} />}

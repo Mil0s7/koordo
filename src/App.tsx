@@ -42,8 +42,8 @@ export function App() {
   const [phone, setPhone] = useState<number>();
   const [login, setLogin] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean }>>({});
-  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean }>>({});
+  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -259,6 +259,13 @@ export function App() {
       update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
     };
     window.addEventListener('deployed', deployed);
+    // wynik sprawdzenia błędów w Sentry z paska bocznego
+    const sentry = (event: Event) => {
+      const { folder, issues, error } = (event as CustomEvent<{ folder: string; issues?: s.SentryIssue[]; error?: string }>).detail;
+      const now = Date.now();
+      update(folder, (p) => s.say(p, 'koordo', issues?.length || error ? s.RED : s.YELLOW, error ? `✗ Sentry: ${error}` : s.sentryReport(issues ?? [], now), now));
+    };
+    window.addEventListener('sentry', sentry);
     // projekt Supabase wybrany albo założony na karcie
     const linked = (event: Event) => {
       const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
@@ -274,6 +281,7 @@ export function App() {
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('connected', connected);
       window.removeEventListener('deployed', deployed);
+      window.removeEventListener('sentry', sentry);
     };
   }, [update]);
   const pushes = JSON.stringify(state?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
@@ -366,6 +374,7 @@ export function App() {
     if (!text && !images.length) return false;
     if (s.wantsCloud(text)) card(folder, 'cloud', true);
     if (s.wantsVercel(text)) card(folder, 'vercel', true);
+    if (s.wantsRailway(text)) card(folder, 'railway', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
     if (s.wantsSupabase(text)) card(folder, 'supabase', true);
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
@@ -606,7 +615,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => update(folder, (p) => ({ ...p, ready: undefined }))} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} />
+      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => update(folder, (p) => ({ ...p, ready: undefined }))} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} answer={answer} />
       {project.channel !== 'general' && (
         <Board
           project={project}

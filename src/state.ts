@@ -53,7 +53,7 @@ export type Account = { loggedIn: boolean; models: Model[] };
 /** brak wpisu = jeszcze sprawdzam */
 export type Accounts = Partial<Record<Tool, Account>>;
 
-export type Post = { author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[];
+export type Post = { asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[];
   /** błąd agenta: to samo zlecenie do ponowienia jednym kliknięciem */
   retry?: Order };
 /** Rzecz odłożona na kanał: pomysł, zadanie albo pytanie do Ciebie. */
@@ -258,7 +258,7 @@ export function say(project: Project, author: string, color: string, text: strin
 }
 
 /** Błąd agenta od programu: „Nazwa: komunikat”. */
-export const isFailure = (post: Post) => post.author === 'koordo' && post.color === RED && /^[^:\n]{1,40}: /.test(post.text);
+export const isFailure = (post: Post) => post.author === 'koordo' && post.color === RED && /^[^:\n]{1,40}: /.test(post.text) && !post.text.startsWith('✗ Sentry');
 
 /**
  * Zlecenie do ponowienia po błędzie. Nowsze błędy niosą je ze sobą; w starszych wpisach bierzemy ostatnią
@@ -355,8 +355,26 @@ export const wantsCloud = (text: string) => wants('cloudflare', text);
 /** Prośba o wrzucenie na Vercel albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
 export const wantsVercel = (text: string) => wants('vercel', text);
 
+/** Prośba o wrzucenie na Railway albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
+export const wantsRailway = (text: string) => wants('railway', text);
+
 /** Prośba o połączenie z Supabase, zalogowanie albo nowy projekt. Otwiera tylko kartę; konto i projekt wybierasz Ty. */
 export const wantsSupabase = (text: string) => wants('supabase', text);
+
+export type SentryIssue = { title: string; culprit: string; count: string; userCount: number; lastSeen: string; permalink: string; level: string; project?: string };
+
+/** Wiadomość na czat z nierozwiązanymi błędami z Sentry (ostatnie 14 dni), najświeższe na górze. */
+export function sentryReport(issues: SentryIssue[], now: number): string {
+  if (!issues.length) return `✓ Sentry: ${t('no unresolved errors in the last 14 days', 'brak nierozwiązanych błędów z ostatnich 14 dni')}`;
+  const ago = (iso: string) => {
+    const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
+    if (Number.isNaN(minutes)) return '';
+    return minutes < 60 ? `${minutes} ${t('min ago', 'min temu')}` : minutes < 1440 ? `${Math.round(minutes / 60)} ${t('h ago', 'godz. temu')}` : `${Math.round(minutes / 1440)} ${t('d ago', 'dni temu')}`;
+  };
+  const line = (i: SentryIssue) =>
+    `- ${i.project ? `[${i.project}] ` : ''}\`${i.title.replace(/`/g, "'")}\`${i.culprit ? ` · ${i.culprit}` : ''} · ${i.count}× · ${i.userCount} ${t('users', 'użytkowników')}${i.lastSeen ? ` · ${ago(i.lastSeen)}` : ''}`;
+  return `✗ Sentry: ${issues.length} ${t('unresolved errors (last 14 days)', 'nierozwiązanych błędów (ostatnie 14 dni)')}\n\n${issues.map(line).join('\n')}`;
+}
 
 /** Sama prośba, bez drugiego zadania: agent nie jest potrzebny. */
 export function onlyRun(text: string): boolean {
@@ -393,6 +411,13 @@ export function forAgent(text: string): string {
     return `${text}
 
 [koordo: ${supabase}]`;
+  }
+  if (wantsRailway(text)) {
+    const railway = t(
+      'do NOT sign in or deploy yourself and do not run the railway CLI. The user signs in and deploys with the buttons in the Railway card of the app.',
+      'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI railway. Użytkownik loguje się i wdraża przyciskami na karcie Railway w programie.',
+    );
+    return `${text}\n\n[koordo: ${railway}]`;
   }
   if (wantsVercel(text)) {
     const vercel = t(
@@ -543,7 +568,8 @@ function reply(project: Project, name: string, raw: string, now: number): Projec
   const asked = fresh.filter((n) => n.kind === 'decision').map((n) => `❓ ${n.text}${n.options?.length ? ` (${n.options.join(' / ')})` : ''}`);
   const said = say(project, name, agentColor(project.config, name), [text, ...asked].filter(Boolean).join('\n\n'), now);
   if (!fresh.length) return said;
-  const posts = [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, filed }];
+  const ids = fresh.filter((n) => n.kind === 'decision').map((n) => n.id);
+  const posts = [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, filed, ...(ids.length && { asked: ids }) }];
   return { ...said, posts, notes: [...project.notes, ...fresh] };
 }
 

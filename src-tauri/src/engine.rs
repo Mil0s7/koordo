@@ -709,7 +709,7 @@ The app has the channels #ideas, #build and #decisions. When the conversation br
 ```koordo
 {"pomysly":["a loose suggestion"],"zadania":["what the user asks for and you have not done yet"],"decyzje":[{"pytanie":"what you need the user to answer","opcje":["A","B"]}]}
 ```
-The app reads the block and the user does not see it, so do not mention it, and also write what you are asking in your answer. Small talk needs no block. Do not repeat things already saved."#;
+The app reads the block and the user does not see it, so do not mention it, and also write what you are asking in your answer. After asking, stop: do not start or hand off any work that depends on the answer, the user answers with buttons under your message and you continue then. Small talk needs no block. Do not repeat things already saved."#;
 
 const SERVER_EN: &str = r#"
 When the user wants to start, run or see the project or the site, do NOT start the server yourself: not in the background, not in a separate window, not in a browser. The app starts it (the dev or start script from package.json), shows it on the right under "Project" as "Site" with its address, and it is stopped there. Write one sentence and end with the block:
@@ -742,7 +742,7 @@ Program ma kanały #pomysły, #budowa i #decyzje. Gdy z rozmowy wynika coś nowe
 ```koordo
 {"pomysly":["luźna propozycja"],"zadania":["to, o co prosi użytkownik, a czego jeszcze nie zrobiłeś"],"decyzje":[{"pytanie":"na co potrzebujesz jego odpowiedzi","opcje":["A","B"]}]}
 ```
-Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
+Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Po zadaniu pytania zatrzymaj się: nie zaczynaj ani nie zlecaj pracy zależnej od odpowiedzi, użytkownik odpowiada przyciskami pod Twoją wiadomością i dopiero wtedy kontynuujesz. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
 
 /// Serwer dla użytkownika należy do koordo (`server.rs`), a blok czyta `wants_server` w main.rs.
 const SERVER_PL: &str = r#"

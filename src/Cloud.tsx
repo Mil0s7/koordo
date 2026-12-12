@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Web } from './Chat.tsx';
+import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
@@ -155,7 +156,8 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
             </ol>
           )}
 
-          {failed && <pre>{failed.log}</pre>}
+          {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
+          {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
         </div>
       </div>
     </article>
