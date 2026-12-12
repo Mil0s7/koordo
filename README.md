@@ -87,6 +87,7 @@ The default team uses all three tools. If you only have one, right-click an agen
 ## Read this before you use it
 
 - Agents **read and change files** in your project folder and **run commands**.
+- **Antigravity runs with `--dangerously-skip-permissions`**: it executes any command without asking and is not sandboxed. Koordo has no window where it could ask you.
 - The automatic checks **run code the agents wrote, with your user permissions**. If an agent edits the scripts in `package.json`, Koordo does not run them.
 - Use it on projects under version control, so you can undo anything.
 

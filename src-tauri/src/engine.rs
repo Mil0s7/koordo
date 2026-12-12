@@ -912,6 +912,9 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
         Tool::Agy => {
             // polecenie idzie przez stdin (bez -p); wiadomość z `--output-format` po -p byłaby wzięta za jego treść
             add(&["--output-format", "stream-json"]);
+            // bez okna nie ma kogo pytać, a domyślnie Antigravity pyta o każde polecenie, więc świeża instalacja nic by nie zrobiła
+            // ponytail: pełne zgody, bez piaskownicy; zawęzić, gdy agy pozwoli nadać listę zgód na jedno uruchomienie
+            add(&["--dangerously-skip-permissions"]);
             // tryb planowania nie zmienia plików projektu, więc służy rolom bez pisania
             if hands_off(system) {
                 add(&["--mode", "plan"]);
@@ -1032,8 +1035,8 @@ pub fn start(
         "{}: {role}. {instructions}\n{}",
         tr("Your role", "Twoja rola"),
         tr(
-            "You talk in a chat that renders markdown; answer in the language the user writes in. You may read and change files in the project folder. When the user asks you to build or fix something, do it right away and do not stop at a plan. Folders outside the project are read-only. Ask before anything irreversible (deleting, push, deploy). Leave nothing running in the background: close a server you needed for testing before you answer.",
-            "Rozmawiasz po polsku w czacie, który renderuje markdown. Możesz czytać i zmieniać pliki w folderze projektu. Gdy użytkownik prosi, żeby coś zbudować lub poprawić, zrób to od razu i nie kończ na planie. Foldery spoza projektu są tylko do czytania. Przed rzeczami nieodwracalnymi (kasowanie, push, wdrożenie) zapytaj. Nie zostawiaj niczego w tle: serwer potrzebny do sprawdzenia zamknij przed odpowiedzią.",
+            "You talk in a chat that renders markdown; answer in the language the user writes in. You may read and change files in the project folder. When the user asks you to build or fix something, do it right away and do not stop at a plan. Folders outside the project are read-only. Ask before anything irreversible (deleting, push, deploy). Leave nothing running in the background: close a server you needed for testing before you answer. Your turn ends with your reply and nothing happens after it: never say you will come back later; do the whole task now and reply with the results.",
+            "Rozmawiasz po polsku w czacie, który renderuje markdown. Możesz czytać i zmieniać pliki w folderze projektu. Gdy użytkownik prosi, żeby coś zbudować lub poprawić, zrób to od razu i nie kończ na planie. Foldery spoza projektu są tylko do czytania. Przed rzeczami nieodwracalnymi (kasowanie, push, wdrożenie) zapytaj. Nie zostawiaj niczego w tle: serwer potrzebny do sprawdzenia zamknij przed odpowiedzią. Twoja tura kończy się z odpowiedzią i nic się po niej nie dzieje: nie pisz, że wrócisz za chwilę; zrób całe zadanie teraz i odpowiedz wynikami.",
         )
     );
     system += tr(CHANNELS_EN, CHANNELS_PL);
@@ -1093,7 +1096,7 @@ pub fn start(
         close_after_answer(child.clone(), over.clone());
     }
     std::thread::spawn(move || {
-        let (mut failed, mut session_sent) = (false, false);
+        let (mut failed, mut session_sent, mut said, mut last) = (false, false, false, String::new());
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             for event in parse(tool, &line) {
                 // OpenCode powtarza identyfikator sesji w każdym kroku
@@ -1101,10 +1104,14 @@ pub fn start(
                     continue;
                 }
                 failed |= matches!(event, Event::Error(_));
+                said |= matches!(event, Event::Text(_));
                 on_event(event);
             }
             if let (Tool::Claude, Some(done), Ok(mut at)) = (tool, turn_over(&line), over.lock()) {
                 *at = done.then(std::time::Instant::now);
+            }
+            if !line.trim().is_empty() {
+                last = line;
             }
         }
         // stdout zamknięty: proces skończył sam albo zamknęliśmy go po odpowiedzi
@@ -1112,17 +1119,45 @@ pub fn start(
         let status = waiting.lock().ok().and_then(|mut c| c.wait().ok());
         // po odpowiedzi nie czekamy na stderr: mogą go jeszcze trzymać procesy potomne
         let text = if answered { String::new() } else { errors.join().unwrap_or_default() };
-        if !answered && !failed && !status.is_some_and(|s| s.success()) {
-            on_event(Event::Error(format!("{} {} {}", tool.name(), tr("ended with an error.", "zakończył się błędem."), text.trim())));
+        let success = answered || status.is_some_and(|s| s.success());
+        if let Some(problem) = (!failed).then(|| ending(tool, success, said, &text, &last)).flatten() {
+            on_event(Event::Error(problem));
         }
         on_event(Event::Done);
     });
     Ok(Run { child })
 }
 
+/// Co powiedzieć, gdy program się skończył, a nie wiadomo czemu nic z tego nie ma: cisza wygląda jak zawieszenie.
+/// Bez odpowiedzi pokazujemy, co program wypisał (błędy, a gdy ich nie ma, ostatnią linię).
+fn ending(tool: Tool, success: bool, said: bool, stderr: &str, last: &str) -> Option<String> {
+    if !success {
+        return Some(format!("{} {} {}", tool.name(), tr("ended with an error.", "zakończył się błędem."), stderr.trim()));
+    }
+    if said {
+        return None;
+    }
+    let detail = if stderr.trim().is_empty() { last } else { stderr };
+    let tail: String = detail.trim().chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
+    Some(format!("{} {} {tail}", tool.name(), tr("finished without an answer.", "skończył bez odpowiedzi.")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_never_waits_for_permission() {
+        let agent = Agent { name: "a".into(), tool: Tool::Agy, model: String::new(), effort: String::new(), role: String::new() };
+        assert!(args(Path::new("."), &agent, "", None, &[], &[]).iter().any(|a| a == "--dangerously-skip-permissions"));
+    }
+
+    #[test]
+    fn a_run_without_an_answer_is_not_silent() {
+        assert_eq!(ending(Tool::Agy, true, true, "", ""), None);
+        assert!(ending(Tool::Agy, true, false, "", "please sign in").unwrap().ends_with("please sign in"));
+        assert!(ending(Tool::Agy, false, false, "boom", "x").unwrap().ends_with("boom"));
+    }
 
     #[test]
     fn first_team_uses_only_installed_tools() {
