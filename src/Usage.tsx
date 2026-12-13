@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
-import { parseUsage, TITLES, until, windowName, type Usage as Data } from './state.ts';
+import { parseUsage, TITLES, until, windowName, type Limit, type Usage as Data } from './state.ts';
 
 const tone = (pct: number) => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--yellow)' : 'var(--green)');
 
@@ -10,8 +10,26 @@ const tone = (pct: number) => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--yel
 const nearIcon = (e: React.SyntheticEvent<HTMLElement>) =>
   e.currentTarget.style.setProperty('--below', `${window.innerHeight - e.currentTarget.getBoundingClientRect().bottom}px`);
 
-/** Limity w lewym dolnym rogu: pierścień pokazuje najpełniejsze okno, najechanie wszystkie. */
-export function Usage({ running }: { running: number }) {
+/** „Okno 5 godzin”, „Okno 7 dni”. */
+const windowTitle = (minutes: number) =>
+  minutes >= 1440 ? t(`${Math.round(minutes / 1440)}-day window`, `Okno ${Math.round(minutes / 1440)} dni`) : t(`${Math.round(minutes / 60)}-hour window`, `Okno ${Math.round(minutes / 60)} godzin`);
+
+/** Paski okien limitu; te same na karcie przy pierścieniu i w ustawieniach przy agentach. */
+export const Bars = ({ limits }: { limits: Limit[] }) =>
+  limits.map((l) => (
+    <div key={l.minutes}>
+      <span>
+        {windowTitle(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}%</b>
+      </span>
+      <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
+        <i style={{ width: `${Math.min(100, l.pct)}%`, background: tone(l.pct) }} />
+      </div>
+      <small>{l.resets > Date.now() ? `${t('resets in', 'reset za')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane')}</small>
+    </div>
+  ));
+
+/** Świeże limity: co pół minuty i zaraz po zmianie `running`. */
+export function useUsage(running: number) {
   const [usage, setUsage] = useState<Data[]>([]);
 
   // co pół minuty i zaraz po tym, jak któryś agent skończy
@@ -21,6 +39,12 @@ export function Usage({ running }: { running: number }) {
     const timer = setInterval(read, 30_000);
     return () => clearInterval(timer);
   }, [running]);
+  return usage;
+}
+
+/** Limity w lewym dolnym rogu: pierścień pokazuje najpełniejsze okno, najechanie wszystkie. */
+export function Usage({ running }: { running: number }) {
+  const usage = useUsage(running);
 
   return (
     <div className="usage">
@@ -33,17 +57,7 @@ export function Usage({ running }: { running: number }) {
             </span>
             <div className="limit-card">
               <strong>{TITLES[tool]}</strong>
-              {limits.map((l) => (
-                <div key={l.minutes}>
-                  <span>
-                    {t('Window', 'Okno')} {windowName(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}%</b>
-                  </span>
-                  <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
-                    <i style={{ width: `${Math.min(100, l.pct)}%`, background: tone(l.pct) }} />
-                  </div>
-                  <small>{l.resets > Date.now() ? `${t('resets in', 'reset za')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane')}</small>
-                </div>
-              ))}
+              <Bars limits={limits} />
             </div>
           </div>
         );

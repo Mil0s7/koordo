@@ -301,7 +301,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .mcp .web { margin-left: auto; }
 .mcp .web + .run { margin-left: 0; }
 .console .tools .web { width: 26px; height: 24px; padding: 0; }
-.card.steps.order[open] { width: 100%; }
+.card.steps[open] { width: min(760px, 100%); }
 .steps.order > div { display: block; max-height: 360px; padding: 0 8px; }
 .checking { display: flex; align-items: center; gap: 10px; margin: 12px 0 0 76px; font-size: 13px; color: var(--muted); }
 .account { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--active); color: var(--muted); font-size: 14px; font-weight: 600; box-shadow: 0 0 0 2px transparent; }
@@ -321,7 +321,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .toasts .x:hover { background: #ffffff14; color: #fff; }
 .toasts .x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .update { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 10px 14px; border-top: 1px solid #ffffff0f; }
-.update .avatar.qwen { background: #fff; }
+.update .avatar.qwen, .prefs .avatar.qwen { background: #fff; }
 .update > div { display: flex; flex-direction: column; min-width: 0; }
 .update b { font-size: 14px; color: #fff; }
 .update small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -466,7 +466,9 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .prefs .scroll { flex: 1; overflow-y: auto; padding: 8px 40px 40px; }
 .prefs .inner { max-width: 620px; }
 .prefs .row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 0; }
-.prefs .row > div:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.prefs .row > div:first-of-type { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.prefs .row.agent { justify-content: flex-start; gap: 12px; }
+.prefs .row.agent > div { flex: 1; }
 .prefs .row small { color: var(--muted); font-size: 13px; }
 .prefs .choice { flex: none; width: 220px; }
 .prefs .act { flex: none; padding: 8px 18px; border-radius: 8px; background: var(--active); text-align: center; }
@@ -476,3 +478,51 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .prefs h4 { margin: 24px 0 8px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
 .prefs ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .login input::-ms-reveal, .login input::-ms-clear { display: none; }
+
+/* ustawienia: profil nad zakładkami i strona konta */
+.prefs nav { width: 250px; padding: 18px 12px; }
+.prefs nav .me { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 8px; color: var(--text); text-align: left; border-radius: 8px; }
+.prefs nav .me span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.prefs nav .me b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #fff; }
+.prefs nav .me small { font-size: 12px; color: var(--muted); }
+.prefs nav button:not(.me) { display: flex; align-items: center; gap: 10px; padding: 10px; text-align: left; }
+.prefs nav button svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.face { flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 700; overflow: hidden; }
+.face.guest { background: #3a3b42; }
+.face svg, .prefs nav button .face svg { width: 100%; height: 100%; fill: #a5a6ad; stroke: none; }
+.prefs .profile { display: flex; align-items: center; gap: 18px; margin-top: 16px; padding: 20px; background: var(--input); border: 1px solid var(--line); border-radius: 12px; }
+.prefs .profile div { display: flex; flex-direction: column; min-width: 0; }
+.prefs .profile b { font-size: 20px; color: #fff; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.prefs .profile small { color: var(--muted); }
+.prefs .guest-login { max-width: 400px; margin-top: 24px; }
+.prefs .guest-login .login > img { display: none; }
+/* wiersz z przełącznikiem: `.window input` i `.mcp` z panelu zespołu psuły mu tło i pismo */
+.prefs label.row.mcp { font-size: inherit; padding-inline: 0; border-radius: 0; background: none; }
+.prefs .mcp input { padding: 0; border: 0; border-radius: 4px; background: #4a4b52; resize: none; }
+.prefs .mcp input:checked { background: var(--blue); }
+.prefs h4.with-icon { display: flex; align-items: center; gap: 8px; }
+.prefs .reload { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
+.prefs .reload:hover:not(:disabled) { background: var(--active); color: #fff; }
+.prefs .reload svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.prefs .reload.spin svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.prefs .row.agent { flex-wrap: wrap; row-gap: 14px; margin-bottom: 12px; padding: 16px 18px; background: var(--input); border: 1px solid var(--line); border-radius: 12px; }
+.prefs .row.agent > .limits { order: 1; flex: none; width: 100%; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
+.prefs .row.agent > .limits:empty { display: none; }
+.prefs .limits div { display: flex; flex-direction: column; gap: 6px; }
+.prefs .limits span { display: flex; justify-content: space-between; gap: 6px; }
+.prefs .limits .bar { height: 5px; border-radius: 3px; overflow: hidden; background: var(--active); }
+.prefs .limits .bar i { display: block; height: 100%; border-radius: 3px; }
+.prefs .limits small { font-size: 12px; }
+.prefs .row.working { position: relative; overflow: hidden; }
+.prefs .row.working::after { content: ''; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; background: var(--blue); animation: toast-working 1.2s ease-in-out infinite; }
+.prefs .row em { font-style: normal; font-size: 12px; color: var(--red); overflow-wrap: anywhere; }
+.prefs .row .dots i { background: var(--blue); }
+.prefs .row .ok { font-size: 13px; font-weight: 600; color: var(--green); }
+.team h3 { display: flex; align-items: center; justify-content: space-between; }
+.dots-menu { display: grid; place-items: center; width: 24px; height: 18px; border-radius: 6px; color: var(--muted); }
+.dots-menu:hover { background: var(--active); color: #fff; }
+.dots-menu svg { width: 16px; height: 16px; fill: currentColor; }
+.seat { position: relative; }
+.seat .member { padding-right: 40px; }
+.seat .dots-menu { position: absolute; top: 50%; right: 12px; translate: 0 -50%; height: 24px; }

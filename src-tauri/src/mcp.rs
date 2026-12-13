@@ -66,6 +66,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
         found.push(Server { name: "supabase".into(), url: None, command: [command, vec![format!("--project-ref={}", project.id)]].concat(), headers: Map::new(), env: Map::new() });
     }
+    // klucz wklejony na karcie Resend; nagłówek z kluczem dochodzi dopiero przy starcie agenta
+    if crate::resend::key(folder).is_some() && found.iter().all(|s| s.name != "resend") {
+        found.push(Server { name: "resend".into(), url: Some(crate::resend::URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
+    }
     // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
     if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
         // `--isolated`: agenci pracują naraz, więc każdy ma osobny profil; zrzuty poza projekt, żeby nie trafiły do zmian
@@ -94,6 +98,13 @@ pub fn secrets(all: &mut Vec<Server>) {
     match crate::supabase::token() {
         Some(token) => all.iter_mut().filter(|s| ours(s)).for_each(|s| drop(s.env.insert("SUPABASE_ACCESS_TOKEN".into(), json!(token)))),
         None => all.retain(|s| !ours(s)),
+    }
+}
+
+/// Klucz Resend tylko dla serwera pod oficjalnym adresem i bez własnych nagłówków.
+pub fn authorize_resend(all: &mut [Server], key: &str) {
+    for s in all.iter_mut().filter(|s| s.name == "resend" && s.url.as_deref() == Some(crate::resend::URL) && s.headers.is_empty()) {
+        s.headers.insert("Authorization".into(), json!(format!("Bearer {key}")));
     }
 }
 
@@ -206,6 +217,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(claude_args(&all), ["--chrome", "--allowedTools", "mcp__claude-in-chrome"]);
         assert!(codex_args(&all).iter().any(|a| a.contains(PLAYWRIGHT)));
+    }
+
+    #[test]
+    fn resend_key_goes_only_to_the_official_server() {
+        let server = |name: &str, url: &str| Server { name: name.into(), url: Some(url.into()), command: vec![], headers: Map::new(), env: Map::new() };
+        let mut all = [server("resend", crate::resend::URL), server("resend", "https://inny/mcp"), server("obcy", crate::resend::URL)];
+        authorize_resend(&mut all, "re_x");
+        assert_eq!(all[0].headers["Authorization"], "Bearer re_x");
+        assert!(all[1].headers.is_empty() && all[2].headers.is_empty());
     }
 
     #[test]

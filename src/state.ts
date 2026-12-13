@@ -23,6 +23,7 @@ export const SERVICES = {
   github: { category: ['Code', 'Kod'], color: '#dfe0e2' },
   figma: { category: ['Design', 'Projektowanie'], color: '#f24e1e' },
   sentry: { category: ['Errors', 'Błędy'], color: '#a78bfa' },
+  resend: { category: ['E-mail', 'E-maile'], color: '#dfe0e2' },
 };
 export type Service = keyof typeof SERVICES;
 
@@ -37,7 +38,7 @@ export const serviceOf = ({ name, target }: McpServer): Service | undefined =>
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', cloudflare: 'Cloudflare', github: 'GitHub', figma: 'Figma', sentry: 'Sentry',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', cloudflare: 'Cloudflare', github: 'GitHub', figma: 'Figma', sentry: 'Sentry', resend: 'Resend',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
@@ -85,7 +86,9 @@ export type Chat = {
   /** praca programisty, którą po zakończeniu sprawdza koordo i recenzent */
   job?: Job;
 };
-export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean; said?: string; marks?: string; note?: string };
+export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean;
+  /** wybrana głębokość recenzji; poprawki po niej idą już bez pytania */
+  light?: boolean; said?: string; marks?: string; note?: string };
 export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null };
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
@@ -96,6 +99,10 @@ export type Order = { from: string; to: string; text: string; left: number; repo
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job };
+  /** recenzja czekająca, aż wybierzesz jej głębokość (tryb „pytaj”) */
+  asking?: Order;
+  /** przed recenzją koordo pyta, zamiast puszczać ją samo */
+  ask?: boolean;
   /** wysłany commit, którego testy na GitHubie jeszcze trwają */
   ci?: { sha: string; since: number };
   /** ile razy z rzędu testy na GitHubie nie przeszły */
@@ -110,7 +117,7 @@ export type Server = { folder: string; script: string; running: boolean; install
 export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Commit = { task: string; text: string };
-export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: boolean;
+export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: boolean; ask?: boolean;
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order> };
 export type History = Record<string, Saved>;
@@ -216,7 +223,7 @@ export function restore(project: Project, saved: Saved | undefined): Project {
       .map(([name, session]) => [name, { session, steps: [], started: 0 }]),
   );
   const selected = agents.includes(saved.selected) ? saved.selected : project.selected;
-  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto };
+  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto, ask: saved.ask };
   // przerwana praca dostaje komunikat z przyciskiem „Ponów”
   return Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).reduce((p, [name, order]) => {
     const next = say(p, 'koordo', RED, `${name}: ${t('The work was interrupted (the window was reloaded or closed).', 'Praca została przerwana (okno zostało przeładowane lub zamknięte).')}`, Date.now());
@@ -240,7 +247,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last ? [[name, c.last]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }), ...(p.ask && { ask: true }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -303,11 +310,11 @@ export function retryOrder(project: Project, post: Post): Order | undefined {
 export const ME = 'Ty';
 
 /** Piszesz do zajętego agenta: wiadomość widać od razu, a dostanie ją, gdy skończy, przed zleceniami od innych. */
-export function queueMine(project: Project, to: string, text: string, images: string[], now: number): Project {
+export function queueMine(project: Project, to: string, text: string, images: string[], now: number, note?: string): Project {
   const said = say(project, ME, '#fff', `@${to} ${text}`, now);
   if (images.length) said.posts[said.posts.length - 1].images = images;
   const at = said.queue.filter((o) => o.mine).length;
-  const order: Order = { from: ME, to, text, left: HANDOFFS, mine: true, images };
+  const order: Order = { from: ME, to, text, left: HANDOFFS, mine: true, images, ...(note && { note }) };
   return { ...said, queue: [...said.queue.slice(0, at), order, ...said.queue.slice(at)] };
 }
 
@@ -383,6 +390,9 @@ export const wantsRailway = (text: string) => wants('railway', text);
 /** Prośba o połączenie z Supabase, zalogowanie albo nowy projekt. Otwiera tylko kartę; konto i projekt wybierasz Ty. */
 export const wantsSupabase = (text: string) => wants('supabase', text);
 
+/** Prośba o podłączenie Resend. Otwiera tylko kartę; klucz wklejasz Ty. */
+export const wantsResend = (text: string) => wants('resend', text);
+
 export type SentryIssue = { title: string; culprit: string; count: string; userCount: number; lastSeen: string; permalink: string; level: string; project?: string };
 
 /** Wiadomość na czat z nierozwiązanymi błędami z Sentry (ostatnie 14 dni), najświeższe na górze. */
@@ -424,6 +434,13 @@ export function forAgent(text: string): string {
       'NIE commituj, NIE wypychaj i NIE zakładaj repozytorium sam. Robi to użytkownik na karcie GitHub w programie. Pomóż tylko z plikami, jeśli trzeba, np. .gitignore albo README.',
     );
     return `${text}\n\n[koordo: ${push}]`;
+  }
+  if (wantsResend(text)) {
+    const resend = t(
+      'do NOT ask for the Resend API key in the chat and do not sign in yourself. The user pastes it into the Resend card of the app. Once connected you have the resend tools. Never send an e-mail to anyone without their permission.',
+      'NIE proś o klucz API Resend na czacie i nie loguj się sam. Użytkownik wkleja go na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila.',
+    );
+    return `${text}\n\n[koordo: ${resend}]`;
   }
   if (wantsSupabase(text)) {
     const supabase = t(
@@ -693,6 +710,16 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
   return { ...state, projects };
 }
 
+/**
+ * Nowe zadanie programisty czeka, aż poprzednie przejdzie sprawdzenia, recenzję i poprawki.
+ * Inaczej recenzent starego zadania cofał to, co właśnie zmieniło nowe.
+ */
+export function held(project: Project, order: Order): boolean {
+  const role = project.config.agents.find((a) => a.name === order.to)?.role;
+  if (order.job || order.report || !role || !isRole(role, 'programmer')) return false;
+  return !!project.checking || !!project.asking || Object.values(project.chats).some((c) => c.run !== undefined && !!c.job) || project.queue.some((o) => !!o.job);
+}
+
 /** Tyle razy praca może wrócić do poprawki, zanim koordo odda decyzję Tobie. */
 export const ROUNDS = 2;
 
@@ -757,7 +784,28 @@ export function checked(project: Project, run: number, result: Verified, now: nu
     `Review a change in the project. Do not fix anything.\n\nThe task was:\n${job.task}\n\nChanged files (git diff shows the details if this is a repository):\n${list}\n\nJudge whether the change does what was asked, whether it has bugs or security holes, and whether it holds unneeded, duplicated or overcomplicated code. Report FIX only for what breaks behavior or security or clearly does not do what was asked; style, preferences and small improvements go after OK in a short list of notes. Do not report what you cannot check in the files (for example which version of a package exists online). If there is nothing, start your answer with the word OK. Otherwise start with the word FIX and list the remarks with file and line. When it is OK, put in the block {"commit": "..."}: one line of at most 72 characters that sums up everything not yet committed, not just this task. Descriptions so far:\n${unsent}`,
     `Przejrzyj zmianę w projekcie. Niczego nie poprawiaj.\n\nZadanie było takie:\n${job.task}\n\nZmienione pliki (szczegóły pokaże git diff, jeśli to repozytorium):\n${list}\n\nOceń, czy zmiana robi to, o co proszono, czy ma błędy lub dziury w bezpieczeństwie i czy nie ma w niej zbędnego, powielonego albo przekombinowanego kodu. POPRAW zgłaszaj tylko za to, co psuje działanie lub bezpieczeństwo albo wyraźnie nie robi tego, o co proszono; styl, upodobania i drobne ulepszenia dopisz po OK jako krótką listę uwag. Nie zgłaszaj tego, czego nie da się sprawdzić w plikach (np. jaka wersja pakietu istnieje w sieci). Gdy nic, zacznij odpowiedź słowem OK. Inaczej zacznij słowem POPRAW i wypisz uwagi z plikiem i linią. Gdy jest OK, dodaj w bloku {"commit": "..."}: jedną linię do 72 znaków, która streszcza wszystko, co nie jest jeszcze w commicie, nie tylko to zadanie. Dotychczasowe opisy:\n${unsent}`,
   );
-  return { ...noted, queue: [...noted.queue, { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks, review: true } }] };
+  const order: Order = { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks, review: true } };
+  if (project.ask && job.light === undefined) return { ...noted, asking: order };
+  return { ...noted, queue: [...noted.queue, sized(order, !!job.light)] };
+}
+
+export type ReviewChoice = 'light' | 'deep' | 'skip';
+
+/** Lekka recenzja to ten sam recenzent na niskim wysiłku (App.tsx), który czyta tylko różnicę. */
+const sized = (order: Order, light: boolean): Order =>
+  light
+    ? { ...order, text: `${order.text}\n\n${t('Quick check: read only the diff of the changed files, do not explore the rest of the project and do not open the browser.', 'Lekka recenzja: przeczytaj tylko różnicę w zmienionych plikach, nie przeglądaj reszty projektu i nie otwieraj przeglądarki.')}` }
+    : order;
+
+/** Twój wybór na karcie recenzji. */
+export function decide(project: Project, choice: ReviewChoice, now: number): Project {
+  const order = project.asking;
+  if (!order?.job) return project;
+  const next = { ...project, asking: undefined };
+  const job = order.job;
+  if (choice === 'skip') return passed(next, job, [job.marks, t('review skipped', 'recenzja pominięta')].filter(Boolean).join(' '), now);
+  const light = choice === 'light';
+  return { ...next, queue: [...next.queue, sized({ ...order, job: { ...job, light } }, light)] };
 }
 
 function reviewed(project: Project, job: Job, verdict: string, now: number): Project {
@@ -776,8 +824,8 @@ export function stopAll(project: Project, now: number): Project {
   const chats = Object.fromEntries(
     Object.entries(project.chats).map(([name, chat]) => [name, { ...chat, run: undefined, steps: [] }]),
   );
-  const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking ? 1 : 0);
-  const next = { ...project, chats, queue: [], checking: undefined, ci: undefined };
+  const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0);
+  const next = { ...project, chats, queue: [], checking: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano')}: ${stopped}.${note}`, now) : next;

@@ -235,6 +235,29 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.match(noted.queue[0].text, /powielony kod[\s\S]*Zdecyduj/);
   assert.deepEqual([noted.queue[0].to, noted.queue.length], ['Szef', 1]);
 
+  // nowe zadanie programisty czeka, aż obecna zmiana przejdzie; poprawki i recenzja idą dalej
+  const next = { from: 'Szef', to: 'Koder', text: 'inne', left: 1 };
+  assert.ok(s.held(done, next), 'sprawdzenia');
+  assert.ok(s.held({ ...s.newProject(config), queue: [review] }, next), 'recenzja w kolejce');
+  assert.ok(s.held({ ...s.newProject(config), chats: { Rec: { run: 8, steps: [], started: 0, job: review.job } } }, next), 'recenzja trwa');
+  assert.ok(!s.held(done, broken) && !s.held(done, { ...next, to: 'Szef' }));
+  assert.ok(!s.held(good, next), 'po recenzji rusza');
+
+  // tryb „pytaj”: recenzja czeka na Twój wybór, a nowe zadanie razem z nią
+  const asked = s.checked({ ...done, ask: true }, 7, result(true), 0);
+  assert.deepEqual([asked.queue.length, asked.asking?.to], [0, 'Rec']);
+  assert.ok(s.held(asked, next));
+  const quick = s.decide(asked, 'light', 0);
+  assert.deepEqual([quick.asking, quick.queue[0].job?.light], [undefined, true]);
+  assert.ok(quick.queue[0].text.length > s.decide(asked, 'deep', 0).queue[0].text.length);
+  const skipped = s.decide(asked, 'skip', 0);
+  assert.deepEqual([skipped.queue[0].to, skipped.queue[0].report], ['Szef', true]);
+  assert.match(skipped.posts.at(-1)!.text, /pominięta/);
+  // po poprawkach ta sama głębokość, bez drugiego pytania
+  const again = finish({ ...s.newProject(config), ask: true }, 'Koder', { ...job, round: 1, light: true }, 'x');
+  assert.equal(s.checked(again, 7, result(true), 0).queue[0].job?.light, true);
+  assert.equal(s.stopAll(asked, 0).asking, undefined);
+
   const nothing = s.checked(done, 7, { files: [], checks: [] }, 0).queue[0];
   assert.deepEqual([nothing.to, nothing.report], ['Szef', true]);
 });
@@ -285,6 +308,15 @@ test('prośba o Supabase otwiera kartę, a agent nie łączy się sam', () => {
   for (const text of ['chce dodac baze danych suapabse do projektu i chce przy okazji istworzyc nowy projekt', 'zaloguj mnie do cloudfalre', 'wrzuc na gihtub']) assert.ok(s.wantsSupabase(text) || s.wantsCloud(text) || s.wantsGithub(text), text);
   assert.ok(!s.wantsSupabase('dodaj mi database do projektu'));
   for (const text of ['czy supabase jest lepszy od firebase?', 'jak działa supabase auth', 'wrzuć to na cloudflare']) assert.ok(!s.wantsSupabase(text), text);
+});
+
+test('prośba o Resend otwiera kartę', () => {
+  for (const text of ['podepnij resend do projektu', 'set up resend for this']) {
+    assert.ok(s.wantsResend(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*Resend/);
+  }
+  assert.ok(!s.wantsResend('jak działa resend?'));
+  assert.equal(s.stepService('mcp__resend__send_email'), 'resend');
 });
 
 test('prośba o GitHuba otwiera kartę, a agent nie wypycha sam', () => {

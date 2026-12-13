@@ -12,6 +12,7 @@ railway-sites.json
 sentry-projects.json
 /tools
 supabase.json
+resend.json
 remote.json
 keld.json
 .env*

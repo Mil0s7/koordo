@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
+import { Bars, useUsage } from './Usage.tsx';
 import { lang, switchLang, t, type Lang } from './i18n.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
@@ -33,9 +34,8 @@ function LangFlag({ id }: { id: Lang }) {
   );
 }
 
-/** Logowanie na konto Supabase i udostępnianie czatu przeglądarce; jedyne miejsce logowania, patrz `RemoteLogin`. */
+/** Formularz logowania na konto Supabase, na stronie „Konto” w ustawieniach. */
 function RemoteWork() {
-  const r = remote.useRemote();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
@@ -50,82 +50,109 @@ function RemoteWork() {
       .catch((error) => setMessage(String(error.message ?? error)))
       .finally(() => setBusy(false));
   };
-  if (!r.email) {
-    const eye = show ? (
-      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22" />
-    ) : (
-      <>
-        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-        <circle cx="12" cy="12" r="3" />
-      </>
-    );
-    const submit = (e: React.FormEvent) => {
-      e.preventDefault();
-      go(() =>
-        up
-          ? remote.signUp(email, password).then((now) => (now ? undefined : t('Check your e-mail to confirm the account.', 'Sprawdź e-mail, żeby potwierdzić konto.')))
-          : remote.signIn(email, password),
-      );
-    };
-    return (
-      <form className="login" onSubmit={submit}>
-        <img src={logo} alt="" />
-        <h2>{up ? t('Create an account', 'Załóż konto') : t('Welcome back!', 'Witaj ponownie!')}</h2>
-        <p className="sub">{up ? t('One account for the app and your browser.', 'Jedno konto dla aplikacji i przeglądarki.') : t('Sign in to chat with Koordo from anywhere.', 'Zaloguj się, żeby rozmawiać z Koordo z dowolnego miejsca.')}</p>
-        <label>
-          <span>E-mail <i>*</i></span>
-          <input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          <span>{t('Password', 'Hasło')} <i>*</i></span>
-          <div className="secret">
-            <input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
-            <button type="button" aria-label={show ? t('Hide password', 'Ukryj hasło') : t('Show password', 'Pokaż hasło')} onClick={() => setShow(!show)}>
-              <svg viewBox="0 0 24 24">{eye}</svg>
-            </button>
-          </div>
-        </label>
-        {message && <p className="message">{message}</p>}
-        <button className="submit" disabled={busy || !email || !password}>{up ? t('Create account', 'Załóż konto') : t('Sign in', 'Zaloguj się')}</button>
-        <p className="switch">
-          {up ? t('Already have an account?', 'Masz już konto?') : t('Need an account?', 'Potrzebujesz konta?')}{' '}
-          <button type="button" onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się') : t('Register', 'Zarejestruj się')}</button>
-        </p>
-      </form>
-    );
-  }
-  const state = { off: t('Off', 'Wyłączone'), connecting: t('Connecting…', 'Łączę…'), online: t('Online. Open the site and sign in with this account.', 'Połączono. Otwórz stronę i zaloguj się tym kontem.'), error: `${t('Error', 'Błąd')}: ${r.error}` }[r.state];
-  return (
+  const eye = show ? (
+    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22" />
+  ) : (
     <>
-      <p>{t('Signed in as', 'Zalogowano jako')} {r.email}</p>
-      <label className="choice">
-        <input type="checkbox" checked={r.share} onChange={(e) => remote.setShare(e.target.checked)} /> {t('Let my browser see this chat', 'Pokazuj ten czat w mojej przeglądarce')}
-      </label>
-      <p>{state}</p>
-      <div className="buttons">
-        <button onClick={() => void remote.signOut()}>{t('Sign out', 'Wyloguj')}</button>
-      </div>
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
     </>
+  );
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    go(() =>
+      up
+        ? remote.signUp(email, password).then((now) => (now ? undefined : t('Check your e-mail to confirm the account.', 'Sprawdź e-mail, żeby potwierdzić konto.')))
+        : remote.signIn(email, password),
+    );
+  };
+  return (
+    <form className="login" onSubmit={submit}>
+      <img src={logo} alt="" />
+      <h2>{up ? t('Create an account', 'Załóż konto') : t('Welcome back!', 'Witaj ponownie!')}</h2>
+      <p className="sub">{up ? t('One account for the app and your browser.', 'Jedno konto dla aplikacji i przeglądarki.') : t('Sign in to chat with Koordo from anywhere.', 'Zaloguj się, żeby rozmawiać z Koordo z dowolnego miejsca.')}</p>
+      <label>
+        <span>E-mail <i>*</i></span>
+        <input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
+      </label>
+      <label>
+        <span>{t('Password', 'Hasło')} <i>*</i></span>
+        <div className="secret">
+          <input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
+          <button type="button" aria-label={show ? t('Hide password', 'Ukryj hasło') : t('Show password', 'Pokaż hasło')} onClick={() => setShow(!show)}>
+            <svg viewBox="0 0 24 24">{eye}</svg>
+          </button>
+        </div>
+      </label>
+      {message && <p className="message">{message}</p>}
+      <button className="submit" disabled={busy || !email || !password}>{up ? t('Create account', 'Załóż konto') : t('Sign in', 'Zaloguj się')}</button>
+      <p className="switch">
+        {up ? t('Already have an account?', 'Masz już konto?') : t('Need an account?', 'Potrzebujesz konta?')}{' '}
+        <button type="button" onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się') : t('Register', 'Zarejestruj się')}</button>
+      </p>
+    </form>
   );
 }
 
-/** Samo logowanie do pracy zdalnej, otwierane z karty telefonu; po zalogowaniu pokazuje stan konta. */
-export function RemoteLogin({ close }: { close: () => void }) {
-  const r = remote.useRemote();
-  // bez konta okno to sam formularz (zamknięcie: Escape albo kliknięcie obok); z kontem stan i przycisk „Zamknij”
-  const form = r.config && !r.email;
+/** Awatar konta: litera z e-maila, a bez konta stała pusta sylwetka. */
+function Profile({ email, size }: { email: string | null; size: number }) {
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="window settings" role="dialog" aria-label={t('Remote work', 'Praca zdalna')} onKeyDown={(e) => e.key === 'Escape' && close()}>
-        {!form && <h2>{t('Remote work online', 'Praca zdalna online')}</h2>}
-        {r.config ? <RemoteWork /> : <p>{t('Remote work is not set up in this build.', 'Praca zdalna nie jest skonfigurowana w tej wersji.')}</p>}
-        {!form && (
-          <div className="buttons">
-            <button autoFocus onClick={close}>{t('Close', 'Zamknij')}</button>
-          </div>
-        )}
+    <span className={email ? 'face' : 'face guest'} style={{ width: size, height: size, fontSize: size * 0.42 }}>
+      {email ? email.slice(0, 1).toUpperCase() : <svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4.2" /><path d="M3.5 21c.6-4.6 4.2-6.8 8.5-6.8s7.9 2.2 8.5 6.8z" /></svg>}
+    </span>
+  );
+}
+
+const userName = (email: string | null) => email?.split('@')[0] ?? t('Guest', 'Gość');
+
+/** Strona „Konto”: dane zalogowanego, a gościowi formularz logowania. */
+function Account() {
+  const r = remote.useRemote();
+  const [shown, setShown] = useState(false);
+  const state = { off: t('Off', 'Wyłączone'), connecting: t('Connecting…', 'Łączę…'), online: t('Online. Open the site and sign in with this account.', 'Połączono. Otwórz stronę i zaloguj się tym kontem.'), error: `${t('Error', 'Błąd')}: ${r.error}` }[r.state];
+  return (
+    <>
+      <div className="profile">
+        <Profile email={r.email} size={72} />
+        <div>
+          <b>{userName(r.email)}</b>
+          <small>{r.email ? t('Signed in', 'Zalogowano') : t('Not signed in', 'Niezalogowany')}</small>
+        </div>
       </div>
-    </div>
+      {r.email ? (
+        <>
+          <h4>{t('Account details', 'Informacje o koncie')}</h4>
+          <div className="row">
+            <div>
+              <b>{t('E-mail address', 'Adres e-mail')}</b>
+              <small>{shown ? r.email : r.email.replace(/^[^@]+/, '••••••••')}</small>
+            </div>
+            <button className="act" onClick={() => setShown(!shown)}>
+              {shown ? t('Hide', 'Ukryj') : t('Show', 'Pokaż')}
+            </button>
+          </div>
+          <label className="row mcp">
+            <div>
+              <b>{t('Let my browser see this chat', 'Pokazuj ten czat w mojej przeglądarce')}</b>
+              <small>{state}</small>
+            </div>
+            <input type="checkbox" role="switch" checked={r.share} onChange={(e) => remote.setShare(e.target.checked)} />
+          </label>
+          <div className="row">
+            <div />
+            <button className="act" onClick={() => void remote.signOut()}>
+              {t('Sign out', 'Wyloguj')}
+            </button>
+          </div>
+        </>
+      ) : r.config ? (
+        <div className="guest-login">
+          <RemoteWork />
+        </div>
+      ) : (
+        <p className="note">{t('Signing in is not set up in this build.', 'Logowanie nie jest skonfigurowane w tej wersji.')}</p>
+      )}
+    </>
   );
 }
 
@@ -247,12 +274,36 @@ export function UpdateToasts({ busy, clis, updateCli }: { busy: boolean; clis?: 
 }
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ busy, clis, checkClis, updateCli, close }: { busy: boolean; clis?: Cli[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
+export function Settings({ start, busy, clis, checkClis, updateCli, close }: { start: 'account' | 'general'; busy: boolean; clis?: Cli[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
   const [format, setFormat] = useState<HourFormat>(hourFormat);
-  const [page, setPage] = useState<'general' | 'updates'>('general');
+  const usage = useUsage(0);
+  // postęp widać w wierszu tego, co się aktualizuje
+  const [updating, setUpdating] = useState<Tool>();
+  const [done, setDone] = useState<Tool[]>([]);
+  const [failed, setFailed] = useState<{ tool: Tool; text: string }>();
+  const [checking, setChecking] = useState(false);
+  const recheck = () => {
+    setWorking(true);
+    setChecking(true);
+    setStatus('');
+    checkClis()
+      .catch((error) => setStatus(String(error)))
+      .finally(() => (setWorking(false), setChecking(false)));
+  };
+  const updateAgent = (tool: Tool) => {
+    setWorking(true);
+    setUpdating(tool);
+    setFailed(undefined);
+    updateCli(tool)
+      .then(() => setDone((list) => [...list, tool]))
+      .catch((error) => setFailed({ tool, text: String(error) }))
+      .finally(() => (setWorking(false), setUpdating(undefined)));
+  };
+  const [page, setPage] = useState<'account' | 'general' | 'updates'>(start);
+  const { email } = remote.useRemote();
 
   const run = (message: string, action: () => Promise<void>) => {
     setWorking(true);
@@ -276,14 +327,26 @@ export function Settings({ busy, clis, checkClis, updateCli, close }: { busy: bo
     });
   useEffect(check, []);
 
-  const pages = [['general', t('Language & time', 'Język i czas')], ['updates', t('Updates', 'Aktualizacje')]] as const;
+  const pages = [
+    ['account', t('Account', 'Konto'), <><circle cx="12" cy="8" r="4" /><path d="M4 21c.7-4.4 4-6.5 8-6.5s7.3 2.1 8 6.5" /></>],
+    ['general', t('Language & time', 'Język i czas'), <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>],
+    ['updates', t('Updates', 'Aktualizacje'), <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />],
+  ] as const;
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="window prefs" role="dialog" aria-label={t('Settings', 'Ustawienia')} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <nav>
+          <button className="me" onClick={() => setPage('account')}>
+            <Profile email={email} size={44} />
+            <span>
+              <b>{userName(email)}</b>
+              <small>{email ? t('My account', 'Moje konto') : t('Sign in', 'Zaloguj się')}</small>
+            </span>
+          </button>
           <h3>{t('Settings', 'Ustawienia')}</h3>
-          {pages.map(([id, label]) => (
+          {pages.map(([id, label, icon]) => (
             <button key={id} className={id === page ? 'on' : ''} onClick={() => setPage(id)}>
+              <svg viewBox="0 0 24 24">{icon}</svg>
               {label}
             </button>
           ))}
@@ -299,6 +362,7 @@ export function Settings({ busy, clis, checkClis, updateCli, close }: { busy: bo
           </header>
           <div className="scroll">
             <div className="inner">
+              {page === 'account' && <Account />}
               {page === 'general' && (
                 <>
                 <div className="row lang">
@@ -366,29 +430,39 @@ export function Settings({ busy, clis, checkClis, updateCli, close }: { busy: bo
                   </div>
                   {status && <p className="note">{status}</p>}
                   {busy && <p className="note">{t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.')}</p>}
-                  <h4>{t('Agents', 'Agenci')}</h4>
+                  <h4 className="with-icon">
+                    {t('Agents', 'Agenci')}
+                    {clis && (
+                      <button className={checking ? 'reload spin' : 'reload'} disabled={working} title={t('Check agents again', 'Sprawdź agentów ponownie')} aria-label={t('Check agents again', 'Sprawdź agentów ponownie')} onClick={recheck}>
+                        <svg viewBox="0 0 24 24">
+                          <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+                        </svg>
+                      </button>
+                    )}
+                  </h4>
                   {!clis && <p className="note">{t('Checking…', 'Sprawdzam…')}</p>}
                   {clis?.map((c) => (
-                    <div className="row" key={c.tool}>
+                    <div className={updating === c.tool ? 'row agent working' : 'row agent'} key={c.tool}>
+                      <Avatar name={TITLES[c.tool]} color="" tool={c.tool} size={32} />
                       <div>
                         <b>{TITLES[c.tool]}</b>
-                        <small>{c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
+                        <small>{updating === c.tool ? t('Updating… this can take a minute', 'Aktualizuję… to może potrwać minutę') : c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
+                        {failed?.tool === c.tool && <em>{failed.text}</em>}
                       </div>
-                      {c.newer && (
-                        <button className="act primary" disabled={busy || working} onClick={() => run(`${t('Updating', 'Aktualizuję')} ${TITLES[c.tool]}…`, () => updateCli(c.tool).then(() => setStatus('')))}>
-                          {t('Update', 'Zaktualizuj')}
+                      <div className="limits">
+                        <Bars limits={usage.find((u) => u.tool === c.tool)?.limits ?? []} />
+                      </div>
+                      {updating === c.tool ? (
+                        <span className="dots"><i /><i /><i /></span>
+                      ) : c.newer ? (
+                        <button className="act primary" disabled={busy || working} onClick={() => updateAgent(c.tool)}>
+                          {failed?.tool === c.tool ? t('Try again', 'Ponów') : t('Update', 'Zaktualizuj')}
                         </button>
+                      ) : (
+                        done.includes(c.tool) && <span className="ok">✓ {t('Done', 'Gotowe')}</span>
                       )}
                     </div>
                   ))}
-                  {clis && (
-                    <div className="row">
-                      <div />
-                      <button className="act" disabled={working} onClick={() => run(t('Checking…', 'Sprawdzam…'), () => checkClis().then(() => setStatus('')))}>
-                        {t('Check agents again', 'Sprawdź agentów ponownie')}
-                      </button>
-                    </div>
-                  )}
                   {update && update.news.length > 0 && (
                     <>
                       <h4>{t('What is new', 'Co nowego')}</h4>

@@ -4,6 +4,8 @@ import Markdown from 'react-markdown';
 import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
 import { Railway } from './Railway.tsx';
+import { Review } from './Review.tsx';
+import { Resend } from './Resend.tsx';
 import { Sentry } from './Sentry.tsx';
 import { Vercel } from './Vercel.tsx';
 import { Supabase } from './Supabase.tsx';
@@ -275,7 +277,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
@@ -487,13 +489,15 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           working.map((a) => (
             <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
           ))}
-        {project.ready && !working.length && !project.checking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
+        {project.ready && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
+        {project.asking && <Review folder={project.config.folder} order={project.asking} />}
         {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
         {cards.vercel && <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />}
         {cards.sentry && <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('sentry')} />}
         {cards.railway && <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />}
+        {cards.resend && <Resend key={`re ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('resend')} />}
         {cards.supabase && <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />}
         {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>

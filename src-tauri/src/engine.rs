@@ -1030,6 +1030,9 @@ pub fn start(
     if enabled.iter().any(|n| n == "supabase") {
         mcp::secrets(&mut all);
     }
+    if let (true, Some(key)) = (enabled.iter().any(|n| n == "resend"), crate::resend::key(folder)) {
+        mcp::authorize_resend(&mut all, &key);
+    }
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
     let mut system = format!(
         "{}: {role}. {instructions}\n{}",

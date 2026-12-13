@@ -34,12 +34,18 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry') => void;
+  openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void;
   toggleServer: (running: boolean) => void;
 };
 
 export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer, openCard }: Props) {
   const { config } = project;
+
+  // wyłącza je checkbox na karcie recenzji, a tu można włączyć z powrotem
+  const askItems = (role: string): Item[] =>
+    s.isRole(role, 'reviewer')
+      ? [{ label: t('Ask before reviewing', 'Pytaj przed recenzją'), checked: !!project.ask, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !project.ask } })) }]
+      : [];
 
   const agentMenu = (agent: s.Agent) => (): Item[] => {
     const set = (part: Partial<s.Agent>) => change({ ...config, agents: config.agents.map((a) => (a === agent ? { ...a, ...part } : a)) });
@@ -48,6 +54,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
     const account = accounts[agent.tool];
     return [
       { label: t('Send a message', 'Wyślij wiadomość'), onClick: () => select(agent.name) },
+      ...askItems(agent.role),
       'sep',
       {
         label: t('Role', 'Rola'),
@@ -105,6 +112,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
   };
 
   const roleMenu = (role: s.Role) => (): Item[] => [
+    ...askItems(role.name),
     { label: t('Add agent', 'Dodaj agenta'), children: addAgentItems(config, accounts, change, role.name) },
     { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję'), onClick: () => editRole({ original: role.name, ...role }) },
     {
@@ -119,6 +127,25 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
     },
   ];
 
+  /** Trzy kropki: menu otwiera się lewym kliknięciem, pod nimi, żeby niczego nie zasłaniało. */
+  const dots = (name: string, items: () => Item[]) => (
+    <button
+      className="dots-menu"
+      title={t('Options', 'Opcje')}
+      aria-label={`${t('Options', 'Opcje')}: ${name}`}
+      onClick={(e) => {
+        const { right, bottom } = e.currentTarget.getBoundingClientRect();
+        openMenu({ preventDefault: () => {}, clientX: right, clientY: bottom + 4 } as React.MouseEvent, items);
+      }}
+    >
+      <svg viewBox="0 0 24 24">
+        <circle cx="5" cy="12" r="1.8" />
+        <circle cx="12" cy="12" r="1.8" />
+        <circle cx="19" cy="12" r="1.8" />
+      </svg>
+    </button>
+  );
+
   const member = (agent: s.Agent) => {
     const account = accounts[agent.tool];
     const chat = project.chats[agent.name];
@@ -132,22 +159,23 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
           ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
           : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny'), agent.effort].filter(Boolean).join(' · ');
     return (
-      <button
-        key={agent.name}
-        title={t('Right-click: role, model and effort', 'Prawy klik: rola, model i wysiłek')}
-        className={project.selected === agent.name ? 'member active' : 'member'}
-        onClick={() => select(agent.name)}
-        onContextMenu={(e) => openMenu(e, agentMenu(agent))}
-      >
-        <span className="badge">
-          <Avatar name={agent.name} color={color} tool={agent.tool} size={32} />
-          <i className={working ? 'dot busy' : account?.loggedIn ? 'dot on' : 'dot'} />
-        </span>
-        <span className="who">
-          <b style={{ color }}>{agent.name}</b>
-          <small>{about}</small>
-        </span>
-      </button>
+      <div key={agent.name} className="seat">
+        <button
+          className={project.selected === agent.name ? 'member active' : 'member'}
+          onClick={() => select(agent.name)}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <span className="badge">
+            <Avatar name={agent.name} color={color} tool={agent.tool} size={32} />
+            <i className={working ? 'dot busy' : account?.loggedIn ? 'dot on' : 'dot'} />
+          </span>
+          <span className="who">
+            <b style={{ color }}>{agent.name}</b>
+            <small>{about}</small>
+          </span>
+        </button>
+        {dots(agent.name, agentMenu(agent))}
+      </div>
     );
   };
 
@@ -158,8 +186,9 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
         const members = config.agents.filter((a) => a.role === role.name);
         return (
           <section key={role.name}>
-            <h3 onContextMenu={(e) => openMenu(e, roleMenu(role))}>
+            <h3 onContextMenu={(e) => e.preventDefault()}>
               {s.roleLabel(role.name)} — {members.length}
+              {dots(s.roleLabel(role.name), roleMenu(role))}
             </h3>
             {members.map(member)}
           </section>
@@ -208,6 +237,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const [railway, setRailway] = useState<string | null>(null);
   const [sentry, setSentry] = useState<{ org: string | null; project: string | null } | null>(null);
   const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
+  const [mail, setMail] = useState({ prepared: false, connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
   useEffect(() => {
     const read = () => {
@@ -218,6 +248,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       invoke<string | null>('railway', { folder: config.folder }).then(setRailway);
       invoke<typeof sentry>('sentry', { folder: config.folder }).then(setSentry);
       invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
+      invoke<typeof mail>('resend_status', { folder: config.folder }).then(setMail);
       invoke<typeof base>('supabase_linked', { folder: config.folder }).then(setBase);
     };
     setServers([]);
@@ -228,6 +259,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
     setSentry(null);
     setSite({ config: false, url: null });
     setBase({ prepared: false, linked: null });
+    setMail({ prepared: false, connected: false });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -246,8 +278,9 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
   const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
-  if (!server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
-  const hasProject = server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
+  const resend = mail.prepared || mail.connected;
+  if (!resend && !server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
+  const hasProject = resend || server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
     <section className="services">
       <h3>{t('Project', 'Projekt')}</h3>
@@ -362,6 +395,18 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
           </span>
           <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')} onClick={() => openCard('supabase')} />
           {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
+        </div>
+      )}
+      {resend && (
+        <div className="mcp repo">
+          <span className="open">
+            <span className="service"><Mark service="resend" /></span>
+            <span className="who">
+              <b>Resend</b>
+              <small>{mail.connected ? t('e-mail', 'e-maile') : t('not connected', 'niepołączone')}</small>
+            </span>
+          </span>
+          <Act kind={mail.connected ? 'manage' : 'connect'} label={mail.connected ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')} onClick={() => openCard('resend')} />
         </div>
       )}
     </section>

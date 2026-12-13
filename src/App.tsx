@@ -6,7 +6,7 @@ import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { lang, t } from './i18n.ts';
 import * as remote from './remote.ts';
-import { RemoteLogin, Settings, UpdateToasts } from './Settings.tsx';
+import { Settings, UpdateToasts } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -37,13 +37,13 @@ export function App() {
   const [tip, setTip] = useState<{ i: number; x: number; y: number }>();
   const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft>();
-  const [settings, setSettings] = useState(false);
+  // otwarte ustawienia i strona, na której się zaczynają
+  const [settings, setSettings] = useState<false | 'account' | 'general'>(false);
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
   const [phone, setPhone] = useState<number>();
-  const [login, setLogin] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean }>>({});
-  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
+  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -97,6 +97,8 @@ export function App() {
       let first = projects.map((c) => s.restore(s.newProject(c), history.current[c.folder]));
       if (problem && first.length) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
       if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.')}`, Date.now()), ...first.slice(1)];
+      // wczytana historia nie jest nowa: po przeładowaniu w trybie deweloperskim trafiała do logu jeszcze raz
+      primed.current = false;
       setState({ projects: first, current: 0 });
     });
     for (const tool of s.TOOLS) {
@@ -131,7 +133,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, Object.values(p.chats).map((c) => c.session).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, Object.values(p.chats).map((c) => c.session).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -185,6 +187,8 @@ export function App() {
     // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
     const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note } : undefined);
     const session = job?.review ? undefined : chat?.session;
+    // lekka recenzja: niski wysiłek, o ile model go zna
+    if (job?.review && job.light && s.effortsFor(accounts, agent.tool, agent.model).includes('low')) agent = { ...agent, effort: 'low' };
     trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, review: !!job?.review, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
     const instructions = (p.config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + s.briefing(p.config, agent.name);
     update(folder, (now) => {
@@ -204,9 +208,10 @@ export function App() {
       }
       return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images }), role: agent.role } } } };
     });
-    // foldery do odczytu otwierają tylko Twoje wiadomości, nigdy zlecenia agentów
-    const dirs = s.mentionedFolders(p.posts, order && !order.mine ? '' : text);
-    invoke('send', { run, folder, agent, instructions, prompt: s.withImages(s.forAgent(text), images) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
+    // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
+    const mine = !order || !!order.mine;
+    const dirs = s.mentionedFolders(p.posts, mine ? text : '');
+    invoke('send', { run, folder, agent, instructions, prompt: s.withImages(mine ? s.forAgent(text) : text, images) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
     });
@@ -238,10 +243,28 @@ export function App() {
     return () => window.removeEventListener('retry', again);
   }, []);
 
+  // karta recenzji i przełącznik „pytaj” z panelu zespołu
+  useEffect(() => {
+    const choose = (e: Event) => {
+      const { folder, choice } = (e as CustomEvent<{ folder: string; choice: s.ReviewChoice }>).detail;
+      update(folder, (p) => s.decide(p, choice, Date.now()));
+    };
+    const mode = (e: Event) => {
+      const { folder, ask } = (e as CustomEvent<{ folder: string; ask: boolean }>).detail;
+      update(folder, (p) => ({ ...p, ask }));
+    };
+    window.addEventListener('review', choose);
+    window.addEventListener('review-mode', mode);
+    return () => {
+      window.removeEventListener('review', choose);
+      window.removeEventListener('review-mode', mode);
+    };
+  }, [update]);
+
   // zlecenia i raporty ruszają, gdy adresat jest wolny
   useEffect(() => {
     for (const p of state?.projects ?? []) {
-      const order = p.queue.find((o) => p.chats[o.to]?.run === undefined);
+      const order = p.queue.find((o) => p.chats[o.to]?.run === undefined && !s.held(p, o));
       if (!order) continue;
       const agent = p.config.agents.find((a) => a.name === order.to);
       if (!agent) {
@@ -301,8 +324,17 @@ export function App() {
       }));
     };
     window.addEventListener('supabase-linked', linked);
+    const mail = (event: Event) => {
+      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+      update(folder, (p) => ({
+        ...s.say(p, 'koordo', s.YELLOW, `✓ Resend: ${t('connected', 'połączono')}`, Date.now()),
+        config: { ...p.config, mcp: [...new Set([...p.config.mcp, 'resend'])] },
+      }));
+    };
+    window.addEventListener('resend-linked', mail);
     return () => {
       window.removeEventListener('supabase-linked', linked);
+      window.removeEventListener('resend-linked', mail);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('connected', connected);
       window.removeEventListener('deployed', deployed);
@@ -402,6 +434,7 @@ export function App() {
     if (s.wantsRailway(text)) card(folder, 'railway', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
     if (s.wantsSupabase(text)) card(folder, 'supabase', true);
+    if (s.wantsResend(text)) card(folder, 'resend', true);
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })
@@ -416,8 +449,12 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.'), Date.now()));
       return false;
     }
-    if (project.chats[agent.name]?.run !== undefined) {
-      update(folder, (p) => s.queueMine(p, agent.name, text, images, Date.now()));
+    const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
+    if (waits || project.chats[agent.name]?.run !== undefined) {
+      update(folder, (p) => {
+        const queued = s.queueMine(p, agent.name, text, images, Date.now(), note);
+        return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`), Date.now()) : queued;
+      });
       return true;
     }
     launch(project, agent, text, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images);
@@ -549,7 +586,7 @@ export function App() {
         className="gear"
         title={clis?.some((c) => c.newer) ? t('Settings: agent updates available', 'Ustawienia: są aktualizacje agentów') : t('Settings', 'Ustawienia')}
         aria-label={t('Settings', 'Ustawienia')}
-        onClick={() => setSettings(true)}
+        onClick={() => setSettings('general')}
       >
         {clis?.some((c) => c.newer) && <i className="dot busy" />}
         <svg viewBox="0 0 24 24">
@@ -571,7 +608,7 @@ export function App() {
             <p>{t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi')}</p>
           </section>
           <section>
-            <button onClick={() => { setPhone(undefined); setLogin(true); }}>
+            <button onClick={() => { setPhone(undefined); setSettings('account'); }}>
               <svg viewBox="0 0 24 24">
                 <circle cx="12" cy="12" r="10" />
                 <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
@@ -582,14 +619,13 @@ export function App() {
           </section>
         </div>
       )}
-      {login && <RemoteLogin close={() => setLogin(false)} />}
-      <UpdateToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
+      <UpdateToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}
           title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej')}
           aria-label={account.email ?? t('Sign in', 'Zaloguj')}
-          onClick={() => setLogin(true)}
+          onClick={() => setSettings('account')}
         >
           {account.email ? (
             account.email[0].toUpperCase()
@@ -616,7 +652,7 @@ export function App() {
         </main>
         <aside className="team" />
         {menu && <Menu menu={menu} close={closeMenu} />}
-        {settings && <Settings busy={false} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />}
+        {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
     );
   }
@@ -686,7 +722,7 @@ export function App() {
       />
       {menu && <Menu menu={menu} close={closeMenu} />}
       {settings && (
-        <Settings busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
+        <Settings start={settings} busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role && <RoleWindow draft={role} config={project.config} change={change(folder)} close={() => setRole(undefined)} />}
     </div>

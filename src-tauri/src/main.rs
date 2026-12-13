@@ -8,6 +8,7 @@ mod engine;
 mod publish;
 mod railway;
 mod sentry;
+mod resend;
 mod remove;
 mod update;
 mod mcp;
@@ -312,6 +313,22 @@ fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, S
     supabase::create(&folder, &name)
 }
 
+#[derive(serde::Serialize)]
+struct ResendStatus {
+    prepared: bool,
+    connected: bool,
+}
+
+#[tauri::command]
+fn resend_status(folder: PathBuf) -> ResendStatus {
+    ResendStatus { prepared: resend::prepared(&folder), connected: resend::key(&folder).is_some() }
+}
+
+#[tauri::command]
+fn resend_save(folder: PathBuf, key: Option<String>) -> Result<(), String> {
+    resend::save(&folder, key.as_deref())
+}
+
 /// Czy projekt ma konfigurację Railwaya albo był już z programu wdrażany; adres, gdy jest.
 #[tauri::command]
 fn railway(folder: PathBuf) -> Option<String> {
@@ -508,7 +525,7 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
     #[cfg(windows)]
@@ -691,7 +708,7 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, resend_status, resend_save, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
