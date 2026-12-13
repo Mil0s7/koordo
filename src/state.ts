@@ -63,7 +63,10 @@ export type Accounts = Partial<Record<Tool, Account>>;
 
 export type Post = { asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[];
   /** błąd agenta: to samo zlecenie do ponowienia jednym kliknięciem */
-  retry?: Order };
+  retry?: Order;
+  /** wiadomość, na którą odpowiadasz; osobno od treści, więc nie otwiera kart ani folderów */
+  reply?: Reply };
+export type Reply = { author: string; text: string };
 /** Rzecz odłożona na kanał: pomysł, zadanie albo pytanie do Ciebie. */
 export type Kind = 'idea' | 'task' | 'decision';
 export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean };
@@ -93,7 +96,7 @@ export type Verified = { files: string[]; checks: { name: string; ok: boolean; o
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
   /** Twoja wiadomość czekająca, aż adresat skończy */
-  mine?: boolean; images?: string[];
+  mine?: boolean; images?: string[]; reply?: Reply;
   /** rola adresata w chwili zlecenia: po zmianie zespołu wiadomo, komu przekazać to samo zadanie */
   role?: string };
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
@@ -302,7 +305,7 @@ export function retryOrder(project: Project, post: Post): Order | undefined {
     const before = project.posts[i];
     if (!before.text.startsWith(`@${name} `)) continue;
     const text = before.text.slice(name.length + 2);
-    return before.author === ME ? { from: ME, to: name, text, left: HANDOFFS, mine: true } : { from: before.author, to: name, text, left: 0 };
+    return before.author === ME ? { from: ME, to: name, text, left: HANDOFFS, mine: true, reply: before.reply } : { from: before.author, to: name, text, left: 0 };
   }
 }
 
@@ -310,11 +313,12 @@ export function retryOrder(project: Project, post: Post): Order | undefined {
 export const ME = 'Ty';
 
 /** Piszesz do zajętego agenta: wiadomość widać od razu, a dostanie ją, gdy skończy, przed zleceniami od innych. */
-export function queueMine(project: Project, to: string, text: string, images: string[], now: number, note?: string): Project {
+export function queueMine(project: Project, to: string, text: string, images: string[], now: number, note?: string, reply?: Reply): Project {
   const said = say(project, ME, '#fff', `@${to} ${text}`, now);
   if (images.length) said.posts[said.posts.length - 1].images = images;
+  if (reply) said.posts[said.posts.length - 1].reply = reply;
   const at = said.queue.filter((o) => o.mine).length;
-  const order: Order = { from: ME, to, text, left: HANDOFFS, mine: true, images, ...(note && { note }) };
+  const order: Order = { from: ME, to, text, left: HANDOFFS, mine: true, images, ...(note && { note }), ...(reply && { reply }) };
   return { ...said, queue: [...said.queue.slice(0, at), order, ...said.queue.slice(at)] };
 }
 
@@ -482,6 +486,10 @@ export function forAgent(text: string): string {
 
 export const withImages = (prompt: string, images: string[]) =>
   images.length ? `${prompt}\n\n${t('Attached images, look at them before you answer:', 'Załączone obrazy, obejrzyj je przed odpowiedzią:')}\n${images.join('\n')}`.trim() : prompt;
+
+/** Odpowiadasz na konkretną wiadomość: agent dostaje jej treść, bo cudzych wiadomości sam nie widzi. */
+export const withReply = (prompt: string, reply?: Reply) =>
+  reply ? `${t('The user replies to this message from', 'Użytkownik odpowiada na tę wiadomość od')} ${reply.author === ME ? t('themselves', 'siebie') : reply.author}:\n"""\n${reply.text}\n"""\n\n${prompt}` : prompt;
 
 /** Ile zleceń może paść po jednej Twojej wiadomości. */
 export const HANDOFFS = 6;

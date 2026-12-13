@@ -277,7 +277,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
 
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
-  const cloudflare = site.config && !servers.some((m) => s.serviceOf(m) === 'cloudflare');
+  const cloudflare = site.config;
   const resend = mail.prepared || mail.connected;
   if (!resend && !server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
   const hasProject = resend || server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;

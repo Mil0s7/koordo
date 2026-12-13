@@ -70,6 +70,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     if crate::resend::key(folder).is_some() && found.iter().all(|s| s.name != "resend") {
         found.push(Server { name: "resend".into(), url: Some(crate::resend::URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
     }
+    // zalogowany wrangler wystarczy; token dochodzi dopiero przy starcie agenta (w testach nie zależymy od konta na komputerze)
+    if !cfg!(test) && crate::cloud::signed_in() && found.iter().all(|s| s.name != "cloudflare") {
+        found.push(Server { name: "cloudflare".into(), url: Some(crate::cloud::MCP_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
+    }
     // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
     if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
         // `--isolated`: agenci pracują naraz, więc każdy ma osobny profil; zrzuty poza projekt, żeby nie trafiły do zmian
@@ -101,9 +105,9 @@ pub fn secrets(all: &mut Vec<Server>) {
     }
 }
 
-/// Klucz Resend tylko dla serwera pod oficjalnym adresem i bez własnych nagłówków.
-pub fn authorize_resend(all: &mut [Server], key: &str) {
-    for s in all.iter_mut().filter(|s| s.name == "resend" && s.url.as_deref() == Some(crate::resend::URL) && s.headers.is_empty()) {
+/// Klucz tylko dla serwera o tej nazwie, pod oficjalnym adresem i bez własnych nagłówków.
+pub fn authorize(all: &mut [Server], name: &str, url: &str, key: &str) {
+    for s in all.iter_mut().filter(|s| s.name == name && s.url.as_deref() == Some(url) && s.headers.is_empty()) {
         s.headers.insert("Authorization".into(), json!(format!("Bearer {key}")));
     }
 }
@@ -220,10 +224,10 @@ mod tests {
     }
 
     #[test]
-    fn resend_key_goes_only_to_the_official_server() {
+    fn key_goes_only_to_the_official_server() {
         let server = |name: &str, url: &str| Server { name: name.into(), url: Some(url.into()), command: vec![], headers: Map::new(), env: Map::new() };
         let mut all = [server("resend", crate::resend::URL), server("resend", "https://inny/mcp"), server("obcy", crate::resend::URL)];
-        authorize_resend(&mut all, "re_x");
+        authorize(&mut all, "resend", crate::resend::URL, "re_x");
         assert_eq!(all[0].headers["Authorization"], "Bearer re_x");
         assert!(all[1].headers.is_empty() && all[2].headers.is_empty());
     }

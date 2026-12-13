@@ -70,6 +70,31 @@ pub fn login(folder: &Path) -> Result<(), String> {
     result.ok.then_some(()).ok_or(result.output)
 }
 
+/// Oficjalny serwer MCP całego API Cloudflare; przyjmuje token z logowania wranglera.
+pub const MCP_URL: &str = "https://mcp.cloudflare.com/mcp";
+
+/// Czy wrangler ma zapisane logowanie. Sam plik, bo lista serwerów nie może czekać na `whoami`.
+pub fn signed_in() -> bool {
+    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let home = var("HOME").or_else(|| var("USERPROFILE"));
+    // Windows, Linux, macOS i starsze wersje wranglera
+    let roots = [var("APPDATA").map(|d| d.join("xdg.config")), var("XDG_CONFIG_HOME"), home.as_ref().map(|h| h.join(".config")), home.as_ref().map(|h| h.join("Library/Preferences")), home.clone()];
+    roots.into_iter().flatten().any(|root| root.join(".wrangler/config/default.toml").is_file())
+}
+
+/// Token zalogowanego wranglera (sam go odświeża). Czytany przy starcie agenta, nigdzie go nie zapisujemy.
+pub fn token(folder: &Path) -> Option<String> {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    let result = check::run(folder, npx, &["--yes", "wrangler", "auth", "token", "--json"], false, Duration::from_secs(15));
+    result.ok.then(|| find_token(&result.output)).flatten()
+}
+
+/// `--json` wranglera; dookoła bywają komunikaty npm.
+fn find_token(output: &str) -> Option<String> {
+    let json = output.get(output.find('{')?..=output.rfind('}')?)?;
+    serde_json::from_str::<serde_json::Value>(json).ok()?["token"].as_str().map(String::from)
+}
+
 #[derive(Serialize)]
 pub struct Deploy {
     ok: bool,
@@ -113,6 +138,13 @@ mod tests {
         assert_eq!(worker_name("{\n  \"$schema\": \"x\",\n  \"name\": \"koordo\",\n}"), Some("koordo"));
         assert_eq!(worker_name("name = \"my-site\""), Some("my-site"));
         assert_eq!(worker_name("name = \"a/../b\""), None);
+    }
+
+    #[test]
+    fn reads_the_token_between_npm_notices() {
+        let output = "npm notice run x\n{\n  \"type\": \"oauth\",\n  \"token\": \"abc\"\n}";
+        assert_eq!(find_token(output).as_deref(), Some("abc"));
+        assert_eq!(find_token("Not logged in"), None);
     }
 
     #[test]

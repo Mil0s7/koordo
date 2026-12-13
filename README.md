@@ -54,7 +54,7 @@
 - Ideas, tasks and open questions are filed into `#ideas`, `#build` and `#decisions`.
 - Agents keep their conversation between messages, and you see the steps they take.
 - Starts your project's dev server inside the app, with its log and a stop button.
-- When work is done, **Ready to ship** cards send it to GitHub and deploy it to Cloudflare with one click. A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project.
+- When work is done, **Ready to ship** cards send it to GitHub and deploy it to Cloudflare with one click. Once you are signed in to Cloudflare, the agents also get its MCP tools, which reach your whole account (switch them off in the sidebar). A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project.
 - Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.
 - Shows the project's MCP servers (off until you switch them on), skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key.

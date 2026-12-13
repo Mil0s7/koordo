@@ -22,7 +22,7 @@ import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
-import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen };
@@ -111,8 +111,18 @@ function Step({ step, done }: { step: string; done?: boolean }) {
   );
 }
 
+/** Cytat w jednej linii: na co jest ta odpowiedź. */
+function Quote({ reply, known }: { reply: Reply; known: Known }) {
+  return (
+    <div className="quoted" title={reply.text}>
+      <b style={{ color: known.agents.find((a) => a.name === reply.author)?.color }}>{reply.author === ME ? t('You', 'Ty') : reply.author}</b>
+      <span>{reply.text.slice(0, 200)}</span>
+    </div>
+  );
+}
+
 // memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
-export const Message = memo(function Message({ post, known, again }: { post: Post; known: Known; again?: boolean }) {
+export const Message = memo(function Message({ post, known, again, reply }: { post: Post; known: Known; again?: boolean; reply?: boolean }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => post.text.startsWith(`@${a.name} `)) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
@@ -165,6 +175,7 @@ export const Message = memo(function Message({ post, known, again }: { post: Pos
             <span>{decision[2]}</span>
           </div>
         )}
+        {post.reply && <Quote reply={post.reply} known={known} />}
         {post.steps && (
           // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
           <details className="card steps">
@@ -196,6 +207,11 @@ export const Message = memo(function Message({ post, known, again }: { post: Pos
         {(post.retry || isFailure(post) || again) && (
           <button className={post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
             ↻ {t('Retry', 'Ponów')}
+          </button>
+        )}
+        {reply && (
+          <button className="reply" title={t('Reply', 'Odpowiedz')} aria-label={t('Reply', 'Odpowiedz')} onClick={() => window.dispatchEvent(new CustomEvent('reply', { detail: post }))}>
+            ↩
           </button>
         )}
         {post.filed && <small className="filed">{t('Saved', 'Zapisano')} → {post.filed}</small>}
@@ -277,7 +293,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[]) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
@@ -383,6 +399,21 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef(true);
   const to = project.selected;
+  const [replies, setReplies] = useState<Record<string, Reply | undefined>>({});
+  const replying = replies[project.config.folder];
+  const setReplying = (reply?: Reply) => setReplies((r) => ({ ...r, [project.config.folder]: reply }));
+  // „↩” przy wiadomości; odpowiadając agentowi piszesz od razu do niego
+  useEffect(() => {
+    const start = (e: Event) => {
+      const post = (e as CustomEvent<Post>).detail;
+      // ponytail: długa wiadomość idzie do agenta ucięta; podnieść, gdy zacznie brakować
+      setReplying({ author: post.author, text: post.text.slice(0, 4000) });
+      if (project.config.agents.some((a) => a.name === post.author)) select(post.author);
+      input.current?.focus();
+    };
+    window.addEventListener('reply', start);
+    return () => window.removeEventListener('reply', start);
+  });
   // indeks ostatniej odpowiedzi każdego agenta
   const lastReply = new Map<string, number>();
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
@@ -444,7 +475,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         {project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
           <Fragment key={hidden + i}>
-            <Message post={post} known={known} again={lastReply.get(post.author) === hidden + i} />
+            <Message post={post} known={known} again={lastReply.get(post.author) === hidden + i} reply />
             {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
             {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
               <div className="ask" key={note.id}>
@@ -516,6 +547,14 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             {problem && <small>{problem}</small>}
           </div>
         )}
+        {replying && (
+          <div className="replying">
+            <Quote reply={replying} known={known} />
+            <button title={t('Cancel reply (Esc)', 'Anuluj odpowiedź (Esc)')} aria-label={t('Cancel reply', 'Anuluj odpowiedź')} onClick={() => setReplying()}>
+              ✕
+            </button>
+          </div>
+        )}
         {at && options.length > 0 && (
           <div className="mention-list" role="listbox" onMouseDown={(e) => e.preventDefault()}>
             {options.map((a, i) => (
@@ -555,10 +594,13 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
               if (e.key === 'Enter' || e.key === 'Tab') return e.preventDefault(), choose(options[at.index].name);
               if (e.key === 'Escape') return e.preventDefault(), setAt(null);
             }
+            // Esc najpierw porzuca odpowiedź, dopiero potem zatrzymuje agentów
+            if (e.key === 'Escape' && replying) return e.preventDefault(), setReplying();
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
             bottom.current = true;
-            if (!send(draft.trim(), images)) return;
+            if (!send(draft.trim(), images, replying)) return;
+            setReplying();
             setDraft('');
             setImages(project.config.folder, () => []);
           }}

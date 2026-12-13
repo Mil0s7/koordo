@@ -180,7 +180,7 @@ export function App() {
   }, [accounts, ready]);
 
   /** Uruchamia agenta: na Twoją wiadomość, na zlecenie albo z raportem. */
-  const launch = (p: s.Project, agent: s.Agent, text: string, extra: Partial<s.Chat>, post?: [string, string, string], order?: s.Order, images: string[] = []) => {
+  const launch = (p: s.Project, agent: s.Agent, text: string, extra: Partial<s.Chat>, post?: [string, string, string], order?: s.Order, images: string[] = [], reply = order?.reply) => {
     const folder = p.config.folder;
     const chat = p.chats[agent.name];
     const run = ++lastRun;
@@ -205,13 +205,14 @@ export function App() {
         // czas pracy należy do odpowiedzi, nie do zlecenia
         next.posts[next.posts.length - 1].took = undefined;
         if (images.length) next.posts[next.posts.length - 1].images = images;
+        if (reply) next.posts[next.posts.length - 1].reply = reply;
       }
-      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images }), role: agent.role } } } };
+      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
     });
     // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
     const mine = !order || !!order.mine;
     const dirs = s.mentionedFolders(p.posts, mine ? text : '');
-    invoke('send', { run, folder, agent, instructions, prompt: s.withImages(mine ? s.forAgent(text) : text, images) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
+    invoke('send', { run, folder, agent, instructions, prompt: s.withReply(s.withImages(mine ? s.forAgent(text) : text, images), reply) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
     });
@@ -332,9 +333,19 @@ export function App() {
       }));
     };
     window.addEventListener('resend-linked', mail);
+    const cloud = (event: Event) => {
+      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+      update(folder, (p) =>
+        p.config.mcp.includes('cloudflare')
+          ? p
+          : { ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('agents got its MCP tools', 'agenci dostali narzędzia MCP')}`, Date.now()), config: { ...p.config, mcp: [...p.config.mcp, 'cloudflare'] } },
+      );
+    };
+    window.addEventListener('cloud-signed-in', cloud);
     return () => {
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('resend-linked', mail);
+      window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('connected', connected);
       window.removeEventListener('deployed', deployed);
@@ -424,7 +435,7 @@ export function App() {
       return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
     });
 
-  const send = (typed: string, images: string[] = [], chosen = project.selected, note?: string) => {
+  const send = (typed: string, images: string[] = [], chosen = project.selected, note?: string, reply?: s.Reply) => {
     // napisane „@Nazwa …” kieruje wiadomość do tego agenta
     const { to = chosen, text } = s.addressee(project.config.agents, typed);
     const agent = project.config.agents.find((a) => a.name === to);
@@ -452,12 +463,12 @@ export function App() {
     const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
     if (waits || project.chats[agent.name]?.run !== undefined) {
       update(folder, (p) => {
-        const queued = s.queueMine(p, agent.name, text, images, Date.now(), note);
+        const queued = s.queueMine(p, agent.name, text, images, Date.now(), note, reply);
         return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`), Date.now()) : queued;
       });
       return true;
     }
-    launch(project, agent, text, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images);
+    launch(project, agent, text, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
     return true;
   };
 
@@ -690,7 +701,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => update(folder, (p) => ({ ...p, ready: undefined }))} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={send} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} answer={answer} />
+      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => update(folder, (p) => ({ ...p, ready: undefined }))} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} answer={answer} />
       {project.channel !== 'general' && (
         <Board
           project={project}

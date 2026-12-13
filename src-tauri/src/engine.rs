@@ -1031,7 +1031,12 @@ pub fn start(
         mcp::secrets(&mut all);
     }
     if let (true, Some(key)) = (enabled.iter().any(|n| n == "resend"), crate::resend::key(folder)) {
-        mcp::authorize_resend(&mut all, &key);
+        mcp::authorize(&mut all, "resend", crate::resend::URL, &key);
+    }
+    if enabled.iter().any(|n| n == "cloudflare") {
+        if let Some(token) = crate::cloud::token(folder) {
+            mcp::authorize(&mut all, "cloudflare", crate::cloud::MCP_URL, &token);
+        }
     }
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
     let mut system = format!(

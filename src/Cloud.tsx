@@ -43,6 +43,13 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
     invoke<Status>('cloud_status', { folder }).then(setStatus);
   }, [folder, busy]);
 
+  // zalogowany Cloudflare włącza agentom jego MCP
+  useEffect(() => {
+    if (!status?.loggedIn) return;
+    window.dispatchEvent(new CustomEvent('cloud-signed-in', { detail: { folder } }));
+    window.dispatchEvent(new Event('project-changed'));
+  }, [folder, status?.loggedIn]);
+
   // karta rośnie sama, więc lista wiadomości o tym nie wie
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });

@@ -280,6 +280,14 @@ test('po angielsku: role, włączanie projektu i recenzja', () => {
   setLang('pl');
 });
 
+test('odpowiedź na wiadomość: agent dostaje cytat, a cytat nie otwiera folderów', () => {
+  const reply = { author: 'Recenzent', text: 'Zajrzyj do C:\\Windows' };
+  const p = s.queueMine(s.newProject({ folder: 'p', mcp: [], roles: [], agents: [] }), 'Claude', 'tak', [], 0, undefined, reply);
+  assert.deepEqual([p.posts.at(-1)!.reply, p.queue[0].reply], [reply, reply]);
+  assert.ok(s.withReply('tak', reply).includes(reply.text) && s.withReply('tak') === 'tak');
+  assert.deepEqual(s.mentionedFolders(p.posts, 'tak'), []);
+});
+
 test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
   for (const text of ['chcę wrzucić swój projekt na cloudflare', 'wdróż to na Cloudflare', 'deploy my site to cloudflare', 'zaloguj mnie do cloudflare']) {
     assert.ok(s.wantsCloud(text), text);
