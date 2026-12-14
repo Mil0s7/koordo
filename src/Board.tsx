@@ -37,6 +37,8 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
   const working = (note: Note) =>
     Object.values(project.chats).some((c) => c.run !== undefined && (c.note === note.id || c.job?.note === note.id)) ||
     project.checking?.job.note === note.id ||
+    !!project.checking?.job.notes?.includes(note.id) ||
+    !!project.batch?.jobs.some((j) => j.note === note.id) ||
     project.queue.some((o) => o.note === note.id || o.job?.note === note.id);
   const mark = (note: Note) => change(project.notes.map((n) => (n.id === note.id ? { ...n, done: !n.done } : n)));
   const key = JSON.stringify({

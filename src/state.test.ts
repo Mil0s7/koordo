@@ -628,3 +628,34 @@ test('hiszpański: role i prośby o usługę są rozpoznawane', () => {
   assert.ok(s.wantsGithub('sube el proyecto a github'));
   assert.ok(!s.wantsGithub('¿por qué github?'));
 });
+
+test('kilku programistów pracuje naraz, a sprawdzenia idą raz po wszystkich', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Szef', 'Koordynator'), agent('Ala', 'Programista'), agent('Ola', 'Programista')] };
+  assert.match(s.briefing(config, 'Szef'), /"zlec":\[/);
+  const boss = { ...s.newProject(config), chats: { Szef: { run: 1, steps: [], started: 0, left: 3 } } };
+  const data = 'Dzielę.\n```koordo\n{"zlec":[{"komu":"Ala","zadanie":"a"},{"komu":"Ola","zadanie":"b"}]}\n```';
+  const handed = s.applyEvent({ current: 0, projects: [boss] }, { run: 1, kind: 'text', data }, 100).projects[0];
+  const [first, second] = handed.queue;
+  assert.deepEqual([first.to, second.to, first.batch, second.batch], ['Ala', 'Ola', 100, 100]);
+
+  const work = (order: s.Order, note: string) => ({ task: order.text, author: order.to, boss: 'Szef', left: order.left, round: 0, batch: order.batch, note });
+  const chat = (run: number, started: number, order: s.Order) => ({ run, steps: [], started, job: work(order, `n${run}`), said: 'gotowe' });
+  const oneRunning = { ...handed, queue: [second], chats: { Ala: chat(2, 10, first) } };
+  assert.ok(!s.held(oneRunning, second), 'druga osoba z paczki nie czeka');
+  assert.ok(s.held(oneRunning, { from: s.ME, to: 'Ola', text: 'inne', left: 1 }), 'reszta czeka');
+
+  const both = { ...handed, queue: [], chats: { Ala: chat(2, 10, first), Ola: chat(3, 20, second) } };
+  const half = s.applyEvent({ current: 0, projects: [both] }, { run: 3, kind: 'done' }, 30);
+  assert.equal(half.projects[0].checking, undefined, 'czekamy na wszystkich');
+  const all = s.applyEvent(half, { run: 2, kind: 'done' }, 40).projects[0];
+  assert.deepEqual([all.checking?.run, all.checking?.since, all.batch], [2, 10, undefined]);
+  assert.match(all.checking!.job.task, /Ola: b[\s\S]*Ala: a/);
+  assert.deepEqual(all.checking!.job.notes, ['n3', 'n2']);
+
+  // ktoś usunięty z kolejki nie może zatrzymać reszty
+  const dropped = s.applyEvent({ current: 0, projects: [{ ...oneRunning, chats: { Ala: chat(2, 10, first) } }] }, { run: 2, kind: 'done' }, 30).projects[0];
+  assert.equal(dropped.checking, undefined);
+  assert.equal(s.settle({ ...dropped, queue: [] }).checking?.job.author, 'Ala');
+});

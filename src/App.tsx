@@ -123,7 +123,7 @@ export function App() {
       if (e.payload.kind === 'text') {
         const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === e.payload.run));
         const parsed = s.sortOut(e.payload.data, '', 0);
-        if (project) trace(project.config.folder, 'parsed', { run: e.payload.run, notes: parsed.notes.map((n) => [n.kind, n.text]), order: parsed.order, commit: parsed.commit, blockLeftInText: /```koordo/.test(parsed.text) });
+        if (project) trace(project.config.folder, 'parsed', { run: e.payload.run, notes: parsed.notes.map((n) => [n.kind, n.text]), orders: parsed.orders, commit: parsed.commit, blockLeftInText: /```koordo/.test(parsed.text) });
       }
       setState((st) => st && s.applyEvent(st, e.payload, Date.now()));
     });
@@ -230,7 +230,7 @@ export function App() {
     const chat = p.chats[agent.name];
     const run = ++lastRun;
     // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
-    const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note } : undefined);
+    const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note, batch: order?.batch } : undefined);
     const session = job?.review ? undefined : chat?.session;
     // lekka recenzja: niski wysiłek, o ile model go zna
     if (job?.review && job.light && s.effortsFor(accounts, agent.tool, agent.model).includes('low')) agent = { ...agent, effort: 'low' };
@@ -312,6 +312,11 @@ export function App() {
   // zlecenia i raporty ruszają, gdy adresat jest wolny
   useEffect(() => {
     for (const p of web ? [] : (state?.projects ?? [])) {
+      // paczka, z której ktoś odpadł bez słowa (usunięty z zespołu), też musi trafić do sprawdzeń
+      if (s.settle(p) !== p) {
+        update(p.config.folder, s.settle);
+        continue;
+      }
       const order = p.queue.find((o) => p.chats[o.to]?.run === undefined && !s.held(p, o));
       if (!order) continue;
       const agent = p.config.agents.find((a) => a.name === order.to);

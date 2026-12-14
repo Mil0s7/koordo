@@ -94,17 +94,21 @@ export type Chat = {
 };
 export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean;
   /** wybrana głębokość recenzji; poprawki po niej idą już bez pytania */
-  light?: boolean; said?: string; marks?: string; note?: string };
+  light?: boolean; said?: string; marks?: string; note?: string;
+  /** zlecenia z jednej odpowiedzi koordynatora: programiści pracują naraz, a sprawdzenia idą raz */
+  batch?: number; notes?: string[] };
 export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null };
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[]; reply?: Reply;
   /** rola adresata w chwili zlecenia: po zmianie zespołu wiadomo, komu przekazać to samo zadanie */
-  role?: string };
+  role?: string; batch?: number };
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job };
+  /** praca równoległa w toku: od kiedy liczyć zmiany i co już skończone */
+  batch?: { id: number; since: number; run: number; jobs: Job[] };
   /** recenzja czekająca, aż wybierzesz jej głębokość (tryb „pytaj”) */
   asking?: Order;
   /** przed recenzją koordo pyta, zamiast puszczać ją samo */
@@ -578,6 +582,18 @@ export function transfer(order: Order, agent: Agent): Order {
 const orderBlock = (to: string) =>
   `\`\`\`koordo\n{"zlec":{"komu":"${to}","zadanie":"${t('the full description, because that person does not see this conversation', 'pełny opis, bo ta osoba nie widzi tej rozmowy', 'la descripción completa, porque esa persona no ve esta conversación')}"}}\n\`\`\``;
 
+const manyBlock = (names: string[]) => {
+  const task = t('the full description, because that person does not see this conversation', 'pełny opis, bo ta osoba nie widzi tej rozmowy', 'la descripción completa, porque esa persona no ve esta conversación');
+  return `\`\`\`koordo\n{"zlec":[${names.slice(0, 2).map((name) => `{"komu":"${name}","zadanie":"${task}"}`).join(',')}]}\n\`\`\``;
+};
+const coders = (config: Config, lead: string) => config.agents.filter((a) => a.name !== lead && isRole(a.role, 'programmer')).map((a) => a.name);
+const together = () =>
+  t(
+    'You have several programmers. When the work splits into parts that change different files, hand them out all at once, one per programmer; if two parts touch the same file, give both to one person. Write one sentence about who gets what, and end with the block',
+    'Masz kilku programistów. Gdy praca dzieli się na części, które zmieniają różne pliki, zleć je wszystkie naraz, po jednej na programistę; jeśli dwie części dotykają tego samego pliku, daj obie jednej osobie. Napisz jedno zdanie, kto co dostaje, i zakończ blokiem',
+    'Tienes varios programadores. Cuando el trabajo se divida en partes que cambian archivos distintos, repártelas todas a la vez, una por programador; si dos partes tocan el mismo archivo, dáselas a la misma persona. Escribe una frase sobre quién recibe qué y termina con el bloque',
+  );
+
 /** Dopisek do instrukcji dowodzącego: kogo ma i jak mu zlecać. */
 export function briefing(config: Config, name: string): string {
   const team = config.agents.filter((a) => a.name !== name);
@@ -599,7 +615,9 @@ export function briefing(config: Config, name: string): string {
       );
   const how = t('You hand out one task at a time: write one sentence about who gets what, and end with the block', 'Zlecasz po jednym zadaniu: napisz jedno zdanie, co komu dajesz, i zakończ blokiem', 'Repartes una tarea cada vez: escribe una frase sobre quién recibe qué y termina con el bloque');
   const after = t('The report comes back to you by itself. After the last one, tell the user what was built.', 'Raport wróci do Ciebie sam. Po ostatnim powiedz użytkownikowi, co powstało.', 'El informe te llega solo. Después del último, cuenta al usuario lo que se ha construido.');
-  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${how}\n${orderBlock(t('a name from the list', 'nazwa z listy', 'un nombre de la lista'))}\n${after}`;
+  const many = coders(config, name);
+  const hand = many.length > 1 ? `${together()}\n${manyBlock(many)}` : `${how}\n${orderBlock(t('a name from the list', 'nazwa z listy', 'un nombre de la lista'))}`;
+  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}`;
 }
 
 /**
@@ -613,13 +631,14 @@ export function remind(config: Config, name: string): string {
     ', but your team can. If this message calls for a change in files, do not refuse and do not paste content to be inserted; write one sentence and end with the block',
     ', ale zespół może. Jeśli z tej wiadomości wynika zmiana w plikach, nie odmawiaj i nie wklejaj treści do wstawienia, tylko napisz jedno zdanie i zakończ blokiem', ', pero tu equipo sí. Si este mensaje pide cambiar archivos, no te niegues ni pegues contenido para insertar; escribe una frase y termina con el bloque',
   );
-  return `\n\n[koordo: ${handsOff()}${note}\n${orderBlock(programmer.name)}]`;
+  const many = coders(config, name);
+  return `\n\n[koordo: ${handsOff()}${note}\n${many.length > 1 ? `${manyBlock(many)}\n${together()}` : orderBlock(programmer.name)}]`;
 }
 
 /** Wyjmuje z odpowiedzi to, co ma trafić na kanały. Niezrozumiały blok zostaje w tekście. */
-export function sortOut(text: string, by: string, now: number): { text: string; notes: Note[]; order?: { to: string; text: string }; commit?: string } {
+export function sortOut(text: string, by: string, now: number): { text: string; notes: Note[]; orders: { to: string; text: string }[]; commit?: string } {
   const notes: Note[] = [];
-  let order: { to: string; text: string } | undefined;
+  let orders: { to: string; text: string }[] = [];
   let commit: string | undefined;
   const add = (kind: Kind, value: unknown, options?: unknown) => {
     if (typeof value !== 'string' || !value.trim()) return;
@@ -633,14 +652,14 @@ export function sortOut(text: string, by: string, now: number): { text: string; 
       for (const task of data.zadania ?? []) add('task', task);
       for (const d of data.decyzje ?? []) add('decision', d?.pytanie, d?.opcje);
       if (typeof data.commit === 'string') commit = data.commit.replace(/\s+/g, ' ').trim().slice(0, 100) || commit;
-      const { komu, zadanie } = data.zlec ?? {};
-      if (typeof komu === 'string' && typeof zadanie === 'string' && zadanie.trim()) order = { to: komu, text: zadanie.trim() };
+      const wanted = [data.zlec ?? []].flat().flatMap(({ komu, zadanie }) => (typeof komu === 'string' && typeof zadanie === 'string' && zadanie.trim() ? [{ to: komu, text: zadanie.trim() }] : []));
+      if (wanted.length) orders = wanted;
       return '';
     } catch {
       return block;
     }
   });
-  return { text: rest.trim(), notes, order, commit };
+  return { text: rest.trim(), notes, orders, commit };
 }
 
 /** Kolejny opis tego samego zadania (poprawka albo recenzent, który czytał różnicę) zastępuje poprzedni. */
@@ -693,41 +712,60 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         // słowo od samego programu, np. co usunął na prośbę agenta
         return say(project, 'koordo', YELLOW, event.data, now);
       case 'done': {
-        const next = update({ run: undefined, steps: [], job: undefined });
+        let next = update({ run: undefined, steps: [], job: undefined });
         const { job } = chat;
-        if (job && !chat.said?.startsWith(errorSaid(''))) {
+        const good = !chat.said?.startsWith(errorSaid(''));
+        if (job?.batch && !job.review) {
+          // zmiany liczymy od pierwszego z nich, także gdy skończył błędem i nie ma czego zgłaszać
+          const pool = next.batch;
+          const first = !pool || chat.started < pool.since;
+          next = { ...next, batch: { id: job.batch, since: first ? chat.started : pool.since, run: first ? event.run : pool.run, jobs: [...(pool?.jobs ?? []), ...(good ? [{ ...job, said: chat.said }] : [])] } };
+          if (good) return settle(next);
+        }
+        if (job && good) {
           if (job.review) return reviewed(next, job, chat.said ?? '', now);
           // raport poczeka, aż praca przejdzie sprawdzenia
           return { ...next, checking: { run: event.run, since: chat.started, job: { ...job, said: chat.said } } };
         }
-        if (!chat.boss) return next;
+        if (!chat.boss) return settle(next);
         const text = report(name, chat.said || t('Finished without a description.', 'Koniec pracy bez opisu.', 'Terminó sin descripción.'));
-        return { ...next, queue: [...next.queue, { from: name, to: chat.boss, text, left: chat.left ?? 0, report: true }] };
+        return settle({ ...next, queue: [...next.queue, { from: name, to: chat.boss, text, left: chat.left ?? 0, report: true }] });
       }
       case 'text':
         // kroki sprzed tej wiadomości są już za nami
         {
-        const { text, order, commit } = sortOut(event.data, name, now);
+        const { text, orders, commit } = sortOut(event.data, name, now);
         let said = reply(update({ steps: [], said: text }), name, event.data, now);
         // recenzent widzi całą niewysłaną różnicę, więc jego jedno zdanie zastępuje listę
         if (commit) said = chat.job?.review ? { ...said, commits: [{ task: chat.job.task, text: commit }] } : noteCommit(said, chat.job?.task ?? commit, commit);
         // zrobione kroki zostają przy odpowiedzi, którą poprzedziły
         if (chat.steps.length) said = { ...said, posts: [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, steps: chat.steps }] };
         const { config } = said;
-        if (!order || chat.ordered || !leads(config, name)) return said;
-        const target = findAgent(config.agents.filter((a) => a.name !== name), order.to);
-        if (!target) {
+        if (!orders.length || chat.ordered || !leads(config, name)) return said;
+        const found = orders.map((order) => ({ ...order, target: findAgent(config.agents.filter((a) => a.name !== name), order.to) }));
+        const order = found.find((o) => !o.target);
+        if (order) {
           const team = config.agents.filter((a) => a.name !== name).map((a) => `${a.name} (${a.role || a.tool})`).join(', ');
           const warn = t(`${name} tried to hand off to "${order.to}", but nobody matches. Team: ${team}.`, `${name} chciał zlecić pracę „${order.to}”, ale nikt taki nie pasuje. Zespół: ${team}.`, `${name} intentó pasar la tarea a "${order.to}", pero no coincide nadie. Equipo: ${team}.`);
           const bounce = t(`[koordo: nobody matches "${order.to}". Your team: ${team}. Hand it over again, with "komu" set to one of these names.]`, `[koordo: nikt nie pasuje do „${order.to}”. Twój zespół: ${team}. Zleć jeszcze raz, w polu "komu" wpisz jedną z tych nazw.]`, `[koordo: nadie coincide con "${order.to}". Tu equipo: ${team}. Pásala de nuevo, con "komu" igual a uno de estos nombres.]`);
           const back = chat.left ? { ...said, queue: [...said.queue, { from: 'koordo', to: name, text: bounce, left: chat.left - 1 }] } : said;
           return say(back, 'koordo', YELLOW, warn, now);
         }
-        order.to = target.name;
         if (!chat.left) return say(said, 'koordo', YELLOW, t('The hand-off limit is used up. Write if they should go on.', 'Limit zleceń wyczerpany. Napisz, jeśli mają działać dalej.', 'Se agotó el límite de traspasos. Escribe si deben continuar.'), now);
+        const coding = found.filter((o) => isRole(o.target!.role, 'programmer'));
+        const batch = new Set(coding.map((o) => o.target!.name)).size > 1 ? now : undefined;
+        const others = t(
+          'Other programmers are working in this folder at the same time: change only the files your task needs.',
+          'W tym folderze pracują naraz inni programiści: zmieniaj tylko pliki potrzebne do Twojego zadania.',
+          'Otros programadores trabajan en esta carpeta al mismo tiempo: cambia solo los archivos que tu tarea necesite.',
+        );
+        const handed = found.map((o) => {
+          const shared = batch !== undefined && coding.includes(o);
+          return { from: name, to: o.target!.name, text: shared ? `${o.text}\n\n${others}` : o.text, left: chat.left! - 1, ...(chat.note && { note: chat.note }), ...(shared && { batch }) };
+        });
         return {
           ...said,
-          queue: [...said.queue, { from: name, to: order.to, text: order.text, left: chat.left - 1, ...(chat.note && { note: chat.note }) }],
+          queue: [...said.queue, ...handed],
           chats: { ...said.chats, [name]: { ...said.chats[name], ordered: true } },
         };
       }
@@ -749,7 +787,27 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
 export function held(project: Project, order: Order): boolean {
   const role = project.config.agents.find((a) => a.name === order.to)?.role;
   if (order.job || order.report || !role || !isRole(role, 'programmer')) return false;
-  return !!project.checking || !!project.asking || Object.values(project.chats).some((c) => c.run !== undefined && !!c.job) || project.queue.some((o) => !!o.job);
+  // zlecenia z tej samej paczki nie czekają na siebie; wszystko inne czeka, aż paczka przejdzie
+  const other = (job?: Job) => !!job && (!order.batch || job.batch !== order.batch);
+  if (project.batch && project.batch.id !== order.batch) return true;
+  if (!order.batch && project.queue.some((o) => o !== order && !!o.batch && !o.job)) return true;
+  return !!project.checking || !!project.asking || Object.values(project.chats).some((c) => c.run !== undefined && other(c.job)) || project.queue.some((o) => other(o.job));
+}
+
+/** Gdy z paczki nikt już nie pracuje ani nie czeka, jej zmiany idą razem do sprawdzeń. */
+export function settle(project: Project): Project {
+  const pool = project.batch;
+  if (!pool || project.checking) return project;
+  const busy = project.queue.some((o) => o.batch === pool.id) || Object.values(project.chats).some((c) => c.run !== undefined && c.job?.batch === pool.id);
+  if (busy) return project;
+  const { jobs } = pool;
+  const next = { ...project, batch: undefined };
+  if (!jobs.length) return next;
+  const last = jobs.at(-1)!;
+  const all = (pick: (job: Job) => string) => (jobs.length > 1 ? jobs.map((job) => `${job.author}: ${pick(job)}`).join('\n\n') : pick(last));
+  // poprawki bierze ten, kto skończył ostatni, i dostaje opis całości
+  const job: Job = { ...last, batch: undefined, task: all((j) => j.task), said: all((j) => j.said ?? ''), left: Math.min(...jobs.map((j) => j.left)), notes: jobs.flatMap((j) => (j.note ? [j.note] : [])) };
+  return { ...next, checking: { run: pool.run, since: pool.since, job } };
 }
 
 /** Tyle razy praca może wrócić do poprawki, zanim koordo odda decyzję Tobie. */
@@ -781,8 +839,10 @@ export function track(project: Project, text: string, by: string, now: number): 
 }
 
 // zrobiony pomysł przechodzi do #budowa dopiero teraz, razem z oznaczeniem „zrobione”
-const finish = (project: Project, job: Job): Project =>
-  job.note ? { ...project, notes: project.notes.map((n) => (n.id === job.note ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n)) } : project;
+const finish = (project: Project, job: Job): Project => {
+  const ids = [job.note, ...(job.notes ?? [])];
+  return job.note ? { ...project, notes: project.notes.map((n) => (ids.includes(n.id) ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n)) } : project;
+};
 
 /** Praca przeszła: podsumowanie dla Ciebie i raport do tego, kto zlecał. */
 const passed = (project: Project, job: Job, marks: string, now: number, remarks = ''): Project => {
@@ -863,7 +923,7 @@ export function stopAll(project: Project, now: number): Project {
     Object.entries(project.chats).map(([name, chat]) => [name, { ...chat, run: undefined, steps: [] }]),
   );
   const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0);
-  const next = { ...project, chats, queue: [], checking: undefined, asking: undefined, ci: undefined };
+  const next = { ...project, chats, queue: [], checking: undefined, batch: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki', 'Mensajes en cola cancelados')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano', 'Parado')}: ${stopped}.${note}`, now) : next;
