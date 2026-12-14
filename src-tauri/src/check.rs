@@ -95,7 +95,7 @@ pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duratio
     };
     let Some(status) = status else {
         engine::kill_tree(&mut child);
-        return fail(engine::tr("Did not finish in time.", "Nie skończyło się na czas.").into());
+        return fail(engine::tr("Did not finish in time.", "Nie skończyło się na czas.", "No terminó a tiempo.").into());
     };
     let all = out.join().unwrap_or_default() + &err.join().unwrap_or_default();
     let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -156,7 +156,7 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
     if before.is_some_and(|before| before != now) {
         let note = engine::tr(
             "The agent changed the scripts in package.json, so I will not run them myself. Look them over.",
-            "Agent zmienił skrypty w package.json, więc nie uruchamiam ich sam. Przejrzyj je.",
+            "Agent zmienił skrypty w package.json, więc nie uruchamiam ich sam. Przejrzyj je.", "El agente cambió los scripts de package.json, así que no los ejecutaré por mi cuenta. Revísalos.",
         );
         report.note = Some(note.into());
         return report;
@@ -165,7 +165,7 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
     if needs_install(folder) {
         let note = engine::tr(
             "Dependencies are not installed, so I skipped the checks. Run the project once and I will install them.",
-            "Paczki nie są zainstalowane, więc pominąłem sprawdzenia. Uruchom raz projekt, a je zainstaluję.",
+            "Paczki nie są zainstalowane, więc pominąłem sprawdzenia. Uruchom raz projekt, a je zainstaluję.", "Las dependencias no están instaladas, así que omití las comprobaciones. Arranca el proyecto una vez y las instalaré.",
         );
         report.note = Some(note.into());
         return report;

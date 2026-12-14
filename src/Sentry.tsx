@@ -71,22 +71,22 @@ export function Sentry({ folder, close }: { folder: string; close: () => void })
           <div className="title">
             <Mark service="sentry" />
             Sentry
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {!status ? (
-            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…')} />
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : status.loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano')} />
+            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
           ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…')} />
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
             <>
-              <Row state={error || status.error ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto')}>
+              <Row state={error || status.error ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
                 <button className="action" onClick={login}>
-                  {t('Sign in', 'Zaloguj')}
+                  {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
                 </button>
               </Row>
               {status.error && <pre>{status.error}</pre>}
@@ -95,16 +95,16 @@ export function Sentry({ folder, close }: { folder: string; close: () => void })
 
           {status?.loggedIn &&
             (status.project && !changing ? (
-              <Row state="done" text={status.project === '*' ? t('All projects of the organization', 'Wszystkie projekty organizacji') : status.project}>
+              <Row state="done" text={status.project === '*' ? t('All projects of the organization', 'Wszystkie projekty organizacji', 'Todos los proyectos de la organización') : status.project}>
                 <button className="action" onClick={() => setChanging(true)}>
-                  {t('Change', 'Zmień')}
+                  {t('Change', 'Zmień', 'Cambiar')}
                 </button>
               </Row>
             ) : !choices ? (
-              <Row state="now" text={t('Reading your Sentry projects…', 'Czytam Twoje projekty w Sentry…')} />
+              <Row state="now" text={t('Reading your Sentry projects…', 'Czytam Twoje projekty w Sentry…', 'Leyendo tus proyectos de Sentry…')} />
             ) : choices.length > 0 ? (
               <>
-                <Row state="wait" text={t('Pick the Sentry project of this app', 'Wybierz projekt tej aplikacji w Sentry')} />
+                <Row state="wait" text={t('Pick the Sentry project of this app', 'Wybierz projekt tej aplikacji w Sentry', 'Elige el proyecto de Sentry de esta app')} />
                 <div className="fields">
                   <button
                     className="pick"
@@ -122,21 +122,21 @@ export function Sentry({ folder, close }: { folder: string; close: () => void })
                     <span className="arrow">⌄</span>
                   </button>
                   <button className="action" onClick={choose}>
-                    {t('Choose', 'Wybierz')}
+                    {t('Choose', 'Wybierz', 'Elegir')}
                   </button>
                 </div>
               </>
             ) : (
-              <Row state="failed" text={t('This account has no Sentry projects yet', 'To konto nie ma jeszcze projektów w Sentry')} />
+              <Row state="failed" text={t('This account has no Sentry projects yet', 'To konto nie ma jeszcze projektów w Sentry', 'Esta cuenta aún no tiene proyectos en Sentry')} />
             ))}
 
           {status?.loggedIn && status.project && !changing && (
             doing === 'look' ? (
-              <Row state="now" text={t('Reading errors from Sentry…', 'Czytam błędy z Sentry…')} />
+              <Row state="now" text={t('Reading errors from Sentry…', 'Czytam błędy z Sentry…', 'Leyendo errores de Sentry…')} />
             ) : (
-              <Row state={found === undefined ? 'wait' : 'done'} text={found === undefined ? t('Unresolved errors', 'Nierozwiązane błędy') : `${t('Unresolved errors', 'Nierozwiązane błędy')}: ${found}`}>
+              <Row state={found === undefined ? 'wait' : 'done'} text={found === undefined ? t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver') : `${t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver')}: ${found}`}>
                 <button className="action" onClick={look}>
-                  {found === undefined ? t('Check', 'Sprawdź') : t('Check again', 'Sprawdź ponownie')}
+                  {found === undefined ? t('Check', 'Sprawdź', 'Comprobar') : t('Check again', 'Sprawdź ponownie', 'Comprobar de nuevo')}
                 </button>
               </Row>
             )

@@ -16,8 +16,8 @@ export function FolderPick({ pick, close }: { pick: (path: string) => void; clos
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="window folders">
-        <h2>{t('Choose your project', 'Wybierz swój projekt')}</h2>
-        <input key={list?.path} defaultValue={list?.path} aria-label={t('Folder path', 'Ścieżka folderu')} onKeyDown={(e) => e.key === 'Enter' && setAt(e.currentTarget.value)} />
+        <h2>{t('Choose your project', 'Wybierz swój projekt', 'Elige tu proyecto')}</h2>
+        <input key={list?.path} defaultValue={list?.path} aria-label={t('Folder path', 'Ścieżka folderu', 'Ruta de la carpeta')} onKeyDown={(e) => e.key === 'Enter' && setAt(e.currentTarget.value)} />
         {error && <p className="error">{error}</p>}
         <div className="list">
           {list?.parent && <button onClick={() => setAt(list.parent!)}>↑ ..</button>}
@@ -25,7 +25,7 @@ export function FolderPick({ pick, close }: { pick: (path: string) => void; clos
             <button key={name} onClick={() => setAt(inside(name))}>{name}</button>
           ))}
         </div>
-        <button className="choose" disabled={!list} onClick={() => pick(list!.path)}>{t('Add this folder', 'Dodaj ten folder')}</button>
+        <button className="choose" disabled={!list} onClick={() => pick(list!.path)}>{t('Add this folder', 'Dodaj ten folder', 'Añadir esta carpeta')}</button>
       </div>
     </div>
   );

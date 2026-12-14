@@ -19,7 +19,7 @@ async function connect(): Promise<RealtimeChannel> {
   const { data } = await client.auth.getSession();
   if (!data.session) {
     location.replace('/login');
-    throw new Error(t('Log in first.', 'Najpierw się zaloguj.'));
+    throw new Error(t('Log in first.', 'Najpierw się zaloguj.', 'Primero inicia sesión.'));
   }
   await client.realtime.setAuth(data.session.access_token);
   const open = client.channel(`user:${data.session.user.id}`, { config: { private: true } });
@@ -35,7 +35,7 @@ async function connect(): Promise<RealtimeChannel> {
   await new Promise<void>((resolve, reject) =>
     open.subscribe((status) => {
       if (status === 'SUBSCRIBED') resolve();
-      else if (status !== 'CLOSED') reject(new Error(t('No connection with the computer.', 'Brak połączenia z komputerem.')));
+      else if (status !== 'CLOSED') reject(new Error(t('No connection with the computer.', 'Brak połączenia z komputerem.', 'No hay conexión con el equipo.')));
     }),
   );
   hello();
@@ -48,7 +48,7 @@ export async function askRelay(path: string, body?: unknown): Promise<string> {
   const open = await (channel ??= connect().catch((error) => ((channel = undefined), Promise.reject(error))));
   if (path === '/state') {
     if (!state || Date.now() - seen > SILENT)
-      throw new Error(t('Waiting for Koordo on your computer: sign in there with this account and turn on remote work.', 'Czekam na Koordo na komputerze: zaloguj się tam tym kontem i włącz pracę zdalną.'));
+      throw new Error(t('Waiting for Koordo on your computer: sign in there with this account and turn on remote work.', 'Czekam na Koordo na komputerze: zaloguj się tam tym kontem i włącz pracę zdalną.', 'Esperando a Koordo en tu equipo: inicia sesión allí con esta cuenta y activa el trabajo a distancia.'));
     return state;
   }
   const id = crypto.randomUUID();
@@ -56,11 +56,11 @@ export async function askRelay(path: string, body?: unknown): Promise<string> {
   const answer = new Promise<string>((resolve, reject) => {
     waiting.set(id, resolve);
     // a deploy takes minutes
-    timer = window.setTimeout(() => reject(new Error(t('No connection with the computer.', 'Brak połączenia z komputerem.'))), 10 * 60_000);
+    timer = window.setTimeout(() => reject(new Error(t('No connection with the computer.', 'Brak połączenia z komputerem.', 'No hay conexión con el equipo.'))), 10 * 60_000);
   }).finally(() => (clearTimeout(timer), waiting.delete(id)));
   const parts = split(JSON.stringify(body));
   for (const [i, part] of parts.entries()) {
-    if ((await open.send({ type: 'broadcast', event: 'req', payload: { id, ts: Date.now(), i, n: parts.length, part } })) !== 'ok') throw new Error(t('Not sent. Check the connection.', 'Nie wysłano. Sprawdź połączenie.'));
+    if ((await open.send({ type: 'broadcast', event: 'req', payload: { id, ts: Date.now(), i, n: parts.length, part } })) !== 'ok') throw new Error(t('Not sent. Check the connection.', 'Nie wysłano. Sprawdź połączenie.', 'No enviado. Comprueba la conexión.'));
   }
   return answer;
 }

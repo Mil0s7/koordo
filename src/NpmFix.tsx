@@ -13,12 +13,12 @@ export function NpmFix({ folder, log, retry }: { folder: string; log: string; re
   return (
     <div className="fix">
       <p>
-        {t('Your npm blocks packages from outside the npm registry', 'Twój npm blokuje paczki spoza rejestru npm')}
+        {t('Your npm blocks packages from outside the npm registry', 'Twój npm blokuje paczki spoza rejestru npm', 'Tu npm bloquea paquetes de fuera del registro npm')}
         {what && <> (<code>{what}</code>)</>}.{' '}
-        {t(`Allow them in this project only? This adds ${setting}=all to its .npmrc.`, `Zezwolić na nie tylko w tym projekcie? Dopisze ${setting}=all do jego .npmrc.`)}
+        {t(`Allow them in this project only? This adds ${setting}=all to its .npmrc.`, `Zezwolić na nie tylko w tym projekcie? Dopisze ${setting}=all do jego .npmrc.`, `¿Permitirlos solo en este proyecto? Esto añade ${setting}=all a su .npmrc.`)}
       </p>
       <button className="action" onClick={allow}>
-        {t('Allow in this project and retry', 'Zezwól w tym projekcie i ponów')}
+        {t('Allow in this project and retry', 'Zezwól w tym projekcie i ponów', 'Permitir en este proyecto y reintentar')}
       </button>
       {error && <pre>{error}</pre>}
     </div>

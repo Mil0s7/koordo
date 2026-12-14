@@ -104,27 +104,27 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
           <div className="title">
             <Mark service="github" />
             GitHub
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {!status ? (
-            <Row state="now" text={t('Checking your account…', 'Sprawdzam konto…')} />
+            <Row state="now" text={t('Checking your account…', 'Sprawdzam konto…', 'Comprobando tu cuenta…')} />
           ) : !status.gh ? (
-            <Row state="failed" text={t('Install GitHub CLI first: cli.github.com', 'Najpierw zainstaluj GitHub CLI: cli.github.com')} />
+            <Row state="failed" text={t('Install GitHub CLI first: cli.github.com', 'Najpierw zainstaluj GitHub CLI: cli.github.com', 'Primero instala GitHub CLI: cli.github.com')} />
           ) : account ? (
-            <Row state="done" text={`${t('Account', 'Konto')}: ${account}`} />
+            <Row state="done" text={`${t('Account', 'Konto', 'Cuenta')}: ${account}`} />
           ) : code ? (
-            <Row state="now" text={`${t('Enter this code', 'Wpisz ten kod')}: ${code}`}>
+            <Row state="now" text={`${t('Enter this code', 'Wpisz ten kod', 'Introduce este código')}: ${code}`}>
               <button className="action" onClick={() => invoke('open_url', { url: DEVICE })}>
-                {t('Open GitHub', 'Otwórz GitHub')}
+                {t('Open GitHub', 'Otwórz GitHub', 'Abrir GitHub')}
               </button>
             </Row>
           ) : (
-            <Row state="wait" text={t('Sign in to your account', 'Zaloguj się na swoje konto')}>
+            <Row state="wait" text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
-                {t('Sign in', 'Zaloguj')}
+                {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
             </Row>
           )}
@@ -135,12 +135,12 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
                 <Row state="done" text={repo} />
               ) : (
                 <>
-                  <Row state="wait" text={t('New repository', 'Nowe repozytorium')} />
+                  <Row state="wait" text={t('New repository', 'Nowe repozytorium', 'Nuevo repositorio')} />
                   <div className="fields">
-                    <input aria-label={t('Repository name', 'Nazwa repozytorium')} value={repoName} onChange={(e) => setName(e.target.value)} />
-                    <select aria-label={t('Visibility', 'Widoczność')} value={open ? 'public' : 'private'} onChange={(e) => setOpen(e.target.value === 'public')}>
-                      <option value="private">{t('private', 'prywatne')}</option>
-                      <option value="public">{t('public', 'publiczne')}</option>
+                    <input aria-label={t('Repository name', 'Nazwa repozytorium', 'Nombre del repositorio')} value={repoName} onChange={(e) => setName(e.target.value)} />
+                    <select aria-label={t('Visibility', 'Widoczność', 'Visibilidad')} value={open ? 'public' : 'private'} onChange={(e) => setOpen(e.target.value === 'public')}>
+                      <option value="private">{t('private', 'prywatne', 'privado')}</option>
+                      <option value="public">{t('public', 'publiczne', 'público')}</option>
                     </select>
                   </div>
                 </>
@@ -149,16 +149,16 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
                 <>
                   <details className="files">
                     <summary>
-                      {t('Files to send', 'Pliki do wysłania')}: {files.length}
-                      {status.skipped > 0 && ` · ${t('kept private', 'zostaje u Ciebie')}: ${status.skipped}`}
+                      {t('Files to send', 'Pliki do wysłania', 'Archivos a enviar')}: {files.length}
+                      {status.skipped > 0 && ` · ${t('kept private', 'zostaje u Ciebie', 'se quedan privados')}: ${status.skipped}`}
                     </summary>
                     <pre>{files.join('\n')}</pre>
                   </details>
                   <div className="fields">
                     <textarea
                       rows={Math.min(6, (message ?? suggested).split('\n').length)}
-                      aria-label={t('Commit message', 'Opis zmiany')}
-                      placeholder={t('Commit message', 'Opis zmiany')}
+                      aria-label={t('Commit message', 'Opis zmiany', 'Mensaje del commit')}
+                      placeholder={t('Commit message', 'Opis zmiany', 'Mensaje del commit')}
                       value={message ?? suggested}
                       onChange={(e) => setMessage(e.target.value)}
                     />
@@ -167,32 +167,32 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
                     <div className="row">
                       <label className="step">
                         <input type="checkbox" checked={deploy} onChange={(e) => (setDeploy(e.target.checked), setHeld(false))} />
-                        <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na')} <Mark service="cloudflare" />Cloudflare</span>
+                        <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na', 'Actualizar el sitio publicado en')} <Mark service="cloudflare" />Cloudflare</span>
                       </label>
                     </div>
                   )}
-                  {held && <p className="hint">{t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.')}</p>}
+                  {held && <p className="hint">{t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.', 'Enviado a la rama koordo-preview. El sitio publicado no cambia.')}</p>}
                 </>
               )}
-              {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w')}: ${status.blocked.join(', ')}`} />}
+              {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w', 'Parece que hay una clave en')}: ${status.blocked.join(', ')}`} />}
               {open && status.ownEmail && !repo && (
-                <small>{t('Earlier commits carry your e-mail and will be public.', 'Wcześniejsze commity mają Twój e-mail i będą publiczne.')}</small>
+                <small>{t('Earlier commits carry your e-mail and will be public.', 'Wcześniejsze commity mają Twój e-mail i będą publiczne.', 'Los commits anteriores llevan tu correo y serán públicos.')}</small>
               )}
             </>
           )}
 
           {sending ? (
-            <Row state="now" text={t('Sending…', 'Wysyłam…')} />
+            <Row state="now" text={t('Sending…', 'Wysyłam…', 'Enviando…')} />
           ) : sent || nothing ? (
-            <Row state="done" text={sent ? t('Sent', 'Wysłane') : t('Everything is on GitHub', 'Wszystko jest na GitHubie')}>
+            <Row state="done" text={sent ? t('Sent', 'Wysłane', 'Enviado') : t('Everything is on GitHub', 'Wszystko jest na GitHubie', 'Todo está en GitHub')}>
               <Web url={sent || `https://github.com/${repo}`} />
             </Row>
           ) : (
             account &&
             status && (
-              <Row state={failed ? 'failed' : 'wait'} text={failed ? t('Not sent', 'Nie wysłano') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Ready to send', 'Gotowe do wysłania')}>
+              <Row state={failed ? 'failed' : 'wait'} text={failed ? t('Not sent', 'Nie wysłano', 'No enviado') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Ready to send', 'Gotowe do wysłania', 'Listo para enviar')}>
                 <button className="action" disabled={busy || status.blocked.length > 0 || (!files.length && !status.unpushed)} onClick={publish}>
-                  {t('Send', 'Wyślij')}
+                  {t('Send', 'Wyślij', 'Enviar')}
                 </button>
               </Row>
             )

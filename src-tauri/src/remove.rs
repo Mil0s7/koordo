@@ -22,10 +22,10 @@ pub fn wanted(text: &str) -> Vec<String> {
 
 /// Przenosi plik albo folder projektu do `.koordo/usuniete`. Zwraca ścieżkę względem projektu.
 fn remove(folder: &Path, path: &str) -> Result<String, String> {
-    let refuse = || tr("only files inside the project, never .git", "tylko pliki z projektu, nigdy .git").to_string();
+    let refuse = || tr("only files inside the project, never .git", "tylko pliki z projektu, nigdy .git", "solo archivos dentro del proyecto, nunca .git").to_string();
     // rozwinięta ścieżka ujawnia „..”, dowiązania i inne zapisy tej samej nazwy
     let root = folder.canonicalize().map_err(|e| e.to_string())?;
-    let full = root.join(path).canonicalize().map_err(|_| tr("not found", "nie ma takiego pliku").to_string())?;
+    let full = root.join(path).canonicalize().map_err(|_| tr("not found", "nie ma takiego pliku", "no encontrado").to_string())?;
     let relative = full.strip_prefix(&root).map_err(|_| refuse())?.to_path_buf();
     let protected = |part: &std::ffi::OsStr| [".git", ".koordo"].iter().any(|name| part.eq_ignore_ascii_case(name));
     if relative.as_os_str().is_empty() || relative.iter().any(protected) {
@@ -57,10 +57,10 @@ pub fn apply(folder: &Path, text: &str) -> Option<String> {
     }
     let mut lines = Vec::new();
     if !gone.is_empty() {
-        lines.push(format!("{} {}", tr("Removed (kept in .koordo):", "Usunięte (kopia w .koordo):"), gone.join(", ")));
+        lines.push(format!("{} {}", tr("Removed (kept in .koordo):", "Usunięte (kopia w .koordo):", "Eliminado (copia en .koordo):"), gone.join(", ")));
     }
     if !kept.is_empty() {
-        lines.push(format!("{} {}", tr("Not removed:", "Nie usunięte:"), kept.join(", ")));
+        lines.push(format!("{} {}", tr("Not removed:", "Nie usunięte:", "No eliminado:"), kept.join(", ")));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
@@ -69,7 +69,7 @@ pub fn since(folder: &Path, since: SystemTime) -> Vec<String> {
     let Ok(log) = LOG.lock() else { return Vec::new() };
     log.iter()
         .filter(|(from, at, _)| from == folder && *at >= since)
-        .map(|(_, _, path)| format!("{path} ({})", tr("deleted", "usunięty")))
+        .map(|(_, _, path)| format!("{path} ({})", tr("deleted", "usunięty", "eliminado")))
         .collect()
 }
 

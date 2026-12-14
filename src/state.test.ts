@@ -614,3 +614,17 @@ test('renaming roles moves their agents, also when two roles swap names', () => 
   assert.deepEqual(next.agents.map((a) => a.role), ['B', 'A', '']);
   assert.deepEqual(next.roles.map((r) => r.name), ['B', 'A', 'New']);
 });
+
+test('powiadomienia: co czeka na Ciebie i czy zespół jeszcze pracuje', () => {
+  const idle = s.newProject(config);
+  assert.deepEqual(s.look(idle), { waiting: 0, busy: false });
+  assert.equal(s.look({ ...idle, chats: { Claude: { run: 1, steps: [], started: 0 } } }).busy, true);
+  const asked = { ...idle, asking: { to: 'Claude' } as s.Order, notes: [{ id: 'd', kind: 'decision' as const, text: 'Który?' } as s.Note] };
+  assert.equal(s.look(asked).waiting, 2);
+});
+
+test('hiszpański: role i prośby o usługę są rozpoznawane', () => {
+  assert.ok(s.isRole('Programador', 'programmer'));
+  assert.ok(s.wantsGithub('sube el proyecto a github'));
+  assert.ok(!s.wantsGithub('¿por qué github?'));
+});

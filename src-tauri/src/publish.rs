@@ -178,10 +178,10 @@ pub struct Published {
 /// Commit i push, a gdy projekt nie ma repozytorium, najpierw je zakłada.
 /// `hold`: zmiany idą na gałąź `koordo-preview` zamiast na główną, więc Cloudflare nie wdraża produkcji.
 pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bool) -> Result<Published, String> {
-    let (id, login) = account(folder).1.ok_or_else(|| tr("Not signed in to GitHub.", "Nie jesteś zalogowany do GitHuba.").to_string())?;
+    let (id, login) = account(folder).1.ok_or_else(|| tr("Not signed in to GitHub.", "Nie jesteś zalogowany do GitHuba.", "No has iniciado sesión en GitHub.").to_string())?;
     let changes = changes(folder)?;
     if !changes.blocked.is_empty() {
-        return Err(format!("{}: {}", tr("Looks like a password or key in", "Wygląda na hasło lub klucz w"), changes.blocked.join(", ")));
+        return Err(format!("{}: {}", tr("Looks like a password or key in", "Wygląda na hasło lub klucz w", "Parece que hay una contraseña o una clave en"), changes.blocked.join(", ")));
     }
     if !folder.join(".git").exists() {
         git(folder, &["init", "-q", "-b", "main"])?;
@@ -189,10 +189,10 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     let existing = repo(folder);
     if existing.is_none() {
         if git(folder, &["remote", "get-url", "origin"]).is_ok() {
-            return Err(tr("This project already points somewhere other than GitHub.", "Ten projekt ma już zdalne repozytorium poza GitHubem.").into());
+            return Err(tr("This project already points somewhere other than GitHub.", "Ten projekt ma już zdalne repozytorium poza GitHubem.", "Este proyecto ya apunta a un sitio que no es GitHub.").into());
         }
         if !valid_name(name) {
-            return Err(tr("Use letters, digits, . _ - in the repository name.", "W nazwie repozytorium użyj liter, cyfr, . _ -").into());
+            return Err(tr("Use letters, digits, . _ - in the repository name.", "W nazwie repozytorium użyj liter, cyfr, . _ -", "Usa letras, cifras, . _ - en el nombre del repositorio.").into());
         }
     }
     if !changes.send.is_empty() {
@@ -204,7 +204,7 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     let staged = git(folder, &["-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=d"])?;
     let history = unsent(folder, &["--format=", "--name-only", "--diff-filter=d"]);
     if let Some(bad) = staged.lines().chain(history.lines()).find(|path| forbidden(path)) {
-        return Err(format!("{}: {bad}", tr("A private file is already staged or committed", "Prywatny plik jest już dodany albo w historii")));
+        return Err(format!("{}: {bad}", tr("A private file is already staged or committed", "Prywatny plik jest już dodany albo w historii", "Ya hay un archivo privado preparado o con commit")));
     }
     if !staged.is_empty() {
         let user = format!("user.name={login}");
@@ -212,7 +212,7 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
         let message = if message.trim().is_empty() { "Update" } else { message.trim() };
         git(folder, &["-c", &user, "-c", &email, "commit", "-q", "-m", message])?;
     }
-    git(folder, &["rev-parse", "--verify", "-q", "HEAD"]).map_err(|_| tr("There is nothing to send.", "Nie ma czego wysłać.").to_string())?;
+    git(folder, &["rev-parse", "--verify", "-q", "HEAD"]).map_err(|_| tr("There is nothing to send.", "Nie ma czego wysłać.", "No hay nada que enviar.").to_string())?;
     let repo = match existing {
         Some(repo) => repo,
         None => {

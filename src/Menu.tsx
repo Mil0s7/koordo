@@ -31,7 +31,7 @@ function List({ items, close, custom }: { items: Item[]; close: () => void; cust
     : items;
   return (
     <>
-      {custom && <input className="menu-search" autoFocus placeholder={t('search…', 'szukaj…')} value={typed} onChange={(e) => setTyped(e.target.value)} />}
+      {custom && <input className="menu-search" autoFocus placeholder={t('search…', 'szukaj…', 'buscar…')} value={typed} onChange={(e) => setTyped(e.target.value)} />}
       <div className={custom ? 'menu-scroll' : undefined}>
         {shown.map((item, i) =>
           item === 'sep' ? (
@@ -59,7 +59,7 @@ function List({ items, close, custom }: { items: Item[]; close: () => void; cust
         )}
       </div>
       {custom && typed.trim() && (
-        <button onClick={() => (custom(typed.trim()), close())}>{t('use', 'użyj')} „{typed.trim()}”</button>
+        <button onClick={() => (custom(typed.trim()), close())}>{t('use', 'użyj', 'usar')} „{typed.trim()}”</button>
       )}
     </>
   );

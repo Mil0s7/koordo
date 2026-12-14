@@ -89,7 +89,7 @@ fn domain(folder: &Path) -> Option<String> {
 /// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
 pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     if let Some(failed) = check::before_deploy(folder).into_iter().find(|c| !c.ok) {
-        let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie");
+        let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie", "No desplegado, una comprobación falla");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }
     let result = cli(folder, &["deploy", "--prod", "--yes"], 600);

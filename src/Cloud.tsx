@@ -99,49 +99,49 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
           <div className="title">
             <Mark service="cloudflare" />
             Cloudflare
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {!status ? (
-            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…')} />
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : status.loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano')} />
+            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
           ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…')} />
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
-            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto')}>
+            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
-                {t('Sign in', 'Zaloguj')}
+                {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
             </Row>
           )}
 
           {status?.loggedIn &&
             (mcp === false ? (
-              <Row state="failed" text={t('The Cloudflare MCP does not answer', 'MCP Cloudflare nie odpowiada')}>
+              <Row state="failed" text={t('The Cloudflare MCP does not answer', 'MCP Cloudflare nie odpowiada', 'El MCP de Cloudflare no responde')}>
                 <button className="action" onClick={checkMcp}>
-                  {t('Check again', 'Sprawdź ponownie')}
+                  {t('Check again', 'Sprawdź ponownie', 'Comprobar de nuevo')}
                 </button>
               </Row>
             ) : (
-              <Row state={mcp ? 'done' : 'now'} text={mcp ? t('Agents have the Cloudflare MCP', 'Agenci mają MCP Cloudflare') : t('Checking the MCP…', 'Sprawdzam MCP…')} />
+              <Row state={mcp ? 'done' : 'now'} text={mcp ? t('Agents have the Cloudflare MCP', 'Agenci mają MCP Cloudflare', 'Los agentes tienen el MCP de Cloudflare') : t('Checking the MCP…', 'Sprawdzam MCP…', 'Comprobando el MCP…')} />
             ))}
 
           {/* bez odpowiedzi nie wiemy, co już jest zrobione, więc nie zgadujemy */}
           {status && <>
           {status.config ? (
-            <Row state="done" text={t('Project is configured', 'Projekt skonfigurowany')} />
+            <Row state="done" text={t('Project is configured', 'Projekt skonfigurowany', 'El proyecto está configurado')} />
           ) : (
-            <Row state={busy ? 'now' : 'wait'} text={t('The team prepares wrangler.jsonc', 'Zespół przygotuje wrangler.jsonc')} />
+            <Row state={busy ? 'now' : 'wait'} text={t('The team prepares wrangler.jsonc', 'Zespół przygotuje wrangler.jsonc', 'El equipo prepara wrangler.jsonc')} />
           )}
 
           {auto ? (
-            <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>} />
+            <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na', 'Se despliega solo cuando haces push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>} />
           ) : (
             status?.connect && (
-              <Row state="wait" text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>}>
+              <Row state="wait" text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na', 'Desplegar tras cada push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>}>
                 <button
                   className="action"
                   onClick={() => {
@@ -150,7 +150,7 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
                     invoke('open_url', { url: status.connect }).catch((error) => setFailed({ step: 'deploy', log: String(error) }));
                   }}
                 >
-                  {guide ? t('Done', 'Gotowe') : t('Turn on', 'Włącz')}
+                  {guide ? t('Done', 'Gotowe', 'Hecho') : t('Turn on', 'Włącz', 'Activar')}
                 </button>
               </Row>
             )
@@ -158,29 +158,29 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
           {guide && !auto && (
             <ol className="hint">
               <li>Settings → Builds → Connect</li>
-              <li>{t('Pick this repository', 'Wybierz to repozytorium')}</li>
+              <li>{t('Pick this repository', 'Wybierz to repozytorium', 'Elige este repositorio')}</li>
               <li>Build command: <code>npm run build</code></li>
             </ol>
           )}
 
           {doing === 'deploy' ? (
-            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
+            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
           ) : status && status.url !== null && !failed ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone')}>
+            <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
               <span className="after">
                 {status.url && <Web url={status.url} />}
                 {status.loggedIn && status.config && (
                   <button className="action" disabled={busy} onClick={deploy}>
-                    {t('Deploy again', 'Wdróż ponownie')}
+                    {t('Deploy again', 'Wdróż ponownie', 'Desplegar de nuevo')}
                   </button>
                 )}
               </span>
             </Row>
           ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Deployment', 'Wdrożenie')}>
+            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Deployment', 'Wdrożenie', 'Despliegue')}>
               {status?.loggedIn && status.config && (
                 <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy', 'Wdróż')}
+                  {t('Deploy', 'Wdróż', 'Desplegar')}
                 </button>
               )}
             </Row>

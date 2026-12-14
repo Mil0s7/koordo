@@ -38,7 +38,7 @@ fn pick(release: &str) -> Option<(String, String)> {
 
 fn latest() -> Result<(String, String), String> {
     let out = hidden("curl").args(["-sL", "--max-time", "15", "-A", "Koordo", "https://api.github.com/repos/Mil0s7/koordo/releases/latest"]).output().map_err(|e| e.to_string())?;
-    pick(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| tr("Could not read the latest release from GitHub.", "Nie udało się odczytać najnowszego wydania z GitHuba.").to_string())
+    pick(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| tr("Could not read the latest release from GitHub.", "Nie udało się odczytać najnowszego wydania z GitHuba.", "No se pudo leer la última versión desde GitHub.").to_string())
 }
 
 fn newer(latest: &str, current: &str) -> bool {
@@ -68,7 +68,7 @@ pub fn install() -> Result<(), String> {
     let _ = std::fs::remove_file(&file);
     let done = hidden("curl").args(["-sfL", "--max-time", "300", "-o"]).arg(&file).arg(&url).status().map_err(|e| e.to_string())?;
     if !done.success() || std::fs::metadata(&file).map_or(true, |m| m.len() < 1_000_000) {
-        return Err(tr("Could not download the installer.", "Nie udało się pobrać instalatora.").into());
+        return Err(tr("Could not download the installer.", "Nie udało się pobrać instalatora.", "No se pudo descargar el instalador.").into());
     }
     // bez kreatora: sam pasek postępu, a po instalacji program uruchamia się ponownie
     Command::new(&file).args(["/P", "/UPDATE", "/R"]).spawn().map(drop).map_err(|e| e.to_string())

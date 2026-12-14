@@ -5,9 +5,10 @@ import { Board, BOARDS, channelName } from './Board.tsx';
 import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { FolderPick } from './FolderPick.tsx';
-import { lang, switchLang, t } from './i18n.ts';
+import { LANGS, lang, switchLang, t } from './i18n.ts';
 import * as remote from './remote.ts';
 import { Settings, UpdateToasts } from './Settings.tsx';
+import { Notices } from './Notices.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -136,11 +137,11 @@ export function App() {
         history.current = text ? JSON.parse(text) : {};
       } catch (e) {
         historyBroken.current = true;
-        problem = t(`Could not load the history (${e}). Fix or delete historia.json; I will not overwrite it.`, `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`);
+        problem = t(`Could not load the history (${e}). Fix or delete historia.json; I will not overwrite it.`, `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`, `No se pudo cargar el historial (${e}). Arregla o borra historia.json; no lo voy a sobrescribir.`);
       }
       let first = projects.map((c) => s.restore(s.newProject(c), history.current[c.folder]));
       if (problem && first.length) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
-      if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.')}`, Date.now()), ...first.slice(1)];
+      if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.', 'Arregla el archivo y vuelve a empezar; no lo voy a sobrescribir.')}`, Date.now()), ...first.slice(1)];
       // wczytana historia nie jest nowa: po przeładowaniu w trybie deweloperskim trafiała do logu jeszcze raz
       primed.current = false;
       setState({ projects: first, current: 0 });
@@ -277,10 +278,10 @@ export function App() {
           const heir = s.successor(p, order);
           if (heir) {
             const moved = s.transfer(order, heir);
-            return s.say({ ...cleared, queue: [...cleared.queue, moved] }, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team. Handing the task to @${heir.name} (${s.roleLabel(heir.role)}).`, `${order.to} nie ma już w zespole. Przekazuję zadanie do @${heir.name} (${s.roleLabel(heir.role)}).`), Date.now());
+            return s.say({ ...cleared, queue: [...cleared.queue, moved] }, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team. Handing the task to @${heir.name} (${s.roleLabel(heir.role)}).`, `${order.to} nie ma już w zespole. Przekazuję zadanie do @${heir.name} (${s.roleLabel(heir.role)}).`, `${order.to} ya no está en el equipo. Paso la tarea a @${heir.name} (${s.roleLabel(heir.role)}).`), Date.now());
           }
           const team = p.config.agents.map((a) => a.name).join(', ');
-          return s.say(cleared, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team, so this task has no addressee. Write it to one of: ${team}.`, `${order.to} nie ma już w zespole, więc to zadanie nie ma adresata. Napisz je do jednego z: ${team}.`), Date.now());
+          return s.say(cleared, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team, so this task has no addressee. Write it to one of: ${team}.`, `${order.to} nie ma już w zespole, więc to zadanie nie ma adresata. Napisz je do jednego z: ${team}.`, `${order.to} ya no está en el equipo, así que esta tarea no tiene destinatario. Escríbela a uno de estos: ${team}.`), Date.now());
         }
         return { ...cleared, queue: [...p.queue, order] };
       }) });
@@ -316,8 +317,8 @@ export function App() {
       const agent = p.config.agents.find((a) => a.name === order.to);
       if (!agent) {
         // zlecenie do kogoś, kogo już nie ma w zespole, nie może przepaść bez śladu
-        const team = p.config.agents.map((a) => a.name).join(', ') || t('nobody', 'nikt');
-        update(p.config.folder, (now) => s.say({ ...now, queue: now.queue.filter((o) => o !== order) }, 'koordo', s.YELLOW, t(`The task for ${order.to} was dropped: ${order.to} is no longer on the team. The team now: ${team}.`, `Zlecenie dla ${order.to} przepadło: ${order.to} nie ma już w zespole. Zespół teraz: ${team}.`), Date.now()));
+        const team = p.config.agents.map((a) => a.name).join(', ') || t('nobody', 'nikt', 'nadie');
+        update(p.config.folder, (now) => s.say({ ...now, queue: now.queue.filter((o) => o !== order) }, 'koordo', s.YELLOW, t(`The task for ${order.to} was dropped: ${order.to} is no longer on the team. The team now: ${team}.`, `Zlecenie dla ${order.to} przepadło: ${order.to} nie ma już w zespole. Zespół teraz: ${team}.`, `La tarea para ${order.to} se ha descartado: ${order.to} ya no está en el equipo. El equipo ahora: ${team}.`), Date.now()));
         continue;
       }
       // Twoja wiadomość jest już na czacie i nie ma zleceniodawcy
@@ -359,7 +360,7 @@ export function App() {
     const pushed = (e: Event) => {
       const { folder, sha, title } = (e as CustomEvent<{ folder: string; sha: string; title: string }>).detail;
       // wysłane zmiany mają już swój opis w historii
-      const done = `✓ GitHub: ${t(`sent “${title}”`, `wysłane „${title}”`)}`;
+      const done = `✓ GitHub: ${t(`sent “${title}”`, `wysłane „${title}”`, `envió “${title}”`)}`;
       update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto && kind === 'cloud')), ci: { sha, since: Date.now() } }));
     };
     window.addEventListener('pushed', pushed);
@@ -373,7 +374,7 @@ export function App() {
     // ręczne wdrożenie też zostawia ślad na czacie, jak wysyłka
     const deployed = (event: Event) => {
       const { folder } = (event as CustomEvent<{ folder: string }>).detail;
-      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
+      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone', 'desplegado')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
     };
     window.addEventListener('deployed', deployed);
     // wynik sprawdzenia błędów w Sentry z paska bocznego
@@ -388,7 +389,7 @@ export function App() {
       const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
       // połączenie włącza agentom narzędzia Supabase dla tego jednego projektu (wyłączysz w pasku bocznym)
       update(folder, (p) => ({
-        ...s.say(p, 'koordo', s.YELLOW, `✓ Supabase: ${created ? t('created and connected', 'założono i połączono') : t('connected', 'połączono')} “${name}”`, Date.now()),
+        ...s.say(p, 'koordo', s.YELLOW, `✓ Supabase: ${created ? t('created and connected', 'założono i połączono', 'creado y conectado') : t('connected', 'połączono', 'conectado')} “${name}”`, Date.now()),
         config: { ...p.config, mcp: [...new Set([...p.config.mcp, 'supabase'])] },
       }));
     };
@@ -396,7 +397,7 @@ export function App() {
     const mail = (event: Event) => {
       const { folder } = (event as CustomEvent<{ folder: string }>).detail;
       update(folder, (p) => ({
-        ...s.say(p, 'koordo', s.YELLOW, `✓ Resend: ${t('connected', 'połączono')}`, Date.now()),
+        ...s.say(p, 'koordo', s.YELLOW, `✓ Resend: ${t('connected', 'połączono', 'conectado')}`, Date.now()),
         config: { ...p.config, mcp: [...new Set([...p.config.mcp, 'resend'])] },
       }));
     };
@@ -406,7 +407,7 @@ export function App() {
       update(folder, (p) =>
         p.config.mcp.includes('cloudflare')
           ? p
-          : { ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('agents got its MCP tools', 'agenci dostali narzędzia MCP')}`, Date.now()), config: { ...p.config, mcp: [...p.config.mcp, 'cloudflare'] } },
+          : { ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('agents got its MCP tools', 'agenci dostali narzędzia MCP', 'los agentes tienen sus herramientas MCP')}`, Date.now()), config: { ...p.config, mcp: [...p.config.mcp, 'cloudflare'] } },
       );
     };
     window.addEventListener('cloud-signed-in', cloud);
@@ -488,7 +489,7 @@ export function App() {
     return () => clearInterval(timer);
   }, [readServers]);
 
-  if (!state) return web ? <p className="offline">{offline || t('Connecting…', 'Łączę…')}</p> : null;
+  if (!state) return web ? <p className="offline">{offline || t('Connecting…', 'Łączę…', 'Conectando…')}</p> : null;
   const project = state.projects[state.current];
   const folder = project?.config.folder;
 
@@ -539,14 +540,14 @@ export function App() {
       }
     }
     if (!agent) {
-      update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.'), Date.now()));
+      update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.', 'Elige a quién escribes a la derecha.'), Date.now()));
       return false;
     }
     const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
     if (waits || project.chats[agent.name]?.run !== undefined) {
       update(folder, (p) => {
         const queued = s.queueMine(p, agent.name, text, images, Date.now(), note, reply);
-        return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`), Date.now()) : queued;
+        return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`, `@${agent.name} empezará cuando el cambio actual pase la revisión.`), Date.now()) : queued;
       });
       return true;
     }
@@ -561,7 +562,7 @@ export function App() {
     const { folder } = project.config;
     if (web) return void act('answer', folder, note.id, text), true;
     const to = project.config.agents.some((a) => a.name === note.by) ? note.by : project.selected;
-    if (!sendTo(project, t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`), [], to)) return false;
+    if (!sendTo(project, t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`, `Decisión sobre “${note.text}”: ${text}`), [], to)) return false;
     update(folder, (p) => ({ ...p, channel: 'general', notes: p.notes.map((n) => (n.id === note.id ? { ...n, answer: text } : n)) }));
     return true;
   };
@@ -583,7 +584,7 @@ export function App() {
     const find = (kind: 'programmer' | 'coordinator') => agents.find((a) => s.isRole(a.role, kind));
     const target = (note.kind === 'task' ? find('programmer') : undefined) ?? find('coordinator') ?? agents.find((a) => a.name === project.selected) ?? agents[0];
     if (!target) return;
-    const text = note.kind === 'idea' ? t(`Implement this idea: ${note.text}`, `Zrealizuj ten pomysł: ${note.text}`) : note.text;
+    const text = note.kind === 'idea' ? t(`Implement this idea: ${note.text}`, `Zrealizuj ten pomysł: ${note.text}`, `Implementa esta idea: ${note.text}`) : note.text;
     // pomysł zostaje w #pomysły ze statusem „w toku”; do #budowa przejdzie po zakończeniu pracy
     if (send(text, [], target.name, note.id)) update(folder, (p) => ({ ...p, channel: 'general', selected: target.name }));
   };
@@ -592,13 +593,13 @@ export function App() {
     const target = state.projects[index].config;
     const open = () => setState((st) => st && { ...st, current: index });
     return [
-      { label: t('Open project folder', 'Otwórz folder projektu'), onClick: () => invoke('open_folder', { folder: target.folder }).catch((error) => update(target.folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now()))) },
+      { label: t('Open project folder', 'Otwórz folder projektu', 'Abrir la carpeta del proyecto'), onClick: () => invoke('open_folder', { folder: target.folder }).catch((error) => update(target.folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now()))) },
       'sep',
-      { label: t('Add agent', 'Dodaj agenta'), children: addAgentItems(target, accounts, (c) => (open(), change(target.folder)(c))) },
-      { label: t('Add role…', 'Dodaj rolę…'), onClick: () => (open(), setRole({ name: '', instructions: '' })) },
+      { label: t('Add agent', 'Dodaj agenta', 'Añadir agente'), children: addAgentItems(target, accounts, (c) => (open(), change(target.folder)(c))) },
+      { label: t('Add role…', 'Dodaj rolę…', 'Añadir rol…'), onClick: () => (open(), setRole({ name: '', instructions: '' })) },
       'sep',
       {
-        label: t('Remove from the list (files stay)', 'Usuń z listy (pliki zostają)'),
+        label: t('Remove from the list (files stay)', 'Usuń z listy (pliki zostają)', 'Quitar de la lista (los archivos se quedan)'),
         color: s.RED,
         disabled: state.projects.length < 2,
         onClick: () => remove(index),
@@ -614,7 +615,7 @@ export function App() {
       const next = s.addProject(st, picked, team);
       if (next.projects.length === st.projects.length) return next;
       // projekt dodany ponownie dostaje swoją dawną rozmowę
-      const hint = t('I found no agent program on this computer. Install at least one of them (Claude Code, Codex, OpenCode, Antigravity or Qwen Code), sign in and start Koordo again.', 'Nie znalazłem na tym komputerze żadnego programu agenta. Zainstaluj przynajmniej jeden (Claude Code, Codex, OpenCode, Antigravity albo Qwen Code), zaloguj się i uruchom Koordo ponownie.');
+      const hint = t('I found no agent program on this computer. Install at least one of them (Claude Code, Codex, OpenCode, Antigravity or Qwen Code), sign in and start Koordo again.', 'Nie znalazłem na tym komputerze żadnego programu agenta. Zainstaluj przynajmniej jeden (Claude Code, Codex, OpenCode, Antigravity albo Qwen Code), zaloguj się i uruchom Koordo ponownie.', 'No encontré ningún programa de agentes en este equipo. Instala al menos uno (Claude Code, Codex, OpenCode, Antigravity o Qwen Code), inicia sesión y vuelve a abrir Koordo.');
       return { ...next, projects: next.projects.map((p, i) => {
         if (i !== next.current) return p;
         const restored = s.restore(p, history.current[picked]);
@@ -633,7 +634,7 @@ export function App() {
   onCall.current = (name, raw) => {
     const [first, ...rest] = raw.map((x) => x ?? undefined) as any[];
     if (name === 'event') return void (CARD_EVENTS.includes(first) && window.dispatchEvent(new CustomEvent(first, { detail: rest[0] })));
-    if (name === 'lang') return switchLang(first === 'pl' ? 'pl' : 'en');
+    if (name === 'lang') return switchLang(LANGS.find((id) => id === first) ?? 'en');
     if (name === 'add') return void addFolder(first);
     if (name === 'move') return move(first, rest[0]);
     const index = state?.projects.findIndex((p) => p.config.folder === first) ?? -1;
@@ -669,7 +670,7 @@ export function App() {
           key={p.config.folder}
           className={i === state.current ? 'server active' : 'server'}
           style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
-          aria-label={s.folderName(p.config.folder)}
+          aria-label={s.look(p).waiting ? `${s.folderName(p.config.folder)}: ${t('waiting for you', 'czeka na Ciebie', 'te está esperando')}` : s.folderName(p.config.folder)}
           onMouseEnter={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
             setTip({ i, x: box.right + 14, y: box.top });
@@ -683,6 +684,7 @@ export function App() {
           onContextMenu={(e) => openMenu(e, projectMenu(i))}
         >
           <span><Face folder={p.config.folder} /></span>
+          {s.look(p).waiting > 0 && <i className="dot ask" />}
           {s.runningIds({ projects: [p], current: 0 }).length > 0 ? (
             <i className="dot busy" />
           ) : (
@@ -690,7 +692,7 @@ export function App() {
           )}
         </button>
       ))}
-      <button className="server add" title={t('Add project', 'Dodaj projekt')} onClick={addProject}>
+      <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={addProject}>
         <span>+</span>
       </button>
       {tipped && (
@@ -700,7 +702,7 @@ export function App() {
           {tipped.config.agents.filter((a) => tipped.chats[a.name]?.run !== undefined).map((a) => (
             <span key={a.name} className="working">
               <Avatar name={a.name} color={s.agentColor(tipped.config, a.name)} tool={a.tool} size={20} />
-              {a.name} <em>{t('is working', 'pracuje')}</em>
+              {a.name} <em>{t('is working', 'pracuje', 'está trabajando')}</em>
             </span>
           ))}
         </div>
@@ -708,8 +710,8 @@ export function App() {
       <Usage running={s.runningIds(state).length} />
       {!web && <button
         className={lan ? 'gear phone on' : 'gear phone'}
-        title={t('Phone', 'Telefon')}
-        aria-label={t('Phone', 'Telefon')}
+        title={t('Phone', 'Telefon', 'Teléfono')}
+        aria-label={t('Phone', 'Telefon', 'Teléfono')}
         onClick={(e) => setPhone(phone === undefined ? window.innerHeight - e.currentTarget.getBoundingClientRect().bottom : undefined)}
       >
         <svg viewBox="0 0 24 24">
@@ -719,8 +721,8 @@ export function App() {
       </button>}
       <button
         className="gear"
-        title={clis?.some((c) => c.newer) ? t('Settings: agent updates available', 'Ustawienia: są aktualizacje agentów') : t('Settings', 'Ustawienia')}
-        aria-label={t('Settings', 'Ustawienia')}
+        title={clis?.some((c) => c.newer) ? t('Settings: agent updates available', 'Ustawienia: są aktualizacje agentów', 'Ajustes: hay actualizaciones de agentes') : t('Settings', 'Ustawienia', 'Ajustes')}
+        aria-label={t('Settings', 'Ustawienia', 'Ajustes')}
         onClick={() => setSettings('general')}
       >
         {clis?.some((c) => c.newer) && <i className="dot busy" />}
@@ -731,22 +733,22 @@ export function App() {
       </button>
       {phone !== undefined && (
         <div className="pop" style={{ '--below': `${phone}px` } as React.CSSProperties}>
-          <strong>{t('How do you want to work remotely?', 'W jaki sposób chcesz pracować zdalnie?')}</strong>
+          <strong>{t('How do you want to work remotely?', 'W jaki sposób chcesz pracować zdalnie?', '¿Cómo quieres trabajar a distancia?')}</strong>
           <section>
             <button onClick={toggleLan}>
               <svg viewBox="0 0 24 24">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
               </svg>
-              {lan ? t('Turn off local access', 'Wyłącz dostęp lokalny') : t('Locally', 'Lokalnie')}
+              {lan ? t('Turn off local access', 'Wyłącz dostęp lokalny', 'Desactivar el acceso local') : t('Locally', 'Lokalnie', 'En local')}
             </button>
             {lan ? (
               <>
-                <img className="qr" src={`data:image/svg+xml,${encodeURIComponent(lan.qr)}`} alt={t('QR code with the address for your phone', 'Kod QR z adresem dla telefonu')} />
-                <button className="address" title={t('Open in the browser', 'Otwórz w przeglądarce')} onClick={() => invoke('lan_open')}>{lan.url}</button>
-                <p>{t('Scan it with a phone on the same Wi-Fi. Whoever has this link has full control of Koordo on this computer, and the connection is not encrypted: use it only on a network you trust.', 'Zeskanuj telefonem w tej samej sieci Wi-Fi. Kto ma ten link, ma pełną władzę nad Koordo na tym komputerze, a połączenie nie jest szyfrowane: używaj tylko w zaufanej sieci.')}</p>
+                <img className="qr" src={`data:image/svg+xml,${encodeURIComponent(lan.qr)}`} alt={t('QR code with the address for your phone', 'Kod QR z adresem dla telefonu', 'Código QR con la dirección para tu teléfono')} />
+                <button className="address" title={t('Open in the browser', 'Otwórz w przeglądarce', 'Abrir en el navegador')} onClick={() => invoke('lan_open')}>{lan.url}</button>
+                <p>{t('Scan it with a phone on the same Wi-Fi. Whoever has this link has full control of Koordo on this computer, and the connection is not encrypted: use it only on a network you trust.', 'Zeskanuj telefonem w tej samej sieci Wi-Fi. Kto ma ten link, ma pełną władzę nad Koordo na tym komputerze, a połączenie nie jest szyfrowane: używaj tylko w zaufanej sieci.', 'Escanéalo con un teléfono en la misma Wi-Fi. Quien tenga este enlace controla Koordo en este equipo por completo, y la conexión no está cifrada: úsalo solo en una red de confianza.')}</p>
               </>
             ) : (
-              <p>{lanError || t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi')}</p>
+              <p>{lanError || t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi', 'Desde un teléfono en la misma Wi-Fi')}</p>
             )}
           </section>
           <section>
@@ -755,18 +757,26 @@ export function App() {
                 <circle cx="12" cy="12" r="10" />
                 <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
               </svg>
-              {t('Online', 'Online')}
+              {t('Online', 'Online', 'En línea')}
             </button>
-            <p>{t('From anywhere, with your account', 'Z dowolnego miejsca, przez Twoje konto')}</p>
+            <p>{t('From anywhere, with your account', 'Z dowolnego miejsca, przez Twoje konto', 'Desde cualquier lugar, con tu cuenta')}</p>
           </section>
         </div>
       )}
+      <Notices
+        projects={state.projects}
+        open={(folder, channel) => {
+          setScreen('chat');
+          setState((st) => st && { ...st, current: Math.max(0, st.projects.findIndex((p) => p.config.folder === folder)) });
+          update(folder, (p) => ({ ...p, channel }));
+        }}
+      />
       <UpdateToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}
-          title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej')}
-          aria-label={account.email ?? t('Sign in', 'Zaloguj')}
+          title={account.email ? `${account.email}${account.state === 'online' ? ` · ${t('online', 'połączono', 'en línea')}` : ''}` : t('Sign in for remote work', 'Zaloguj się do pracy zdalnej', 'Inicia sesión para trabajar a distancia')}
+          aria-label={account.email ?? t('Sign in', 'Zaloguj', 'Iniciar sesión')}
           onClick={() => setSettings('account')}
         >
           {account.email ? (
@@ -780,8 +790,8 @@ export function App() {
         </button>
       )}
       {web && (
-        <span className="account online" title={host ?? t('Guest', 'Gość')}>
-          {(host ?? t('Guest', 'Gość'))[0].toUpperCase()}
+        <span className="account online" title={host ?? t('Guest', 'Gość', 'Invitado')}>
+          {(host ?? t('Guest', 'Gość', 'Invitado'))[0].toUpperCase()}
         </span>
       )}
     </nav>
@@ -793,9 +803,9 @@ export function App() {
         {rail}
         <div className="channels" style={{ width }} />
         <main className="pick">
-          <h2>{t('Choose your project', 'Wybierz swój projekt')}</h2>
-          <p>{t('Pick a folder with your code. The team, channels and skills appear after that.', 'Wskaż folder z kodem. Zespół, kanały i skille pojawią się dopiero potem.')}</p>
-          <button onClick={addProject}>{t('Add project', 'Dodaj projekt')}</button>
+          <h2>{t('Choose your project', 'Wybierz swój projekt', 'Elige tu proyecto')}</h2>
+          <p>{t('Pick a folder with your code. The team, channels and skills appear after that.', 'Wskaż folder z kodem. Zespół, kanały i skille pojawią się dopiero potem.', 'Elige una carpeta con tu código. El equipo, los canales y las skills aparecen después.')}</p>
+          <button onClick={addProject}>{t('Add project', 'Dodaj projekt', 'Añadir proyecto')}</button>
         </main>
         <aside className="team" />
         {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
@@ -844,10 +854,10 @@ export function App() {
         ))}
         {web && (
           <div className="me">
-            <span className="account online">{(host ?? t('Guest', 'Gość'))[0].toUpperCase()}</span>
+            <span className="account online">{(host ?? t('Guest', 'Gość', 'Invitado'))[0].toUpperCase()}</span>
             <div>
-              <b>{host ?? t('Guest', 'Gość')}</b>
-              <small>{offline ? t('No connection', 'Brak połączenia') : t('Connected to the computer', 'Połączono z komputerem')}</small>
+              <b>{host ?? t('Guest', 'Gość', 'Invitado')}</b>
+              <small>{offline ? t('No connection', 'Brak połączenia', 'Sin conexión') : t('Connected to the computer', 'Połączono z komputerem', 'Conectado al equipo')}</small>
             </div>
           </div>
         )}
@@ -886,8 +896,8 @@ export function App() {
       />
       {web && (
         <>
-          <button className="back" aria-label={t('Back', 'Wstecz')} onClick={() => setScreen(screen === 'team' ? 'chat' : 'list')}>←</button>
-          <button className="members" aria-label={t('Team', 'Zespół')} onClick={() => setScreen('team')}>👥</button>
+          <button className="back" aria-label={t('Back', 'Wstecz', 'Atrás')} onClick={() => setScreen(screen === 'team' ? 'chat' : 'list')}>←</button>
+          <button className="members" aria-label={t('Team', 'Zespół', 'Equipo')} onClick={() => setScreen('team')}>👥</button>
           {offline && <p className="offline">{offline}</p>}
         </>
       )}

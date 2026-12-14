@@ -67,7 +67,7 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
       className={`mention m-${kind}${member ? ' nick' : ''}`}
       style={style}
       // kliknięcie nicku wybiera agenta; obsługuje je lista wiadomości
-      {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do')}: ${name}` } : {})}
+      {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do', 'Escribir a')}: ${name}` } : {})}
     >
       {kind === 'project' && <i className="tile"><Face folder={name} /></i>}
       {kind === 'program' &&
@@ -96,7 +96,7 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
   return (
     <div className="codebox">
       <pre ref={pre}>{children}</pre>
-      <button className="copy" onClick={copy} title={t('Copy', 'Kopiuj')} aria-label={t('Copy', 'Kopiuj')}>
+      <button className="copy" onClick={copy} title={t('Copy', 'Kopiuj', 'Copiar')} aria-label={t('Copy', 'Kopiuj', 'Copiar')}>
         {done ? (
           <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
         ) : (
@@ -130,7 +130,7 @@ function Step({ step, done }: { step: string; done?: boolean }) {
 function Quote({ reply, known }: { reply: Reply; known: Known }) {
   return (
     <div className="quoted" title={reply.text}>
-      {reply.author === ME ? <b>{t('You', 'Ty')}</b> : <Nick name={reply.author} known={known} />}
+      {reply.author === ME ? <b>{t('You', 'Ty', 'Tú')}</b> : <Nick name={reply.author} known={known} />}
       <span>{reply.text.slice(0, 200)}</span>
     </div>
   );
@@ -178,10 +178,10 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
       <Avatar name={post.author} color={post.color} tool={post.tool} />
       <div className="body">
         <header>
-          <strong style={{ color: post.color }}>{post.author === ME ? t('You', 'Ty') : post.author}</strong>
+          <strong style={{ color: post.color === '#fff' ? 'var(--strong)' : post.color }}>{post.author === ME ? t('You', 'Ty', 'Tú') : post.author}</strong>
           <time>
             {post.time}
-            {post.took !== undefined && ` · ${t('after', 'po')} ${duration(post.took)}`}
+            {post.took !== undefined && ` · ${t('after', 'po', 'en')} ${duration(post.took)}`}
           </time>
         </header>
         {decision && (
@@ -195,7 +195,7 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
           // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
           <details className="card steps">
             <summary>
-              {t('Steps', 'Kroki')}: {post.steps.length}
+              {t('Steps', 'Kroki', 'Pasos')}: {post.steps.length}
               {services(post.steps).map((service) => (
                 <Mark key={service} service={service} />
               ))}
@@ -211,7 +211,7 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
           // zlecenie bywa długie, a jego sens mówi już zdanie nad nim, więc czeka zwinięte
           <details className="card steps order">
             <summary>
-              {t('Task for', 'Zlecenie dla')} <Nick name={to.name} known={known} at />
+              {t('Task for', 'Zlecenie dla', 'Tarea para')} <Nick name={to.name} known={known} at />
             </summary>
             {text}
           </details>
@@ -221,15 +221,15 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
         {post.images?.map((path) => <Shot key={path} path={path} />)}
         {(post.retry || isFailure(post) || again) && (
           <button className={post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
-            ↻ {t('Retry', 'Ponów')}
+            ↻ {t('Retry', 'Ponów', 'Reintentar')}
           </button>
         )}
         {reply && (
-          <button className="reply" title={t('Reply', 'Odpowiedz')} aria-label={t('Reply', 'Odpowiedz')} onClick={() => window.dispatchEvent(new CustomEvent('reply', { detail: post }))}>
+          <button className="reply" title={t('Reply', 'Odpowiedz', 'Responder')} aria-label={t('Reply', 'Odpowiedz', 'Responder')} onClick={() => window.dispatchEvent(new CustomEvent('reply', { detail: post }))}>
             ↩
           </button>
         )}
-        {post.filed && <small className="filed">{t('Saved', 'Zapisano')} → {post.filed}</small>}
+        {post.filed && <small className="filed">{t('Saved', 'Zapisano', 'Guardado')} → {post.filed}</small>}
       </div>
     </article>
   );
@@ -253,14 +253,14 @@ function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool
           <strong style={{ color }}>{name}</strong>
           <time>
             {duration(Math.max(0, Math.floor((now - chat.started) / 1000)))}
-            {queued > 0 && ` · ${t('queued messages', 'wiadomości w kolejce')}: ${queued}`}
+            {queued > 0 && ` · ${t('queued messages', 'wiadomości w kolejce', 'mensajes en cola')}: ${queued}`}
           </time>
         </header>
         <div className="card">
           {done.map((step, i) => (
             <Step key={chat.steps.length - done.length + i} step={step} done />
           ))}
-          <Step step={chat.steps.at(-1) ?? t('Thinking…', 'Myśli…')} />
+          <Step step={chat.steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…')} />
         </div>
       </div>
     </article>
@@ -270,7 +270,7 @@ function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool
 /** Kula ziemska otwiera działającą stronę; adres jest w podpowiedzi. */
 export function Web({ url }: { url: string }) {
   return (
-    <button className="web" title={`${t('Open', 'Otwórz')} ${url}`} aria-label={t('Open the site in the browser', 'Otwórz stronę w przeglądarce')} onClick={() => invoke('open_url', { url })}>
+    <button className="web" title={`${t('Open', 'Otwórz', 'Abrir')} ${url}`} aria-label={t('Open the site in the browser', 'Otwórz stronę w przeglądarce', 'Abrir el sitio en el navegador')} onClick={() => invoke('open_url', { url })}>
       <svg viewBox="0 0 16 16">
         <circle cx="8" cy="8" r="6.4" />
         <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
@@ -286,7 +286,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   useLayoutEffect(() => {
     out.current!.scrollTop = out.current!.scrollHeight;
   });
-  const [light, status] = server.url ? ['on', t('running', 'działa')] : server.installing ? ['busy', t('installing packages…', 'instaluję paczki…')] : server.running ? ['busy', t('starting…', 'startuje…')] : ['off', t('did not start', 'nie wstała')];
+  const [light, status] = server.url ? ['on', t('running', 'działa', 'en marcha')] : server.installing ? ['busy', t('installing packages…', 'instaluję paczki…', 'instalando paquetes…')] : server.running ? ['busy', t('starting…', 'startuje…', 'arrancando…')] : ['off', t('did not start', 'nie wstała', 'no arrancó')];
   return (
     <div className="console">
       {/* przy instalacji widać postęp, a gdy nie wstał, dlaczego */}
@@ -300,7 +300,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
       </details>
       <div className="tools">
         {server.url && <Web url={server.url} />}
-        <button className="close" title={server.running ? t('Stop server', 'Wyłącz serwer') : t('Close', 'Zamknij')} aria-label={t('Stop server', 'Wyłącz serwer')} onClick={stop}>
+        <button className="close" title={server.running ? t('Stop server', 'Wyłącz serwer', 'Parar el servidor') : t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Stop server', 'Wyłącz serwer', 'Parar el servidor')} onClick={stop}>
           ✕
         </button>
       </div>
@@ -333,8 +333,8 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
         </header>
         <div className="card cloud">
           <div className="title">
-            {t('Ready to ship', 'Gotowe do wysłania')}
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            {t('Ready to ship', 'Gotowe do wysłania', 'Listo para publicar')}
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
@@ -345,12 +345,12 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
               text={
                 <>
                   <Mark service={kind === 'cloud' ? 'cloudflare' : 'github'} />
-                  {kind === 'cloud' ? 'Cloudflare' : auto ? t('GitHub, the site updates too', 'GitHub, strona też się zaktualizuje') : 'GitHub'}
+                  {kind === 'cloud' ? 'Cloudflare' : auto ? t('GitHub, the site updates too', 'GitHub, strona też się zaktualizuje', 'GitHub, y el sitio también se actualiza') : 'GitHub'}
                 </>
               }
             >
               <button className="action" onClick={() => open(kind)}>
-                {kind === 'cloud' ? t('Deploy', 'Wdróż') : t('Send', 'Wyślij')}
+                {kind === 'cloud' ? t('Deploy', 'Wdróż', 'Desplegar') : t('Send', 'Wyślij', 'Enviar')}
               </button>
             </Row>
           ))}
@@ -472,7 +472,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
     >
       <div className="header">
         <span className="hash">#</span>
-        {t('general', 'ogólny')}
+        {t('general', 'ogólny', 'general')}
       </div>
       <div
         className="messages"
@@ -487,13 +487,13 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         {project.posts.length === 0 && (
           <div className="welcome">
             <span>#</span>
-            <h2>{t('Welcome to #general', 'Witaj na #ogólny')}</h2>
-            <p>{t('Write anything. Ideas, tasks and questions find their own channels.', 'Pisz, co chcesz. Pomysły, zadania i pytania same trafią na swoje kanały.')}</p>
+            <h2>{t('Welcome to #general', 'Witaj na #ogólny', 'Te damos la bienvenida a #general')}</h2>
+            <p>{t('Write anything. Ideas, tasks and questions find their own channels.', 'Pisz, co chcesz. Pomysły, zadania i pytania same trafią na swoje kanały.', 'Escribe lo que sea. Las ideas, las tareas y las preguntas encuentran su propio canal.')}</p>
           </div>
         )}
         {hidden > 0 && (
           <button className="older" onClick={() => setLimits((l) => ({ ...l, [project.config.folder]: limit + PAGE }))}>
-            {t('Show older', 'Pokaż starsze')} ({hidden})
+            {t('Show older', 'Pokaż starsze', 'Ver anteriores')} ({hidden})
           </button>
         )}
         {project.posts.slice(hidden).map((post, i) => (
@@ -520,13 +520,13 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
                   <Mark service="github" />
                   GitHub
                 </div>
-                <Row state="done" text={t('Code sent', 'Kod wysłany')} />
+                <Row state="done" text={t('Code sent', 'Kod wysłany', 'Código enviado')} />
                 <Row
                   state="now"
                   text={
                     <>
                       <Mark service={project.auto ? 'cloudflare' : 'github'} />
-                      {project.auto ? t('Cloudflare is building and deploying…', 'Cloudflare buduje i wdraża…') : t('GitHub is running its checks…', 'GitHub sprawdza kod…')}
+                      {project.auto ? t('Cloudflare is building and deploying…', 'Cloudflare buduje i wdraża…', 'Cloudflare está compilando y desplegando…') : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
                     </>
                   }
                 />
@@ -537,7 +537,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         {project.checking && (
           <div className="checking">
             <span className="dots"><i /><i /><i /></span>
-            <span className="shimmer">{t('koordo is checking the work of', 'koordo sprawdza pracę:')} {project.checking.job.author}</span>
+            <span className="shimmer">{t('koordo is checking the work of', 'koordo sprawdza pracę:', 'koordo está comprobando el trabajo de')} {project.checking.job.author}</span>
           </div>
         )}
         {
@@ -563,7 +563,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             {images.map((path) => (
               <div key={path}>
                 <Shot path={path} />
-                <button className="remove" title={t('Remove', 'Usuń')} aria-label={t('Remove image', 'Usuń obraz')} onClick={() => setImages(project.config.folder, (old) => old.filter((x) => x !== path))}>
+                <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove image', 'Usuń obraz', 'Quitar imagen')} onClick={() => setImages(project.config.folder, (old) => old.filter((x) => x !== path))}>
                   ✕
                 </button>
               </div>
@@ -574,7 +574,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         {replying && (
           <div className="replying">
             <Quote reply={replying} known={known} />
-            <button title={t('Cancel reply (Esc)', 'Anuluj odpowiedź (Esc)')} aria-label={t('Cancel reply', 'Anuluj odpowiedź')} onClick={() => setReplying()}>
+            <button title={t('Cancel reply (Esc)', 'Anuluj odpowiedź (Esc)', 'Cancelar respuesta (Esc)')} aria-label={t('Cancel reply', 'Anuluj odpowiedź', 'Cancelar respuesta')} onClick={() => setReplying()}>
               ✕
             </button>
           </div>
@@ -600,8 +600,8 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           value={draft}
           placeholder={
             busy
-              ? t('is working… write anyway, it will get this next', 'pracuje… pisz śmiało, dostanie to zaraz po')
-              : t('Message… (Shift+Enter: new line)', 'Napisz… (Shift+Enter: nowa linia)')
+              ? t('is working… write anyway, it will get this next', 'pracuje… pisz śmiało, dostanie to zaraz po', 'está trabajando… escribe igualmente, lo recibirá después')
+              : t('Message… (Shift+Enter: new line)', 'Napisz… (Shift+Enter: nowa linia)', 'Mensaje… (Shift+Enter: nueva línea)')
           }
           onChange={(e) => (setDraft(e.target.value), watch(e.target.value, e.target.selectionStart))}
           onBlur={() => setAt(null)}
@@ -625,9 +625,9 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             submit();
           }}
         />
-        <button className="send" title={t('Send', 'Wyślij')} aria-label={t('Send', 'Wyślij')} onClick={submit}>➤</button>
+        <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} onClick={submit}>➤</button>
         {(working.length > 0 || project.checking) && (
-          <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko')} onClick={stopAll}>
+          <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onClick={stopAll}>
             ■
           </button>
         )}

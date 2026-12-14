@@ -76,43 +76,43 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
           <div className="title">
             <Mark service="vercel" />
             Vercel
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {loggedIn === undefined ? (
-            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…')} />
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano')} />
+            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
           ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…')} />
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
-            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto')}>
+            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
-                {t('Sign in', 'Zaloguj')}
+                {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
             </Row>
           )}
 
           {doing === 'deploy' ? (
-            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
+            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
           ) : url !== null && failed?.step !== 'deploy' ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone')}>
+            <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
               <span className="after">
                 {url && <Web url={url} />}
                 {loggedIn && (
                   <button className="action" disabled={busy} onClick={deploy}>
-                    {t('Deploy again', 'Wdróż ponownie')}
+                    {t('Deploy again', 'Wdróż ponownie', 'Desplegar de nuevo')}
                   </button>
                 )}
               </span>
             </Row>
           ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Deployment', 'Wdrożenie')}>
+            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Deployment', 'Wdrożenie', 'Despliegue')}>
               {loggedIn && (
                 <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy', 'Wdróż')}
+                  {t('Deploy', 'Wdróż', 'Desplegar')}
                 </button>
               )}
             </Row>
@@ -120,15 +120,15 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
 
           {url !== null &&
             (connected ? (
-              <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>} />
+              <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na', 'Se despliega solo cuando haces push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>} />
             ) : waiting ? (
-              <Row state="now" text={t('Waiting for the GitHub repository…', 'Czekam na repozytorium na GitHubie…')} />
+              <Row state="now" text={t('Waiting for the GitHub repository…', 'Czekam na repozytorium na GitHubie…', 'Esperando el repositorio de GitHub…')} />
             ) : doing === 'connect' ? (
-              <Row state="now" text={t('Connecting the repository…', 'Łączę repozytorium…')} />
+              <Row state="now" text={t('Connecting the repository…', 'Łączę repozytorium…', 'Conectando el repositorio…')} />
             ) : (
-              <Row state={failed?.step === 'connect' ? 'failed' : 'wait'} text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na')} <Mark service="github" />{t('GitHub', 'GitHuba')}</>}>
+              <Row state={failed?.step === 'connect' ? 'failed' : 'wait'} text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na', 'Desplegar tras cada push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>}>
                 <button className="action" onClick={turnOn}>
-                  {t('Turn on', 'Włącz')}
+                  {t('Turn on', 'Włącz', 'Activar')}
                 </button>
               </Row>
             ))}

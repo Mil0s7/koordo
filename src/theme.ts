@@ -1,0 +1,17 @@
+// Motyw okna: kolory siedzą w styles.css, tu tylko wybór i pasek tytułu systemu.
+import { invoke } from '@tauri-apps/api/core';
+import { web } from './web.ts';
+
+const THEMES = ['dark', 'plum', 'light'] as const;
+export type Theme = (typeof THEMES)[number];
+export const theme = (): Theme => THEMES.find((id) => id === localStorage.getItem('koordo.theme')) ?? 'dark';
+
+export function applyTheme() {
+  document.documentElement.dataset.theme = theme();
+  if (!web) invoke('set_theme', { theme: theme() }).catch(console.error);
+}
+
+export function setTheme(next: Theme) {
+  localStorage.setItem('koordo.theme', next);
+  applyTheme();
+}

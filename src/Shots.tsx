@@ -23,14 +23,14 @@ export function Shot({ path }: { path: string }) {
       reader.readAsDataURL(new Blob([new Uint8Array(bytes)], { type: mime }));
     });
   }, [path]);
-  if (!src) return <small className="filed">{t('image', 'obraz')}: {path}</small>;
+  if (!src) return <small className="filed">{t('image', 'obraz', 'imagen')}: {path}</small>;
   return (
     <>
-      <button className="shot" title={t('Enlarge', 'Powiększ')} onClick={() => full.current!.showModal()}>
-        <img src={src} alt={t('Attached image', 'Załączony obraz')} />
+      <button className="shot" title={t('Enlarge', 'Powiększ', 'Ampliar')} onClick={() => full.current!.showModal()}>
+        <img src={src} alt={t('Attached image', 'Załączony obraz', 'Imagen adjunta')} />
       </button>
       <dialog className="full" ref={full} onClick={() => full.current!.close()}>
-        <img src={src} alt={t('Attached image', 'Załączony obraz')} />
+        <img src={src} alt={t('Attached image', 'Załączony obraz', 'Imagen adjunta')} />
       </dialog>
     </>
   );

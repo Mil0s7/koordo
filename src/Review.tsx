@@ -26,24 +26,24 @@ export function Review({ folder, order, known }: { folder: string; order: Order;
           <strong>koordo</strong>
         </header>
         <div className="card cloud">
-          <div className="title">{t('Review', 'Recenzja')}</div>
-          <Row state="done" text={<>{t('Done by', 'Zrobione przez')} <Nick name={order.job?.author ?? ''} known={known} />{order.job?.marks ? ` · ${order.job.marks}` : ''}</>} />
-          <Row state="wait" text={<>{t('Should it be checked by', 'Czy ma to sprawdzić')} <Nick name={order.to} known={known} />?</>} />
+          <div className="title">{t('Review', 'Recenzja', 'Revisión')}</div>
+          <Row state="done" text={<>{t('Done by', 'Zrobione przez', 'Hecho por')} <Nick name={order.job?.author ?? ''} known={known} />{order.job?.marks ? ` · ${order.job.marks}` : ''}</>} />
+          <Row state="wait" text={<>{t('Should it be checked by', 'Czy ma to sprawdzić', '¿Quieres que lo revise')} <Nick name={order.to} known={known} />?</>} />
           <div className="row">
             <label className="step">
               <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
-              <span>{t('Always review from now on, do not ask', 'Od teraz zawsze rób recenzję, nie pytaj')}</span>
+              <span>{t('Always review from now on, do not ask', 'Od teraz zawsze rób recenzję, nie pytaj', 'Revisar siempre a partir de ahora, sin preguntar')}</span>
             </label>
           </div>
           <div className="fields">
             <button className="action" onClick={() => choose('light')}>
-              {t('Quick check', 'Sprawdź lekko')}
+              {t('Quick check', 'Sprawdź lekko', 'Revisión rápida')}
             </button>
             <button className="action" onClick={() => choose('deep')}>
-              {t('Thorough check', 'Sprawdź dokładnie')}
+              {t('Thorough check', 'Sprawdź dokładnie', 'Revisión a fondo')}
             </button>
             <button className="action" disabled={always} onClick={() => choose('skip')}>
-              {t('Skip', 'Pomiń')}
+              {t('Skip', 'Pomiń', 'Omitir')}
             </button>
           </div>
         </div>

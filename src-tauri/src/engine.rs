@@ -6,15 +6,23 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Język komunikatów i instrukcji dla agentów; okno ustawia go przy starcie.
-pub static POLISH: AtomicBool = AtomicBool::new(false);
+pub static LANG: AtomicU8 = AtomicU8::new(0);
 
-pub fn tr(en: &'static str, pl: &'static str) -> &'static str {
-    if POLISH.load(Ordering::Relaxed) { pl } else { en }
+pub fn set_lang(code: &str) {
+    LANG.store(match code { "pl" => 1, "es" => 2, _ => 0 }, Ordering::Relaxed);
+}
+
+pub fn tr(en: &'static str, pl: &'static str, es: &'static str) -> &'static str {
+    match LANG.load(Ordering::Relaxed) {
+        1 => pl,
+        2 => es,
+        _ => en,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,6 +102,7 @@ pub struct Config {
 }
 
 const PROGRAMMER: &str = "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.";
+const PROGRAMMER_ES: &str = "Escribes y corriges código, y tras un cambio compruebas que funciona.";
 /// Dawna domyślna instrukcja z czasów, gdy agenci tylko czytali; niezmienioną podmieniamy przy wczytaniu.
 const PLANNER: &str = "Planujesz i opisujesz implementację: które pliki zmienić i jak.";
 
@@ -106,7 +115,7 @@ fn default_config() -> Config {
         effort: effort.into(),
         role: role.into(),
     };
-    let (coordinator, programmer, reviewer) = (tr("Coordinator", "Koordynator"), tr("Programmer", "Programista"), tr("Reviewer", "Recenzent"));
+    let (coordinator, programmer, reviewer) = (tr("Coordinator", "Koordynator", "Coordinador"), tr("Programmer", "Programista", "Programador"), tr("Reviewer", "Recenzent", "Revisor"));
     Config {
         folder: ".".into(),
         mcp: Vec::new(),
@@ -115,11 +124,11 @@ fn default_config() -> Config {
                 coordinator,
                 tr(
                     "You are an experienced programmer and the project coordinator. Propose concrete ideas, settle small things yourself and say what you picked, and ask about big decisions one at a time.",
-                    "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej.",
+                    "Jesteś doświadczonym programistą i koordynatorem projektu. Proponuj konkretne pomysły, drobiazgi rozstrzygaj sam i mów, co wybrałeś, a o duże decyzje pytaj po jednej.", "Eres un programador con experiencia y el coordinador del proyecto. Propón ideas concretas, resuelve tú los detalles y di qué elegiste, y pregunta las decisiones grandes de una en una.",
                 ),
             ),
-            role(programmer, tr("You write and fix code, and after a change you check that it works.", PROGRAMMER)),
-            role(reviewer, tr("You look for bugs and risks in code and plans. You are specific.", "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie.")),
+            role(programmer, tr("You write and fix code, and after a change you check that it works.", PROGRAMMER, PROGRAMMER_ES)),
+            role(reviewer, tr("You look for bugs and risks in code and plans. You are specific.", "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie.", "Buscas errores y riesgos en el código y en los planes. Eres concreto.")),
         ],
         agents: vec![
             agent(Tool::Claude, "sonnet", "medium", coordinator),
@@ -172,7 +181,7 @@ pub fn save(projects: &[Config], path: &Path) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, text)
         .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| format!("{} {}: {e}", tr("Could not save", "Nie udało się zapisać"), path.display()))
+        .map_err(|e| format!("{} {}: {e}", tr("Could not save", "Nie udało się zapisać", "No se pudo guardar"), path.display()))
 }
 
 impl Config {
@@ -192,7 +201,7 @@ impl Config {
             let tool = Tool::ALL
                 .into_iter()
                 .find(|t| a["narzedzie"] == t.name())
-                .ok_or_else(|| format!("koordo.json: {} {}", tr("unknown tool", "nieznane narzędzie"), a["narzedzie"]))?;
+                .ok_or_else(|| format!("koordo.json: {} {}", tr("unknown tool", "nieznane narzędzie", "herramienta desconocida"), a["narzedzie"]))?;
             agents.push(Agent {
                 name: get(&a["nazwa"]),
                 tool,
@@ -213,15 +222,15 @@ impl Config {
         let unique = |names: Vec<&str>, what: &str| {
             for (i, name) in names.iter().enumerate() {
                 if name.trim().is_empty() {
-                    return Err(format!("{what} {}", tr("needs a name.", "musi mieć nazwę.")));
+                    return Err(format!("{what} {}", tr("needs a name.", "musi mieć nazwę.", "necesita un nombre.")));
                 }
                 if names[..i].contains(name) {
-                    return Err(format!("{what} „{name}” {}", tr("already exists.", "już istnieje.")));
+                    return Err(format!("{what} „{name}” {}", tr("already exists.", "już istnieje.", "ya existe.")));
                 }
             }
             Ok(())
         };
-        unique(self.roles.iter().map(|r| r.name.as_str()).collect(), tr("Role", "Rola"))?;
+        unique(self.roles.iter().map(|r| r.name.as_str()).collect(), tr("Role", "Rola", "Rol"))?;
         unique(self.agents.iter().map(|a| a.name.as_str()).collect(), "Agent")
     }
 
@@ -261,20 +270,20 @@ fn step(tool: &str, input: &Value) -> Event {
         return Event::Activity(format!("{server}: {name}"));
     }
     let verb = match tool.to_lowercase().as_str() {
-        "read" | "read_file" | "view_file" => tr("Reads", "Czyta"),
-        "glob" | "list" | "list_dir" | "find_by_name" => tr("Looks for files", "Szuka plików"),
-        "grep" | "grep_search" => tr("Searches code", "Szuka w kodzie"),
-        "edit" | "patch" | "replace_file_content" | "multi_replace_file_content" | "sed_file" => tr("Edits", "Zmienia"),
-        "write" | "write_file" | "write_to_file" => tr("Writes", "Pisze"),
-        "bash" | "shell" | "powershell" | "command_execution" | "run_command" => tr("Runs", "Uruchamia"),
-        "reasoning" => tr("Thinks", "Myśli"),
+        "read" | "read_file" | "view_file" => tr("Reads", "Czyta", "Lee"),
+        "glob" | "list" | "list_dir" | "find_by_name" => tr("Looks for files", "Szuka plików", "Busca archivos"),
+        "grep" | "grep_search" => tr("Searches code", "Szuka w kodzie", "Busca en el código"),
+        "edit" | "patch" | "replace_file_content" | "multi_replace_file_content" | "sed_file" => tr("Edits", "Zmienia", "Edita"),
+        "write" | "write_file" | "write_to_file" => tr("Writes", "Pisze", "Escribe"),
+        "bash" | "shell" | "powershell" | "command_execution" | "run_command" => tr("Runs", "Uruchamia", "Ejecuta"),
+        "reasoning" => tr("Thinks", "Myśli", "Piensa"),
         "file_change" => {
             let paths = input["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str());
             let names: Vec<&str> = paths.filter_map(|p| p.rsplit(['/', '\\']).next()).collect();
-            return Event::Activity(format!("{}: {}", tr("Edits", "Zmienia"), names.join(", ")));
+            return Event::Activity(format!("{}: {}", tr("Edits", "Zmienia", "Edita"), names.join(", ")));
         }
-        "skill" => return Event::Activity(format!("{}: {}", tr("Uses skill", "Używa skilla"), input["skill"].as_str().unwrap_or("?"))),
-        _ => return Event::Activity(format!("{}: {tool}", tr("Uses", "Używa"))),
+        "skill" => return Event::Activity(format!("{}: {}", tr("Uses skill", "Używa skilla", "Usa la skill"), input["skill"].as_str().unwrap_or("?"))),
+        _ => return Event::Activity(format!("{}: {tool}", tr("Uses", "Używa", "Usa"))),
     };
     let path = ["file_path", "filePath", "Path"].iter().find_map(|key| input[*key].as_str());
     // ze ścieżki wystarczy nazwa pliku
@@ -319,7 +328,7 @@ fn close_after_answer(child: Arc<Mutex<Child>>, over: Arc<Mutex<Option<std::time
 fn parse(tool: Tool, line: &str) -> Vec<Event> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let error = |v: &Value| vec![Event::Error(v.as_str().unwrap_or(tr("unknown error", "nieznany błąd")).into())];
+    let error = |v: &Value| vec![Event::Error(v.as_str().unwrap_or(tr("unknown error", "nieznany błąd", "error desconocido")).into())];
     if tool == Tool::Agy {
         return parse_agy(&v);
     }
@@ -369,7 +378,7 @@ fn parse_agy(v: &Value) -> Vec<Event> {
             let answer = text(&v["result"]["response"]);
             if answer.trim().is_empty() { vec![] } else { vec![Event::Text(answer.trim().to_string())] }
         }
-        "result" => vec![Event::Error(v["result"]["error"].as_str().unwrap_or(tr("unknown error", "nieznany błąd")).lines().next().unwrap_or_default().into())],
+        "result" => vec![Event::Error(v["result"]["error"].as_str().unwrap_or(tr("unknown error", "nieznany błąd", "error desconocido")).lines().next().unwrap_or_default().into())],
         _ => vec![],
     }
 }
@@ -480,7 +489,7 @@ pub fn cli_update(tool: Tool) -> Result<Cli, String> {
             let text = [output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n");
             let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(3).collect();
             lines.reverse();
-            Err(format!("{} {}: {}", tr("Could not update", "Nie udało się zaktualizować"), tool.title(), lines.join(" ")))
+            Err(format!("{} {}: {}", tr("Could not update", "Nie udało się zaktualizować", "No se pudo actualizar"), tool.title(), lines.join(" ")))
         }
     }
 }
@@ -846,7 +855,7 @@ pub fn guard() -> i32 {
             "{}",
             tr(
                 "Blocked by koordo: your role does not write files, not even through commands. Only reading commands work here (ls, cat, rg, grep, git status/diff/log/show). Hand every change to the Programmer.",
-                "Zablokowane przez koordo: Twoja rola nie pisze plików, także przez polecenia. Działają tu tylko polecenia czytające (ls, cat, rg, grep, git status/diff/log/show). Każdą zmianę zlecaj Programiście.",
+                "Zablokowane przez koordo: Twoja rola nie pisze plików, także przez polecenia. Działają tu tylko polecenia czytające (ls, cat, rg, grep, git status/diff/log/show). Każdą zmianę zlecaj Programiście.", "Bloqueado por koordo: tu rol no escribe archivos, ni siquiera mediante comandos. Aquí solo funcionan los comandos de lectura (ls, cat, rg, grep, git status/diff/log/show). Entrega cada cambio al Programador.",
             )
         );
         return 2;
@@ -859,7 +868,7 @@ pub fn guard() -> i32 {
         "{} ```koordo {{\"uruchom\": true}} ```.",
         tr(
             "Blocked by koordo: the app itself starts servers, opens windows, signs in, deploys and pushes to GitHub, when the user clicks. Do not try another way; write one sentence and end with the block",
-            "Zablokowane przez koordo: serwer, okna, logowanie, wdrożenie i wysyłkę na GitHuba robi sam program, gdy użytkownik kliknie. Nie próbuj inaczej; napisz jedno zdanie i zakończ blokiem",
+            "Zablokowane przez koordo: serwer, okna, logowanie, wdrożenie i wysyłkę na GitHuba robi sam program, gdy użytkownik kliknie. Nie próbuj inaczej; napisz jedno zdanie i zakończ blokiem", "Bloqueado por koordo: es la propia app la que arranca servidores, abre ventanas, inicia sesión, despliega y hace push a GitHub cuando el usuario hace clic. No busques otra forma; escribe una frase y termina con el bloque",
         )
     );
     2
@@ -867,7 +876,7 @@ pub fn guard() -> i32 {
 
 fn guard_settings(read_only: bool) -> Option<String> {
     let exe = std::env::current_exe().ok()?.to_string_lossy().replace('\\', "/");
-    let hook = serde_json::json!({ "type": "command", "command": format!("\"{exe}\" --guard {}{}", tr("en", "pl"), if read_only { " ro" } else { "" }) });
+    let hook = serde_json::json!({ "type": "command", "command": format!("\"{exe}\" --guard {}{}", tr("en", "pl", "es"), if read_only { " ro" } else { "" }) });
     Some(serde_json::json!({ "hooks": { "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [hook] }] } }).to_string())
 }
 
@@ -1032,6 +1041,28 @@ Gdy użytkownik chce włączyć, uruchomić albo zobaczyć projekt lub stronę, 
 {"uruchom": true}
 ```"#;
 
+const CHANNELS_ES: &str = r#"
+La app tiene los canales #ideas, #desarrollo y #decisiones. Cuando de la conversación salga algo nuevo que apartar, termina tu respuesta con este bloque (omite las listas vacías):
+```koordo
+{"pomysly":["una propuesta suelta"],"zadania":["lo que pide el usuario y aún no has hecho"],"decyzje":[{"pytanie":"qué necesitas que responda el usuario","opcje":["A","B"]}]}
+```
+La app lee el bloque y el usuario no lo ve, así que no lo menciones, y escribe también en tu respuesta lo que preguntas. Después de preguntar, para: no empieces ni encargues trabajo que dependa de la respuesta; el usuario responde con los botones bajo tu mensaje y entonces continúas. La charla normal no necesita bloque. No repitas cosas ya guardadas."#;
+
+const SERVER_ES: &str = r#"
+Cuando el usuario quiera arrancar, ejecutar o ver el proyecto o el sitio, NO arranques el servidor tú mismo: ni en segundo plano, ni en una ventana aparte, ni en un navegador. Lo arranca la app (el script dev o start de package.json), lo muestra a la derecha en "Proyecto" como "Sitio" con su dirección, y allí se para. Escribe una frase y termina con el bloque:
+```koordo
+{"uruchom": true}
+```"#;
+
+const DELETE_ES: &str = r#"
+No puedes borrar archivos tú mismo. Para borrar archivos o carpetas del proyecto, termina tu respuesta con el bloque de abajo; la app los elimina enseguida y guarda una copia. No los vacíes ni los sobrescribas en su lugar, y no pidas al usuario que los borre.
+```koordo
+{"usun": ["ruta/relativa"]}
+```"#;
+
+const COMMIT_ES: &str = r#"
+Siempre que hayas cambiado archivos, pon en el bloque un mensaje de commit: {"commit": "..."}. Siempre en inglés, en imperativo, de 72 caracteres como máximo, y que diga en concreto qué ha cambiado para el usuario del proyecto, p. ej. "Add a navbar with the logo and a GitHub link". Nunca solo nombres de archivos ni palabras como "update" o "changes"."#;
+
 /// `on_event` dostaje zdarzenia z wątku w tle; ostatnie to zawsze `Done`.
 pub fn start(
     folder: &Path,
@@ -1044,7 +1075,7 @@ pub fn start(
     on_event: impl Fn(Event) + Send + 'static,
 ) -> Result<Run, String> {
     let tool = agent.tool;
-    let role = if agent.role.is_empty() { tr("programming helper", "pomocnik programisty") } else { &agent.role };
+    let role = if agent.role.is_empty() { tr("programming helper", "pomocnik programisty", "ayudante de programación") } else { &agent.role };
     let mut all = mcp::servers(folder);
     // token tylko wtedy, gdy serwer Supabase jest włączony (czytanie trwa chwilę)
     if enabled.iter().any(|n| n == "supabase") {
@@ -1062,36 +1093,36 @@ pub fn start(
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
     let mut system = format!(
         "{}: {role}. {instructions}\n{}",
-        tr("Your role", "Twoja rola"),
+        tr("Your role", "Twoja rola", "Tu rol"),
         tr(
             "You talk in a chat that renders markdown; answer in the language the user writes in. You may read and change files in the project folder. When the user asks you to build or fix something, do it right away and do not stop at a plan. Folders outside the project are read-only. Ask before anything irreversible (deleting, push, deploy). Leave nothing running in the background: close a server you needed for testing before you answer. Your turn ends with your reply and nothing happens after it: never say you will come back later; do the whole task now and reply with the results.",
-            "Rozmawiasz po polsku w czacie, który renderuje markdown. Możesz czytać i zmieniać pliki w folderze projektu. Gdy użytkownik prosi, żeby coś zbudować lub poprawić, zrób to od razu i nie kończ na planie. Foldery spoza projektu są tylko do czytania. Przed rzeczami nieodwracalnymi (kasowanie, push, wdrożenie) zapytaj. Nie zostawiaj niczego w tle: serwer potrzebny do sprawdzenia zamknij przed odpowiedzią. Twoja tura kończy się z odpowiedzią i nic się po niej nie dzieje: nie pisz, że wrócisz za chwilę; zrób całe zadanie teraz i odpowiedz wynikami.",
+            "Rozmawiasz po polsku w czacie, który renderuje markdown. Możesz czytać i zmieniać pliki w folderze projektu. Gdy użytkownik prosi, żeby coś zbudować lub poprawić, zrób to od razu i nie kończ na planie. Foldery spoza projektu są tylko do czytania. Przed rzeczami nieodwracalnymi (kasowanie, push, wdrożenie) zapytaj. Nie zostawiaj niczego w tle: serwer potrzebny do sprawdzenia zamknij przed odpowiedzią. Twoja tura kończy się z odpowiedzią i nic się po niej nie dzieje: nie pisz, że wrócisz za chwilę; zrób całe zadanie teraz i odpowiedz wynikami.", "Hablas en un chat que muestra markdown; responde en el idioma en que escriba el usuario. Puedes leer y cambiar archivos en la carpeta del proyecto. Cuando el usuario pida construir o arreglar algo, hazlo enseguida y no te quedes en un plan. Las carpetas fuera del proyecto son de solo lectura. Pregunta antes de cualquier cosa irreversible (borrar, push, despliegue). No dejes nada ejecutándose en segundo plano: cierra el servidor que hayas necesitado para probar antes de responder. Tu turno termina con tu respuesta y después no pasa nada: nunca digas que volverás más tarde; haz toda la tarea ahora y responde con los resultados.",
         )
     );
-    system += tr(CHANNELS_EN, CHANNELS_PL);
-    system += tr(SERVER_EN, SERVER_PL);
-    system += tr(COMMIT_EN, COMMIT_PL);
+    system += tr(CHANNELS_EN, CHANNELS_PL, CHANNELS_ES);
+    system += tr(SERVER_EN, SERVER_PL, SERVER_ES);
+    system += tr(COMMIT_EN, COMMIT_PL, COMMIT_ES);
     system += tr(
         " There are no slash commands here (such as /add-dir). The user shares a folder outside the project by writing its full path in a message (in quotes if it has spaces).",
-        " Nie ma tu komend ze slashem (np. /add-dir). Folder spoza projektu użytkownik udostępnia, wpisując w wiadomości jego pełną ścieżkę (ze spacjami: w cudzysłowie).",
+        " Nie ma tu komend ze slashem (np. /add-dir). Folder spoza projektu użytkownik udostępnia, wpisując w wiadomości jego pełną ścieżkę (ze spacjami: w cudzysłowie).", " Aquí no hay comandos con barra (como /add-dir). El usuario comparte una carpeta de fuera del proyecto escribiendo su ruta completa en un mensaje (entre comillas si tiene espacios).",
     );
     if tool == Tool::OpenCode && !hands_off(&system) {
-        system += tr(DELETE_EN, DELETE_PL);
+        system += tr(DELETE_EN, DELETE_PL, DELETE_ES);
     }
     if !on.is_empty() {
         let names: Vec<&str> = on.iter().map(|s| s.name.as_str()).collect();
         system += &format!(
             " {}: {}. {}",
-            tr("You also have MCP tools", "Masz też narzędzia MCP"),
+            tr("You also have MCP tools", "Masz też narzędzia MCP", "También tienes herramientas MCP"),
             names.join(", "),
-            tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.")
+            tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.", "Pide permiso antes de cambiar nada con ellas.")
         );
     }
     // bez przypomnienia agent pisze z pamięci i po narzędzie nie sięga
     if on.iter().any(|s| s.name == mcp::DOCS) {
         system += tr(
             " Before you write code against a library or framework, look up its current documentation with the context7 tools.",
-            " Zanim napiszesz kod korzystający z biblioteki lub frameworka, sprawdź jej aktualną dokumentację narzędziami context7.",
+            " Zanim napiszesz kod korzystający z biblioteki lub frameworka, sprawdź jej aktualną dokumentację narzędziami context7.", " Antes de escribir código con una librería o un framework, consulta su documentación actual con las herramientas context7.",
         );
     }
     // Claude i Qwen mają osobny parametr na instrukcję. Pozostałym dokładamy ją do każdej wiadomości,
@@ -1099,10 +1130,10 @@ pub fn start(
     // ponytail: kilkaset tokenów na wiadomość; wysyłać tylko po zmianie, gdyby zaczęło to ważyć
     let prompt = match tool {
         Tool::Claude | Tool::Qwen => prompt.to_string(),
-        _ => format!("{system}\n\n{}:\n{prompt}", tr("The user's message", "Wiadomość użytkownika")),
+        _ => format!("{system}\n\n{}:\n{prompt}", tr("The user's message", "Wiadomość użytkownika", "Mensaje del usuario")),
     };
     let agy = if tool == Tool::Agy {
-        mcp::agy_dir(&on).map_err(|e| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP")))?
+        mcp::agy_dir(&on).map_err(|e| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP", "No se pudieron preparar los servidores MCP")))?
     } else {
         None
     };
@@ -1118,7 +1149,7 @@ pub fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("{} {}: {e}", tr("Could not start", "Nie udało się uruchomić"), tool.name()))?;
+        .map_err(|e| format!("{} {}: {e}", tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar"), tool.name()))?;
     // Prompt idzie przez stdin, żeby Windows nie psuł cudzysłowów i długich tekstów.
     let mut stdin = child.stdin.take().expect("stdin jest potokiem");
     let stdout = child.stdout.take().expect("stdout jest potokiem");
@@ -1176,14 +1207,14 @@ pub fn start(
 /// Bez odpowiedzi pokazujemy, co program wypisał (błędy, a gdy ich nie ma, ostatnią linię).
 fn ending(tool: Tool, success: bool, said: bool, stderr: &str, last: &str) -> Option<String> {
     if !success {
-        return Some(format!("{} {} {}", tool.name(), tr("ended with an error.", "zakończył się błędem."), stderr.trim()));
+        return Some(format!("{} {} {}", tool.name(), tr("ended with an error.", "zakończył się błędem.", "terminó con un error."), stderr.trim()));
     }
     if said {
         return None;
     }
     let detail = if stderr.trim().is_empty() { last } else { stderr };
     let tail: String = detail.trim().chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
-    Some(format!("{} {} {tail}", tool.name(), tr("finished without an answer.", "skończył bez odpowiedzi.")))
+    Some(format!("{} {} {tail}", tool.name(), tr("finished without an answer.", "skończył bez odpowiedzi.", "terminó sin respuesta.")))
 }
 
 #[cfg(test)]

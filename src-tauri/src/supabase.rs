@@ -56,7 +56,7 @@ pub fn projects() -> Option<Vec<Project>> {
 pub fn login(token: &str) -> Result<(), String> {
     let token = token.trim();
     if !token.starts_with("sbp_") || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(tr("That is not a Supabase access token (it starts with sbp_).", "To nie jest token dostępu Supabase (zaczyna się od sbp_).").into());
+        return Err(tr("That is not a Supabase access token (it starts with sbp_).", "To nie jest token dostępu Supabase (zaczyna się od sbp_).", "Ese no es un token de acceso de Supabase (empieza por sbp_).").into());
     }
     cli(&["login", "--no-browser"], token).map(drop)
 }
@@ -81,7 +81,7 @@ pub fn linked(folder: &Path) -> Option<Project> {
 
 /// Zapamiętuje projekt tylko z listy konta, więc do pliku nie trafi nic wpisanego z ręki.
 pub fn connect(folder: &Path, id: &str) -> Result<Project, String> {
-    let project = projects().and_then(|all| all.into_iter().find(|p| p.id == id)).ok_or_else(|| tr("No such project on this account.", "Takiego projektu nie ma na tym koncie.").to_string())?;
+    let project = projects().and_then(|all| all.into_iter().find(|p| p.id == id)).ok_or_else(|| tr("No such project on this account.", "Takiego projektu nie ma na tym koncie.", "No existe ese proyecto en esta cuenta.").to_string())?;
     let mut all = links();
     all.insert(folder.to_string_lossy().into_owned(), project.clone());
     std::fs::write(LINKS, serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| e.to_string())?;
@@ -129,10 +129,10 @@ fn password() -> String {
 pub fn create(folder: &Path, name: &str) -> Result<Project, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
-        return Err(tr("Give the project a name of up to 60 characters.", "Podaj nazwę projektu do 60 znaków.").into());
+        return Err(tr("Give the project a name of up to 60 characters.", "Podaj nazwę projektu do 60 znaków.", "Da al proyecto un nombre de hasta 60 caracteres.").into());
     }
     let orgs: Vec<Value> = serde_json::from_str(&cli(&["orgs", "list", "-o", "json"], "")?).unwrap_or_default();
-    let org = orgs.first().and_then(|o| o["id"].as_str()).ok_or_else(|| tr("The account has no organization.", "Konto nie ma organizacji.").to_string())?;
+    let org = orgs.first().and_then(|o| o["id"].as_str()).ok_or_else(|| tr("The account has no organization.", "Konto nie ma organizacji.", "La cuenta no tiene ninguna organización.").to_string())?;
     let made = cli(&["projects", "create", name, "--org-id", org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json"], "")?;
     let id = serde_json::from_str::<Value>(&made).ok().and_then(|v| v["ref"].as_str().or(v["id"].as_str()).map(str::to_string)).ok_or(made)?;
     connect(folder, &id)

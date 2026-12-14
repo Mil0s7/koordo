@@ -42,30 +42,30 @@ export function Resend({ folder, close }: { folder: string; close: () => void })
           <div className="title">
             <Mark service="resend" />
             Resend
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {connected ? (
-            <Row state="done" text={t('Connected: agents can send e-mails', 'Połączono: agenci mogą wysyłać e-maile')}>
+            <Row state="done" text={t('Connected: agents can send e-mails', 'Połączono: agenci mogą wysyłać e-maile', 'Conectado: los agentes pueden enviar correos')}>
               <span className="after">
                 <button className="action" onClick={() => save(null)}>
-                  {t('Disconnect', 'Rozłącz')}
+                  {t('Disconnect', 'Rozłącz', 'Desconectar')}
                 </button>
               </span>
             </Row>
           ) : (
             connected === false && (
               <>
-                <Row state={error ? 'failed' : 'wait'} text={t('Paste an API key. It stays on this computer.', 'Wklej klucz API. Zostaje na tym komputerze.')} />
+                <Row state={error ? 'failed' : 'wait'} text={t('Paste an API key. It stays on this computer.', 'Wklej klucz API. Zostaje na tym komputerze.', 'Pega una clave de API. Se queda en este equipo.')} />
                 <div className="fields">
-                  <input type="password" placeholder="re_…" aria-label={t('API key', 'Klucz API')} value={key} onChange={(e) => setKey(e.target.value)} />
+                  <input type="password" placeholder="re_…" aria-label={t('API key', 'Klucz API', 'Clave de API')} value={key} onChange={(e) => setKey(e.target.value)} />
                   <button className="action" onClick={open}>
-                    {t('Get key', 'Weź klucz')}
+                    {t('Get key', 'Weź klucz', 'Obtener clave')}
                   </button>
                   <button className="action" disabled={!key.trim()} onClick={() => save(key)}>
-                    {t('Connect', 'Połącz')}
+                    {t('Connect', 'Połącz', 'Conectar')}
                   </button>
                 </div>
               </>

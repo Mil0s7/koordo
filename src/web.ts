@@ -10,8 +10,8 @@ const key = web ? location.hash.slice(1) : '';
 const askLan = async (path: string, body?: unknown) => {
   // commands such as a deploy take minutes
   const answer = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Key': key }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(body ? 10 * 60_000 : 10_000) });
-  if (answer.status === 401) throw new Error(key ? t('This link is old. Scan the code again.', 'Ten link jest stary. Zeskanuj kod jeszcze raz.') : t('The address is incomplete: it also needs the part after #.', 'Adres jest niepełny: potrzebna jest też część po #.'));
-  if (!answer.ok) throw new Error(t('No connection with the computer.', 'Brak połączenia z komputerem.'));
+  if (answer.status === 401) throw new Error(key ? t('This link is old. Scan the code again.', 'Ten link jest stary. Zeskanuj kod jeszcze raz.', 'Este enlace es antiguo. Vuelve a escanear el código.') : t('The address is incomplete: it also needs the part after #.', 'Adres jest niepełny: potrzebna jest też część po #.', 'La dirección está incompleta: falta también la parte que va después de #.'));
+  if (!answer.ok) throw new Error(t('No connection with the computer.', 'Brak połączenia z komputerem.', 'No hay conexión con el equipo.'));
   return answer.text();
 };
 const ask = web && __REMOTE__ ? askRelay : askLan;
@@ -48,7 +48,7 @@ export function watch(got: (text: string) => void, problem: (message: string) =>
         if (text !== last && !stopped) got((last = text));
       }
     } catch (error) {
-      problem(error instanceof Error && error.name === 'Error' ? error.message : t('No connection with the computer.', 'Brak połączenia z komputerem.'));
+      problem(error instanceof Error && error.name === 'Error' ? error.message : t('No connection with the computer.', 'Brak połączenia z komputerem.', 'No hay conexión con el equipo.'));
     }
     if (!stopped) timer = window.setTimeout(tick, 2000);
   };

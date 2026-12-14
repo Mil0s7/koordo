@@ -142,7 +142,7 @@ fn get(token: &str, path: &str) -> Result<String, String> {
         match status.trim() {
             "200" if body.trim() == "[]" => empty = Some(body.to_string()),
             "200" => return Ok(body.to_string()),
-            "401" | "403" => return Err(tr("The token was refused: it needs the event:read and project:read scopes, which a build token usually lacks. Sign in in the Sentry card (the pulse icon).", "Token został odrzucony: potrzebuje uprawnień event:read i project:read, których token do budowania zwykle nie ma. Zaloguj się w karcie Sentry (ikona pulsu).").into()),
+            "401" | "403" => return Err(tr("The token was refused: it needs the event:read and project:read scopes, which a build token usually lacks. Sign in in the Sentry card (the pulse icon).", "Token został odrzucony: potrzebuje uprawnień event:read i project:read, których token do budowania zwykle nie ma. Zaloguj się w karcie Sentry (ikona pulsu).", "El token fue rechazado: necesita los permisos event:read y project:read, que un token de compilación no suele tener. Inicia sesión en la tarjeta de Sentry (el icono del pulso).").into()),
             "404" => continue,
             other => return Err(format!("Sentry: HTTP {other}")),
         }
@@ -150,7 +150,7 @@ fn get(token: &str, path: &str) -> Result<String, String> {
     if let Some(body) = empty {
         return Ok(body);
     }
-    Err(tr("Sentry does not know this organization and project.", "Sentry nie zna tej organizacji i projektu.").into())
+    Err(tr("Sentry does not know this organization and project.", "Sentry nie zna tej organizacji i projektu.", "Sentry no conoce esta organización y este proyecto.").into())
 }
 
 /// Numer projektu z DSN (`https://klucz@o123.ingest.sentry.io/456` daje 456).
@@ -238,7 +238,7 @@ pub struct Choice {
 
 /// Projekty, które widzi zalogowane konto, do wyboru na karcie.
 pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
-    let token = token(folder).ok_or_else(|| tr("Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).", "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).").to_string())?;
+    let token = token(folder).ok_or_else(|| tr("Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).", "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).", "No has iniciado sesión en Sentry. Hazlo en la tarjeta de Sentry (el icono del pulso).").to_string())?;
     let v: Value = serde_json::from_str(&get(&token, "projects/")?).map_err(|e| e.to_string())?;
     Ok(v.as_array().map(|list| list.iter().filter_map(|p| {
         let (org, project) = (slug(p["organization"]["slug"].as_str().map(String::from))?, slug(p["slug"].as_str().map(String::from))?);
@@ -246,7 +246,7 @@ pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
     }).collect::<Vec<_>>()).unwrap_or_default().into_iter().fold(Vec::new(), |mut all, c| {
         // przed pierwszym projektem organizacji dokładamy „wszystkie projekty tej organizacji”
         if !all.iter().any(|a: &Choice| a.org == c.org) {
-            all.push(Choice { name: tr("All projects", "Wszystkie projekty").to_string(), org: c.org.clone(), project: ALL.into(), all: true });
+            all.push(Choice { name: tr("All projects", "Wszystkie projekty", "Todos los proyectos").to_string(), org: c.org.clone(), project: ALL.into(), all: true });
         }
         all.push(c);
         all
@@ -255,7 +255,7 @@ pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
 
 pub fn choose(folder: &Path, org: &str, project: &str) -> Result<(), String> {
     let (Some(org), Some(project)) = (slug(Some(org.into())), slug(Some(project.into()))) else {
-        return Err(tr("That is not a valid Sentry project.", "To nie jest poprawny projekt Sentry.").into());
+        return Err(tr("That is not a valid Sentry project.", "To nie jest poprawny projekt Sentry.", "Ese no es un proyecto de Sentry válido.").into());
     };
     let mut all: std::collections::HashMap<String, String> = std::fs::read_to_string(CHOICES).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     all.insert(folder.to_string_lossy().into_owned(), format!("{org}/{project}"));
@@ -264,16 +264,16 @@ pub fn choose(folder: &Path, org: &str, project: &str) -> Result<(), String> {
 
 /// Nierozwiązane błędy z ostatnich 14 dni, od ostatnio widzianych.
 pub fn issues(folder: &Path) -> Result<Vec<Issue>, String> {
-    let setup = detect(folder).ok_or_else(|| tr("This project does not use Sentry.", "Ten projekt nie używa Sentry.").to_string())?;
+    let setup = detect(folder).ok_or_else(|| tr("This project does not use Sentry.", "Ten projekt nie używa Sentry.", "Este proyecto no usa Sentry.").to_string())?;
     let token = token(folder).ok_or_else(|| tr(
         "Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).",
-        "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).",
+        "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).", "No has iniciado sesión en Sentry. Hazlo en la tarjeta de Sentry (el icono del pulso).",
     ).to_string())?;
     let (org, project) = match (setup.org, setup.project) {
         (Some(org), Some(project)) => (org, project),
         _ => pick_project(&get(&token, "projects/")?, dsn_project(folder).as_deref()).ok_or_else(|| tr(
             "I could not tell which Sentry project this is. Set SENTRY_ORG and SENTRY_PROJECT in .env.local.",
-            "Nie wiem, który to projekt w Sentry. Ustaw SENTRY_ORG i SENTRY_PROJECT w .env.local.",
+            "Nie wiem, który to projekt w Sentry. Ustaw SENTRY_ORG i SENTRY_PROJECT w .env.local.", "No pude saber qué proyecto de Sentry es. Define SENTRY_ORG y SENTRY_PROJECT en .env.local.",
         ).to_string())?,
     };
     let query = "query=is%3Aunresolved&statsPeriod=14d&sort=date";
@@ -283,7 +283,7 @@ pub fn issues(folder: &Path) -> Result<Vec<Issue>, String> {
     } else {
         get(&token, &format!("projects/{org}/{project}/issues/?{query}&limit=10"))?
     };
-    parse(&body).ok_or_else(|| tr("Unexpected answer from Sentry.", "Nieoczekiwana odpowiedź Sentry.").to_string())
+    parse(&body).ok_or_else(|| tr("Unexpected answer from Sentry.", "Nieoczekiwana odpowiedź Sentry.", "Respuesta inesperada de Sentry.").to_string())
 }
 
 #[cfg(test)]

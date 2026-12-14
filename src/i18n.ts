@@ -1,10 +1,12 @@
-// Two languages, so every string is written inline as a pair: t('English', 'Polski').
-export type Lang = 'en' | 'pl';
+// Every string is written inline in all languages: t('English', 'Polski', 'Español').
+export const LANGS = ['en', 'pl', 'es'] as const;
+export type Lang = (typeof LANGS)[number];
 
 // node (tests) has no localStorage
-export let lang: Lang = globalThis.localStorage?.getItem('lang') === 'pl' ? 'pl' : 'en';
+const saved = globalThis.localStorage?.getItem('lang');
+export let lang: Lang = LANGS.find((id) => id === saved) ?? 'en';
 
-export const t = (en: string, pl: string) => (lang === 'pl' ? pl : en);
+export const t = (en: string, pl: string, es: string) => (lang === 'pl' ? pl : lang === 'es' ? es : en);
 
 export const setLang = (next: Lang) => void (lang = next);
 

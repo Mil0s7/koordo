@@ -12,7 +12,7 @@ const nearIcon = (e: React.SyntheticEvent<HTMLElement>) =>
 
 /** „Okno 5 godzin”, „Okno 7 dni”. */
 const windowTitle = (minutes: number) =>
-  minutes >= 1440 ? t(`${Math.round(minutes / 1440)}-day window`, `Okno ${Math.round(minutes / 1440)} dni`) : t(`${Math.round(minutes / 60)}-hour window`, `Okno ${Math.round(minutes / 60)} godzin`);
+  minutes >= 1440 ? t(`${Math.round(minutes / 1440)}-day window`, `Okno ${Math.round(minutes / 1440)} dni`, `ventana de ${Math.round(minutes / 1440)} días`) : t(`${Math.round(minutes / 60)}-hour window`, `Okno ${Math.round(minutes / 60)} godzin`, `ventana de ${Math.round(minutes / 60)} horas`);
 
 /** Paski okien limitu; te same na karcie przy pierścieniu i w ustawieniach przy agentach. */
 export const Bars = ({ limits }: { limits: Limit[] }) =>
@@ -24,7 +24,7 @@ export const Bars = ({ limits }: { limits: Limit[] }) =>
       <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
         <i style={{ width: `${Math.min(100, l.pct)}%`, background: tone(l.pct) }} />
       </div>
-      <small>{l.resets > Date.now() ? `${t('resets in', 'reset za')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane')}</small>
+      <small>{l.resets > Date.now() ? `${t('resets in', 'reset za', 'se reinicia en')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane', 'reiniciado')}</small>
     </div>
   ));
 
@@ -51,10 +51,11 @@ export function Usage({ running }: { running: number }) {
       {usage.map(({ tool, limits }) => {
         const top = limits.reduce((a, l) => (l.pct > a.pct ? l : a));
         return (
-          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} onClick={(e) => e.currentTarget.focus()} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna')} ${windowName(top.minutes)}`}>
+          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} onClick={(e) => e.currentTarget.focus()} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna', 'de la ventana')} ${windowName(top.minutes)}`}>
             <span className="ring" style={{ background: `conic-gradient(${tone(top.pct)} ${top.pct}%, var(--active) 0)` }}>
-              <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={24} />
+              <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={30} />
             </span>
+            <small style={{ color: tone(top.pct) }}>{Math.round(top.pct)}%</small>
             <div className="limit-card">
               <strong>{TITLES[tool]}</strong>
               <Bars limits={limits} />

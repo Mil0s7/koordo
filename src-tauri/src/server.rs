@@ -91,7 +91,7 @@ fn follow(pipe: impl Read + Send + 'static, output: Arc<Mutex<Output>>) {
 
 impl Servers {
     pub fn start(&self, folder: &Path) -> Result<(), String> {
-        let script = script(folder).ok_or(engine::tr("package.json has no dev or start script.", "W package.json nie ma skryptu dev ani start."))?;
+        let script = script(folder).ok_or(engine::tr("package.json has no dev or start script.", "W package.json nie ma skryptu dev ani start.", "package.json no tiene script dev ni start."))?;
         let mut list = self.0.lock().map_err(|e| e.to_string())?;
         if list.get_mut(folder).is_some_and(|s| matches!(s.child.try_wait(), Ok(None))) {
             return Ok(());
@@ -110,7 +110,7 @@ impl Servers {
         command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
-        let mut child = command.spawn().map_err(|e| format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić")))?;
+        let mut child = command.spawn().map_err(|e| format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar")))?;
         let output = Arc::new(Mutex::new(Output { installing, ..Output::default() }));
         follow(child.stdout.take().expect("stdout jest potokiem"), output.clone());
         follow(child.stderr.take().expect("stderr jest potokiem"), output.clone());

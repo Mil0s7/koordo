@@ -17,7 +17,7 @@ export type RoleDraft = { original?: string; name: string; instructions: string 
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
   return s.TOOLS.map((tool) => {
     const account = accounts[tool];
-    const note = !account ? t(' (checking…)', ' (sprawdzam…)') : account.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)');
+    const note = !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
     return {
       label: s.TITLES[tool] + note,
       tool,
@@ -46,7 +46,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
   // wyłącza je checkbox na karcie recenzji, a tu można włączyć z powrotem
   const askItems = (role: string): Item[] =>
     s.isRole(role, 'reviewer')
-      ? [{ label: t('Ask before reviewing', 'Pytaj przed recenzją'), checked: !!project.ask, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !project.ask } })) }]
+      ? [{ label: t('Ask before reviewing', 'Pytaj przed recenzją', 'Preguntar antes de revisar'), checked: !!project.ask, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !project.ask } })) }]
       : [];
 
   const agentMenu = (agent: s.Agent) => (): Item[] => {
@@ -58,11 +58,11 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
     };
     const account = accounts[agent.tool];
     return [
-      { label: t('Send a message', 'Wyślij wiadomość'), onClick: () => select(agent.name) },
+      { label: t('Send a message', 'Wyślij wiadomość', 'Enviar un mensaje'), onClick: () => select(agent.name) },
       ...askItems(agent.role),
       'sep',
       {
-        label: t('Role', 'Rola'),
+        label: t('Role', 'Rola', 'Rol'),
         children: [
           ...config.roles.map((role, i) => ({
             label: s.roleLabel(role.name),
@@ -71,14 +71,14 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
             onClick: () => set({ role: agent.role === role.name ? '' : role.name }),
           })),
           'sep',
-          { label: t('+ New role…', '+ Nowa rola…'), onClick: () => editRole({ name: '', instructions: '' }) },
+          { label: t('+ New role…', '+ Nowa rola…', '+ Nuevo rol…'), onClick: () => editRole({ name: '', instructions: '' }) },
         ],
       },
       {
-        label: t('Provider', 'Dostawca'),
+        label: t('Provider', 'Dostawca', 'Proveedor'),
         children: s.TOOLS.map((tool) => {
           const other = accounts[tool];
-          const note = !other ? t(' (checking…)', ' (sprawdzam…)') : other.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)');
+          const note = !other ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : other.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
           return {
             label: s.TITLES[tool] + note,
             tool,
@@ -92,37 +92,37 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
         label: 'Model',
         custom: model,
         children: account
-          ? [{ id: '', label: t('default', 'domyślny') }, ...account.models].map((m) => ({
+          ? [{ id: '', label: t('default', 'domyślny', 'predeterminado') }, ...account.models].map((m) => ({
               label: m.label,
               checked: agent.model === m.id,
               onClick: () => model(m.id),
             }))
-          : [{ label: t('loading the list…', 'wczytuję listę…'), disabled: true }],
+          : [{ label: t('loading the list…', 'wczytuję listę…', 'cargando la lista…'), disabled: true }],
       },
       {
-        label: t('Effort', 'Wysiłek'),
+        label: t('Effort', 'Wysiłek', 'Esfuerzo'),
         // w Antigravity model z poziomami zawsze ma któryś wybrany
         children: [...(agent.tool === 'agy' && s.effortsFor(accounts, agent.tool, agent.model).length ? [] : ['']), ...s.effortsFor(accounts, agent.tool, agent.model)].map((effort) => ({
-          label: effort || t('default', 'domyślny'),
+          label: effort || t('default', 'domyślny', 'predeterminado'),
           checked: agent.effort === effort,
           onClick: () => set({ effort }),
         })),
       },
       'sep',
       {
-        label: t('Add a copy (e.g. with another model)', 'Dodaj kopię (np. z innym modelem)'),
+        label: t('Add a copy (e.g. with another model)', 'Dodaj kopię (np. z innym modelem)', 'Añadir una copia (p. ej. con otro modelo)'),
         onClick: () => change({ ...config, agents: [...config.agents, { ...agent, name: s.freeName(config, s.TITLES[agent.tool]) }] }),
       },
-      { label: t('Remove from the team', 'Usuń z zespołu'), color: s.RED, onClick: () => change({ ...config, agents: config.agents.filter((a) => a !== agent) }) },
+      { label: t('Remove from the team', 'Usuń z zespołu', 'Quitar del equipo'), color: s.RED, onClick: () => change({ ...config, agents: config.agents.filter((a) => a !== agent) }) },
     ];
   };
 
   const roleMenu = (role: s.Role) => (): Item[] => [
     ...askItems(role.name),
-    { label: t('Add agent', 'Dodaj agenta'), children: addAgentItems(config, accounts, change, role.name) },
-    { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję'), onClick: () => editRole({ original: role.name, ...role }) },
+    { label: t('Add agent', 'Dodaj agenta', 'Añadir agente'), children: addAgentItems(config, accounts, change, role.name) },
+    { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję', 'Editar rol e instrucciones'), onClick: () => editRole({ original: role.name, ...role }) },
     {
-      label: t('Delete role', 'Usuń rolę'),
+      label: t('Delete role', 'Usuń rolę', 'Eliminar rol'),
       color: s.RED,
       onClick: () =>
         change({
@@ -137,8 +137,8 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
   const dots = (name: string, items: () => Item[]) => (
     <button
       className="dots-menu"
-      title={t('Options', 'Opcje')}
-      aria-label={`${t('Options', 'Opcje')}: ${name}`}
+      title={t('Options', 'Opcje', 'Opciones')}
+      aria-label={`${t('Options', 'Opcje', 'Opciones')}: ${name}`}
       onClick={(e) => {
         const { right, bottom } = e.currentTarget.getBoundingClientRect();
         openMenu({ preventDefault: () => {}, clientX: right, clientY: bottom + 4 } as React.MouseEvent, items);
@@ -158,12 +158,12 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
     const about = working
-      ? (chat.steps.at(-1) ?? t('Thinking…', 'Myśli…'))
+      ? (chat.steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…'))
       : account && !account.loggedIn
-        ? t('not signed in', 'niezalogowany')
+        ? t('not signed in', 'niezalogowany', 'sin sesión')
         : !account
           ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
-          : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny'), agent.effort].filter(Boolean).join(' · ');
+          : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny', 'modelo predeterminado'), agent.effort].filter(Boolean).join(' · ');
     return (
       <button
         key={agent.name}
@@ -201,7 +201,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
       })}
       {free.length > 0 && (
         <section>
-          <h3>{t('No role', 'Bez roli')} — {free.length}</h3>
+          <h3>{t('No role', 'Bez roli', 'Sin rol')} — {free.length}</h3>
           {free.map(member)}
         </section>
       )}
@@ -293,32 +293,32 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const hasProject = resend || server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
     <section className="services">
-      <h3>{t('Project', 'Projekt')}</h3>
+      <h3>{t('Project', 'Projekt', 'Proyecto')}</h3>
       {server && (
         <div className="mcp repo" title={server.error ?? `npm run ${server.script}`}>
           <span className="service">
             <Face folder={config.folder} fallback={<i className={server.running ? 'dot on' : 'dot'} />} />
           </span>
           <span className="who">
-            <b>{t('Site', 'Strona')}</b>
+            <b>{t('Site', 'Strona', 'Sitio')}</b>
             <small>
               {server.url ? (
-                t('running', 'działa')
+                t('running', 'działa', 'en marcha')
               ) : server.installing ? (
-                t('installing…', 'instaluje paczki…')
+                t('installing…', 'instaluje paczki…', 'instalando…')
               ) : server.running ? (
-                t('starting…', 'startuje…')
+                t('starting…', 'startuje…', 'arrancando…')
               ) : server.error ? (
-                t('did not start (hover)', 'nie wstała (najedź)')
+                t('did not start (hover)', 'nie wstała (najedź)', 'no arrancó (pasa el ratón)')
               ) : (
-                t('off', 'wyłączona')
+                t('off', 'wyłączona', 'apagado')
               )}
             </small>
           </span>
           <button
             className={server.running ? 'run stop' : 'run'}
-            title={server.running ? t('Stop', 'Zatrzymaj') : t('Run', 'Uruchom')}
-            aria-label={server.running ? t('Stop the site', 'Zatrzymaj stronę') : t('Run the site', 'Uruchom stronę')}
+            title={server.running ? t('Stop', 'Zatrzymaj', 'Parar') : t('Run', 'Uruchom', 'Ejecutar')}
+            aria-label={server.running ? t('Stop the site', 'Zatrzymaj stronę', 'Parar el sitio') : t('Run the site', 'Uruchom stronę', 'Arrancar el sitio')}
             onClick={() => toggleServer(server.running)}
           >
             <svg viewBox="0 0 16 16">
@@ -338,7 +338,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{repo.split('/')[1]}</small>
             </span>
           </span>
-          <Act kind="manage" label={t('Manage', 'Zarządzaj')} onClick={() => openCard('github')} />
+          <Act kind="manage" label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('github')} />
           <Web url={`https://github.com/${repo}`} />
         </div>
       )}
@@ -348,10 +348,10 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="vercel" /></span>
             <span className="who">
               <b>Vercel</b>
-              <small>{vercelUrl === null ? t('not deployed', 'niewdrożone') : vercelUrl ? host(vercelUrl) : t('deployed', 'wdrożone')}</small>
+              <small>{vercelUrl === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : vercelUrl ? host(vercelUrl) : t('deployed', 'wdrożone', 'desplegado')}</small>
             </span>
           </span>
-          <Act kind={vercelUrl === null ? 'deploy' : 'manage'} label={vercelUrl === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')} onClick={() => openCard('vercel')} />
+          <Act kind={vercelUrl === null ? 'deploy' : 'manage'} label={vercelUrl === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('vercel')} />
           {vercelUrl && <Web url={vercelUrl} />}
         </div>
       )}
@@ -361,23 +361,23 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="railway" /></span>
             <span className="who">
               <b>Railway</b>
-              <small>{railway ? host(railway) : t('not deployed', 'niewdrożone')}</small>
+              <small>{railway ? host(railway) : t('not deployed', 'niewdrożone', 'sin desplegar')}</small>
             </span>
           </span>
-          <Act kind={railway ? 'manage' : 'deploy'} label={railway ? t('Manage', 'Zarządzaj') : t('Deploy', 'Wdróż')} onClick={() => openCard('railway')} />
+          <Act kind={railway ? 'manage' : 'deploy'} label={railway ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Deploy', 'Wdróż', 'Desplegar')} onClick={() => openCard('railway')} />
           {railway && <Web url={railway} />}
         </div>
       )}
       {sentry !== null && (
         <div className="mcp repo">
-          <span className="open" title={t('Reads unresolved errors from Sentry. The token stays on this computer.', 'Czyta nierozwiązane błędy z Sentry. Token zostaje na tym komputerze.')}>
+          <span className="open" title={t('Reads unresolved errors from Sentry. The token stays on this computer.', 'Czyta nierozwiązane błędy z Sentry. Token zostaje na tym komputerze.', 'Lee los errores sin resolver de Sentry. El token se queda en este equipo.')}>
             <span className="service"><Mark service="sentry" /></span>
             <span className="who">
               <b>Sentry</b>
-              <small>{sentry.project ?? t('errors', 'błędy')}</small>
+              <small>{sentry.project ?? t('errors', 'błędy', 'errores')}</small>
             </span>
           </span>
-          <Act kind="pulse" label={t('Check errors', 'Sprawdź błędy')} onClick={() => openCard('sentry')} />
+          <Act kind="pulse" label={t('Check errors', 'Sprawdź błędy', 'Ver errores')} onClick={() => openCard('sentry')} />
           {sentry.org && <Web url={`https://sentry.io/organizations/${sentry.org}/issues/`} />}
         </div>
       )}
@@ -387,10 +387,10 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="cloudflare" /></span>
             <span className="who">
               <b>Cloudflare</b>
-              <small>{site.url === null ? t('not deployed', 'niewdrożone') : site.url ? host(site.url) : t('deployed', 'wdrożone')}</small>
+              <small>{site.url === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : site.url ? host(site.url) : t('deployed', 'wdrożone', 'desplegado')}</small>
             </span>
           </span>
-          <Act kind={site.url === null ? 'deploy' : 'manage'} label={site.url === null ? t('Deploy', 'Wdróż') : t('Manage', 'Zarządzaj')} onClick={() => openCard('cloud')} />
+          <Act kind={site.url === null ? 'deploy' : 'manage'} label={site.url === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('cloud')} />
           {site.url && <Web url={site.url} />}
         </div>
       )}
@@ -400,10 +400,10 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="supabase" /></span>
             <span className="who">
               <b>Supabase</b>
-              <small>{base.linked?.name ?? t('not connected', 'niepołączone')}</small>
+              <small>{base.linked?.name ?? t('not connected', 'niepołączone', 'sin conectar')}</small>
             </span>
           </span>
-          <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')} onClick={() => openCard('supabase')} />
+          <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('supabase')} />
           {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
         </div>
       )}
@@ -413,10 +413,10 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="resend" /></span>
             <span className="who">
               <b>Resend</b>
-              <small>{mail.connected ? t('e-mail', 'e-maile') : t('not connected', 'niepołączone')}</small>
+              <small>{mail.connected ? t('e-mail', 'e-maile', 'correo') : t('not connected', 'niepołączone', 'sin conectar')}</small>
             </span>
           </span>
-          <Act kind={mail.connected ? 'manage' : 'connect'} label={mail.connected ? t('Manage', 'Zarządzaj') : t('Connect', 'Połącz')} onClick={() => openCard('resend')} />
+          <Act kind={mail.connected ? 'manage' : 'connect'} label={mail.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('resend')} />
         </div>
       )}
     </section>
@@ -424,7 +424,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const row = (m: s.McpServer) => {
     const service = s.serviceOf(m);
     return (
-      <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.')}`}>
+      <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.', 'Activado: Claude usa Claude in Chrome (tu Chrome, con tus sesiones); los demás usan un navegador Playwright aparte.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.', 'Activado: los agentes pueden usar todas sus herramientas, incluidas las que cambian cosas.')}`}>
         <span className="service">{s.isBrowser(m) ? (
           <svg className="globe" viewBox="0 0 16 16">
             <circle cx="8" cy="8" r="6.4" />
@@ -445,7 +445,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       <h3>
         MCP
         {builtin.length > 0 && (
-          <button className="dots-menu" title={t('Built-in tools', 'Wbudowane narzędzia')} aria-label={t('Built-in tools', 'Wbudowane narzędzia')} onClick={() => setMore(true)}>
+          <button className="dots-menu" title={t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')} aria-label={t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')} onClick={() => setMore(true)}>
             <svg viewBox="0 0 24 24">
               <circle cx="5" cy="12" r="2" />
               <circle cx="12" cy="12" r="2" />
@@ -457,12 +457,12 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       {servers.filter((m) => !m.builtin).map(row)}
       {more && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setMore(false)}>
-          <div className="window" role="dialog" aria-label={t('Built-in tools', 'Wbudowane narzędzia')} onKeyDown={(e) => e.key === 'Escape' && setMore(false)}>
-            <h2>{t('Built-in tools', 'Wbudowane narzędzia')}</h2>
+          <div className="window" role="dialog" aria-label={t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')} onKeyDown={(e) => e.key === 'Escape' && setMore(false)}>
+            <h2>{t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')}</h2>
             {builtin.map(row)}
             <div className="buttons">
               <button autoFocus className="primary" onClick={() => setMore(false)}>
-                {t('Done', 'Gotowe')}
+                {t('Done', 'Gotowe', 'Hecho')}
               </button>
             </div>
           </div>
@@ -505,9 +505,9 @@ function Skills({ folder }: { folder: string }) {
     );
   return (
     <section className="services">
-      <h3>{t('Skills', 'Skille')}</h3>
-      {group(t('In the project', 'W projekcie'), skills.filter((x) => x.project))}
-      {group(t('Global', 'Globalne'), skills.filter((x) => !x.project))}
+      <h3>{t('Skills', 'Skille', 'Skills')}</h3>
+      {group(t('In the project', 'W projekcie', 'En el proyecto'), skills.filter((x) => x.project))}
+      {group(t('Global', 'Globalne', 'Globales'), skills.filter((x) => !x.project))}
     </section>
   );
 }
@@ -524,7 +524,7 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
     setRoles([...roles, blank]);
     setAt(roles.length);
   };
-  const title = (r: RoleDraft) => (r.name.trim() ? s.roleLabel(r.name) : t('New role', 'Nowa rola'));
+  const title = (r: RoleDraft) => (r.name.trim() ? s.roleLabel(r.name) : t('New role', 'Nowa rola', 'Nuevo rol'));
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     // dodana i niewypełniona rola po prostu znika
@@ -536,9 +536,9 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
   };
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role')} onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
+      <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <nav>
-          <h3>{t('Roles', 'Role')}</h3>
+          <h3>{t('Roles', 'Role', 'Roles')}</h3>
           {roles.map((r, i) => (
             <button type="button" key={i} className={i === at ? 'on' : ''} onClick={() => setAt(i)}>
               <i style={{ background: s.ROLE_COLORS[i % s.ROLE_COLORS.length] }} />
@@ -546,13 +546,13 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
             </button>
           ))}
           <button type="button" onClick={add}>
-            {t('+ New role', '+ Nowa rola')}
+            {t('+ New role', '+ Nowa rola', '+ Nuevo rol')}
           </button>
         </nav>
         <div className="page">
           <header>
             <span>{title(role)}</span>
-            <button type="button" className="x" aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button type="button" className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               <svg viewBox="0 0 24 24">
                 <path d="M6 6l12 12M18 6L6 18" />
               </svg>
@@ -560,20 +560,20 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
           </header>
           <div className="scroll">
             <label>
-              {t('Name', 'Nazwa')}
-              <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />
+              {t('Name', 'Nazwa', 'Nombre')}
+              <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />
             </label>
             <label className="grow">
-              {t('System prompt', 'Prompt systemowy')}
-              <textarea placeholder={t('What should this role do?', 'Co ta rola ma robić?')} value={role.instructions} onChange={(e) => edit({ instructions: e.target.value })} />
+              {t('System prompt', 'Prompt systemowy', 'Instrucciones del sistema')}
+              <textarea placeholder={t('What should this role do?', 'Co ta rola ma robić?', '¿Qué debe hacer este rol?')} value={role.instructions} onChange={(e) => edit({ instructions: e.target.value })} />
             </label>
             {error && <p className="error">{error}</p>}
             <div className="buttons">
               <button type="button" onClick={close}>
-                {t('Cancel', 'Anuluj')}
+                {t('Cancel', 'Anuluj', 'Cancelar')}
               </button>
               <button type="submit" className="primary">
-                {t('Save', 'Zapisz')}
+                {t('Save', 'Zapisz', 'Guardar')}
               </button>
             </div>
           </div>

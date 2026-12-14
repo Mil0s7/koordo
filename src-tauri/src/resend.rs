@@ -26,7 +26,7 @@ fn valid(key: &str) -> bool {
 pub fn save(folder: &Path, key: Option<&str>) -> Result<(), String> {
     let key = key.map(str::trim);
     if key.is_some_and(|key| !valid(key)) {
-        return Err(tr("That is not a Resend API key (it starts with re_).", "To nie jest klucz API Resend (zaczyna się od re_).").into());
+        return Err(tr("That is not a Resend API key (it starts with re_).", "To nie jest klucz API Resend (zaczyna się od re_).", "Esa no es una clave de API de Resend (empieza por re_).").into());
     }
     let mut all = keys();
     let folder = folder.to_string_lossy().into_owned();

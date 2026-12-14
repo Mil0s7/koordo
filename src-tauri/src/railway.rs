@@ -59,20 +59,20 @@ pub fn install() -> Result<(), String> {
     let fail = |text: String| -> Result<(), String> { Err(text) };
     let out = crate::engine::hidden("curl").args(["-sL", "--max-time", "15", "-A", "Koordo", "https://api.github.com/repos/railwayapp/cli/releases/latest"]).output().map_err(|e| e.to_string())?;
     let Some(url) = asset(&String::from_utf8_lossy(&out.stdout)) else {
-        return fail(tr("Could not find the Railway CLI for this system on GitHub.", "Nie znalazłem CLI Railway dla tego systemu na GitHubie.").into());
+        return fail(tr("Could not find the Railway CLI for this system on GitHub.", "Nie znalazłem CLI Railway dla tego systemu na GitHubie.", "No se encontró en GitHub la Railway CLI para este sistema.").into());
     };
     let dir = std::path::absolute("tools/railway").map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let archive = dir.join("railway.tar.gz");
     let got = crate::engine::hidden("curl").args(["-sfL", "--max-time", "300", "-o"]).arg(&archive).arg(&url).status().map_err(|e| e.to_string())?;
     if !got.success() {
-        return fail(tr("Could not download the Railway CLI.", "Nie udało się pobrać CLI Railway.").into());
+        return fail(tr("Could not download the Railway CLI.", "Nie udało się pobrać CLI Railway.", "No se pudo descargar Railway CLI.").into());
     }
     // tar jest w Windows 10 i nowszych oraz w macOS
     let unpacked = crate::engine::hidden("tar").arg("-xzf").arg(&archive).arg("-C").arg(&dir).output().map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&archive);
     if !unpacked.status.success() || bundled().is_none() {
-        return fail(format!("{}\n{}", tr("Could not unpack the Railway CLI.", "Nie udało się rozpakować CLI Railway."), String::from_utf8_lossy(&unpacked.stderr)));
+        return fail(format!("{}\n{}", tr("Could not unpack the Railway CLI.", "Nie udało się rozpakować CLI Railway.", "No se pudo descomprimir Railway CLI."), String::from_utf8_lossy(&unpacked.stderr)));
     }
     Ok(())
 }
@@ -111,7 +111,7 @@ fn project_name(folder: &Path) -> String {
 /// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
 pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     if let Some(failed) = check::before_deploy(folder).into_iter().find(|c| !c.ok) {
-        let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie");
+        let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie", "No desplegado, una comprobación falla");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }
     let mut log = String::new();

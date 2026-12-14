@@ -64,53 +64,53 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
           <div className="title">
             <Mark service="railway" />
             Railway
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {!status ? (
-            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…')} />
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : !status.installed ? (
             doing === 'install' ? (
-              <Row state="now" text={t('Installing the Railway CLI…', 'Instaluję CLI Railway…')} />
+              <Row state="now" text={t('Installing the Railway CLI…', 'Instaluję CLI Railway…', 'Instalando Railway CLI…')} />
             ) : (
-              <Row state="failed" text={t('Railway CLI is not installed', 'Nie ma zainstalowanego CLI Railway')}>
+              <Row state="failed" text={t('Railway CLI is not installed', 'Nie ma zainstalowanego CLI Railway', 'Railway CLI no está instalado')}>
                 <button className="action" onClick={install}>
-                  {t('Install', 'Zainstaluj')}
+                  {t('Install', 'Zainstaluj', 'Instalar')}
                 </button>
               </Row>
             )
           ) : status.loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano')} />
+            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
           ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…')} />
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
-            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto')}>
+            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
-                {t('Sign in', 'Zaloguj')}
+                {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
             </Row>
           )}
 
           {doing === 'deploy' ? (
-            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
+            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
           ) : url !== null && failed?.step !== 'deploy' ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone')}>
+            <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
               <span className="after">
                 {url && <Web url={url} />}
                 {status?.loggedIn && (
                   <button className="action" disabled={busy} onClick={deploy}>
-                    {t('Deploy again', 'Wdróż ponownie')}
+                    {t('Deploy again', 'Wdróż ponownie', 'Desplegar de nuevo')}
                   </button>
                 )}
               </span>
             </Row>
           ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Deployment', 'Wdrożenie')}>
+            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Deployment', 'Wdrożenie', 'Despliegue')}>
               {status?.loggedIn && (
                 <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy', 'Wdróż')}
+                  {t('Deploy', 'Wdróż', 'Desplegar')}
                 </button>
               )}
             </Row>

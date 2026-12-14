@@ -60,25 +60,25 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           <div className="title">
             <Mark service="supabase" />
             Supabase
-            <button title={t('Close', 'Zamknij')} aria-label={t('Close', 'Zamknij')} onClick={close}>
+            <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
           {!status ? (
-            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…')} />
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : status.projects ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano')} />
+            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
           ) : (
             <>
-              <Row state={doing === 'login' ? 'now' : error ? 'failed' : 'wait'} text={t('Sign in with an access token', 'Zaloguj się tokenem dostępu')} />
+              <Row state={doing === 'login' ? 'now' : error ? 'failed' : 'wait'} text={t('Sign in with an access token', 'Zaloguj się tokenem dostępu', 'Iniciar sesión con un token de acceso')} />
               <div className="fields">
-                <input type="password" placeholder="sbp_…" aria-label={t('Access token', 'Token dostępu')} value={token} onChange={(e) => setToken(e.target.value)} />
+                <input type="password" placeholder="sbp_…" aria-label={t('Access token', 'Token dostępu', 'Token de acceso')} value={token} onChange={(e) => setToken(e.target.value)} />
                 <button className="action" onClick={() => invoke('open_url', { url: 'https://supabase.com/dashboard/account/tokens' }).catch((e) => setError(String(e)))}>
-                  {t('Get token', 'Weź token')}
+                  {t('Get token', 'Weź token', 'Obtener token')}
                 </button>
                 <button className="action" disabled={!token || doing === 'login'} onClick={() => run('login', () => invoke('supabase_login', { token }))}>
-                  {t('Sign in', 'Zaloguj')}
+                  {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
                 </button>
               </div>
             </>
@@ -90,7 +90,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
                 <span className="after">
                   <Web url={`https://supabase.com/dashboard/project/${linked.id}`} />
                   <button className="action" onClick={() => setChanging(true)}>
-                    {t('Change', 'Zmień')}
+                    {t('Change', 'Zmień', 'Cambiar')}
                   </button>
                 </span>
               </Row>
@@ -98,9 +98,9 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
               <>
                 {projects.length > 0 && (
                   <>
-                    <Row state={doing === 'connect' ? 'now' : 'wait'} text={t('Use an existing project', 'Użyj istniejącego projektu')} />
+                    <Row state={doing === 'connect' ? 'now' : 'wait'} text={t('Use an existing project', 'Użyj istniejącego projektu', 'Usar un proyecto existente')} />
                     <div className="fields">
-                      <select aria-label={t('Project', 'Projekt')} value={choice} onChange={(e) => setPick(e.target.value)}>
+                      <select aria-label={t('Project', 'Projekt', 'Proyecto')} value={choice} onChange={(e) => setPick(e.target.value)}>
                         {projects.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name}
@@ -108,16 +108,16 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
                         ))}
                       </select>
                       <button className="action" disabled={doing !== ''} onClick={() => run('connect', () => invoke('supabase_connect', { folder, id: choice }))}>
-                        {t('Connect', 'Połącz')}
+                        {t('Connect', 'Połącz', 'Conectar')}
                       </button>
                     </div>
                   </>
                 )}
-                <Row state={doing === 'create' ? 'now' : 'wait'} text={t('Or create a new project', 'Albo załóż nowy projekt')} />
+                <Row state={doing === 'create' ? 'now' : 'wait'} text={t('Or create a new project', 'Albo załóż nowy projekt', 'O crea un proyecto nuevo')} />
                 <div className="fields">
-                  <input aria-label={t('Project name', 'Nazwa projektu')} placeholder={t('Project name', 'Nazwa projektu')} value={name} onChange={(e) => setName(e.target.value)} />
+                  <input aria-label={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} placeholder={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} value={name} onChange={(e) => setName(e.target.value)} />
                   <button className="action" disabled={!name.trim() || doing !== ''} onClick={() => run('create', () => invoke('supabase_create', { folder, name }))}>
-                    {t('Create', 'Załóż')}
+                    {t('Create', 'Załóż', 'Crear')}
                   </button>
                 </div>
               </>

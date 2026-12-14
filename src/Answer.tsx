@@ -15,7 +15,7 @@ export function Answer({ note, answer }: { note: Note; answer: (note: Note, text
         </button>
       ))}
       <input
-        placeholder={t('Your own answer + Enter', 'Własna odpowiedź + Enter')}
+        placeholder={t('Your own answer + Enter', 'Własna odpowiedź + Enter', 'Tu propia respuesta + Enter')}
         value={own}
         onChange={(e) => setOwn(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && own.trim() && answer(note, own.trim())}

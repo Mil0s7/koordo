@@ -63,7 +63,7 @@ fn lan_ip() -> std::io::Result<IpAddr> {
 
 impl Lan {
     pub fn start(&self, host: Host) -> Result<Link, String> {
-        let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", tr("Could not start local access", "Nie udało się włączyć dostępu lokalnego"));
+        let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", tr("Could not start local access", "Nie udało się włączyć dostępu lokalnego", "No se pudo activar el acceso local"));
         let ip = lan_ip().map_err(|e| failed(&e))?;
         self.listen(ip, Arc::new(host)).map_err(|e| failed(&e))
     }

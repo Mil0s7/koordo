@@ -59,7 +59,7 @@
 - Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.
 - Shows the project's MCP servers (off until you switch them on), skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key.
-- English and Polish interface.
+- English, Polish and Spanish interface, with dark, plum and light themes.
 - Tells you when a new version is out. On Windows one click installs it and restarts the app; on macOS and Linux it opens the release page.
 - Tells you when an agent CLI has an update and runs it for you.
 

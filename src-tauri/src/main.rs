@@ -106,7 +106,7 @@ fn first_team() -> (Config, bool) {
 
 #[tauri::command]
 fn load(lang: String) -> Loaded {
-    engine::POLISH.store(lang == "pl", std::sync::atomic::Ordering::Relaxed);
+    engine::set_lang(&lang);
     let (mut projects, error) = match std::fs::read_to_string(CONFIG).ok().as_deref() {
         // pierwsze uruchomienie: bez projektu, bo bieżący folder to folder programu
         None => (Vec::new(), None),
@@ -146,7 +146,7 @@ fn save_history(text: String) -> Result<(), String> {
     let tmp = format!("{HISTORY}.tmp");
     std::fs::write(&tmp, text)
         .and_then(|()| std::fs::rename(&tmp, HISTORY))
-        .map_err(|e| format!("{} {HISTORY}: {e}", engine::tr("Could not save", "Nie udało się zapisać")))
+        .map_err(|e| format!("{} {HISTORY}: {e}", engine::tr("Could not save", "Nie udało się zapisać", "No se pudo guardar")))
 }
 
 /// `async`, bo uruchamia narzędzie i trwa kilka sekund.
@@ -262,7 +262,7 @@ fn github_publish(folder: PathBuf, name: String, private: bool, message: String,
     // push może od razu zmienić stronę (Workers Builds), więc najpierw sprawdzenia
     if let Some(dir) = cloud::config_dir(&folder) {
         if let Some(failed) = check::before_deploy(&dir).into_iter().find(|c| !c.ok) {
-            let why = engine::tr("Not sent, a check fails", "Nie wysyłam, nie przechodzi sprawdzenie");
+            let why = engine::tr("Not sent, a check fails", "Nie wysyłam, nie przechodzi sprawdzenie", "No enviado, una comprobación falla");
             return Err(format!("{why}: {}\n{}", failed.name, failed.output));
         }
     }
@@ -479,7 +479,7 @@ fn sentry_issues(folder: PathBuf) -> Result<Vec<sentry::Issue>, String> {
 #[tauri::command]
 fn npm_allow(folder: PathBuf, setting: String) -> Result<(), String> {
     if !["allow-remote", "allow-git"].contains(&setting.as_str()) || !folder.join("package.json").is_file() {
-        return Err(engine::tr("Not an npm project.", "To nie jest projekt npm.").into());
+        return Err(engine::tr("Not an npm project.", "To nie jest projekt npm.", "No es un proyecto npm.").into());
     }
     let path = folder.join(".npmrc");
     let old = std::fs::read_to_string(&path).unwrap_or_default();
@@ -599,7 +599,7 @@ fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
     if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
-        return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
+        return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.", "Solo abro direcciones locales y tu sitio desplegado.").into());
     }
     browse(url)
 }
@@ -619,7 +619,7 @@ fn browse(url: String) -> Result<(), String> {
 #[tauri::command]
 fn open_folder(folder: PathBuf) -> Result<(), String> {
     if !folder.is_dir() {
-        return Err(engine::tr("That folder does not exist.", "Ten folder nie istnieje.").into());
+        return Err(engine::tr("That folder does not exist.", "Ten folder nie istnieje.", "Esa carpeta no existe.").into());
     }
     std::process::Command::new(if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(folder).spawn().map(drop).map_err(|e| e.to_string())
 }
@@ -630,7 +630,7 @@ const IMAGES: [&str; 4] = ["png", "jpg", "gif", "webp"];
 #[tauri::command(async)]
 fn save_image(folder: PathBuf, ext: String, bytes: Vec<u8>) -> Result<PathBuf, String> {
     if !IMAGES.contains(&ext.as_str()) || bytes.len() > 10_000_000 || !folder.is_dir() {
-        return Err(engine::tr("Only PNG, JPG, GIF and WebP images up to 10 MB.", "Przyjmuję obrazy PNG, JPG, GIF i WebP do 10 MB.").into());
+        return Err(engine::tr("Only PNG, JPG, GIF and WebP images up to 10 MB.", "Przyjmuję obrazy PNG, JPG, GIF i WebP do 10 MB.", "Solo imágenes PNG, JPG, GIF y WebP de hasta 10 MB.").into());
     }
     let own = folder.join(".koordo");
     let dir = own.join("obrazy");
@@ -640,7 +640,7 @@ fn save_image(folder: PathBuf, ext: String, bytes: Vec<u8>) -> Result<PathBuf, S
         // obrazy z czatu nie mają trafiać do repozytorium
         .and_then(|()| std::fs::write(own.join(".gitignore"), "*\n"))
         .and_then(|()| std::fs::write(&path, bytes))
-        .map_err(|e| format!("{}: {e}", engine::tr("Could not save the image", "Nie udało się zapisać obrazu")))?;
+        .map_err(|e| format!("{}: {e}", engine::tr("Could not save the image", "Nie udało się zapisać obrazu", "No se pudo guardar la imagen")))?;
     Ok(path)
 }
 
@@ -678,12 +678,12 @@ fn send(
     // z włączoną przeglądarką agent musi znać adres strony i wiedzieć, że wolno mu ją otworzyć
     let instructions = if mcp::enabled(&mcp::servers(&folder), &mcp).iter().any(|name| name == mcp::BROWSER) {
         let site = match servers.status(vec![folder.clone()]).pop().and_then(|status| status.url) {
-            Some(url) => format!("{} {url}.", engine::tr("The site is running at", "Strona działa pod adresem")),
-            None => engine::tr("The site is not running; ask the app to start it with the uruchom block.", "Strona nie działa; poproś program o włączenie blokiem uruchom.").into(),
+            Some(url) => format!("{} {url}.", engine::tr("The site is running at", "Strona działa pod adresem", "El sitio está en marcha en")),
+            None => engine::tr("The site is not running; ask the app to start it with the uruchom block.", "Strona nie działa; poproś program o włączenie blokiem uruchom.", "El sitio no está en marcha; pide a la app que lo arranque con el bloque uruchom.").into(),
         };
         let rules = engine::tr(
             "You have browser tools: use them to check your work on the running site. Visit only this project's local and deployed addresses unless the user asks for another.",
-            "Masz narzędzia przeglądarki: sprawdzaj nimi swoją pracę na działającej stronie. Otwieraj tylko lokalne i wdrożone adresy tego projektu, chyba że użytkownik poprosi o inny.",
+            "Masz narzędzia przeglądarki: sprawdzaj nimi swoją pracę na działającej stronie. Otwieraj tylko lokalne i wdrożone adresy tego projektu, chyba że użytkownik poprosi o inny.", "Tienes herramientas de navegador: úsalas para comprobar tu trabajo en el sitio en marcha. Visita solo las direcciones local y desplegada de este proyecto, salvo que el usuario pida otra.",
         );
         format!("{instructions}\n{rules} {site}")
     } else {
@@ -731,7 +731,75 @@ fn stop(runs: State<Runs>, ids: Vec<u64>) {
 
 #[tauri::command(async)]
 fn pick_folder(window: tauri::WebviewWindow) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title(engine::tr("Pick a project folder", "Wybierz folder projektu")).set_parent(&window).pick_folder()
+    rfd::FileDialog::new().set_title(engine::tr("Pick a project folder", "Wybierz folder projektu", "Elige la carpeta de un proyecto")).set_parent(&window).pick_folder()
+}
+
+/// Karta „czeka na Ciebie” w prawym dolnym rogu ekranu. To nasze okienko, a nie dymek systemu,
+/// więc „Nie przeszkadzać” go nie połyka. Nie zabiera klawiatury i pojawia się tylko, gdy Koordo nie jest na wierzchu.
+/// `async`, bo tworzenie okna z komendy synchronicznej zawiesza Windows.
+#[tauri::command]
+async fn card_show(app: tauri::AppHandle, card: serde_json::Value) -> Result<(), String> {
+    const SIZE: (f64, f64) = (340.0, 72.0);
+    let Some(main) = app.get_webview_window("main") else { return Ok(()) };
+    if main.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    let _ = main.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    if let Some(old) = app.get_webview_window("card") {
+        let _ = old.destroy();
+    }
+    let monitor = main.primary_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let (area, scale) = (monitor.work_area(), monitor.scale_factor());
+    let x = f64::from(area.position.x + area.size.width as i32) / scale - SIZE.0 - 12.0;
+    let y = f64::from(area.position.y + area.size.height as i32) / scale - SIZE.1 - 12.0;
+    tauri::WebviewWindowBuilder::new(&app, "card", tauri::WebviewUrl::App("index.html".into()))
+        .initialization_script(format!("window.__CARD__ = {card};"))
+        .title("Koordo")
+        .inner_size(SIZE.0, SIZE.1)
+        .position(x, y)
+        .theme(Some(tauri::Theme::Dark))
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn card_close(app: tauri::AppHandle) {
+    if let Some(card) = app.get_webview_window("card") {
+        let _ = card.destroy();
+    }
+}
+
+#[tauri::command]
+fn card_open(app: tauri::AppHandle, folder: String, channel: String) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+        let _ = main.emit_to("main", "card-open", (folder, channel));
+    }
+    card_close(app);
+}
+
+/// Motyw wybiera okno; tu dostają go rzeczy rysowane przez system: ramka, menu i pasek tytułu.
+#[tauri::command]
+fn set_theme(app: tauri::AppHandle, theme: String) {
+    let Some(main) = app.get_webview_window("main") else { return };
+    let light = theme == "light";
+    let _ = main.set_theme(Some(if light { tauri::Theme::Light } else { tauri::Theme::Dark }));
+    // te same kolory co --bar w styles.css
+    #[cfg(windows)]
+    paint_title_bar(&main, match theme.as_str() {
+        "light" => [0xeb, 0xed, 0xf1],
+        "plum" => [0x1a, 0x0e, 0x1e],
+        _ => [0x22, 0x23, 0x27],
+    });
 }
 
 /// Windows sam przyciemnia pasek tytułu nieaktywnego okna, więc ustawiamy mu stały kolor (Windows 11).
@@ -754,7 +822,7 @@ fn paint_title_bar(window: &impl raw_window_handle::HasWindowHandle, [r, g, b]: 
 fn main() {
     // ten sam program służy agentom jako strażnik poleceń
     if std::env::args().nth(1).as_deref() == Some("--guard") {
-        engine::POLISH.store(std::env::args().nth(2).as_deref() == Some("pl"), std::sync::atomic::Ordering::Relaxed);
+        engine::set_lang(std::env::args().nth(2).as_deref().unwrap_or_default());
         std::process::exit(engine::guard());
     }
     // `tauri dev` startuje w src-tauri, a koordo.json leży w folderze projektu
@@ -788,7 +856,13 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, resend_status, resend_save, github_status, github_login, github_publish, github_ci])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, resend_status, resend_save, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                card_close(window.app_handle().clone());
+            }
+        })
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
