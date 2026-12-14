@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
@@ -19,11 +19,13 @@ pub struct Server {
 pub struct Entry {
     name: String,
     target: String,
+    /// wbudowany: włączony sam, wyłącza się go w oknie pod „⋯”
+    builtin: bool,
 }
 
 impl Server {
     pub fn entry(&self) -> Entry {
-        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")) }
+        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self) }
     }
 
     fn from_value(name: &str, v: &Value) -> Option<Self> {
@@ -82,15 +84,34 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
         found.push(Server { name: BROWSER.into(), url: None, command, headers: Map::new(), env: Map::new() });
     }
+    // aktualna dokumentacja bibliotek, bez logowania; tylko tam, gdzie projekt ma jakieś zależności
+    if ["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != DOCS) {
+        found.push(Server { name: DOCS.into(), url: Some(DOCS_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
+    }
     found
 }
 
+pub const DOCS: &str = "context7";
+const DOCS_URL: &str = "https://mcp.context7.com/mcp";
 pub const BROWSER: &str = "browser";
 const PLAYWRIGHT: &str = "@playwright/mcp@latest";
 
 /// Wbudowana przeglądarka: Claude używa zamiast niej Claude in Chrome, pozostali Playwright.
 fn built_in_browser(s: &Server) -> bool {
     s.name == BROWSER && s.command.iter().any(|w| w == PLAYWRIGHT)
+}
+
+/// Nasza przeglądarka i Context7; serwery z plików projektu trzeba włączyć samemu, nawet o tej samej nazwie.
+fn built_in(s: &Server) -> bool {
+    built_in_browser(s) || (s.url.as_deref() == Some(DOCS_URL) && s.headers.is_empty())
+}
+
+/// Włączone serwery: wybrane w projekcie i wbudowane, chyba że wyłączone wpisem „!nazwa”.
+pub fn enabled(all: &[Server], picked: &[String]) -> Vec<String> {
+    let mut on = picked.to_vec();
+    on.extend(all.iter().filter(|s| built_in(s) && !picked.contains(&s.name)).map(|s| s.name.clone()));
+    on.retain(|name| !picked.contains(&format!("!{name}")));
+    on
 }
 
 /// Token Supabase dochodzi dopiero przy starcie agenta i tylko do serwera z karty. Bez zalogowanego CLI serwera nie ma.
@@ -159,6 +180,46 @@ pub fn qwen_args(on: &[Server]) -> Vec<String> {
     vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string()]
 }
 
+/// Folder z serwerami dla Antigravity; znika razem z kluczami, które są w środku.
+pub struct AgyDir(pub PathBuf);
+
+impl Drop for AgyDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Antigravity nie ma parametru na serwery MCP: czyta `.agents/mcp_config.json` z folderów roboczych,
+/// więc dostaje przez `--add-dir` własny folder tymczasowy, a pliki projektu zostają nietknięte.
+/// ponytail: po ubiciu programu w trakcie pracy folder zostaje w katalogu tymczasowym; sprzątać przy starcie, gdyby to przeszkadzało
+pub fn agy_dir(on: &[Server]) -> std::io::Result<Option<AgyDir>> {
+    if on.is_empty() {
+        return Ok(None);
+    }
+    let list: Map<String, Value> = on
+        .iter()
+        .map(|s| {
+            let v = match &s.url {
+                Some(url) => json!({ "serverUrl": url, "headers": s.headers }),
+                None => json!({ "command": s.command[0], "args": s.command[1..], "env": s.env }),
+            };
+            // własny przedrostek, jak u Codex: globalny config użytkownika może mieć serwer o tej samej nazwie
+            (format!("koordo_{}", s.name), v)
+        })
+        .collect();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let dir = std::env::temp_dir().join(format!("koordo-agy-{}-{now}", std::process::id()));
+    let mut builder = std::fs::DirBuilder::new();
+    // na Linuksie katalog tymczasowy jest wspólny dla wszystkich kont
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir)?;
+    let dir = AgyDir(dir);
+    std::fs::create_dir(dir.0.join(".agents"))?;
+    std::fs::write(dir.0.join(".agents/mcp_config.json"), json!({ "mcpServers": list }).to_string())?;
+    Ok(Some(dir))
+}
+
 /// Nadpisania `-c` dla Codex. Napisy i tablice z JSON są też poprawnym TOML.
 pub fn codex_args(on: &[Server]) -> Vec<String> {
     let table = |map: &Map<String, Value>| {
@@ -217,8 +278,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koordo-browser-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("package.json"), "{}").unwrap();
-        let all = servers(&dir);
+        let mut all = servers(&dir);
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(enabled(&all, &[]).contains(&DOCS.to_string()) && enabled(&all, &[]).contains(&BROWSER.to_string()));
+        assert!(!enabled(&all, &["!context7".into()]).contains(&DOCS.to_string()));
+        all.retain(|s| s.name == BROWSER);
         assert_eq!(claude_args(&all), ["--chrome", "--allowedTools", "mcp__claude-in-chrome"]);
         assert!(codex_args(&all).iter().any(|a| a.contains(PLAYWRIGHT)));
     }
@@ -248,6 +312,13 @@ mod tests {
         // Qwen: zdalny jako httpUrl, lokalny jako command/args
         assert!(qwen_args(&all[..1])[1].contains(r#""httpUrl":"https://x/mcp""#));
         assert!(qwen_args(&all[1..])[1].contains(r#""command":"npx""#));
+        // Antigravity: plik w folderze tymczasowym, po pracy go nie ma
+        let dir = agy_dir(&all).unwrap().unwrap();
+        let path = dir.0.clone();
+        let agy: Value = serde_json::from_str(&std::fs::read_to_string(path.join(".agents/mcp_config.json")).unwrap()).unwrap();
+        assert_eq!((&agy["mcpServers"]["koordo_db"]["serverUrl"], &agy["mcpServers"]["koordo_cli"]["command"]), (&json!("https://x/mcp"), &json!("npx")));
+        drop(dir);
+        assert!(!path.exists() && agy_dir(&[]).unwrap().is_none());
         let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()], false)).unwrap();
         assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
         let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();

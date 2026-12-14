@@ -71,6 +71,8 @@ function useInside(ref: React.RefObject<HTMLDivElement | null>) {
     const element = ref.current;
     if (!element) return;
     element.style.translate = '';
+    // na telefonie podmenu jest w środku menu, więc nie ma czego przesuwać
+    if (getComputedStyle(element).position === 'static') return;
     const box = element.getBoundingClientRect();
     const dx = Math.min(0, window.innerWidth - 8 - box.right);
     const dy = Math.min(0, window.innerHeight - 8 - box.bottom);

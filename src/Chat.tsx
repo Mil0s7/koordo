@@ -40,17 +40,31 @@ export function Avatar({ name, color, tool, size = 40 }: { name: string; color: 
   );
 }
 
+/** Nick agenta ze znakiem jego narzędzia, poza treścią wiadomości (w treści robi to Mention). */
+export function Nick({ name, known, at }: { name: string; known: Known; at?: boolean }) {
+  const agent = known.agents.find((a) => a.name === name);
+  return (
+    <b className="nick" style={{ color: agent?.color }}>
+      {agent && <Avatar name={name} color="" tool={(agent as { tool?: Tool }).tool} size={17} />}
+      {at && '@'}
+      {name}
+    </b>
+  );
+}
+
 /** Tyle ostatnich wiadomości jest w oknie; starsze dochodzą na żądanie. */
 const PAGE = 100;
 
 /** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
   const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
-  const style = { '--color': color } as React.CSSProperties;
+  const style = { '--color': color, color: kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined } as React.CSSProperties;
   const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen' } as Record<string, Tool>)[name];
+  // „OpenCode” bez „@” to program, ale gdy ktoś z zespołu tak się nazywa, dostaje kolor jego roli
+  const member = kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name) : undefined;
   return (
     <span
-      className={`mention m-${kind}`}
+      className={`mention m-${kind}${member ? ' nick' : ''}`}
       style={style}
       // kliknięcie nicku wybiera agenta; obsługuje je lista wiadomości
       {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do')}: ${name}` } : {})}
@@ -74,7 +88,8 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
   const pre = useRef<HTMLPreElement>(null);
   const [done, setDone] = useState(false);
   const copy = () => {
-    void navigator.clipboard.writeText(pre.current?.textContent?.replace(/\n$/, '') ?? '');
+    // po HTTP w sieci lokalnej przeglądarka nie daje schowka
+    void navigator.clipboard?.writeText(pre.current?.textContent?.replace(/\n$/, '') ?? '');
     setDone(true);
     setTimeout(() => setDone(false), 1500);
   };
@@ -115,7 +130,7 @@ function Step({ step, done }: { step: string; done?: boolean }) {
 function Quote({ reply, known }: { reply: Reply; known: Known }) {
   return (
     <div className="quoted" title={reply.text}>
-      <b style={{ color: known.agents.find((a) => a.name === reply.author)?.color }}>{reply.author === ME ? t('You', 'Ty') : reply.author}</b>
+      {reply.author === ME ? <b>{t('You', 'Ty')}</b> : <Nick name={reply.author} known={known} />}
       <span>{reply.text.slice(0, 200)}</span>
     </div>
   );
@@ -171,7 +186,7 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
         </header>
         {decision && (
           <div className="quoted" title={decision[2]}>
-            {decision[1] && <b style={{ color: known.agents.find((a) => a.name === decision[1])?.color }}>@{decision[1]}</b>}
+            {decision[1] && <Nick name={decision[1]} known={known} at />}
             <span>{decision[2]}</span>
           </div>
         )}
@@ -196,7 +211,7 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
           // zlecenie bywa długie, a jego sens mówi już zdanie nad nim, więc czeka zwinięte
           <details className="card steps order">
             <summary>
-              {t('Task for', 'Zlecenie dla')} <b style={{ color: to.color }}>@{to.name}</b>
+              {t('Task for', 'Zlecenie dla')} <Nick name={to.name} known={known} at />
             </summary>
             {text}
           </details>
@@ -355,7 +370,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
   };
   // przez napis, żeby gotowe wiadomości nie rysowały się od nowa, dopóki nic się tu nie zmieniło
   const key = JSON.stringify({
-    agents: project.config.agents.map((a) => ({ name: a.name, color: agentColor(project.config, a.name) })),
+    agents: project.config.agents.map((a) => ({ name: a.name, tool: a.tool, color: agentColor(project.config, a.name) })),
     projects: folders.map((folder, i) => ({ folder, color: ROLE_COLORS[i % ROLE_COLORS.length] })),
   });
   const known = useMemo(() => JSON.parse(key) as Known, [key]);
@@ -430,9 +445,18 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
   useLayoutEffect(() => {
     const box = input.current!;
     box.style.height = 'auto';
-    box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
+    // schowany czat (telefon na liście kanałów) mierzy 0 i pole zostałoby bez wysokości
+    if (box.scrollHeight) box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
   }, [draft]);
-  useEffect(() => input.current?.focus(), [to, project.config.folder]);
+  // na telefonie samo skupienie wysuwa klawiaturę
+  useEffect(() => void (matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder]);
+  const submit = () => {
+    bottom.current = true;
+    if (!send(draft.trim(), images, replying)) return;
+    setReplying();
+    setDraft('');
+    setImages(project.config.folder, () => []);
+  };
 
   return (
     <main
@@ -523,7 +547,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         {project.ready && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
-        {project.asking && <Review folder={project.config.folder} order={project.asking} />}
+        {project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
         {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
         {cards.vercel && <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />}
         {cards.sentry && <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('sentry')} />}
@@ -568,7 +592,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
         )}
         {/* adresat jest widoczny cały czas, także gdy piszesz; wpisane z ręki „@Imię ” go zmienia */}
         <span className={busy ? 'to busy' : 'to'} style={{ '--color': agentColor(project.config, addressee(project.config.agents, draft).to ?? to) } as React.CSSProperties}>
-          @{addressee(project.config.agents, draft).to ?? to}
+          <Nick name={addressee(project.config.agents, draft).to ?? to} known={known} at />
         </span>
         <textarea
           ref={input}
@@ -598,13 +622,10 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             if (e.key === 'Escape' && replying) return e.preventDefault(), setReplying();
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            bottom.current = true;
-            if (!send(draft.trim(), images, replying)) return;
-            setReplying();
-            setDraft('');
-            setImages(project.config.folder, () => []);
+            submit();
           }}
         />
+        <button className="send" title={t('Send', 'Wyślij')} aria-label={t('Send', 'Wyślij')} onClick={submit}>➤</button>
         {(working.length > 0 || project.checking) && (
           <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko')} onClick={stopAll}>
             ■

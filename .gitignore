@@ -14,6 +14,7 @@ sentry-projects.json
 supabase.json
 resend.json
 remote.json
+dist-site
 keld.json
 .env*
 !.env.example

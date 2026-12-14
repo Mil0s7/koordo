@@ -5,6 +5,7 @@
 mod check;
 mod cloud;
 mod engine;
+mod lan;
 mod publish;
 mod railway;
 mod sentry;
@@ -24,6 +25,7 @@ use serde_json::Value;
 use server::Servers;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
@@ -239,6 +241,12 @@ fn cloud_status(folder: PathBuf) -> CloudStatus {
     CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder), url: cloud::site(&folder), connect }
 }
 
+/// Osobno od `cloud_status`, bo pyta przez sieć i karta nie powinna na to czekać.
+#[tauri::command(async)]
+fn cloud_mcp(folder: PathBuf) -> bool {
+    cloud::mcp_answers(&folder)
+}
+
 #[tauri::command(async)]
 fn github_status(folder: PathBuf) -> Result<publish::Status, String> {
     publish::status(&folder)
@@ -296,6 +304,71 @@ fn remote_config() -> Option<Value> {
     let config: Value = serde_json::from_str(&std::fs::read_to_string("remote.json").ok()?).ok()?;
     let url = config["url"].as_str().filter(|u| u.starts_with("https://") && u.ends_with(".supabase.co"))?;
     Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()? }))
+}
+
+/// Polecenia z przeglądarki, które czekają na odpowiedź okna.
+#[derive(Default)]
+struct Asked(Mutex<HashMap<u64, std::sync::mpsc::Sender<String>>>, AtomicU64);
+
+#[tauri::command(async)]
+fn lan_start(app: tauri::AppHandle, lan: State<lan::Lan>) -> Result<lan::Link, String> {
+    let assets = app.clone();
+    lan.start(lan::Host {
+        // to okno zna stan, więc ono wykonuje polecenie; tu tylko czekamy na odpowiedź
+        call: Box::new(move |body| {
+            let asked = app.state::<Asked>();
+            let id = asked.1.fetch_add(1, Ordering::SeqCst);
+            let (answer, wait) = std::sync::mpsc::channel();
+            asked.0.lock().ok()?.insert(id, answer);
+            let got = app.emit("remote-request", serde_json::json!({ "id": id, "body": body })).ok().and_then(|()| wait.recv_timeout(std::time::Duration::from_secs(600)).ok());
+            asked.0.lock().ok()?.remove(&id);
+            got
+        }),
+        asset: Box::new(move |path| assets.asset_resolver().get(path.into()).map(|a| (a.mime_type, a.bytes))),
+    })
+}
+
+#[tauri::command]
+fn lan_reply(asked: State<Asked>, id: u64, body: String) {
+    if let Some(answer) = asked.0.lock().ok().and_then(|mut waiting| waiting.remove(&id)) {
+        let _ = answer.send(body);
+    }
+}
+
+#[tauri::command]
+fn lan_current(lan: State<lan::Lan>) -> Option<lan::Link> {
+    lan.current()
+}
+
+/// Foldery do wyboru projektu z przeglądarki, gdzie nie widać systemowego okna.
+#[tauri::command(async)]
+fn list_dirs(path: String) -> Result<Value, String> {
+    let dir = if path.trim().is_empty() { engine::home("") } else { PathBuf::from(path) };
+    let mut dirs: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.') && !name.starts_with('$'))
+        .collect();
+    dirs.sort_by_key(|name| name.to_lowercase());
+    Ok(serde_json::json!({ "path": dir, "parent": dir.parent(), "dirs": dirs }))
+}
+
+/// Klikalny adres w karcie telefonu: otwiera tylko ten, który sami podaliśmy.
+#[tauri::command]
+fn lan_open(lan: State<lan::Lan>) -> Result<(), String> {
+    lan.url().map_or(Ok(()), browse)
+}
+
+#[tauri::command]
+fn lan_publish(lan: State<lan::Lan>, shot: String) {
+    lan.publish(shot);
+}
+
+#[tauri::command(async)]
+fn lan_stop(lan: State<lan::Lan>) {
+    lan.stop();
 }
 
 #[tauri::command(async)]
@@ -528,6 +601,11 @@ fn open_url(url: String) -> Result<(), String> {
     if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.").into());
     }
+    browse(url)
+}
+
+/// Otwiera adres w domyślnej przeglądarce; wołający pilnuje, co wolno.
+fn browse(url: String) -> Result<(), String> {
     #[cfg(windows)]
     let mut command = std::process::Command::new("rundll32.exe");
     #[cfg(windows)]
@@ -598,7 +676,7 @@ fn send(
 ) -> Result<(), String> {
     // blokada na czas startu, żeby „Done” nie wyprzedziło wpisania procesu na listę
     // z włączoną przeglądarką agent musi znać adres strony i wiedzieć, że wolno mu ją otworzyć
-    let instructions = if mcp.iter().any(|name| name == mcp::BROWSER) {
+    let instructions = if mcp::enabled(&mcp::servers(&folder), &mcp).iter().any(|name| name == mcp::BROWSER) {
         let site = match servers.status(vec![folder.clone()]).pop().and_then(|status| status.url) {
             Some(url) => format!("{} {url}.", engine::tr("The site is running at", "Strona działa pod adresem")),
             None => engine::tr("The site is not running; ask the app to start it with the uruchom block.", "Strona nie działa; poproś program o włączenie blokiem uruchom.").into(),
@@ -708,12 +786,14 @@ fn main() {
         .manage(Runs::default())
         .manage(Before::default())
         .manage(Servers::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, resend_status, resend_save, github_status, github_login, github_publish, github_ci])
+        .manage(lan::Lan::default())
+        .manage(Asked::default())
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, resend_status, resend_save, github_status, github_login, github_publish, github_ci])
         .setup(|app| {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 // ten sam kolor co pasek projektów (--bar w styles.css)
-                paint_title_bar(&window, [0x20, 0x20, 0x20]);
+                paint_title_bar(&window, [0x22, 0x23, 0x27]);
             }
             Ok(())
         })

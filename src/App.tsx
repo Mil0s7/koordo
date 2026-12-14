@@ -4,15 +4,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
-import { lang, t } from './i18n.ts';
+import { FolderPick } from './FolderPick.tsx';
+import { lang, switchLang, t } from './i18n.ts';
 import * as remote from './remote.ts';
 import { Settings, UpdateToasts } from './Settings.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
 import { Usage } from './Usage.tsx';
+import { act, watch, web } from './web.ts';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
+/** Zdarzenia z kart w czacie, które zmieniają stan; z przeglądarki idą do komputera. */
+const CARD_EVENTS = ['pushed', 'connected', 'deployed', 'sentry', 'supabase-linked', 'resend-linked', 'cloud-signed-in', 'review', 'review-mode'];
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
 
@@ -41,6 +45,17 @@ export function App() {
   const [settings, setSettings] = useState<false | 'account' | 'general'>(false);
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
   const [phone, setPhone] = useState<number>();
+  // dostęp z telefonu w tej samej sieci: adres i kod QR, gdy włączony
+  const [lan, setLan] = useState<{ url: string; qr: string }>();
+  const [lanError, setLanError] = useState('');
+  const onCall = useRef<(name: string, args: unknown[]) => void>(() => {});
+  // w przeglądarce folder nowego projektu wybiera się z listy z komputera
+  const [picking, setPicking] = useState(false);
+  // w przeglądarce na telefonie widać jeden ekran naraz: listę, czat albo zespół
+  const [screen, setScreen] = useState<'list' | 'chat' | 'team'>('list');
+  const [offline, setOffline] = useState('');
+  // kto jest zalogowany na komputerze; do przeglądarki idzie sama nazwa, bez adresu e-mail
+  const [host, setHost] = useState<string | null>(null);
   // karty usług otwarte w czacie, osobno dla każdego projektu
   const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
   const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
@@ -59,20 +74,49 @@ export function App() {
 
   /** Zmienia projekt wskazany folderem (bieżący może się zmienić w międzyczasie). */
   const update = useCallback((folder: string, change: (p: s.Project) => s.Project) => {
-    setState((st) => st && { ...st, projects: st.projects.map((p) => (p.config.folder === folder ? change(p) : p)) });
+    // w przeglądarce wolno zmienić tylko widok; reszta należy do komputera
+    const apply = web ? (p: s.Project) => (({ channel, selected }) => ({ ...p, channel, selected }))(change(p)) : change;
+    setState((st) => st && { ...st, projects: st.projects.map((p) => (p.config.folder === folder ? apply(p) : p)) });
   }, []);
 
   // praca zdalna: raz przy starcie, a potem przeglądarka dostaje świeży stan po każdej zmianie
   useEffect(() => {
-    void remote.init();
+    if (web) return;
+    void remote.init((name, args) => onCall.current(name, args));
+    // po przeładowaniu okna serwer lokalny dalej działa, więc dalej dostaje stan
+    void invoke<{ url: string; qr: string } | null>('lan_current').then((link) => link && setLan(link));
   }, []);
   useEffect(() => {
-    if (!state) return;
-    remote.setSource(() => s.snapshot(state));
+    if (!state || web) return;
+    const rest = { accounts, servers, lang, user: account.email?.split('@')[0] ?? null };
+    remote.setSource(() => s.fit(state, rest));
     remote.changed();
-  }, [state]);
+    if (lan) void invoke('lan_publish', { shot: JSON.stringify({ state: s.mirror(state), ...rest }) });
+  }, [state, lan, accounts, servers, account.email]);
+  const toggleLan = () => {
+    setLanError('');
+    if (lan) return void invoke('lan_stop').then(() => setLan(undefined));
+    invoke<{ url: string; qr: string }>('lan_start').then(setLan, (error) => setLanError(String(error)));
+  };
 
   useEffect(() => {
+    if (!web) return;
+    return watch((text) => {
+      const got = JSON.parse(text) as { state?: s.State; accounts: s.Accounts; servers: s.Server[]; lang: string; user: string | null };
+      if (!got.state) return;
+      if (got.lang !== lang) {
+        localStorage.setItem('lang', got.lang);
+        return location.reload();
+      }
+      setState((here) => s.follow(here, got.state!));
+      setAccounts(got.accounts);
+      setServers(got.servers);
+      setHost(got.user);
+    }, setOffline);
+  }, []);
+
+  useEffect(() => {
+    if (web) return;
     const unlisten = listen<s.AgentEvent>('agent', (e) => {
       // what the app made of the reply: the raw text itself is logged by the backend
       if (e.payload.kind === 'text') {
@@ -126,14 +170,14 @@ export function App() {
 
   // zapis ustawień po każdej zmianie i zatrzymanie agentów, którzy zniknęli ze stanu
   useEffect(() => {
-    if (!state) return;
+    if (!state || web) return;
     const ids = s.runningIds(state);
     const gone = running.current.filter((id) => !ids.includes(id));
     if (gone.length) invoke('stop', { ids: gone });
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, Object.values(p.chats).map((c) => c.session).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, p.asking, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -169,7 +213,7 @@ export function App() {
 
   const ready = !!state;
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || web) return;
     setState((st) => {
       const projects = st!.projects.map((p) => {
         const config = s.dropWrongEfforts(p.config, accounts);
@@ -220,6 +264,7 @@ export function App() {
 
   // „Ponów” pod błędem agenta: to samo zlecenie wraca do kolejki
   useEffect(() => {
+    if (web) return;
     const again = (e: Event) => {
       const post = (e as CustomEvent<s.Post>).detail;
       setState((st) => st && { ...st, projects: st.projects.map((p) => {
@@ -246,6 +291,7 @@ export function App() {
 
   // karta recenzji i przełącznik „pytaj” z panelu zespołu
   useEffect(() => {
+    if (web) return;
     const choose = (e: Event) => {
       const { folder, choice } = (e as CustomEvent<{ folder: string; choice: s.ReviewChoice }>).detail;
       update(folder, (p) => s.decide(p, choice, Date.now()));
@@ -264,7 +310,7 @@ export function App() {
 
   // zlecenia i raporty ruszają, gdy adresat jest wolny
   useEffect(() => {
-    for (const p of state?.projects ?? []) {
+    for (const p of web ? [] : (state?.projects ?? [])) {
       const order = p.queue.find((o) => p.chats[o.to]?.run === undefined && !s.held(p, o));
       if (!order) continue;
       const agent = p.config.agents.find((a) => a.name === order.to);
@@ -287,7 +333,29 @@ export function App() {
   }, [state]);
 
   // po pushu z karty śledzimy testy GitHuba, także gdy karta już zniknęła
+  // w przeglądarce te same zdarzenia i „Ponów” wysyłamy do komputera
   useEffect(() => {
+    if (!web) return;
+    const forward = (e: Event) => {
+      const detail = (e as CustomEvent<{ folder: string }>).detail;
+      if (e.type === 'connected') card(detail.folder, 'github', true);
+      void act('event', e.type, detail);
+    };
+    const again = (e: Event) => {
+      const post = (e as CustomEvent<s.Post>).detail;
+      const folder = latest.current?.projects.find((p) => p.posts.includes(post))?.config.folder;
+      if (folder) void act('retry', folder, { author: post.author, time: post.time, text: post.text.slice(0, 200) });
+    };
+    CARD_EVENTS.forEach((name) => window.addEventListener(name, forward));
+    window.addEventListener('retry', again);
+    return () => {
+      CARD_EVENTS.forEach((name) => window.removeEventListener(name, forward));
+      window.removeEventListener('retry', again);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (web) return;
     const pushed = (e: Event) => {
       const { folder, sha, title } = (e as CustomEvent<{ folder: string; sha: string; title: string }>).detail;
       // wysłane zmiany mają już swój opis w historii
@@ -352,7 +420,7 @@ export function App() {
       window.removeEventListener('sentry', sentry);
     };
   }, [update]);
-  const pushes = JSON.stringify(state?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
+  const pushes = JSON.stringify((web ? undefined : state)?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
   // po nieudanym budowaniu odpowiedź trwa długo (sprawdzenia na miejscu), więc nie pytamy drugi raz
   const asking = useRef(new Set<string>());
   useEffect(() => {
@@ -378,7 +446,7 @@ export function App() {
 
   const verifying = useRef(new Set<number>());
   useEffect(() => {
-    for (const p of state?.projects ?? []) {
+    for (const p of web ? [] : (state?.projects ?? [])) {
       const { folder } = p.config;
       const check = p.checking;
       if (!check || verifying.current.has(check.run)) continue;
@@ -392,7 +460,7 @@ export function App() {
   // flow log: new messages (not the agents' own, the backend logs those raw) and every order entering the queue
   useEffect(() => {
     latest.current = state;
-    if (!state) return;
+    if (!state || web) return;
     const log = primed.current;
     primed.current = true;
     for (const p of state.projects) {
@@ -414,12 +482,13 @@ export function App() {
   const folders = JSON.stringify(state?.projects.map((p) => p.config.folder) ?? []);
   const readServers = useCallback(() => void invoke<s.Server[]>('server_status', { folders: JSON.parse(folders) }).then(setServers), [folders]);
   useEffect(() => {
+    if (web) return;
     readServers();
     const timer = setInterval(readServers, 2000);
     return () => clearInterval(timer);
   }, [readServers]);
 
-  if (!state) return null;
+  if (!state) return web ? <p className="offline">{offline || t('Connecting…', 'Łączę…')}</p> : null;
   const project = state.projects[state.current];
   const folder = project?.config.folder;
 
@@ -429,13 +498,23 @@ export function App() {
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
-  const change = (target: string) => (config: s.Config) =>
+  /** W przeglądarce pokazujemy zmianę od razu; prawdziwą i tak przysyła komputer. */
+  const preview = (target: string, apply: (p: s.Project) => s.Project) =>
+    setState((st) => st && { ...st, projects: st.projects.map((p) => (p.config.folder === target ? apply(p) : p)) });
+
+  const change = (target: string) => (config: s.Config) => {
+    if (web) {
+      if (!s.checkConfig(config)) preview(target, (p) => s.changeConfig(p, config));
+      return void act('config', target, config);
+    }
     update(target, (p) => {
       const problem = s.checkConfig(config);
       return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
     });
+  };
 
-  const send = (typed: string, images: string[] = [], chosen = project.selected, note?: string, reply?: s.Reply) => {
+  const sendTo = (project: s.Project, typed: string, images: string[] = [], chosen = project.selected, note?: string, reply?: s.Reply) => {
+    const { folder } = project.config;
     // napisane „@Nazwa …” kieruje wiadomość do tego agenta
     const { to = chosen, text } = s.addressee(project.config.agents, typed);
     const agent = project.config.agents.find((a) => a.name === to);
@@ -444,8 +523,11 @@ export function App() {
     if (s.wantsVercel(text)) card(folder, 'vercel', true);
     if (s.wantsRailway(text)) card(folder, 'railway', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
-    if (s.wantsSupabase(text)) card(folder, 'supabase', true);
-    if (s.wantsResend(text)) card(folder, 'resend', true);
+    // połączonej usługi agent po prostu używa, więc karta nie wyskakuje przy każdej wzmiance
+    if (s.wantsSupabase(text)) void invoke<{ linked: unknown }>('supabase_linked', { folder }).then((x) => (!x.linked || s.aboutConnection(text)) && card(folder, 'supabase', true));
+    if (s.wantsResend(text)) void invoke<{ connected: boolean }>('resend_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'resend', true));
+    // z przeglądarki wiadomość idzie do komputera; karty otwierają się też tutaj
+    if (web) return void act('send', folder, typed, images, chosen, note, reply), true;
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })
@@ -472,13 +554,28 @@ export function App() {
     return true;
   };
 
+  const send = (typed: string, images?: string[], chosen?: string, note?: string, reply?: s.Reply) => sendTo(project, typed, images, chosen, note, reply);
+
   /** Odpowiedź na pytanie idzie do tego, kto pytał; gdy go już nie ma, do wybranego. */
-  const answer = (note: s.Note, text: string) => {
+  const answerIn = (project: s.Project, note: s.Note, text: string) => {
+    const { folder } = project.config;
+    if (web) return void act('answer', folder, note.id, text), true;
     const to = project.config.agents.some((a) => a.name === note.by) ? note.by : project.selected;
-    if (!send(t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`), [], to)) return false;
+    if (!sendTo(project, t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`), [], to)) return false;
     update(folder, (p) => ({ ...p, channel: 'general', notes: p.notes.map((n) => (n.id === note.id ? { ...n, answer: text } : n)) }));
     return true;
   };
+
+  const answer = (note: s.Note, text: string) => answerIn(project, note, text);
+
+  const stopAll = () => (web ? void act('stop', folder) : update(folder, (p) => s.stopAll(p, Date.now())));
+  const setNotes = (target: string, notes: s.Note[]) => {
+    if (web) return preview(target, (p) => ({ ...p, notes })), void act('notes', target, notes);
+    update(target, (p) => ({ ...p, notes }));
+  };
+  const dismiss = (target: string) => (web ? void act('dismiss', target) : update(target, (p) => ({ ...p, ready: undefined })));
+  const remove = (index: number) => (web ? void act('remove', state.projects[index].config.folder) : setState((st) => st && s.removeProject(st, index)));
+  const move = (from: number, to: number) => (web ? void act('move', from, to) : setState((st) => st && s.moveProject(st, from, to)));
 
   // „Uruchom” przy pomyśle lub zadaniu: zadanie idzie prosto do programisty (wtedy zostaje tym samym wpisem), pomysł do koordynatora
   const runNote = (note: s.Note) => {
@@ -504,14 +601,12 @@ export function App() {
         label: t('Remove from the list (files stay)', 'Usuń z listy (pliki zostają)'),
         color: s.RED,
         disabled: state.projects.length < 2,
-        onClick: () => setState((st) => st && s.removeProject(st, index)),
+        onClick: () => remove(index),
       },
     ];
   };
 
-  const addProject = async () => {
-    const picked = await invoke<string | null>('pick_folder');
-    if (!picked) return;
+  const addFolder = async (picked: string) => {
     // pierwszy projekt nie ma z czego skopiować zespołu: układa go zaplecze z programów, które tu są
     const [team, none] = state?.projects.length ? [] : await invoke<[s.Config, boolean]>('first_team');
     setState((st) => {
@@ -526,6 +621,36 @@ export function App() {
         return none ? s.say(restored, 'koordo', s.YELLOW, hint, Date.now()) : restored;
       }) };
     });
+  };
+
+  const addProject = async () => {
+    if (web) return setPicking(true);
+    const picked = await invoke<string | null>('pick_folder');
+    if (picked) await addFolder(picked);
+  };
+
+  // kliknięcia z przeglądarki idą tymi samymi drogami co kliknięcia w oknie (JSON zamienia „brak” na null)
+  onCall.current = (name, raw) => {
+    const [first, ...rest] = raw.map((x) => x ?? undefined) as any[];
+    if (name === 'event') return void (CARD_EVENTS.includes(first) && window.dispatchEvent(new CustomEvent(first, { detail: rest[0] })));
+    if (name === 'lang') return switchLang(first === 'pl' ? 'pl' : 'en');
+    if (name === 'add') return void addFolder(first);
+    if (name === 'move') return move(first, rest[0]);
+    const index = state?.projects.findIndex((p) => p.config.folder === first) ?? -1;
+    const target = state?.projects[index];
+    if (!target) return;
+    if (name === 'send') sendTo(target, rest[0], rest[1], rest[2], rest[3], rest[4]);
+    else if (name === 'answer') {
+      const note = target.notes.find((n) => n.id === rest[0]);
+      if (note) answerIn(target, note, rest[1]);
+    } else if (name === 'retry') {
+      const post = [...target.posts].reverse().find((p) => p.author === rest[0].author && p.time === rest[0].time && p.text.startsWith(rest[0].text));
+      if (post) window.dispatchEvent(new CustomEvent('retry', { detail: post }));
+    } else if (name === 'config') change(first)(rest[0]);
+    else if (name === 'notes') setNotes(first, rest[0]);
+    else if (name === 'dismiss') dismiss(first);
+    else if (name === 'stop') update(first, (p) => s.stopAll(p, Date.now()));
+    else if (name === 'remove' && state!.projects.length > 1) remove(index);
   };
 
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -553,7 +678,7 @@ export function App() {
           draggable
           onDragStart={() => { dragged.current = i; setTip(undefined); }}
           onDragOver={(e) => dragged.current !== undefined && e.preventDefault()}
-          onDrop={() => { const from = dragged.current; dragged.current = undefined; if (from !== undefined) setState((st) => st && s.moveProject(st, from, i)); }}
+          onDrop={() => { const from = dragged.current; dragged.current = undefined; if (from !== undefined) move(from, i); }}
           onClick={() => setState({ ...state, current: i })}
           onContextMenu={(e) => openMenu(e, projectMenu(i))}
         >
@@ -581,9 +706,8 @@ export function App() {
         </div>
       )}
       <Usage running={s.runningIds(state).length} />
-      {/* na razie tylko ikona; funkcja telefonu dojdzie później */}
-      <button
-        className="gear phone"
+      {!web && <button
+        className={lan ? 'gear phone on' : 'gear phone'}
         title={t('Phone', 'Telefon')}
         aria-label={t('Phone', 'Telefon')}
         onClick={(e) => setPhone(phone === undefined ? window.innerHeight - e.currentTarget.getBoundingClientRect().bottom : undefined)}
@@ -592,7 +716,7 @@ export function App() {
           <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
           <path d="M11 18.5h2" />
         </svg>
-      </button>
+      </button>}
       <button
         className="gear"
         title={clis?.some((c) => c.newer) ? t('Settings: agent updates available', 'Ustawienia: są aktualizacje agentów') : t('Settings', 'Ustawienia')}
@@ -608,15 +732,22 @@ export function App() {
       {phone !== undefined && (
         <div className="pop" style={{ '--below': `${phone}px` } as React.CSSProperties}>
           <strong>{t('How do you want to work remotely?', 'W jaki sposób chcesz pracować zdalnie?')}</strong>
-          {/* przyciski na razie bez działania */}
           <section>
-            <button>
+            <button onClick={toggleLan}>
               <svg viewBox="0 0 24 24">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
               </svg>
-              {t('Locally', 'Lokalnie')}
+              {lan ? t('Turn off local access', 'Wyłącz dostęp lokalny') : t('Locally', 'Lokalnie')}
             </button>
-            <p>{t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi')}</p>
+            {lan ? (
+              <>
+                <img className="qr" src={`data:image/svg+xml,${encodeURIComponent(lan.qr)}`} alt={t('QR code with the address for your phone', 'Kod QR z adresem dla telefonu')} />
+                <button className="address" title={t('Open in the browser', 'Otwórz w przeglądarce')} onClick={() => invoke('lan_open')}>{lan.url}</button>
+                <p>{t('Scan it with a phone on the same Wi-Fi. Whoever has this link has full control of Koordo on this computer, and the connection is not encrypted: use it only on a network you trust.', 'Zeskanuj telefonem w tej samej sieci Wi-Fi. Kto ma ten link, ma pełną władzę nad Koordo na tym komputerze, a połączenie nie jest szyfrowane: używaj tylko w zaufanej sieci.')}</p>
+              </>
+            ) : (
+              <p>{lanError || t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi')}</p>
+            )}
           </section>
           <section>
             <button onClick={() => { setPhone(undefined); setSettings('account'); }}>
@@ -648,6 +779,11 @@ export function App() {
           )}
         </button>
       )}
+      {web && (
+        <span className="account online" title={host ?? t('Guest', 'Gość')}>
+          {(host ?? t('Guest', 'Gość'))[0].toUpperCase()}
+        </span>
+      )}
     </nav>
   );
 
@@ -662,6 +798,7 @@ export function App() {
           <button onClick={addProject}>{t('Add project', 'Dodaj projekt')}</button>
         </main>
         <aside className="team" />
+        {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
         {menu && <Menu menu={menu} close={closeMenu} />}
         {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
@@ -670,7 +807,7 @@ export function App() {
   const open = project.notes.filter((n) => n.kind === 'decision' && !n.answer).length;
   return (
     <div
-      className="app"
+      className={web ? `app phone-view on-${screen}` : 'app'}
       // plik upuszczony obok czatu otworzyłby się zamiast aplikacji
       onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
       onDrop={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
@@ -685,28 +822,44 @@ export function App() {
           <i className="tile" style={{ '--color': s.ROLE_COLORS[state.current % s.ROLE_COLORS.length] } as React.CSSProperties}>
             <Face folder={folder} />
           </i>
-          {s.folderName(folder)}
+          <span className="name">{s.folderName(folder)}</span>
+          <span className="dots-menu">
+            <svg viewBox="0 0 24 24">
+              <circle cx="5" cy="12" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="19" cy="12" r="2" />
+            </svg>
+          </span>
         </button>
         {CHANNELS.map((name) => (
           <button
             key={name}
             className={project.channel === name ? 'channel active' : 'channel'}
-            onClick={() => update(folder, (p) => ({ ...p, channel: name }))}
+            onClick={() => (setScreen('chat'), update(folder, (p) => ({ ...p, channel: name })))}
           >
             <span className="hash">#</span>
             {channelName(name)}
             {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
           </button>
         ))}
+        {web && (
+          <div className="me">
+            <span className="account online">{(host ?? t('Guest', 'Gość'))[0].toUpperCase()}</span>
+            <div>
+              <b>{host ?? t('Guest', 'Gość')}</b>
+              <small>{offline ? t('No connection', 'Brak połączenia') : t('Connected to the computer', 'Połączono z komputerem')}</small>
+            </div>
+          </div>
+        )}
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => update(folder, (p) => ({ ...p, ready: undefined }))} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={() => update(folder, (p) => s.stopAll(p, Date.now()))} answer={answer} />
+      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => dismiss(folder)} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={stopAll} answer={answer} />
       {project.channel !== 'general' && (
         <Board
           project={project}
           channel={project.channel}
-          change={(notes) => update(folder, (p) => ({ ...p, notes }))}
+          change={(notes) => setNotes(folder, notes)}
           answer={answer}
           run={runNote}
           openMenu={openMenu}
@@ -731,7 +884,15 @@ export function App() {
         openMenu={openMenu}
         editRole={setRole}
       />
+      {web && (
+        <>
+          <button className="back" aria-label={t('Back', 'Wstecz')} onClick={() => setScreen(screen === 'team' ? 'chat' : 'list')}>←</button>
+          <button className="members" aria-label={t('Team', 'Zespół')} onClick={() => setScreen('team')}>👥</button>
+          {offline && <p className="offline">{offline}</p>}
+        </>
+      )}
       {menu && <Menu menu={menu} close={closeMenu} />}
+      {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
       {settings && (
         <Settings start={settings} busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
       )}

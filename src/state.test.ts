@@ -86,6 +86,9 @@ test('projects and efforts', () => {
   assert.equal(s.dropWrongEfforts(config, {}), config);
   assert.deepEqual(s.effortsFor({}, 'opencode', ''), []);
   assert.deepEqual(s.effortsFor({}, 'qwen', ''), []);
+  const agy: s.Accounts = { agy: { loggedIn: true, models: [{ id: 'gemini', label: 'Gemini', efforts: ['low', 'medium', 'high'] }] } };
+  const old = (model: string, effort: string) => s.dropWrongEfforts({ ...config, agents: [{ name: 'A', tool: 'agy', model, effort, role: '' }] }, agy).agents[0];
+  assert.deepEqual([old('gemini-high', '').model, old('gemini-high', '').effort, old('gemini', '').effort], ['gemini', 'high', 'medium']);
   assert.equal(s.duration(125), '2 min 5 s');
 });
 
@@ -288,6 +291,19 @@ test('odpowiedź na wiadomość: agent dostaje cytat, a cytat nie otwiera folder
   assert.deepEqual(s.mentionedFolders(p.posts, 'tak'), []);
 });
 
+test('połączona usługa: karta tylko do łączenia i zmiany projektu', () => {
+  for (const text of ['zaloguj mnie do supabase', 'połącz supabase', 'zmień projekt w supabase', 'create a new supabase project']) assert.ok(s.aboutConnection(text), text);
+  for (const text of ['Decyzja w sprawie „Czy utworzyć w Supabase notatnik ze statystykami?”: dodajmy zakładkę', 'dodaj tabelę w supabase']) assert.ok(!s.aboutConnection(text), text);
+});
+
+test('karta recenzji przeżywa przeładowanie, a skończona praca nie wraca jako przerwana', () => {
+  const project = s.newProject({ folder: 'p', mcp: [], roles: [], agents: [] });
+  const asking = { from: 'OpenCode', to: 'ChatGPT', text: 'sprawdź', left: 0 };
+  const chats = { OpenCode: { steps: [], started: 0 } };
+  const back = s.restore(project, s.remember({}, [{ ...project, asking, chats }]).p);
+  assert.deepEqual([back.asking, back.posts], [asking, []]);
+});
+
 test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
   for (const text of ['chcę wrzucić swój projekt na cloudflare', 'wdróż to na Cloudflare', 'deploy my site to cloudflare', 'zaloguj mnie do cloudflare']) {
     assert.ok(s.wantsCloud(text), text);
@@ -296,15 +312,20 @@ test('prośba o Cloudflare otwiera kartę, a agent nie wdraża sam', () => {
   for (const text of ['czy koordo wykrywa cloudflare?', 'wrzuć to na githuba', '@Claude 2 a czy uważasz, że dobrze że wrzucamy witrynę przez cloudflare?', 'should we deploy to cloudflare or vercel?']) assert.ok(!s.wantsCloud(text), text);
 });
 
-test('migawka dla pracy zdalnej: ostatnie wiadomości, bez obrazów i kroków', () => {
-  const post = (n: number) => ({ author: 'You', color: '#fff', text: `m${n}`, time: '10:00', images: ['data:x'], steps: ['a'] });
-  const state = { current: 0, projects: [{ config: { folder: 'C:\\Users\\x\\shop', roles: [], agents: [{ name: 'Claude', tool: 'claude', model: 'm', effort: 'high', role: 'r' }], mcp: [] }, posts: Array.from({ length: 50 }, (_, i) => post(i)), chats: { Claude: { run: 3 } } }] } as unknown as s.State;
-  const shot = s.snapshot(state);
-  assert.equal(shot.projects[0].name, 'shop');
-  assert.equal(shot.projects[0].posts.length, 40);
-  assert.equal(shot.projects[0].posts[39].text, 'm49');
-  assert.deepEqual(Object.keys(shot.projects[0].posts[0]), ['author', 'text', 'time']);
-  assert.equal(shot.projects[0].agents[0].working, true);
+test('migawka dla pracy zdalnej mieści się w jednej wiadomości kanału', () => {
+  const post = (n: number) => ({ author: 'Ty', color: '#fff', text: `${n}:${'x'.repeat(5000)}`, time: '10:00' });
+  const state = { current: 0, projects: [{ config: { folder: 'p', agents: [] }, posts: Array.from({ length: 120 }, (_, i) => post(i)), chats: {} }] } as unknown as s.State;
+  const text = s.fit(state, { lang: 'pl' });
+  const sent = JSON.parse(text) as { state: s.State; lang: string };
+  assert.ok(text.length <= 180_000 && sent.lang === 'pl');
+  assert.ok(sent.state.projects[0].posts.at(-1)!.text.startsWith('119:'), 'najnowsza zostaje');
+});
+
+test('przeglądarka trzyma swój projekt, kanał i adresata', () => {
+  const project = (folder: string, channel: string, selected: string) => ({ config: { folder, agents: [{ name: 'A' }, { name: 'B' }] }, channel, selected, posts: [] }) as unknown as s.Project;
+  const here = { current: 1, projects: [project('x', 'general', 'A'), project('y', 'ideas', 'B')] };
+  const next = s.follow(here, { current: 0, projects: [project('y', 'general', 'A'), project('z', 'general', 'A')] });
+  assert.deepEqual([next.current, next.projects[0].channel, next.projects[0].selected, next.projects[1].channel], [0, 'ideas', 'B', 'general']);
 });
 
 test('prośba o Supabase otwiera kartę, a agent nie łączy się sam', () => {
@@ -584,4 +605,12 @@ test('po agencie, którego nie ma, zadanie przechodzi do następcy jego roli', (
   const coder = s.successor(project, jobOrder);
   assert.equal(coder?.name, 'OpenCode');
   assert.deepEqual(s.transfer(jobOrder, coder!).job, { ...job, author: 'OpenCode' });
+});
+
+test('renaming roles moves their agents, also when two roles swap names', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const config = { folder: 'p', mcp: [], roles: [{ name: 'A', instructions: '' }, { name: 'B', instructions: '' }], agents: [agent('x', 'A'), agent('y', 'B'), agent('z', '')] };
+  const next = s.editRoles(config, [{ original: 'A', name: 'B', instructions: '1' }, { original: 'B', name: ' A ', instructions: '2' }, { name: 'New', instructions: '' }]);
+  assert.deepEqual(next.agents.map((a) => a.role), ['B', 'A', '']);
+  assert.deepEqual(next.roles.map((r) => r.name), ['B', 'A', 'New']);
 });

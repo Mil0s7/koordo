@@ -6,6 +6,7 @@ import { Bars, useUsage } from './Usage.tsx';
 import { lang, switchLang, t, type Lang } from './i18n.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
+import { act, web } from './web.ts';
 import { hourFormat, setHourFormat, TITLES, type Cli, type HourFormat, type Tool } from './state.ts';
 
 type Update = { current: string; news: string[] };
@@ -109,7 +110,7 @@ const userName = (email: string | null) => email?.split('@')[0] ?? t('Guest', 'G
 function Account() {
   const r = remote.useRemote();
   const [shown, setShown] = useState(false);
-  const state = { off: t('Off', 'Wyłączone'), connecting: t('Connecting…', 'Łączę…'), online: t('Online. Open the site and sign in with this account.', 'Połączono. Otwórz stronę i zaloguj się tym kontem.'), error: `${t('Error', 'Błąd')}: ${r.error}` }[r.state];
+  const state = { off: t('Off', 'Wyłączone'), connecting: t('Connecting…', 'Łączę…'), online: t('Online. Open koordo.dev/remote and sign in with this account.', 'Połączono. Otwórz koordo.dev/remote i zaloguj się tym kontem.'), error: `${t('Error', 'Błąd')}: ${r.error}` }[r.state];
   return (
     <>
       <div className="profile">
@@ -133,7 +134,7 @@ function Account() {
           </div>
           <label className="row mcp">
             <div>
-              <b>{t('Let my browser see this chat', 'Pokazuj ten czat w mojej przeglądarce')}</b>
+              <b>{t('Let my browser work on this computer', 'Moja przeglądarka może pracować na tym komputerze')}</b>
               <small>{state}</small>
             </div>
             <input type="checkbox" role="switch" checked={r.share} onChange={(e) => remote.setShare(e.target.checked)} />
@@ -302,7 +303,7 @@ export function Settings({ start, busy, clis, checkClis, updateCli, close }: { s
       .catch((error) => setFailed({ tool, text: String(error) }))
       .finally(() => (setWorking(false), setUpdating(undefined)));
   };
-  const [page, setPage] = useState<'account' | 'general' | 'updates'>(start);
+  const [page, setPage] = useState<'account' | 'general' | 'updates'>(web ? 'general' : start);
   const { email } = remote.useRemote();
 
   const run = (message: string, action: () => Promise<void>) => {
@@ -336,15 +337,15 @@ export function Settings({ start, busy, clis, checkClis, updateCli, close }: { s
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="window prefs" role="dialog" aria-label={t('Settings', 'Ustawienia')} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <nav>
-          <button className="me" onClick={() => setPage('account')}>
+          {!web && <button className="me" onClick={() => setPage('account')}>
             <Profile email={email} size={44} />
             <span>
               <b>{userName(email)}</b>
               <small>{email ? t('My account', 'Moje konto') : t('Sign in', 'Zaloguj się')}</small>
             </span>
-          </button>
+          </button>}
           <h3>{t('Settings', 'Ustawienia')}</h3>
-          {pages.map(([id, label, icon]) => (
+          {pages.filter(([id]) => !web || id !== 'account').map(([id, label, icon]) => (
             <button key={id} className={id === page ? 'on' : ''} onClick={() => setPage(id)}>
               <svg viewBox="0 0 24 24">{icon}</svg>
               {label}
@@ -378,7 +379,7 @@ export function Settings({ start, busy, clis, checkClis, updateCli, close }: { s
                     </summary>
                     <div className="options">
                       {(['en', 'pl'] as Lang[]).map((id) => (
-                        <button key={id} type="button" disabled={busy && id !== lang} onClick={() => id !== lang && switchLang(id)}>
+                        <button key={id} type="button" disabled={busy && id !== lang} onClick={() => id !== lang && (web ? void act('lang', id) : switchLang(id))}>
                           <LangFlag id={id} />
                           <span>{LANG_NAMES[id]}</span>
                           {id === lang && <span className="checkmark">✓</span>}

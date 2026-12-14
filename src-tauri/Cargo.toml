@@ -8,6 +8,8 @@ license = "PolyForm-Shield-1.0.0"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+getrandom = "0.3"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 raw-window-handle = "0.6"
 rfd = "0.18.0"
 serde = { version = "1", features = ["derive"] }

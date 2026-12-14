@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:site": "tsc && vite build --mode site --base=/remote/ --outDir dist-site",
     "tauri": "tauri",
     "test": "node --test src/state.test.ts && cargo test --manifest-path src-tauri/Cargo.toml"
   },

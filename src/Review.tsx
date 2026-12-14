@@ -1,11 +1,12 @@
 // Karta recenzji w czacie (tryb „pytaj”): po pracy programisty Ty wybierasz, jak ją sprawdzić albo czy wcale.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Avatar } from './Chat.tsx';
+import { Avatar, Nick } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
+import type { Known } from './mentions.ts';
 import type { Order, ReviewChoice } from './state.ts';
 
-export function Review({ folder, order }: { folder: string; order: Order }) {
+export function Review({ folder, order, known }: { folder: string; order: Order; known: Known }) {
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
@@ -26,8 +27,8 @@ export function Review({ folder, order }: { folder: string; order: Order }) {
         </header>
         <div className="card cloud">
           <div className="title">{t('Review', 'Recenzja')}</div>
-          <Row state="done" text={`${t('Done by', 'Zrobione przez')} ${order.job?.author}${order.job?.marks ? ` · ${order.job.marks}` : ''}`} />
-          <Row state="wait" text={`${t('Should it be checked by', 'Czy ma to sprawdzić')} ${order.to}?`} />
+          <Row state="done" text={<>{t('Done by', 'Zrobione przez')} <Nick name={order.job?.author ?? ''} known={known} />{order.job?.marks ? ` · ${order.job.marks}` : ''}</>} />
+          <Row state="wait" text={<>{t('Should it be checked by', 'Czy ma to sprawdzić')} <Nick name={order.to} known={known} />?</>} />
           <div className="row">
             <label className="step">
               <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />

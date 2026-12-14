@@ -1,8 +1,11 @@
-// Praca zdalna: ten komputer łączy się z Supabase i przez prywatny kanał pokazuje przeglądarce czat. Agenci dalej chodzą tutaj.
+// Praca zdalna online: ten komputer łączy się z Supabase i przez prywatny kanał pokazuje przeglądarce czat oraz przyjmuje
+// z niej polecenia. Agenci dalej chodzą tutaj. Druga strona kanału jest w `relay.ts`.
 import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
-import type { Shot } from './state.ts';
+import { t } from './i18n.ts';
+import { collector, split, type Part } from './wire.ts';
 
 export type Remote = { config: boolean; email: string | null; share: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error: string };
 
@@ -16,17 +19,49 @@ export const useRemote = () => useSyncExternalStore((l) => (listeners.add(l), ()
 
 let client: SupabaseClient | undefined;
 let channel: RealtimeChannel | undefined;
-let source: (() => Shot) | undefined;
+let source: (() => string) | undefined;
+/** Kliknięcia z przeglądarki, które zmieniają stan okna. */
+let act: (name: string, args: unknown[]) => void = () => {};
+// te zostają tylko przy komputerze: same włączają i wyłączają dostęp zdalny albo otwierają tu okno
+const HOST_ONLY = new Set(['lan_start', 'lan_stop', 'lan_open', 'lan_publish', 'lan_current', 'lan_reply', 'remote_config', 'pick_folder']);
+const join = collector();
+
+/** Polecenie z przeglądarki (sieć lokalna albo Supabase): akcja okna albo to samo polecenie, co kliknięcie przy komputerze. */
+async function serve(body: unknown): Promise<string> {
+  try {
+    const { cmd, args, act: name } = body as { cmd?: string; args?: Record<string, unknown>; act?: string };
+    if (typeof name === 'string') {
+      act(name, Array.isArray(args) ? args : []);
+      return '{"value":null}';
+    }
+    if (typeof cmd !== 'string' || HOST_ONLY.has(cmd)) throw t('This works only on the computer.', 'To działa tylko na komputerze.');
+    return JSON.stringify({ value: (await invoke(cmd, args)) ?? null });
+  } catch (error) {
+    return JSON.stringify({ error: String(error) });
+  }
+}
+
+// ponytail: dwa komputery z włączoną pracą zdalną na jednym koncie odpowiedzą oba; dodać wybór urządzenia
 let timer: number | undefined;
 /** Kiedy przeglądarka ostatnio dała znak życia; bez niej nic nie wysyłamy. */
 let viewer = 0;
 const WATCHING = 60_000;
 
+const taken = new Set<string>();
+/** Tylko świeże polecenie i tylko raz: stare albo powtórzone odpada. */
+function fresh(m: { id?: unknown; ts?: unknown }): boolean {
+  if (typeof m.id !== 'string' || typeof m.ts !== 'number' || Math.abs(Date.now() - m.ts) > WATCHING || taken.has(m.id)) return false;
+  const id = m.id;
+  taken.add(id);
+  setTimeout(() => taken.delete(id), 2 * WATCHING);
+  return true;
+}
+
 /** Co wysyłamy przeglądarce, gdy ktoś patrzy. */
-export const setSource = (fn: () => Shot) => void (source = fn);
+export const setSource = (fn: () => string) => void (source = fn);
 
 function publish() {
-  if (status.state === 'online' && channel && source && Date.now() - viewer < WATCHING) void channel.send({ type: 'broadcast', event: 'snapshot', payload: source() });
+  if (status.state === 'online' && channel && source && Date.now() - viewer < WATCHING) void channel.send({ type: 'broadcast', event: 'snapshot', payload: JSON.parse(source()) });
 }
 
 /** Stan się zmienił: po sekundzie dostaje go ten, kto patrzy. */
@@ -47,6 +82,16 @@ async function sync(session: Session | null) {
     viewer = Date.now();
     publish();
   });
+  channel.on('broadcast', { event: 'req' }, ({ payload }) => {
+    const part = payload as Part & { ts: number };
+    if (!fresh({ id: `${part.id}:${part.i}`, ts: part.ts })) return;
+    const whole = join(part);
+    if (whole === undefined) return;
+    void serve(JSON.parse(whole)).then(async (answer) => {
+      const parts = split(answer);
+      for (const [i, text] of parts.entries()) await channel?.send({ type: 'broadcast', event: 'ret', payload: { id: part.id, i, n: parts.length, part: text } });
+    });
+  });
   channel.subscribe((state, error) => {
     if (state === 'SUBSCRIBED') set({ state: 'online', error: '' });
     else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') set({ state: 'error', error: error?.message ?? state });
@@ -54,9 +99,15 @@ async function sync(session: Session | null) {
 }
 
 /** Raz przy starcie: bez `remote.json` praca zdalna po prostu nie jest dostępna. */
-export async function init() {
+let started = false;
+export async function init(onAct: (name: string, args: unknown[]) => void) {
+  act = onAct;
+  if (started) return;
+  started = true;
+  // sieć lokalna: serwer w Rust pyta okno i czeka na odpowiedź
+  await listen<{ id: number; body: unknown }>('remote-request', (e) => void serve(e.payload.body).then((body) => invoke('lan_reply', { id: e.payload.id, body })));
   const config = await invoke<{ url: string; anonKey: string } | null>('remote_config');
-  if (!config || client) return;
+  if (!config) return;
   client = createClient(config.url, config.anonKey);
   set({ config: true });
   client.auth.onAuthStateChange((_event, session) => {

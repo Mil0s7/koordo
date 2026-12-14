@@ -4,6 +4,8 @@ use crate::{check, engine::tr};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::collections::HashMap;
+use std::io::Write;
+use std::process::Stdio;
 use std::time::Duration;
 
 /// Folder projektu → adres wdrożenia, obok koordo.json. Pusty adres: wdrożone, ale bez linku.
@@ -89,6 +91,24 @@ pub fn token(folder: &Path) -> Option<String> {
     result.ok.then(|| find_token(&result.output)).flatten()
 }
 
+/// Czy serwer MCP przyjmie agenta: powitanie (`initialize`) z tym samym tokenem, który agent dostanie.
+pub fn mcp_answers(folder: &Path) -> bool {
+    // token trafia do pliku ustawień curl, więc nie może zawierać nic, co go rozbije
+    let Some(token) = token(folder).filter(|t| t.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')) else { return false };
+    const HELLO: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"koordo","version":"0.1"}}}"#;
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let child = crate::engine::hidden("curl")
+        .args(["-s", "--max-time", "10", "-A", "Koordo", "-o", null, "-w", "%{http_code}", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream", "-d", HELLO, "-K", "-", MCP_URL])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return false };
+    // przez stdin, żeby tokenu nie było widać na liście procesów
+    let sent = child.stdin.take().is_some_and(|mut input| input.write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes()).is_ok());
+    sent && child.wait_with_output().is_ok_and(|out| out.stdout == b"200")
+}
+
 /// `--json` wranglera; dookoła bywają komunikaty npm.
 fn find_token(output: &str) -> Option<String> {
     let json = output.get(output.find('{')?..=output.rfind('}')?)?;
@@ -132,6 +152,13 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Prawdziwe logowanie i serwer: `KOORDO_FOLDER=… cargo test -- --ignored mcp_answers`
+    #[test]
+    #[ignore]
+    fn live_mcp_answers() {
+        assert!(mcp_answers(Path::new(&std::env::var("KOORDO_FOLDER").unwrap())));
+    }
 
     #[test]
     fn reads_the_worker_name() {

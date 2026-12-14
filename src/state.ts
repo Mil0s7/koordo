@@ -11,7 +11,8 @@ export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT'
 export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string };
 export type Config = { folder: string; roles: Role[]; agents: Agent[]; mcp: string[] };
-export type McpServer = { name: string; target: string };
+/** `builtin`: włączony, dopóki w `config.mcp` nie ma „!nazwa”. */
+export type McpServer = { name: string; target: string; builtin?: boolean };
 export type Skill = { name: string; description: string; project: boolean };
 
 /** Znane usługi: kategoria na liście i kolor znaku (czarne marki dostają kolor tekstu). */
@@ -44,12 +45,14 @@ const TITLES_OF_SERVICES: Record<Service, string> = {
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
 export function serverTitle(server: McpServer): string {
   if (isBrowser(server)) return t('Browser', 'Przeglądarka');
+  if (server.name === 'context7') return 'Context7';
   const service = serviceOf(server);
   return service && server.name.toLowerCase() === service ? TITLES_OF_SERVICES[service] : server.name;
 }
 
 export function categoryOf(server: McpServer): string {
   if (isBrowser(server)) return t('sees the site', 'ogląda stronę');
+  if (server.name === 'context7') return t('current library docs', 'aktualne dokumentacje');
   const service = serviceOf(server);
   if (!service) return t('MCP server', 'serwer MCP');
   const [en, pl] = SERVICES[service].category;
@@ -122,7 +125,9 @@ export type State = { projects: Project[]; current: number };
 export type Commit = { task: string; text: string };
 export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: boolean; ask?: boolean;
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
-  running?: Record<string, Order> };
+  running?: Record<string, Order>;
+  /** karta recenzji czekająca na Twój wybór */
+  asking?: Order };
 export type History = Record<string, Saved>;
 export type AgentEvent =
   | { run: number; kind: 'session' | 'text' | 'activity' | 'error' | 'note'; data: string }
@@ -132,17 +137,32 @@ export type AgentEvent =
 export type Limit = { minutes: number; pct: number; resets: number };
 export type Usage = { tool: Tool; limits: Limit[] };
 
-/** To, co widzi przeglądarka przy pracy zdalnej: ostatnie wiadomości i stan agentów. Bez obrazów i kroków agentów. */
-export type Shot = { projects: { name: string; posts: { author: string; text: string; time: string }[]; agents: { name: string; tool: string; model: string; working: boolean }[] }[] };
-export function snapshot(state: State): Shot {
-  return {
-    projects: state.projects.map((p) => ({
-      name: folderName(p.config.folder),
-      posts: p.posts.slice(-40).map(({ author, text, time }) => ({ author, text: text.slice(0, 4000), time })),
-      agents: p.config.agents.map((a) => ({ name: a.name, tool: a.tool, model: a.model, working: p.chats[a.name]?.run !== undefined })),
-    })),
-  };
+/** To, co przeglądarka potrzebuje, żeby narysować to samo okno co na komputerze. */
+// ponytail: cały stan co zmianę; wysyłać różnice, gdyby telefon zaczął zwalniać
+export const mirror = (state: State, posts = 100, chars = Infinity): State => ({ ...state, projects: state.projects.map((p) => ({ ...p, posts: p.posts.slice(-posts).map((x) => (x.text.length > chars ? { ...x, text: x.text.slice(0, chars), steps: undefined } : x)) })) });
+
+/** Migawka dla kanału Supabase: jedna wiadomość ma limit, więc w razie potrzeby ubywa historii. */
+// ponytail: bardzo duża liczba projektów i tak się nie zmieści; dzielić na części, gdy ktoś to zgłosi
+export function fit(state: State, rest: object, max = 180_000): string {
+  let text = '';
+  for (const [posts, chars] of [[100, Infinity], [40, 4000], [15, 2000], [5, 1000], [1, 300]]) {
+    text = JSON.stringify({ state: mirror(state, posts, chars), ...rest });
+    if (new TextEncoder().encode(text).length <= max) break;
+  }
+  return text;
 }
+
+/** Świeży stan z komputera, a wybrany projekt, kanał i adresat zostają te z przeglądarki. */
+export function follow(here: State | undefined, host: State): State {
+  if (!here) return host;
+  const folder = here.projects[here.current]?.config.folder;
+  const projects = host.projects.map((p) => {
+    const old = here.projects.find((x) => x.config.folder === p.config.folder);
+    return old ? { ...p, channel: old.channel, selected: p.config.agents.some((a) => a.name === old.selected) ? old.selected : p.selected } : p;
+  });
+  return { projects, current: Math.max(0, projects.findIndex((p) => p.config.folder === folder)) };
+}
+
 
 /** Okna limitów Antigravity (`agy usage`): nazwa okna na minuty. */
 const AGY_WINDOWS: Record<string, number> = { hourly: 60, daily: 1440, weekly: 10080, monthly: 43200 };
@@ -226,7 +246,7 @@ export function restore(project: Project, saved: Saved | undefined): Project {
       .map(([name, session]) => [name, { session, steps: [], started: 0 }]),
   );
   const selected = agents.includes(saved.selected) ? saved.selected : project.selected;
-  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto, ask: saved.ask };
+  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto, ask: saved.ask, asking: saved.asking };
   // przerwana praca dostaje komunikat z przyciskiem „Ponów”
   return Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).reduce((p, [name, order]) => {
     const next = say(p, 'koordo', RED, `${name}: ${t('The work was interrupted (the window was reloaded or closed).', 'Praca została przerwana (okno zostało przeładowane lub zamknięte).')}`, Date.now());
@@ -250,7 +270,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last ? [[name, c.last]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }), ...(p.ask && { ask: true }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -396,6 +416,10 @@ export const wantsSupabase = (text: string) => wants('supabase', text);
 
 /** Prośba o podłączenie Resend. Otwiera tylko kartę; klucz wklejasz Ty. */
 export const wantsResend = (text: string) => wants('resend', text);
+
+/** Gdy usługa jest już połączona, karta przydaje się tylko do logowania, łączenia i zmiany projektu. */
+export const aboutConnection = (text: string) =>
+  /\b(zalog|wylog|podlacz|podepn|polacz|rozlacz|odlacz|connect|disconnect|log ?(in|out)|sign ?(in|out))|\b(zmien|nowy|zaloz|stworz|utworz|new|change|switch|create)\w*( \w+)? (projekt|project|klucz|key)/.test(plain(text));
 
 export type SentryIssue = { title: string; culprit: string; count: string; userCount: number; lastSeen: string; permalink: string; level: string; project?: string };
 
@@ -880,6 +904,16 @@ export function ciResult(project: Project, sha: string, result: Ci, now: number)
 }
 
 /** Nazwy są kluczami, więc muszą być niepuste i niepowtarzalne. */
+/** Role po edycji w oknie: `original` to nazwa sprzed zmiany, więc agenci idą za swoją rolą. */
+export function editRoles(config: Config, drafts: (Role & { original?: string })[]): Config {
+  const renamed = new Map(drafts.map((d) => [d.original, d.name.trim()]));
+  return {
+    ...config,
+    roles: drafts.map((d) => ({ name: d.name.trim(), instructions: d.instructions })),
+    agents: config.agents.map((a) => ({ ...a, role: renamed.get(a.role) ?? a.role })),
+  };
+}
+
 export function checkConfig(config: Config): string | undefined {
   for (const [what, list] of [[t('A role', 'Rola'), config.roles], [t('An agent', 'Agent'), config.agents]] as const) {
     const seen = new Set<string>();
@@ -967,10 +1001,17 @@ export function effortsFor(accounts: Accounts, tool: Tool, model: string): strin
   return tool === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high', 'xhigh'];
 }
 
+export const defaultEffort = (efforts: string[]) => (efforts.includes('medium') ? 'medium' : efforts[0]);
+
 /** Czyści zapisany wysiłek, którego model nie przyjmuje (narzędzie odrzuciłoby wiadomość). */
 export function dropWrongEfforts(config: Config, accounts: Accounts): Config {
   const agents = config.agents.map((agent) => {
     const model = findModel(accounts, agent.tool, agent.model);
+    // zapisane przed scaleniem poziomów Antigravity: „model-high” to model z wysiłkiem high
+    const [, base, level] = (agent.tool === 'agy' && !model && /^(.+)-(none|low|medium|high|xhigh|max)$/.exec(agent.model)) || [];
+    if (base && findModel(accounts, 'agy', base)?.efforts.includes(level)) return { ...agent, model: base, effort: level };
+    // Antigravity nie ma „domyślnego” wysiłku: nazwa modelu bez poziomu nie istnieje
+    if (agent.tool === 'agy' && model?.efforts.length && !model.efforts.includes(agent.effort)) return { ...agent, effort: defaultEffort(model.efforts) };
     return agent.effort && model && !model.efforts.includes(agent.effort) ? { ...agent, effort: '' } : agent;
   });
   return agents.some((a, i) => a !== config.agents[i]) ? { ...config, agents } : config;

@@ -51,7 +51,7 @@ export function Usage({ running }: { running: number }) {
       {usage.map(({ tool, limits }) => {
         const top = limits.reduce((a, l) => (l.pct > a.pct ? l : a));
         return (
-          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna')} ${windowName(top.minutes)}`}>
+          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} onClick={(e) => e.currentTarget.focus()} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna')} ${windowName(top.minutes)}`}>
             <span className="ring" style={{ background: `conic-gradient(${tone(top.pct)} ${top.pct}%, var(--active) 0)` }}>
               <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={24} />
             </span>

@@ -36,6 +36,8 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
   const [doing, setDoing] = useState<'' | 'login' | 'deploy'>('');
   const [failed, setFailed] = useState<{ step: 'login' | 'deploy'; log: string }>();
   const [guide, setGuide] = useState(false);
+  // czy agenci dostaną narzędzia Cloudflare; `undefined`: jeszcze sprawdzam
+  const [mcp, setMcp] = useState<boolean>();
   const card = useRef<HTMLElement>(null);
 
   // po pracy agentów mógł pojawić się plik wrangler
@@ -50,10 +52,18 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
     window.dispatchEvent(new Event('project-changed'));
   }, [folder, status?.loggedIn]);
 
+  const checkMcp = () => {
+    setMcp(undefined);
+    invoke<boolean>('cloud_mcp', { folder }).then(setMcp, () => setMcp(false));
+  };
+  useEffect(() => {
+    if (status?.loggedIn) checkMcp();
+  }, [folder, status?.loggedIn]);
+
   // karta rośnie sama, więc lista wiadomości o tym nie wie
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, failed, guide]);
+  }, [status, doing, failed, guide, mcp]);
 
   const run = (step: 'login' | 'deploy', action: () => Promise<void>) => {
     setDoing(step);
@@ -108,33 +118,23 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
             </Row>
           )}
 
-          {status?.config ? (
+          {status?.loggedIn &&
+            (mcp === false ? (
+              <Row state="failed" text={t('The Cloudflare MCP does not answer', 'MCP Cloudflare nie odpowiada')}>
+                <button className="action" onClick={checkMcp}>
+                  {t('Check again', 'Sprawdź ponownie')}
+                </button>
+              </Row>
+            ) : (
+              <Row state={mcp ? 'done' : 'now'} text={mcp ? t('Agents have the Cloudflare MCP', 'Agenci mają MCP Cloudflare') : t('Checking the MCP…', 'Sprawdzam MCP…')} />
+            ))}
+
+          {/* bez odpowiedzi nie wiemy, co już jest zrobione, więc nie zgadujemy */}
+          {status && <>
+          {status.config ? (
             <Row state="done" text={t('Project is configured', 'Projekt skonfigurowany')} />
           ) : (
             <Row state={busy ? 'now' : 'wait'} text={t('The team prepares wrangler.jsonc', 'Zespół przygotuje wrangler.jsonc')} />
-          )}
-
-          {doing === 'deploy' ? (
-            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
-          ) : status && status.url !== null && !failed ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone')}>
-              <span className="after">
-                {status.url && <Web url={status.url} />}
-                {status.loggedIn && status.config && (
-                  <button className="action" disabled={busy} onClick={deploy}>
-                    {t('Deploy again', 'Wdróż ponownie')}
-                  </button>
-                )}
-              </span>
-            </Row>
-          ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Deployment', 'Wdrożenie')}>
-              {status?.loggedIn && status.config && (
-                <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy', 'Wdróż')}
-                </button>
-              )}
-            </Row>
           )}
 
           {auto ? (
@@ -162,6 +162,31 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
               <li>Build command: <code>npm run build</code></li>
             </ol>
           )}
+
+          {doing === 'deploy' ? (
+            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…')} />
+          ) : status && status.url !== null && !failed ? (
+            <Row state="done" text={t('Deployed', 'Wdrożone')}>
+              <span className="after">
+                {status.url && <Web url={status.url} />}
+                {status.loggedIn && status.config && (
+                  <button className="action" disabled={busy} onClick={deploy}>
+                    {t('Deploy again', 'Wdróż ponownie')}
+                  </button>
+                )}
+              </span>
+            </Row>
+          ) : (
+            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy') : t('Deployment', 'Wdrożenie')}>
+              {status?.loggedIn && status.config && (
+                <button className="action" disabled={busy} onClick={deploy}>
+                  {t('Deploy', 'Wdróż')}
+                </button>
+              )}
+            </Row>
+          )}
+
+          </>}
 
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}

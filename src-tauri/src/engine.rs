@@ -374,13 +374,33 @@ fn parse_agy(v: &Value) -> Vec<Event> {
     }
 }
 
+const AGY_EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
+
 /// `agy models`: wiersze „id<TAB>Nazwa”; pierwszy wiersz („Fetching…”) i puste nie mają tabulatora.
+/// Antigravity wypisuje każdy poziom wysiłku jako osobny model („…-high”), więc składamy je w jeden model z poziomami.
 fn agy_models(list: &str) -> Vec<Model> {
-    list.lines()
-        .filter_map(|line| line.split_once('\t'))
-        .filter(|(id, label)| !id.trim().is_empty() && !label.trim().is_empty())
-        .map(|(id, label)| Model { id: id.trim().into(), label: label.trim().into(), efforts: vec![] })
-        .collect()
+    let mut models: Vec<Model> = Vec::new();
+    for (id, label) in list.lines().filter_map(|line| line.split_once('\t')) {
+        let (mut id, mut label) = (id.trim(), label.trim());
+        if id.is_empty() || label.is_empty() {
+            continue;
+        }
+        let level = id.rsplit_once('-').filter(|(_, level)| AGY_EFFORTS.contains(level));
+        if let Some((base, _)) = level {
+            id = base;
+            label = label.rsplit_once(" (").map_or(label, |(name, _)| name);
+        }
+        let at = models.iter().position(|m| m.id == id).unwrap_or_else(|| {
+            models.push(Model { id: id.into(), label: label.into(), efforts: vec![] });
+            models.len() - 1
+        });
+        if let Some((_, level)) = level {
+            let efforts = &mut models[at].efforts;
+            efforts.push(level.into());
+            efforts.sort_by_key(|e| AGY_EFFORTS.iter().position(|known| known == e));
+        }
+    }
+    models
 }
 
 /// `~/.qwen/settings.json`: modele wypisane przy dostawcach (`modelProviders.*[].models`),
@@ -923,9 +943,9 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
                 add(&["--add-dir", &dir.to_string_lossy()]);
             }
             if !model.is_empty() {
-                add(&["--model", model]);
-            }
-            if !effort.is_empty() {
+                // poziom wysiłku jest częścią nazwy modelu (patrz `agy_models`)
+                add(&["--model", &if effort.is_empty() { model.to_string() } else { format!("{model}-{effort}") }]);
+            } else if !effort.is_empty() {
                 add(&["--effort", effort]);
             }
             if let Some(id) = session {
@@ -1038,6 +1058,7 @@ pub fn start(
             mcp::authorize(&mut all, "cloudflare", crate::cloud::MCP_URL, &token);
         }
     }
+    let enabled = &mcp::enabled(&all, enabled);
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
     let mut system = format!(
         "{}: {role}. {instructions}\n{}",
@@ -1066,6 +1087,13 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.")
         );
     }
+    // bez przypomnienia agent pisze z pamięci i po narzędzie nie sięga
+    if on.iter().any(|s| s.name == mcp::DOCS) {
+        system += tr(
+            " Before you write code against a library or framework, look up its current documentation with the context7 tools.",
+            " Zanim napiszesz kod korzystający z biblioteki lub frameworka, sprawdź jej aktualną dokumentację narzędziami context7.",
+        );
+    }
     // Claude i Qwen mają osobny parametr na instrukcję. Pozostałym dokładamy ją do każdej wiadomości,
     // żeby zmiana roli działała też w trwającej rozmowie.
     // ponytail: kilkaset tokenów na wiadomość; wysyłać tylko po zmianie, gdyby zaczęło to ważyć
@@ -1073,12 +1101,18 @@ pub fn start(
         Tool::Claude | Tool::Qwen => prompt.to_string(),
         _ => format!("{system}\n\n{}:\n{prompt}", tr("The user's message", "Wiadomość użytkownika")),
     };
+    let agy = if tool == Tool::Agy {
+        mcp::agy_dir(&on).map_err(|e| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP")))?
+    } else {
+        None
+    };
+    let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().map(|d| d.0.clone())).collect();
     let mut process = command(tool);
     if tool == Tool::OpenCode {
         process.env("OPENCODE_CONFIG_CONTENT", mcp::opencode_config(&all, enabled, hands_off(&system)));
     }
     let mut child = process
-        .args(args(folder, agent, &system, session, &on, dirs))
+        .args(args(folder, agent, &system, session, &on, &dirs))
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1125,6 +1159,8 @@ pub fn start(
         // stdout zamknięty: proces skończył sam albo zamknęliśmy go po odpowiedzi
         let answered = over.lock().is_ok_and(|at| at.is_some());
         let status = waiting.lock().ok().and_then(|mut c| c.wait().ok());
+        // program już nie działa, więc folder z serwerami i kluczami znika
+        drop(agy);
         // po odpowiedzi nie czekamy na stderr: mogą go jeszcze trzymać procesy potomne
         let text = if answered { String::new() } else { errors.join().unwrap_or_default() };
         let success = answered || status.is_some_and(|s| s.success());
@@ -1223,8 +1259,13 @@ mod tests {
         let qwen = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","name":"read_file","input":{"file_path":"C:\\a\\x.rs"}}]}}"#;
         assert_eq!(one(Tool::Qwen, qwen), [Text("ok".into()), Activity("Reads: x.rs".into())]);
         assert_eq!(one(Tool::Qwen, r#"{"type":"result","is_error":true,"error":{"message":"brak klucza"}}"#), [Error("brak klucza".into())]);
-        let models = agy_models("Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n");
-        assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (1, "gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"));
+        let models = agy_models("Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nother\tOther\n");
+        assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (2, "gemini-4-hydrogen", "Gemini 4 Hydrogen"));
+        assert_eq!(models[0].efforts, ["low", "high"]);
+        assert!(models[1].id == "other" && models[1].efforts.is_empty());
+        let agy = |model: &str, effort: &str| args(Path::new("."), &Agent { name: "a".into(), tool: Tool::Agy, model: model.into(), effort: effort.into(), role: String::new() }, "", None, &[], &[]).join(" ");
+        assert!(agy("gemini-4-hydrogen", "high").contains("--model gemini-4-hydrogen-high"));
+        assert!(!agy("gemini-4-hydrogen", "high").contains("--effort"));
         let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
         assert_eq!(opencode_key(Some(r#"{"type":"key","key":"sk-nowy"}"#), auth).as_deref(), Some("sk-nowy"));
         assert_eq!(opencode_key(None, auth).as_deref(), Some("sk-stary"));

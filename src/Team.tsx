@@ -7,6 +7,8 @@ import { Mark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import { Face } from './Face.tsx';
 import * as s from './state.ts';
+import { web } from './web.ts';
+import context7 from './logos/context7.svg';
 
 
 /** `original` pusty = nowa rola */
@@ -50,7 +52,10 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
   const agentMenu = (agent: s.Agent) => (): Item[] => {
     const set = (part: Partial<s.Agent>) => change({ ...config, agents: config.agents.map((a) => (a === agent ? { ...a, ...part } : a)) });
     // wysiłek, którego nowy model nie zna, wraca do domyślnego
-    const model = (id: string) => set({ model: id, effort: s.effortsFor(accounts, agent.tool, id).includes(agent.effort) ? agent.effort : '' });
+    const model = (id: string) => {
+      const efforts = s.effortsFor(accounts, agent.tool, id);
+      set({ model: id, effort: efforts.includes(agent.effort) ? agent.effort : agent.tool === 'agy' && efforts.length ? s.defaultEffort(efforts) : '' });
+    };
     const account = accounts[agent.tool];
     return [
       { label: t('Send a message', 'Wyślij wiadomość'), onClick: () => select(agent.name) },
@@ -96,7 +101,8 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
       },
       {
         label: t('Effort', 'Wysiłek'),
-        children: ['', ...s.effortsFor(accounts, agent.tool, agent.model)].map((effort) => ({
+        // w Antigravity model z poziomami zawsze ma któryś wybrany
+        children: [...(agent.tool === 'agy' && s.effortsFor(accounts, agent.tool, agent.model).length ? [] : ['']), ...s.effortsFor(accounts, agent.tool, agent.model)].map((effort) => ({
           label: effort || t('default', 'domyślny'),
           checked: agent.effort === effort,
           onClick: () => set({ effort }),
@@ -159,23 +165,22 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
           ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
           : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny'), agent.effort].filter(Boolean).join(' · ');
     return (
-      <div key={agent.name} className="seat">
-        <button
-          className={project.selected === agent.name ? 'member active' : 'member'}
-          onClick={() => select(agent.name)}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <span className="badge">
-            <Avatar name={agent.name} color={color} tool={agent.tool} size={32} />
-            <i className={working ? 'dot busy' : account?.loggedIn ? 'dot on' : 'dot'} />
-          </span>
-          <span className="who">
-            <b style={{ color }}>{agent.name}</b>
-            <small>{about}</small>
-          </span>
-        </button>
-        {dots(agent.name, agentMenu(agent))}
-      </div>
+      <button
+        key={agent.name}
+        className={project.selected === agent.name ? 'member active' : 'member'}
+        // na telefonie nie ma prawego przycisku: drugie dotknięcie wybranego otwiera jego menu
+        onClick={(e) => (web && project.selected === agent.name ? openMenu(e, agentMenu(agent)) : select(agent.name))}
+        onContextMenu={(e) => openMenu(e, agentMenu(agent))}
+      >
+        <span className="badge">
+          <Avatar name={agent.name} color={color} tool={agent.tool} size={32} />
+          <i className={working ? 'dot busy' : account?.loggedIn ? 'dot on' : 'dot'} />
+        </span>
+        <span className="who">
+          <b style={{ color }}>{agent.name}</b>
+          <small>{about}</small>
+        </span>
+      </button>
     );
   };
 
@@ -277,6 +282,11 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
 
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
+  const [more, setMore] = useState(false);
+  const builtin = servers.filter((m) => m.builtin);
+  const isOn = (m: s.McpServer) => (m.builtin ? !config.mcp.includes(`!${m.name}`) : config.mcp.includes(m.name));
+  const flip = (m: s.McpServer) =>
+    m.builtin ? change({ ...config, mcp: [...config.mcp.filter((n) => n !== m.name && n !== `!${m.name}`), ...(isOn(m) ? [`!${m.name}`] : [])] }) : toggle(m.name);
   const cloudflare = site.config;
   const resend = mail.prepared || mail.connected;
   if (!resend && !server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
@@ -411,28 +421,53 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
       )}
     </section>
   ) : null;
+  const row = (m: s.McpServer) => {
+    const service = s.serviceOf(m);
+    return (
+      <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.')}`}>
+        <span className="service">{s.isBrowser(m) ? (
+          <svg className="globe" viewBox="0 0 16 16">
+            <circle cx="8" cy="8" r="6.4" />
+            <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
+            <path d="M1.6 8h12.8" />
+          </svg>
+        ) : m.name === 'context7' && m.builtin ? <img src={context7} alt="" /> : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
+        <span className="who">
+          <b>{s.serverTitle(m)}</b>
+          <small>{s.categoryOf(m)}</small>
+        </span>
+        <input type="checkbox" role="switch" checked={isOn(m)} onChange={() => flip(m)} />
+      </label>
+    );
+  };
   const mcp = servers.length > 0 ? (
     <section className="services">
-      <h3>MCP</h3>
-      {servers.map((m) => {
-        const service = s.serviceOf(m);
-        return (
-          <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.')}`}>
-            <span className="service">{s.isBrowser(m) ? (
-              <svg className="globe" viewBox="0 0 16 16">
-                <circle cx="8" cy="8" r="6.4" />
-                <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
-                <path d="M1.6 8h12.8" />
-              </svg>
-            ) : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
-            <span className="who">
-              <b>{s.serverTitle(m)}</b>
-              <small>{s.categoryOf(m)}</small>
-            </span>
-            <input type="checkbox" role="switch" checked={config.mcp.includes(m.name)} onChange={() => toggle(m.name)} />
-          </label>
-        );
-      })}
+      <h3>
+        MCP
+        {builtin.length > 0 && (
+          <button className="dots-menu" title={t('Built-in tools', 'Wbudowane narzędzia')} aria-label={t('Built-in tools', 'Wbudowane narzędzia')} onClick={() => setMore(true)}>
+            <svg viewBox="0 0 24 24">
+              <circle cx="5" cy="12" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="19" cy="12" r="2" />
+            </svg>
+          </button>
+        )}
+      </h3>
+      {servers.filter((m) => !m.builtin).map(row)}
+      {more && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setMore(false)}>
+          <div className="window" role="dialog" aria-label={t('Built-in tools', 'Wbudowane narzędzia')} onKeyDown={(e) => e.key === 'Escape' && setMore(false)}>
+            <h2>{t('Built-in tools', 'Wbudowane narzędzia')}</h2>
+            {builtin.map(row)}
+            <div className="buttons">
+              <button autoFocus className="primary" onClick={() => setMore(false)}>
+                {t('Done', 'Gotowe')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   ) : null;
   return (
@@ -477,22 +512,23 @@ function Skills({ folder }: { folder: string }) {
   );
 }
 
+/** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
 export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft; config: s.Config; change: (c: s.Config) => void; close: () => void }) {
-  const [name, setName] = useState(draft.name);
-  const [instructions, setInstructions] = useState(draft.instructions);
+  const blank = { original: undefined, name: '', instructions: '' };
+  const [roles, setRoles] = useState<RoleDraft[]>(() => [...config.roles.map((r) => ({ ...r, original: r.name })), ...(draft.original ? [] : [blank])]);
+  const [at, setAt] = useState(() => (draft.original ? config.roles.findIndex((r) => r.name === draft.original) : config.roles.length));
   const [error, setError] = useState('');
+  const role = roles[at];
+  const edit = (part: Partial<RoleDraft>) => setRoles(roles.map((r, i) => (i === at ? { ...r, ...part } : r)));
+  const add = () => {
+    setRoles([...roles, blank]);
+    setAt(roles.length);
+  };
+  const title = (r: RoleDraft) => (r.name.trim() ? s.roleLabel(r.name) : t('New role', 'Nowa rola'));
   const save = (e: React.FormEvent) => {
     e.preventDefault();
-    const role = { name: name.trim(), instructions };
-    const { original } = draft;
-    const next = original
-      ? {
-          ...config,
-          // zmiana nazwy roli przenosi jej agentów
-          roles: config.roles.map((r) => (r.name === original ? role : r)),
-          agents: config.agents.map((a) => (a.role === original ? { ...a, role: role.name } : a)),
-        }
-      : { ...config, roles: [...config.roles, role] };
+    // dodana i niewypełniona rola po prostu znika
+    const next = s.editRoles(config, roles.filter((r) => r.original || r.name.trim() || r.instructions.trim()));
     const problem = s.checkConfig(next);
     if (problem) return setError(problem);
     change(next);
@@ -500,18 +536,47 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
   };
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="window" onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
-        <h2>{draft.original ? t('Edit role', 'Edytuj rolę') : t('New role', 'Nowa rola')}</h2>
-        <input autoFocus placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester')} value={name} onChange={(e) => setName(e.target.value)} />
-        <textarea placeholder={t('What should this role do?', 'Co ta rola ma robić?')} rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
-        {error && <p className="error">{error}</p>}
-        <div className="buttons">
-          <button type="button" onClick={close}>
-            {t('Cancel', 'Anuluj')}
+      <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role')} onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
+        <nav>
+          <h3>{t('Roles', 'Role')}</h3>
+          {roles.map((r, i) => (
+            <button type="button" key={i} className={i === at ? 'on' : ''} onClick={() => setAt(i)}>
+              <i style={{ background: s.ROLE_COLORS[i % s.ROLE_COLORS.length] }} />
+              {title(r)}
+            </button>
+          ))}
+          <button type="button" onClick={add}>
+            {t('+ New role', '+ Nowa rola')}
           </button>
-          <button type="submit" className="primary">
-            {t('Save', 'Zapisz')}
-          </button>
+        </nav>
+        <div className="page">
+          <header>
+            <span>{title(role)}</span>
+            <button type="button" className="x" aria-label={t('Close', 'Zamknij')} onClick={close}>
+              <svg viewBox="0 0 24 24">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </header>
+          <div className="scroll">
+            <label>
+              {t('Name', 'Nazwa')}
+              <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />
+            </label>
+            <label className="grow">
+              {t('System prompt', 'Prompt systemowy')}
+              <textarea placeholder={t('What should this role do?', 'Co ta rola ma robić?')} value={role.instructions} onChange={(e) => edit({ instructions: e.target.value })} />
+            </label>
+            {error && <p className="error">{error}</p>}
+            <div className="buttons">
+              <button type="button" onClick={close}>
+                {t('Cancel', 'Anuluj')}
+              </button>
+              <button type="submit" className="primary">
+                {t('Save', 'Zapisz')}
+              </button>
+            </div>
+          </div>
         </div>
       </form>
     </div>
