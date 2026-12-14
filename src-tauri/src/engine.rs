@@ -35,10 +35,12 @@ pub enum Tool {
     Agy,
     /// Qwen Code (`qwen`)
     Qwen,
+    /// modele z lokalnej Ollamy; agentem, który czyta i pisze pliki, jest OpenCode
+    Ollama,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen];
+    pub const ALL: [Tool; 6] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Ollama];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -47,6 +49,7 @@ impl Tool {
             Tool::OpenCode => "opencode",
             Tool::Agy => "agy",
             Tool::Qwen => "qwen",
+            Tool::Ollama => "ollama",
         }
     }
 
@@ -58,6 +61,7 @@ impl Tool {
             Tool::OpenCode => "OpenCode",
             Tool::Agy => "Antigravity",
             Tool::Qwen => "Qwen Code",
+            Tool::Ollama => "Ollama",
         }
     }
 }
@@ -464,6 +468,8 @@ fn latest_version(tool: Tool) -> Option<String> {
         Tool::OpenCode => "https://registry.npmjs.org/@opencode/cli/latest",
         Tool::Qwen => "https://registry.npmjs.org/@qwen-code/qwen-code/latest",
         Tool::Agy => "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
+        // Ollama nie ma polecenia aktualizacji, więc nie proponujemy nowszej
+        Tool::Ollama => return None,
     };
     let output = hidden("curl").args(["-s", "--max-time", "8", "-A", "Koordo", url]).output().ok()?;
     let v: Value = serde_json::from_slice(&output.stdout).ok()?;
@@ -544,6 +550,53 @@ fn command(tool: Tool) -> Command {
     command
 }
 
+/// Własna nazwa dostawcy w OpenCode: działa także wtedy, gdy w Twojej konfiguracji „ollama” jest wyłączona.
+const OLLAMA: &str = "koordo-ollama";
+const OLLAMA_URL: &str = "http://127.0.0.1:11434";
+/// Kopie modeli z większym oknem, które tworzy Koordo.
+const OLLAMA_COPY: &str = "koordo-";
+/// ponytail: stałe okno 32k; brać z `/api/show` i pamięci karty, gdy na słabszym sprzęcie będzie za wolno
+const OLLAMA_CONTEXT: u32 = 32768;
+
+/// Odpowiedź `GET /api/tags`: pobrane modele.
+fn ollama_models(tags: &str) -> Vec<Model> {
+    let v: Value = serde_json::from_str(tags).unwrap_or_default();
+    let names = v["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str());
+    names.filter(|name| !name.starts_with(OLLAMA_COPY)).map(|name| Model { id: format!("{OLLAMA}/{name}"), label: name.into(), efforts: vec![] }).collect()
+}
+
+fn ollama_installed() -> Vec<Model> {
+    let tags = hidden("curl").args(["-s", "--max-time", "3", &format!("{OLLAMA_URL}/api/tags")]).output();
+    ollama_models(&tags.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
+}
+
+/// Ollama domyślnie ładuje model z oknem 4096 i po cichu obcina prompt OpenCode, a przez API zgodne z OpenAI
+/// nie da się tego zmienić. Kopia modelu z `num_ctx` (te same wagi) to załatwia. Zwraca jej identyfikator.
+fn ollama_widened(model: &str) -> Result<String, String> {
+    let name = model.strip_prefix(OLLAMA).and_then(|m| m.strip_prefix('/')).unwrap_or(model);
+    let copy = format!("{OLLAMA_COPY}{}", name.replace('/', "-"));
+    let body = serde_json::json!({ "model": copy, "from": name, "parameters": { "num_ctx": OLLAMA_CONTEXT }, "stream": false }).to_string();
+    let output = hidden("curl").args(["-s", "--max-time", "60", "-d", &body, &format!("{OLLAMA_URL}/api/create")]).output().map_err(|e| e.to_string())?;
+    let answer = String::from_utf8_lossy(&output.stdout);
+    if !answer.contains(r#""success""#) {
+        return Err(format!("{}: {answer}", tr("Ollama could not prepare the model. Is it running?", "Ollama nie przygotowała modelu. Czy jest włączona?", "Ollama no pudo preparar el modelo. ¿Está en marcha?")));
+    }
+    Ok(format!("{OLLAMA}/{copy}"))
+}
+
+/// Dopisuje do konfiguracji OpenCode dostawcę z jednym modelem Ollamy.
+fn with_ollama(config: String, model: &str) -> String {
+    let Some(name) = model.strip_prefix(OLLAMA).and_then(|m| m.strip_prefix('/')) else { return config };
+    let mut v: Value = serde_json::from_str(&config).unwrap_or_default();
+    v["provider"][OLLAMA] = serde_json::json!({
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "Ollama",
+        "options": { "baseURL": format!("{OLLAMA_URL}/v1") },
+        "models": { name: { "name": name, "limit": { "context": OLLAMA_CONTEXT, "output": 8192 } } },
+    });
+    v.to_string()
+}
+
 /// Czy na tym komputerze da się używać narzędzia i jakie ma modele.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -568,6 +621,7 @@ pub fn account(tool: Tool) -> Account {
         }
         // Qwen nie ma polecenia z listą modeli; modele są w ustawieniach dostawców.
         Tool::Qwen => qwen_models(&home_file(".qwen/settings.json")),
+        Tool::Ollama => ollama_installed(),
     };
     let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
     let logged_in = match tool {
@@ -577,6 +631,8 @@ pub fn account(tool: Tool) -> Account {
         Tool::Codex => status(&["login", "status"]).is_some_and(|o| o.status.success()),
         // OpenCode i Antigravity wymieniają modele tylko po zalogowaniu
         Tool::OpenCode | Tool::Agy => !models.is_empty(),
+        // Ollama działa i ma model, a jest czym go uruchomić
+        Tool::Ollama => !models.is_empty() && version(&output_within(command(Tool::OpenCode).arg("--version"), 20).unwrap_or_default()).is_some(),
         // Qwen ma ustawione modele, gdy jest skonfigurowany (OAuth albo własny dostawca)
         Tool::Qwen => !models.is_empty() && status(&["--version"]).is_some_and(|o| o.status.success()),
     };
@@ -978,7 +1034,7 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             }
             args.extend(mcp::qwen_args(on));
         }
-        Tool::OpenCode => {
+        Tool::OpenCode | Tool::Ollama => {
             add(&["run", "--standalone", "--format", "json", "--agent", "build"]);
             // wysiłek w OpenCode to wariant modelu, więc wymaga wybranego modelu
             if !model.is_empty() {
@@ -1074,6 +1130,17 @@ pub fn start(
     dirs: &[PathBuf],
     on_event: impl Fn(Event) + Send + 'static,
 ) -> Result<Run, String> {
+    // agent Ollama to OpenCode z modelem z Ollamy
+    let mut agent = agent.clone();
+    if agent.tool == Tool::Ollama {
+        agent.tool = Tool::OpenCode;
+        if agent.model.is_empty() {
+            // bez modelu OpenCode wziąłby swój domyślny, z chmury
+            agent.model = ollama_installed().into_iter().next().map(|m| m.id).ok_or_else(|| tr("Ollama is not running or has no model. Start it and download one, e.g. ollama pull qwen3-coder", "Ollama nie działa albo nie ma modelu. Uruchom ją i pobierz jakiś, np. ollama pull qwen3-coder", "Ollama no está en marcha o no tiene ningún modelo. Arráncala y descarga uno, p. ej. ollama pull qwen3-coder").to_string())?;
+        }
+        agent.model = ollama_widened(&agent.model)?;
+    }
+    let agent = &agent;
     let tool = agent.tool;
     let role = if agent.role.is_empty() { tr("programming helper", "pomocnik programisty", "ayudante de programación") } else { &agent.role };
     let mut all = mcp::servers(folder);
@@ -1140,7 +1207,7 @@ pub fn start(
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().map(|d| d.0.clone())).collect();
     let mut process = command(tool);
     if tool == Tool::OpenCode {
-        process.env("OPENCODE_CONFIG_CONTENT", mcp::opencode_config(&all, enabled, hands_off(&system)));
+        process.env("OPENCODE_CONFIG_CONTENT", with_ollama(mcp::opencode_config(&all, enabled, hands_off(&system)), &agent.model));
     }
     let mut child = process
         .args(args(folder, agent, &system, session, &on, &dirs))
@@ -1241,6 +1308,16 @@ mod tests {
         let names: std::collections::HashSet<_> = team.agents.iter().map(|a| &a.name).collect();
         assert_eq!(names.len(), 3, "nazwy agentów się nie powtarzają");
         assert_eq!(first_team(&[]).agents.len(), 3);
+    }
+
+    #[test]
+    fn ollama_models_reach_opencode_under_our_provider() {
+        let models = super::ollama_models(r#"{"models":[{"name":"koordo-qwen3:8b"},{"name":"qwen3:8b"}]}"#);
+        assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("koordo-ollama/qwen3:8b", "qwen3:8b"));
+        assert!(super::ollama_models("").is_empty());
+        let config = super::with_ollama(r#"{"mcp":{}}"#.into(), &models[0].id);
+        assert!(config.contains(r#""qwen3:8b""#) && config.contains("11434/v1") && config.contains(r#""mcp""#));
+        assert_eq!(super::with_ollama("{}".into(), "opencode/x"), "{}");
     }
 
     #[test]
@@ -1428,6 +1505,26 @@ mod tests {
             let _ = std::fs::remove_dir_all(&base);
         }
         assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    /// Czy model z Ollamy czyta i pisze pliki projektu: `cargo test -- --ignored ollama`
+    #[test]
+    #[ignore]
+    fn live_ollama_reads_and_writes() {
+        let project = home(".koordo-live-ollama");
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("slowo.txt"), "pelikan").unwrap();
+        // bez modelu: ma wziąć pobrany z Ollamy
+        let agent = Agent { name: "Test".into(), tool: Tool::Ollama, model: String::new(), effort: String::new(), role: String::new() };
+        let (tx, events) = std::sync::mpsc::channel();
+        let prompt = "Read the file slowo.txt in the project, then create the file a.txt with exactly the same content.";
+        let _run = start(&project, &agent, "", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
+        println!("{log:?}");
+        let written = std::fs::read_to_string(project.join("a.txt")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&project);
+        assert_eq!(written.trim(), "pelikan", "{log:?}");
     }
 
     /// Dowodzący i recenzent przy Programiście nie mogą pisać żadnym sposobem: `cargo test -- --ignored no_write`

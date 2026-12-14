@@ -29,7 +29,7 @@
 | | |
 |---|---|
 | Category | Desktop app that coordinates AI coding agents |
-| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, mixed in one team |
+| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, and local Ollama models (run through OpenCode), mixed in one team |
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
 | Ship | One click to GitHub and Cloudflare, plus a Supabase card |
 | Remote | Work from your phone or another computer on the same network |

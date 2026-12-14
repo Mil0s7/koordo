@@ -2,11 +2,11 @@
 
 import { t } from './i18n.ts';
 
-export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen';
+export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'ollama';
 /** Zainstalowany program agenta; `newer` to wersja do pobrania. */
 export type Cli = { tool: Tool; current: string; newer: string | null };
-export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen'];
-export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code' };
+export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'ollama'];
+export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', ollama: 'Ollama' };
 
 export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string };
@@ -601,7 +601,7 @@ export function briefing(config: Config, name: string): string {
   const programmer = team.some((a) => isRole(a.role, 'programmer'));
   if (isRole(role, 'reviewer') && programmer) return `\n\n${handsOff()}${t(': you only read and judge.', ': tylko czytasz i oceniasz.', ': tú solo lees y valoras.')}`;
   if (!leads(config, name) || !team.length) return '';
-  const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli', 'sin rol')}, ${a.tool}${a.tool === 'opencode' ? t(', cannot run commands', ', nie uruchamia poleceń', ', no puede ejecutar comandos') : ''})`).join('\n');
+  const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli', 'sin rol')}, ${a.tool}${a.tool === 'opencode' || a.tool === 'ollama' ? t(', cannot run commands', ', nie uruchamia poleceń', ', no puede ejecutar comandos') : ''})`).join('\n');
   // z Programistą w zespole dowodzący traci narzędzia do pisania (engine.rs), bo sama prośba nie wystarczała
   const work = programmer
     ? handsOff() +
@@ -1063,7 +1063,7 @@ export function effortsFor(accounts: Accounts, tool: Tool, model: string): strin
   const known = findModel(accounts, tool, model);
   if (known) return known.efforts;
   // w OpenCode wysiłek dokleja się do nazwy modelu, więc bez modelu go nie ma; w Antigravity jest częścią nazwy modelu, a Qwen go nie przyjmuje
-  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen') return [];
+  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen' || tool === 'ollama') return [];
   return tool === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high', 'xhigh'];
 }
 

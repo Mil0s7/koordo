@@ -20,12 +20,13 @@ import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
 import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
+import ollama from './logos/ollama.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
-const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen };
+const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, ollama };
 
 /** Programy spoza czwórki narzędzi: nazwa w tekście i jej znak w kolorze marki. */
 const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' } };
@@ -59,7 +60,7 @@ const PAGE = 100;
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
   const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
   const style = { '--color': color, color: kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined } as React.CSSProperties;
-  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen' } as Record<string, Tool>)[name];
+  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', ollama: 'ollama' } as Record<string, Tool>)[name];
   // „OpenCode” bez „@” to program, ale gdy ktoś z zespołu tak się nazywa, dostaje kolor jego roli
   const member = kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name) : undefined;
   return (

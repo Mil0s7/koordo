@@ -14,10 +14,14 @@ import context7 from './logos/context7.svg';
 /** `original` pusty = nowa rola */
 export type RoleDraft = { original?: string; name: string; instructions: string };
 
+/** Dlaczego dostawcy nie da się teraz wybrać. */
+const unavailable = (tool: s.Tool) =>
+  tool === 'ollama' ? t(' (not running or no model)', ' (nie działa albo brak modelu)', ' (apagada o sin modelo)') : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
+
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
   return s.TOOLS.map((tool) => {
     const account = accounts[tool];
-    const note = !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
+    const note = !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : unavailable(tool);
     return {
       label: s.TITLES[tool] + note,
       tool,
@@ -78,7 +82,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
         label: t('Provider', 'Dostawca', 'Proveedor'),
         children: s.TOOLS.map((tool) => {
           const other = accounts[tool];
-          const note = !other ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : other.loggedIn ? '' : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
+          const note = !other ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : other.loggedIn ? '' : unavailable(tool);
           return {
             label: s.TITLES[tool] + note,
             tool,

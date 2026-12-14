@@ -146,7 +146,7 @@ export function App() {
       primed.current = false;
       setState({ projects: first, current: 0 });
     });
-    for (const tool of s.TOOLS) {
+    const check = (tool: s.Tool) =>
       invoke<s.Account>('account', { tool }).then((account) =>
         setAccounts((a) => {
           const next = { ...a, [tool]: account };
@@ -154,8 +154,14 @@ export function App() {
           return next;
         }),
       );
-    }
-    return () => void unlisten.then((stop) => stop());
+    s.TOOLS.forEach(check);
+    // Ollamę i jej modele uruchamia się i pobiera obok działającego Koordo
+    const ollama = () => void check('ollama');
+    window.addEventListener('focus', ollama);
+    return () => {
+      window.removeEventListener('focus', ollama);
+      void unlisten.then((stop) => stop());
+    };
   }, []);
 
   // nowsze wersje programów agentów: sprawdzane przy starcie i na żądanie w ustawieniach
