@@ -32,7 +32,8 @@
 | Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, mixed in one team |
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
 | Ship | One click to GitHub and Cloudflare, plus a Supabase card |
-| Accounts | Your own, through the CLIs. It has no server of its own |
+| Remote | Work from your phone or another computer on the same network |
+| Accounts | Your own, through the CLIs. It runs no server for you |
 | Platform | Windows 10 / 11 (early alpha) |
 | License | [PolyForm Shield 1.0.0](LICENSE.md), source-available |
 
@@ -62,13 +63,23 @@
 - Tells you when a new version is out. On Windows one click installs it and restarts the app; on macOS and Linux it opens the release page.
 - Tells you when an agent CLI has an update and runs it for you.
 
+## Work from your phone or another computer
+
+Click the phone icon, choose **Locally** and scan the QR code with a device on the same Wi-Fi. The browser shows the same app: chat, projects, team, ready-to-ship cards and settings. On a narrow screen it shows one screen at a time. The agents keep running on your computer, so it has to stay on with Koordo open.
+
+- It is off until you switch it on, and again after a restart.
+- **Whoever has the link has full control of Koordo on that computer.** The connection is plain HTTP, so use it only on a network you trust.
+- Signing in to GitHub, Cloudflare and other services opens a browser window on the computer, so do that there.
+
+**From anywhere (experimental, not in the installers).** The same can run through your own Supabase project: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
+
 ## Install
 
 Download the Windows installer (or the macOS `.dmg`, Apple Silicon or Intel, or the Linux `.deb` / `.AppImage`) from the [latest release](https://github.com/Mil0s7/koordo/releases/latest) and run it. It is not code-signed yet, so Windows SmartScreen may warn on the first run, and on macOS you need to right-click the app and choose Open. On Linux, `chmod +x` the `.AppImage` before running it, or install the `.deb` with `sudo apt install ./koordo_*.deb`.
 
 You need at least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [Qwen Code](https://github.com/QwenLM/qwen-code). Windows 10 or 11 with WebView2 (already there on Windows 11).
 
-Koordo uses your own accounts through those command-line tools. It has no server of its own.
+Koordo uses your own accounts through those command-line tools. It runs no server for you: the optional remote access is served by your own computer, or goes through a Supabase project you set up.
 
 ## Run it from source
 
