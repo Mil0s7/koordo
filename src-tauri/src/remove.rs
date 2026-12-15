@@ -11,9 +11,8 @@ static LOG: Mutex<Vec<(PathBuf, SystemTime, String)>> = Mutex::new(Vec::new());
 
 /// Ścieżki z bloku `{"usun": [...]}` w odpowiedzi agenta.
 pub fn wanted(text: &str) -> Vec<String> {
-    text.split("```koordo")
-        .skip(1)
-        .filter_map(|rest| serde_json::from_str::<serde_json::Value>(rest.split("```").next()?.trim()).ok())
+    crate::engine::blocks(text)
+        .into_iter()
         .flat_map(|block| block["usun"].as_array().cloned().unwrap_or_default())
         .filter_map(|path| path.as_str().map(String::from))
         .take(50)

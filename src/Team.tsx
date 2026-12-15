@@ -7,6 +7,7 @@ import { Mark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import { Face } from './Face.tsx';
 import * as s from './state.ts';
+import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
 import context7 from './logos/context7.svg';
 
@@ -250,19 +251,35 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
   const [sentry, setSentry] = useState<{ org: string | null; project: string | null } | null>(null);
   const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
   const [mail, setMail] = useState({ prepared: false, connected: false });
-  const [site, setSite] = useState<{ config: boolean; url: string | null }>({ config: false, url: null });
+  const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
-    const read = () => {
-      invoke<s.McpServer[]>('mcp_servers', { folder: config.folder }).then(setServers);
-      invoke<string | null>('github', { folder: config.folder }).then(setRepo);
-      invoke<string | null>('vercel', { folder: config.folder }).then(setHosted);
-      invoke<string | null>('vercel_site', { folder: config.folder }).then(setVercelUrl);
-      invoke<string | null>('railway', { folder: config.folder }).then(setRailway);
-      invoke<typeof sentry>('sentry', { folder: config.folder }).then(setSentry);
-      invoke<{ config: boolean; url: string | null }>('cloudflare', { folder: config.folder }).then(setSite);
-      invoke<typeof mail>('resend_status', { folder: config.folder }).then(setMail);
-      invoke<typeof base>('supabase_linked', { folder: config.folder }).then(setBase);
-    };
+    let stale = false;
+    const folder = config.folder;
+    const get = <T,>(command: string, fallback: T) => invoke<T>(command, { folder }).catch(() => fallback);
+    // wszystko naraz, żeby wiersze nie doskakiwały po jednym
+    const read = () =>
+      void Promise.all([
+        get<s.McpServer[]>('mcp_servers', []),
+        get<string | null>('github', null),
+        get<string | null>('vercel', null),
+        get<string | null>('vercel_site', null),
+        get<string | null>('railway', null),
+        get<{ org: string | null; project: string | null } | null>('sentry', null),
+        get<{ config: boolean; url: string | null; turnstile?: boolean }>('cloudflare', { config: false, url: null }),
+        get('resend_status', { prepared: false, connected: false }),
+        get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
+      ]).then(([servers, repo, hosted, vercelUrl, railway, sentry, site, mail, base]) => {
+        if (stale) return;
+        setServers(servers);
+        setRepo(repo);
+        setHosted(hosted);
+        setVercelUrl(vercelUrl);
+        setRailway(railway);
+        setSentry(sentry);
+        setSite(site);
+        setMail(mail);
+        setBase(base);
+      });
     setServers([]);
     setRepo(null);
     setHosted(null);
@@ -277,24 +294,36 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
     window.addEventListener('focus', read);
     window.addEventListener('project-changed', read);
     return () => {
+      stale = true;
       window.removeEventListener('focus', read);
       window.removeEventListener('project-changed', read);
     };
   }, [config.folder]);
 
   // adres sprzed ustalania domeny zamieniamy na domenę produkcyjną, raz na projekt
+  // dopóki Vercel nie odpowie, nie piszemy „niewdrożone”
+  const [asking, setAsking] = useState(true);
   useEffect(() => {
-    invoke<string | null>('vercel_refresh', { folder: config.folder }).then((domain) => domain && setVercelUrl(domain));
+    let stale = false;
+    setAsking(true);
+    invoke<string | null>('vercel_refresh', { folder: config.folder })
+      .then((domain) => !stale && domain && setVercelUrl(domain))
+      .finally(() => !stale && setAsking(false));
+    return () => {
+      stale = true;
+    };
   }, [config.folder]);
 
   const toggle = (name: string) =>
     change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
   const [more, setMore] = useState(false);
   const builtin = servers.filter((m) => m.builtin);
-  const isOn = (m: s.McpServer) => (m.builtin ? !config.mcp.includes(`!${m.name}`) : config.mcp.includes(m.name));
+  // wbudowane i z podłączonych integracji są włączone, dopóki nie ma „!nazwa”
+  const byDefault = (m: s.McpServer) => m.builtin || m.auto;
+  const isOn = (m: s.McpServer) => (byDefault(m) ? !config.mcp.includes(`!${m.name}`) : config.mcp.includes(m.name));
   const flip = (m: s.McpServer) =>
-    m.builtin ? change({ ...config, mcp: [...config.mcp.filter((n) => n !== m.name && n !== `!${m.name}`), ...(isOn(m) ? [`!${m.name}`] : [])] }) : toggle(m.name);
-  const cloudflare = site.config;
+    byDefault(m) ? change({ ...config, mcp: [...config.mcp.filter((n) => n !== m.name && n !== `!${m.name}`), ...(isOn(m) ? [`!${m.name}`] : [])] }) : toggle(m.name);
+  const cloudflare = site.config || !!site.turnstile;
   const resend = mail.prepared || mail.connected;
   if (!resend && !server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
   const hasProject = resend || server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
@@ -322,6 +351,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               )}
             </small>
           </span>
+          {server.url && <Web url={server.url} />}
           <button
             className={server.running ? 'run stop' : 'run'}
             title={server.running ? t('Stop', 'Zatrzymaj', 'Parar') : t('Run', 'Uruchom', 'Ejecutar')}
@@ -332,7 +362,6 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               {server.running ? <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /> : <path d="M4.5 3l9 5-9 5z" />}
             </svg>
           </button>
-          {server.url && <Web url={server.url} />}
         </div>
       )}
       {/* jak przy Cloudflare: wiersz dopiero, gdy projekt coś z GitHubem ma; wcześniej wystarczy napisać na czacie */}
@@ -345,8 +374,8 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{repo.split('/')[1]}</small>
             </span>
           </span>
-          <Act kind="manage" label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('github')} />
           <Web url={`https://github.com/${repo}`} />
+          <Act kind="manage" label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('github')} />
         </div>
       )}
       {(hosted !== null || vercelUrl !== null) && (
@@ -355,11 +384,11 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="vercel" /></span>
             <span className="who">
               <b>Vercel</b>
-              <small>{vercelUrl === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : vercelUrl ? host(vercelUrl) : t('deployed', 'wdrożone', 'desplegado')}</small>
+              <small>{vercelUrl === null && asking ? t('checking…', 'sprawdzam…', 'comprobando…') : vercelUrl === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : vercelUrl ? host(vercelUrl) : t('deployed', 'wdrożone', 'desplegado')}</small>
             </span>
           </span>
-          <Act kind={vercelUrl === null ? 'deploy' : 'manage'} label={vercelUrl === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('vercel')} />
           {vercelUrl && <Web url={vercelUrl} />}
+          <Act kind={vercelUrl === null ? 'deploy' : 'manage'} label={vercelUrl === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('vercel')} />
         </div>
       )}
       {railway !== null && (
@@ -371,8 +400,8 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{railway ? host(railway) : t('not deployed', 'niewdrożone', 'sin desplegar')}</small>
             </span>
           </span>
-          <Act kind={railway ? 'manage' : 'deploy'} label={railway ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Deploy', 'Wdróż', 'Desplegar')} onClick={() => openCard('railway')} />
           {railway && <Web url={railway} />}
+          <Act kind={railway ? 'manage' : 'deploy'} label={railway ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Deploy', 'Wdróż', 'Desplegar')} onClick={() => openCard('railway')} />
         </div>
       )}
       {sentry !== null && (
@@ -381,11 +410,11 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="sentry" /></span>
             <span className="who">
               <b>Sentry</b>
-              <small>{sentry.project ?? t('errors', 'błędy', 'errores')}</small>
+              <small>{sentry.project?.replace('*', t('all projects', 'wszystkie projekty', 'todos los proyectos')) ?? t('errors', 'błędy', 'errores')}</small>
             </span>
           </span>
-          <Act kind="pulse" label={t('Check errors', 'Sprawdź błędy', 'Ver errores')} onClick={() => openCard('sentry')} />
           {sentry.org && <Web url={`https://sentry.io/organizations/${sentry.org}/issues/`} />}
+          <Act kind="pulse" label={t('Check errors', 'Sprawdź błędy', 'Ver errores')} onClick={() => openCard('sentry')} />
         </div>
       )}
       {cloudflare && (
@@ -394,11 +423,13 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             <span className="service"><Mark service="cloudflare" /></span>
             <span className="who">
               <b>Cloudflare</b>
-              <small>{site.url === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : site.url ? host(site.url) : t('deployed', 'wdrożone', 'desplegado')}</small>
+              <small>{!site.config ? 'Turnstile' : site.url === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : site.url ? host(site.url) : t('deployed', 'wdrożone', 'desplegado')}</small>
             </span>
           </span>
-          <Act kind={site.url === null ? 'deploy' : 'manage'} label={site.url === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('cloud')} />
+          {/* sama integracja: nie ma czego wdrażać, więc zostaje link do panelu */}
+          {!site.config && <Web url="https://dash.cloudflare.com/?to=/:account/turnstile" />}
           {site.url && <Web url={site.url} />}
+          {site.config && <Act kind={site.url === null ? 'deploy' : 'manage'} label={site.url === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('cloud')} />}
         </div>
       )}
       {(base.prepared || base.linked) && (
@@ -410,8 +441,8 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{base.linked?.name ?? t('not connected', 'niepołączone', 'sin conectar')}</small>
             </span>
           </span>
-          <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('supabase')} />
           {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
+          <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('supabase')} />
         </div>
       )}
       {resend && (
@@ -520,7 +551,8 @@ function Skills({ folder }: { folder: string }) {
 }
 
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft; config: s.Config; change: (c: s.Config) => void; close: () => void }) {
+export function RoleWindow({ draft, config, host, change, close }: { draft: RoleDraft; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void }) {
+  const [flow, setFlow] = useState(false);
   const blank = { original: undefined, name: '', instructions: '' };
   const [roles, setRoles] = useState<RoleDraft[]>(() => [...config.roles.map((r) => ({ ...r, original: r.name })), ...(draft.original ? [] : [blank])]);
   const [at, setAt] = useState(() => (draft.original ? config.roles.findIndex((r) => r.name === draft.original) : config.roles.length));
@@ -545,27 +577,30 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <nav>
+          <button type="button" className={flow ? 'on' : ''} onClick={() => setFlow(true)}>
+            {t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')}
+          </button>
           <h3>{t('Roles', 'Role', 'Roles')}</h3>
           {roles.map((r, i) => (
-            <button type="button" key={i} className={i === at ? 'on' : ''} onClick={() => setAt(i)}>
+            <button type="button" key={i} className={!flow && i === at ? 'on' : ''} onClick={() => (setFlow(false), setAt(i))}>
               <i style={{ background: s.ROLE_COLORS[i % s.ROLE_COLORS.length] }} />
               {title(r)}
             </button>
           ))}
-          <button type="button" onClick={add}>
+          <button type="button" onClick={() => (setFlow(false), add())}>
             {t('+ New role', '+ Nowa rola', '+ Nuevo rol')}
           </button>
         </nav>
         <div className="page">
           <header>
-            <span>{title(role)}</span>
+            <span>{flow ? t('Workflow', 'Przepływ pracy', 'Flujo de trabajo') : title(role)}</span>
             <button type="button" className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               <svg viewBox="0 0 24 24">
                 <path d="M6 6l12 12M18 6L6 18" />
               </svg>
             </button>
           </header>
-          <div className="scroll">
+          {flow ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />
@@ -583,7 +618,7 @@ export function RoleWindow({ draft, config, change, close }: { draft: RoleDraft;
                 {t('Save', 'Zapisz', 'Guardar')}
               </button>
             </div>
-          </div>
+          </div>}
         </div>
       </form>
     </div>

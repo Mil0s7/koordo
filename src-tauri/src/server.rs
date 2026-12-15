@@ -100,10 +100,12 @@ impl Servers {
         let installing = check::needs_install(folder);
         let mut command = if installing {
             let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+            command.env_remove(crate::engine::NO_CWD);
             command.args([if cfg!(windows) { "/c" } else { "-c" }, &format!("npm install --loglevel=http && echo {INSTALLED} && npm run {script}")]);
             command
         } else {
             let mut command = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
+            command.env_remove(crate::engine::NO_CWD);
             command.args(["run", script]);
             command
         };

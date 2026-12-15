@@ -1,38 +1,49 @@
-// Karta Resend w czacie: wklejasz klucz API i agenci tego projektu dostają narzędzia Resend.
+// Karta Resend w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia Resend.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AccountRow } from './Account.tsx';
 import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
+type Status = { connected: boolean; loggedIn: boolean };
+
 export function Resend({ folder, close }: { folder: string; close: () => void }) {
-  const [connected, setConnected] = useState<boolean>();
-  const [key, setKey] = useState('');
+  const [status, setStatus] = useState<Status>();
+  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
   const card = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    invoke<{ connected: boolean }>('resend_status', { folder }).then((status) => setConnected(status.connected));
-  }, [folder]);
+  const read = () => invoke<Status>('resend_status', { folder }).then(setStatus);
+  useEffect(() => void read(), [folder]);
+  // zamknięta karta przestaje czekać na przeglądarkę
+  useEffect(() => () => void invoke('resend_login_cancel'), []);
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
-  }, [connected, error]);
+  }, [status, waiting, error]);
 
-  // pusty klucz rozłącza
-  const save = (value: string | null) => {
-    setError('');
-    invoke('resend_save', { folder, key: value }).then(() => {
-      setKey('');
-      setConnected(value !== null);
-      window.dispatchEvent(new Event('project-changed'));
-      if (value !== null) window.dispatchEvent(new CustomEvent('resend-linked', { detail: { folder } }));
-    }, (e) => setError(String(e)));
+  const linked = () => {
+    window.dispatchEvent(new Event('project-changed'));
+    window.dispatchEvent(new CustomEvent('resend-linked', { detail: { folder } }));
   };
-  const open = () => invoke('open_url', { url: 'https://resend.com/api-keys' }).catch((e) => setError(String(e)));
+  const run = (action: () => Promise<unknown>, done?: () => void) => {
+    setError('');
+    action()
+      .then(() => done?.())
+      .catch((e) => setError(String(e)))
+      .finally(() => (setWaiting(false), read()));
+  };
+  const login = () =>
+    run(async () => {
+      const url = await invoke<string>('resend_login_start');
+      setWaiting(true);
+      await invoke('open_url', { url });
+      await invoke('resend_login_wait', { folder });
+    }, linked);
 
   return (
-    <article className="message" ref={card}>
+    <article className="message" data-card="resend" ref={card}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -47,29 +58,30 @@ export function Resend({ folder, close }: { folder: string; close: () => void })
             </button>
           </div>
 
-          {connected ? (
-            <Row state="done" text={t('Connected: agents can send e-mails', 'Połączono: agenci mogą wysyłać e-maile', 'Conectado: los agentes pueden enviar correos')}>
-              <span className="after">
-                <button className="action" onClick={() => save(null)}>
+          {!status ? (
+            <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
+          ) : waiting ? (
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+          ) : status.connected ? (
+            <>
+              <Row state={error ? 'failed' : 'done'} text={t('Connected: agents can send e-mails', 'Połączono: agenci mogą wysyłać e-maile', 'Conectado: los agentes pueden enviar correos')} />
+              <div className="fields">
+                <button className="action" onClick={login}>
+                  {t('Another account', 'Inne konto', 'Otra cuenta')}
+                </button>
+                <button className="action" onClick={() => run(() => invoke('resend_disconnect', { folder }), () => window.dispatchEvent(new Event('project-changed')))}>
                   {t('Disconnect', 'Rozłącz', 'Desconectar')}
                 </button>
-              </span>
-            </Row>
+              </div>
+            </>
+          ) : status.loggedIn ? (
+            <AccountRow failed={!!error} chosen={false} use={() => run(() => invoke('resend_connect', { folder }), linked)} other={login} />
           ) : (
-            connected === false && (
-              <>
-                <Row state={error ? 'failed' : 'wait'} text={t('Paste an API key. It stays on this computer.', 'Wklej klucz API. Zostaje na tym komputerze.', 'Pega una clave de API. Se queda en este equipo.')} />
-                <div className="fields">
-                  <input type="password" placeholder="re_…" aria-label={t('API key', 'Klucz API', 'Clave de API')} value={key} onChange={(e) => setKey(e.target.value)} />
-                  <button className="action" onClick={open}>
-                    {t('Get key', 'Weź klucz', 'Obtener clave')}
-                  </button>
-                  <button className="action" disabled={!key.trim()} onClick={() => save(key)}>
-                    {t('Connect', 'Połącz', 'Conectar')}
-                  </button>
-                </div>
-              </>
-            )
+            <Row state={error ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+              <button className="action" onClick={login}>
+                {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
+              </button>
+            </Row>
           )}
 
           {error && <pre>{error}</pre>}

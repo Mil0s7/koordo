@@ -13,7 +13,11 @@ export function finder(known: Known) {
   const hits = new Map<string, Hit>();
   const names = new Map<string, Hit>(); // sama nazwa projektu liczy się tylko w `kodzie`, bo bywa zwykłym słowem
   for (const name of PROGRAMS) hits.set(name, { kind: 'program', key: name });
-  for (const a of known.agents) hits.set(plain(`@${a.name}`), { kind: 'agent', key: a.name });
+  for (const a of known.agents) {
+    hits.set(plain(`@${a.name}`), { kind: 'agent', key: a.name });
+    // „Claude 2” to agent także bez @; inaczej pasował sam program „Claude”
+    if (/ \d+$/.test(a.name)) hits.set(plain(a.name), { kind: 'agent', key: a.name });
+  }
   for (const { folder } of known.projects) {
     const parts = plain(folder).split('/');
     if (parts.length < 2) continue;

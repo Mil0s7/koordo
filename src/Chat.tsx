@@ -8,6 +8,7 @@ import { Review } from './Review.tsx';
 import { Resend } from './Resend.tsx';
 import { Sentry } from './Sentry.tsx';
 import { Vercel } from './Vercel.tsx';
+import { SignIn } from './SignIn.tsx';
 import { Supabase } from './Supabase.tsx';
 import { Face } from './Face.tsx';
 import { GitHub } from './GitHub.tsx';
@@ -24,7 +25,7 @@ import ollama from './logos/ollama.png';
 import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
-import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, ollama, llamacpp };
@@ -221,9 +222,9 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
           text
         )}
         {post.images?.map((path) => <Shot key={path} path={path} />)}
-        {(post.retry || isFailure(post) || again) && (
-          <button className={post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
-            ↻ {t('Retry', 'Ponów', 'Reintentar')}
+        {(post.resume || post.retry || isFailure(post) || again) && (
+          <button className={post.resume || post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
+            ↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}
           </button>
         )}
         {reply && (
@@ -310,16 +311,16 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
-function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: boolean; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
+function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
   const [has, setHas] = useState<{ github: boolean; cloud: boolean }>();
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder })])
       // przy wdrażaniu po pushu osobny przycisk Cloudflare byłby drugim wdrożeniem tego samego
-      .then(([repo, site]) => setHas({ github: !!repo, cloud: site.config && !(auto && repo) }));
+      .then(([repo, site]) => setHas({ github: !!repo, cloud: site.config && !(auto === 'Cloudflare' && repo) }));
   }, [folder, auto]);
   const rows = left.filter((kind) => has?.[kind]);
   useLayoutEffect(() => {
@@ -362,7 +363,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
   );
 }
 
-export function Chat({ openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -431,6 +432,36 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
     window.addEventListener('reply', start);
     return () => window.removeEventListener('reply', start);
   });
+  // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
+  const CARDS = {
+    cloud: () => <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto === 'Cloudflare'} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />,
+    vercel: () => <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />,
+    sentry: () => <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking || (!project.paused && project.queue.length > 0)} close={() => closeCard('sentry')} />,
+    railway: () => <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />,
+    resend: () => <Resend key={`re ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('resend')} />,
+    supabase: () => <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />,
+    github: () => <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />,
+  };
+  const opened = useRef(new Map<string, Map<keyof typeof CARDS, number>>());
+  const places = opened.current.get(project.config.folder) ?? new Map<keyof typeof CARDS, number>();
+  opened.current.set(project.config.folder, places);
+  for (const kind of Object.keys(CARDS) as (keyof typeof CARDS)[]) {
+    if (!cards[kind]) places.delete(kind);
+    else if (!places.has(kind)) places.set(kind, project.posts.length);
+  }
+  // „Trzeba się zalogować” stoi tam, gdzie pojawiło się pierwszy raz, więc nie przeskakuje, gdy zamykasz karty
+  const notice = useRef(new Map<string, number>());
+  notice.current.set(project.config.folder, Math.min(notice.current.get(project.config.folder) ?? Infinity, project.posts.length));
+  const withCards = (rows: React.ReactNode[]) => {
+    const out = [...rows];
+    // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
+    const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
+    // od końca, żeby wstawienie jednej karty nie przesunęło miejsca następnej
+    for (const [kind, post] of [...places].reverse()) out.splice(at(post), 0, CARDS[kind]());
+    // po kartach, żeby w tym samym miejscu stanęło nad nimi
+    out.splice(at(notice.current.get(project.config.folder)!), 0, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />);
+    return out;
+  };
   // indeks ostatniej odpowiedzi każdego agenta
   const lastReply = new Map<string, number>();
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
@@ -465,7 +496,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
       hidden={away}
       tabIndex={-1}
       // Esc w czacie robi to samo co przycisk zatrzymania; listy z @ i menu, które same obsłużyły Esc, są pomijane
-      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (working.length > 0 || project.checking) && (e.preventDefault(), stopAll())}
+      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (working.length > 0 || project.checking || project.paused) && (e.preventDefault(), stopAll())}
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
@@ -498,7 +529,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
             {t('Show older', 'Pokaż starsze', 'Ver anteriores')} ({hidden})
           </button>
         )}
-        {project.posts.slice(hidden).map((post, i) => (
+        {withCards(project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
           <Fragment key={hidden + i}>
             <Message post={post} known={known} again={lastReply.get(post.author) === hidden + i} reply />
@@ -509,7 +540,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
               </div>
             ))}
           </Fragment>
-        ))}
+        )))}
         {project.ci && (
           <article className="message">
             <Avatar name="koordo" color="" />
@@ -527,8 +558,8 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
                   state="now"
                   text={
                     <>
-                      <Mark service={project.auto ? 'cloudflare' : 'github'} />
-                      {project.auto ? t('Cloudflare is building and deploying…', 'Cloudflare buduje i wdraża…', 'Cloudflare está compilando y desplegando…') : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
+                      <Mark service={project.auto === 'Vercel' ? 'vercel' : project.auto ? 'cloudflare' : 'github'} />
+                      {project.auto ? t(`${project.auto} is building and deploying…`, `${project.auto} buduje i wdraża…`, `${project.auto} está compilando y desplegando…`) : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
                     </>
                   }
                 />
@@ -550,13 +581,6 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
-        {cards.cloud && <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />}
-        {cards.vercel && <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />}
-        {cards.sentry && <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('sentry')} />}
-        {cards.railway && <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />}
-        {cards.resend && <Resend key={`re ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('resend')} />}
-        {cards.supabase && <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />}
-        {cards.github && <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />}
       </div>
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
@@ -628,7 +652,7 @@ export function Chat({ openCard, dismissReady, cards, closeCard, server, stopSer
           }}
         />
         <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} onClick={submit}>➤</button>
-        {(working.length > 0 || project.checking) && (
+        {(working.length > 0 || project.checking || project.paused) && (
           <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onClick={stopAll}>
             ■
           </button>

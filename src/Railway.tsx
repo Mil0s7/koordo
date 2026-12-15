@@ -1,6 +1,7 @@
 // Karta Railway w czacie, jak Vercel: logowanie i wdrożenie po Twoim kliknięciu. Wymaga zainstalowanego CLI Railway.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CliAccount, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
@@ -17,11 +18,11 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
   const [doing, setDoing] = useState<Step | ''>('');
   const [failed, setFailed] = useState<{ step: Step; log: string }>();
   const card = useRef<HTMLElement>(null);
+  const [chosen, use] = useAccount('railway', folder);
 
   useEffect(() => {
-    invoke<Status>('railway_status', { folder }).then(setStatus);
-    // pusty napis: projekt ma konfigurację, ale jeszcze nie był wdrożony
-    invoke<string | null>('railway', { folder }).then((found) => setUrl(found || null));
+    // oba naraz, żeby karta nie przeskakiwała; pusty napis: projekt ma konfigurację, ale jeszcze nie był wdrożony
+    Promise.all([invoke<Status>('railway_status', { folder }), invoke<string | null>('railway', { folder })]).then(([found, site]) => (setStatus(found), setUrl(site || null)));
   }, [folder]);
 
   useLayoutEffect(() => {
@@ -54,7 +55,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
     });
 
   return (
-    <article className="message" ref={card}>
+    <article className="message" data-card="railway" ref={card}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -82,7 +83,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
               </Row>
             )
           ) : status.loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
+            <CliAccount service="railway" folder={folder} chosen={chosen} use={use} changed={() => void invoke<Status>('railway_status', { folder }).then(setStatus)} />
           ) : doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
@@ -93,7 +94,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
             </Row>
           )}
 
-          {doing === 'deploy' ? (
+          {status && (!status.loggedIn || chosen) && (doing === 'deploy' ? (
             <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
           ) : url !== null && failed?.step !== 'deploy' ? (
             <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
@@ -114,7 +115,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
                 </button>
               )}
             </Row>
-          )}
+          ))}
 
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}

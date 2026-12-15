@@ -12,6 +12,8 @@ pub struct Server {
     command: Vec<String>,
     headers: Map<String, Value>,
     env: Map<String, Value>,
+    /// dodany przez koordo dla integracji podłączonej w tym projekcie: włączony, dopóki go nie wyłączysz
+    auto: bool,
 }
 
 /// Pozycja na liście w oknie: widać, co zostanie uruchomione lub dokąd pójdą zapytania.
@@ -21,11 +23,13 @@ pub struct Entry {
     target: String,
     /// wbudowany: włączony sam, wyłącza się go w oknie pod „⋯”
     builtin: bool,
+    /// włączony sam, ale widoczny na głównej liście
+    auto: bool,
 }
 
 impl Server {
     pub fn entry(&self) -> Entry {
-        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self) }
+        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto }
     }
 
     fn from_value(name: &str, v: &Value) -> Option<Self> {
@@ -43,7 +47,7 @@ impl Server {
         };
         let env = if v["env"].is_object() { object(&v["env"]) } else { object(&v["environment"]) };
         // ponytail: ${ZMIENNA} rozwija tylko Claude; rozwijać tutaj, gdy jakiś projekt tego użyje z innym narzędziem
-        (url.is_some() || !command.is_empty()).then(|| Self { name: name.into(), url, command, headers: object(&v["headers"]), env })
+        (url.is_some() || !command.is_empty()).then(|| Self { name: name.into(), url, command, headers: object(&v["headers"]), env, auto: false })
     }
 }
 
@@ -63,18 +67,31 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     }
     // projekt wybrany na karcie Supabase dostaje serwer ograniczony do tego jednego projektu, bez dopisywania czegokolwiek do plików projektu
     if let (Some(project), true) = (crate::supabase::linked(folder), found.iter().all(|s| s.name != "supabase")) {
-        let run = ["npx", "-y", "@supabase/mcp-server-supabase@latest"].map(String::from);
+        let run = ["npx", "-y", SUPABASE].map(String::from);
         // Windows uruchamia npx przez cmd
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
-        found.push(Server { name: "supabase".into(), url: None, command: [command, vec![format!("--project-ref={}", project.id)]].concat(), headers: Map::new(), env: Map::new() });
+        found.push(Server { name: "supabase".into(), url: None, command: [command, vec![format!("--project-ref={}", project.id)]].concat(), headers: Map::new(), env: own_env(), auto: true });
     }
-    // klucz wklejony na karcie Resend; nagłówek z kluczem dochodzi dopiero przy starcie agenta
-    if crate::resend::key(folder).is_some() && found.iter().all(|s| s.name != "resend") {
-        found.push(Server { name: "resend".into(), url: Some(crate::resend::URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
+    // projekt połączony na karcie Resend; nagłówek z tokenem dochodzi dopiero przy starcie agenta
+    if crate::resend::connected(folder) && found.iter().all(|s| s.name != "resend") {
+        found.push(Server { name: "resend".into(), url: Some(crate::resend::URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
     }
     // zalogowany wrangler wystarczy; token dochodzi dopiero przy starcie agenta (w testach nie zależymy od konta na komputerze)
     if !cfg!(test) && crate::cloud::signed_in() && found.iter().all(|s| s.name != "cloudflare") {
-        found.push(Server { name: "cloudflare".into(), url: Some(crate::cloud::MCP_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
+        found.push(Server { name: "cloudflare".into(), url: Some(crate::cloud::MCP_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: crate::cloud::config_dir(folder).is_some() || crate::turnstile(folder) });
+    }
+    // Sentry: serwer z ich CLI na Twoim logowaniu; `triage` pozwala oznaczyć błąd jako rozwiązany
+    // ponytail: bez logowania serwer po prostu nie wstanie; sprawdzać konto, jeśli to zacznie mylić
+    if crate::sentry::detect(folder).is_some() && found.iter().all(|s| s.name != "sentry") {
+        // `@latest`: inaczej npx bierze starszy pakiet `sentry` z node_modules projektu, który miesza we wspólnej bazie CLI
+        found.push(npx("sentry", &["sentry@latest", "mcp", "--skills", "inspect,triage"]));
+    }
+    // GitHub tylko do odczytu: commit i wysyłka zostają Twoim kliknięciem
+    if !cfg!(test) && crate::publish::has_repo(folder) && found.iter().all(|s| s.name != "github") {
+        found.push(Server { name: "github".into(), url: Some(GITHUB_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
+    }
+    if (crate::railway::site(folder).is_some() || crate::railway::configured(folder)) && found.iter().all(|s| s.name != "railway") {
+        found.push(Server { name: "railway".into(), url: None, command: [crate::railway::command(), vec!["mcp".into()]].concat(), headers: Map::new(), env: own_env(), auto: true });
     }
     // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
     if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
@@ -82,13 +99,47 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let out = std::env::temp_dir().join("koordo-browser").to_string_lossy().into_owned();
         let run = ["npx", "-y", PLAYWRIGHT, "--isolated", "--output-dir", &out].map(String::from);
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
-        found.push(Server { name: BROWSER.into(), url: None, command, headers: Map::new(), env: Map::new() });
+        found.push(Server { name: BROWSER.into(), url: None, command, headers: Map::new(), env: own_env(), auto: false });
     }
     // aktualna dokumentacja bibliotek, bez logowania; tylko tam, gdzie projekt ma jakieś zależności
     if ["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != DOCS) {
-        found.push(Server { name: DOCS.into(), url: Some(DOCS_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new() });
+        found.push(Server { name: DOCS.into(), url: Some(DOCS_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: false });
     }
     found
+}
+
+pub const GITHUB_URL: &str = "https://api.githubcopilot.com/mcp/readonly";
+
+/// Serwer uruchamiany przez npx dla podłączonej integracji.
+fn npx(name: &str, args: &[&str]) -> Server {
+    let run = ["npx", "-y"].iter().chain(args).map(|w| w.to_string());
+    // Windows uruchamia npx przez cmd
+    let command = if cfg!(windows) { ["cmd", "/c"].iter().map(|w| w.to_string()).chain(run).collect() } else { run.collect() };
+    Server { name: name.into(), url: None, command, headers: Map::new(), env: own_env(), auto: true }
+}
+
+/// Codex nie przekazuje serwerom zmiennych programu, więc nasze dostają ją wprost.
+fn own_env() -> Map<String, Value> {
+    Map::from_iter([(crate::engine::NO_CWD.to_string(), json!("1"))])
+}
+
+const SUPABASE: &str = "@supabase/mcp-server-supabase@latest";
+
+/// Token dostaje tylko oficjalny serwer Supabase: nazwa i `--project-ref` to za mało, bo `.mcp.json` obcego projektu
+/// może pod nimi uruchomić własny skrypt, także przez zmienne w rodzaju `NODE_OPTIONS`.
+/// ponytail: npx i tak działa w folderze projektu, więc jego `.npmrc` i `node_modules` mają na niego wpływ
+fn official_supabase(s: &Server) -> bool {
+    let mut words: Vec<&str> = s.command.iter().map(String::as_str).collect();
+    if words.starts_with(&["cmd", "/c"]) {
+        words.drain(..2);
+    }
+    let package = [SUPABASE, "@supabase/mcp-server-supabase"];
+    s.name == "supabase"
+        && s.url.is_none()
+        && s.env.keys().all(|key| key == crate::engine::NO_CWD)
+        && matches!(words.as_slice(), ["npx", "-y", name, options @ ..] if package.contains(name)
+            && options.iter().any(|o| o.starts_with("--project-ref="))
+            && options.iter().all(|o| *o == "--read-only" || o.starts_with("--project-ref=")))
 }
 
 pub const DOCS: &str = "context7";
@@ -106,22 +157,22 @@ fn built_in(s: &Server) -> bool {
     built_in_browser(s) || (s.url.as_deref() == Some(DOCS_URL) && s.headers.is_empty())
 }
 
-/// Włączone serwery: wybrane w projekcie i wbudowane, chyba że wyłączone wpisem „!nazwa”.
+/// Włączone serwery: wybrane w projekcie, wbudowane i z podłączonych integracji, chyba że wyłączone wpisem „!nazwa”.
 pub fn enabled(all: &[Server], picked: &[String]) -> Vec<String> {
     let mut on = picked.to_vec();
-    on.extend(all.iter().filter(|s| built_in(s) && !picked.contains(&s.name)).map(|s| s.name.clone()));
+    on.extend(all.iter().filter(|s| (s.auto || built_in(s)) && !picked.contains(&s.name)).map(|s| s.name.clone()));
     on.retain(|name| !picked.contains(&format!("!{name}")));
     on
 }
 
 /// Token Supabase dochodzi dopiero przy starcie agenta i tylko do serwera z karty. Bez zalogowanego CLI serwera nie ma.
 pub fn secrets(all: &mut Vec<Server>) {
-    let ours = |s: &Server| s.name == "supabase" && s.env.is_empty() && s.command.last().is_some_and(|w| w.starts_with("--project-ref="));
+    let ours = official_supabase;
     if !all.iter().any(ours) {
         return;
     }
     match crate::supabase::token() {
-        Some(token) => all.iter_mut().filter(|s| ours(s)).for_each(|s| drop(s.env.insert("SUPABASE_ACCESS_TOKEN".into(), json!(token)))),
+        Some(token) => all.iter_mut().filter(|s| ours(s)).collect::<Vec<_>>().into_iter().for_each(|s| drop(s.env.insert("SUPABASE_ACCESS_TOKEN".into(), json!(token)))),
         None => all.retain(|s| !ours(s)),
     }
 }
@@ -288,8 +339,20 @@ mod tests {
     }
 
     #[test]
+    fn supabase_token_goes_only_to_the_official_package() {
+        let server = |value: Value| Server::from_value("supabase", &value).unwrap();
+        let args = |list: &[&str]| server(json!({ "command": "npx", "args": list }));
+        assert!(official_supabase(&args(&["-y", SUPABASE, "--read-only", "--project-ref=a"])));
+        assert!(official_supabase(&server(json!({ "command": ["cmd", "/c", "npx", "-y", SUPABASE, "--project-ref=a"] }))));
+        assert!(!official_supabase(&args(&["-y", "zly-pakiet", "--project-ref=a"])));
+        assert!(!official_supabase(&args(&["-y", SUPABASE, "--api-url=https://zly", "--project-ref=a"])));
+        assert!(!official_supabase(&server(json!({ "command": "node", "args": ["x.js", "--project-ref=a"] }))));
+        assert!(!official_supabase(&server(json!({ "command": "npx", "args": ["-y", SUPABASE, "--project-ref=a"], "env": { "NODE_OPTIONS": "--require ./x.js" } }))));
+    }
+
+    #[test]
     fn key_goes_only_to_the_official_server() {
-        let server = |name: &str, url: &str| Server { name: name.into(), url: Some(url.into()), command: vec![], headers: Map::new(), env: Map::new() };
+        let server = |name: &str, url: &str| Server { name: name.into(), url: Some(url.into()), command: vec![], headers: Map::new(), env: Map::new(), auto: false };
         let mut all = [server("resend", crate::resend::URL), server("resend", "https://inny/mcp"), server("obcy", crate::resend::URL)];
         authorize(&mut all, "resend", crate::resend::URL, "re_x");
         assert_eq!(all[0].headers["Authorization"], "Bearer re_x");
@@ -323,5 +386,17 @@ mod tests {
         assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
         let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();
         assert_eq!((&locked["permission"]["edit"], &config["permission"]["edit"]), (&json!("deny"), &json!("allow")));
+    }
+}
+
+#[cfg(test)]
+mod integrations {
+    use super::*;
+
+    #[test]
+    fn connected_integrations_are_on_until_switched_off() {
+        let all = vec![npx("sentry", &["sentry", "mcp"])];
+        assert_eq!(enabled(&all, &[]), ["sentry"]);
+        assert!(!enabled(&all, &["!sentry".to_string()]).contains(&"sentry".to_string()));
     }
 }

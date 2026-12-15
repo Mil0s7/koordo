@@ -4,6 +4,8 @@
 
 mod check;
 mod cloud;
+#[cfg(windows)]
+mod drop;
 mod engine;
 mod lan;
 mod publish;
@@ -24,7 +26,7 @@ use serde::Serialize;
 use serde_json::Value;
 use server::Servers;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
@@ -32,6 +34,7 @@ use tauri::{Emitter, Manager, State};
 const CONFIG: &str = "koordo.json";
 /// Rozmowy i identyfikatory sesji; jego treść zna tylko okno.
 const HISTORY: &str = "historia.json";
+const SCRIPTS: &str = "scripts.json";
 
 /// Działające procesy; usunięcie wpisu zabija proces.
 #[derive(Default)]
@@ -41,10 +44,51 @@ struct Runs(Mutex<HashMap<u64, engine::Run>>);
 #[derive(Default)]
 struct Before(Mutex<HashMap<u64, serde_json::Value>>);
 
+/// Skrypty sprzed pracy agentów dla folderu, w pliku, żeby przetrwały zamknięcie programu. Wpis znika, gdy agent ich
+/// nie zmienił albo gdy sam uruchomisz projekt; inaczej kolejna poprawka uznałaby zmienione za swoje.
+struct Held(Mutex<HashMap<PathBuf, serde_json::Value>>);
+
+impl Default for Held {
+    fn default() -> Self {
+        Held(Mutex::new(std::fs::read_to_string(SCRIPTS).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()))
+    }
+}
+
+impl Held {
+    fn change<T>(&self, edit: impl FnOnce(&mut HashMap<PathBuf, serde_json::Value>) -> T) -> Option<T> {
+        let mut all = self.0.lock().ok()?;
+        let before = all.clone();
+        let result = edit(&mut all);
+        if *all != before {
+            // nieudany zapis traci tylko pamięć po restarcie
+            let _ = serde_json::to_string(&*all).map(|text| std::fs::write(SCRIPTS, text));
+        }
+        Some(result)
+    }
+    fn get(&self, folder: &std::path::Path) -> Option<serde_json::Value> {
+        self.change(|all| all.get(folder).cloned()).flatten()
+    }
+    fn keep(&self, folder: &std::path::Path, scripts: &serde_json::Value) {
+        self.change(|all| all.entry(folder.to_path_buf()).or_insert_with(|| scripts.clone()).clone());
+    }
+    fn settle(&self, folder: &std::path::Path) {
+        if self.get(folder).is_some_and(|old| old == check::scripts(folder)) {
+            self.accept(folder);
+        }
+    }
+    /// Kliknąłeś coś, co uruchamia skrypty projektu, więc je przyjmujesz.
+    fn accept(&self, folder: &std::path::Path) {
+        self.change(|all| all.remove(folder));
+    }
+}
 /// Sprawdzenia po pracy programisty: co zmienił od `since` (ms) i czy projekt nadal przechodzi.
 #[tauri::command(async)]
-fn verify(before: State<Before>, folder: PathBuf, run: u64, since: u64) -> check::Report {
-    let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run));
+fn verify(before: State<Before>, held: State<Held>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+    // po restarcie programu zostaje tylko kopia z pliku
+    let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run)).or_else(|| held.get(&folder));
+    if let Some(old) = scripts.as_ref().filter(|old| **old != check::scripts(&folder)) {
+        held.keep(&folder, old);
+    }
     let report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts);
     trace::write(&folder, "verify", serde_json::json!({ "run": run, "report": report }));
     report
@@ -105,14 +149,22 @@ fn first_team() -> (Config, bool) {
 }
 
 #[tauri::command]
-fn load(lang: String) -> Loaded {
+fn load(runs: State<Runs>, lang: String) -> Loaded {
+    // okno wczytuje się od nowa (start, F5, zmiana języka): starych uruchomień nie da się już ani śledzić,
+    // ani zatrzymać, a „Wznów” odpaliłoby obok nich drugie
+    if let Ok(mut running) = runs.0.lock() {
+        running.clear();
+    }
     engine::set_lang(&lang);
-    let (mut projects, error) = match std::fs::read_to_string(CONFIG).ok().as_deref() {
+    // z błędem okno niczego nie zapisuje, więc istniejącej listy projektów nie da się nadpisać
+    let broken = |error: String| (engine::load(None).expect("ustawienia domyślne"), Some(error));
+    let (mut projects, error) = match std::fs::read_to_string(CONFIG) {
         // pierwsze uruchomienie: bez projektu, bo bieżący folder to folder programu
-        None => (Vec::new(), None),
-        Some(text) => match engine::load(Some(text)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+        Err(error) => broken(format!("{CONFIG}: {error}")),
+        Ok(text) => match engine::load(Some(&text)) {
             Ok(projects) => (projects, None),
-            Err(error) => (engine::load(None).expect("ustawienia domyślne"), Some(error)),
+            Err(error) => broken(error),
         },
     };
     // „.” zamieniamy na pełną ścieżkę, żeby projekt miał nazwę
@@ -215,7 +267,12 @@ fn vercel(folder: PathBuf) -> Option<String> {
 /// Czy projekt ma konfigurację Cloudflare (wrangler) w swoim folderze albo o jeden niżej. Tylko nazwy plików.
 #[tauri::command(async)]
 fn cloudflare(folder: PathBuf) -> Site {
-    Site { config: cloud::config_dir(&folder).is_some(), url: cloud::site(&folder) }
+    Site { config: cloud::config_dir(&folder).is_some(), url: cloud::site(&folder), turnstile: turnstile(&folder) }
+}
+
+/// Turnstile (ochrona formularzy Cloudflare) działa na każdym hostingu; zdradzają go nazwy zmiennych albo paczka.
+pub(crate) fn turnstile(folder: &Path) -> bool {
+    [".env.example", ".env.local", ".env", "package.json"].iter().any(|name| std::fs::read_to_string(folder.join(name)).is_ok_and(|text| text.to_lowercase().contains("turnstile")))
 }
 
 #[derive(Serialize)]
@@ -223,6 +280,7 @@ struct Site {
     config: bool,
     /// `None`: jeszcze nie wdrożone
     url: Option<String>,
+    turnstile: bool,
 }
 
 #[derive(Serialize)]
@@ -258,7 +316,8 @@ fn github_login(folder: PathBuf) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-fn github_publish(folder: PathBuf, name: String, private: bool, message: String, hold: bool) -> Result<publish::Published, String> {
+fn github_publish(held: State<Held>, folder: PathBuf, name: String, private: bool, message: String, hold: bool) -> Result<publish::Published, String> {
+    held.accept(&folder);
     // push może od razu zmienić stronę (Workers Builds), więc najpierw sprawdzenia
     if let Some(dir) = cloud::config_dir(&folder) {
         if let Some(failed) = check::before_deploy(&dir).into_iter().find(|c| !c.ok) {
@@ -276,6 +335,7 @@ fn github_ci(folder: PathBuf, sha: String) -> Result<publish::Ci, String> {
 
 #[derive(Serialize)]
 struct SupabaseStatus {
+    account: Option<String>,
     /// `None`: nie zalogowano
     projects: Option<Vec<supabase::Project>>,
     linked: Option<supabase::Project>,
@@ -283,7 +343,9 @@ struct SupabaseStatus {
 
 #[tauri::command(async)]
 fn supabase_status(folder: PathBuf) -> SupabaseStatus {
-    SupabaseStatus { projects: supabase::projects(), linked: supabase::linked(&folder) }
+    let projects = supabase::projects();
+    let account = projects.as_ref().and_then(|_| supabase::account());
+    SupabaseStatus { projects, account, linked: supabase::linked(&folder) }
 }
 
 #[derive(Serialize)]
@@ -372,8 +434,18 @@ fn lan_stop(lan: State<lan::Lan>) {
 }
 
 #[tauri::command(async)]
-fn supabase_login(token: String) -> Result<(), String> {
-    supabase::login(&token)
+fn supabase_login_cancel() {
+    supabase::login_cancel()
+}
+
+#[tauri::command(async)]
+fn supabase_login_start() -> Result<String, String> {
+    supabase::login_start()
+}
+
+#[tauri::command(async)]
+fn supabase_login_code(code: String) -> Result<(), String> {
+    supabase::login_code(&code)
 }
 
 #[tauri::command(async)]
@@ -390,16 +462,37 @@ fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, S
 struct ResendStatus {
     prepared: bool,
     connected: bool,
+    logged_in: bool,
 }
 
 #[tauri::command]
 fn resend_status(folder: PathBuf) -> ResendStatus {
-    ResendStatus { prepared: resend::prepared(&folder), connected: resend::key(&folder).is_some() }
+    ResendStatus { prepared: resend::prepared(&folder), connected: resend::connected(&folder), logged_in: resend::logged_in() }
 }
 
 #[tauri::command]
-fn resend_save(folder: PathBuf, key: Option<String>) -> Result<(), String> {
-    resend::save(&folder, key.as_deref())
+fn resend_connect(folder: PathBuf) -> Result<(), String> {
+    resend::connect(&folder)
+}
+
+#[tauri::command]
+fn resend_disconnect(folder: PathBuf) -> Result<(), String> {
+    resend::disconnect(&folder)
+}
+
+#[tauri::command(async)]
+fn resend_login_start() -> Result<String, String> {
+    resend::login_start()
+}
+
+#[tauri::command(async)]
+fn resend_login_wait(folder: PathBuf) -> Result<(), String> {
+    resend::login_wait(&folder)
+}
+
+#[tauri::command]
+fn resend_login_cancel() {
+    resend::cancel()
 }
 
 /// Czy projekt ma konfigurację Railwaya albo był już z programu wdrażany; adres, gdy jest.
@@ -432,7 +525,8 @@ fn railway_login(folder: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn railway_deploy(folder: PathBuf) -> Result<railway::Deploy, String> {
+fn railway_deploy(held: State<Held>, folder: PathBuf) -> Result<railway::Deploy, String> {
+    held.accept(&folder);
     railway::deploy(&folder)
 }
 
@@ -459,8 +553,8 @@ fn sentry_projects(folder: PathBuf) -> Result<Vec<sentry::Choice>, String> {
 }
 
 #[tauri::command]
-fn sentry_choose(folder: PathBuf, org: String, project: String) -> Result<(), String> {
-    sentry::choose(&folder, &org, &project)
+fn sentry_choose(folder: PathBuf, projects: Vec<String>) -> Result<(), String> {
+    sentry::choose(&folder, &projects)
 }
 
 /// Logowanie przez przeglądarkę (OAuth) na Twoje kliknięcie.
@@ -470,6 +564,11 @@ fn sentry_login() -> Result<(), String> {
 }
 
 /// Nierozwiązane błędy projektu z Sentry; sieć, więc poza wątkiem okna.
+#[tauri::command(async)]
+fn sentry_trace(folder: PathBuf, id: String) -> Result<String, String> {
+    sentry::trace(&folder, &id)
+}
+
 #[tauri::command(async)]
 fn sentry_issues(folder: PathBuf) -> Result<Vec<sentry::Issue>, String> {
     sentry::issues(&folder)
@@ -501,13 +600,38 @@ fn vercel_login(folder: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn vercel_deploy(folder: PathBuf) -> Result<vercel::Deploy, String> {
+fn vercel_deploy(held: State<Held>, folder: PathBuf) -> Result<vercel::Deploy, String> {
+    held.accept(&folder);
     vercel::deploy(&folder)
 }
 
 #[tauri::command(async)]
 fn vercel_connect(folder: PathBuf) -> Result<(), String> {
     vercel::connect_git(&folder)
+}
+
+/// Na jakim koncie jest CLI usługi.
+#[tauri::command(async)]
+fn account_name(folder: PathBuf, service: String) -> Option<String> {
+    match service.as_str() {
+        "vercel" => vercel::account(&folder),
+        "cloudflare" => cloud::account(&folder),
+        "railway" => railway::account(&folder),
+        "sentry" => sentry::account(&folder),
+        _ => None,
+    }
+}
+
+/// Logowanie na inne konto, po Twoim kliknięciu.
+#[tauri::command(async)]
+fn account_switch(folder: PathBuf, service: String) -> Result<(), String> {
+    match service.as_str() {
+        "vercel" => vercel::login(&folder),
+        "cloudflare" => cloud::login(&folder),
+        "railway" => railway::switch(&folder),
+        "sentry" => sentry::switch(),
+        other => Err(other.to_string()),
+    }
 }
 
 #[tauri::command(async)]
@@ -521,7 +645,8 @@ fn cloud_login(folder: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn cloud_deploy(folder: PathBuf) -> Result<cloud::Deploy, String> {
+fn cloud_deploy(held: State<Held>, folder: PathBuf) -> Result<cloud::Deploy, String> {
+    held.accept(&folder);
     cloud::deploy(&folder)
 }
 
@@ -584,7 +709,8 @@ fn server_status(servers: State<Servers>, folders: Vec<PathBuf>) -> Vec<server::
 }
 
 #[tauri::command(async)]
-fn server_start(servers: State<Servers>, folder: PathBuf) -> Result<(), String> {
+fn server_start(servers: State<Servers>, held: State<Held>, folder: PathBuf) -> Result<(), String> {
+    held.accept(&folder);
     servers.start(&folder)
 }
 
@@ -598,7 +724,7 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "api.resend.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) && !vercel::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.", "Solo abro direcciones locales y tu sitio desplegado.").into());
     }
     browse(url)
@@ -653,10 +779,7 @@ fn read_image(path: PathBuf) -> Option<Vec<u8>> {
 
 /// Czy agent poprosił w bloku koordo o włączenie serwera.
 fn wants_server(text: &str) -> bool {
-    text.split("```koordo").skip(1).any(|rest| {
-        let block = rest.split("```").next().unwrap_or_default();
-        serde_json::from_str::<serde_json::Value>(block.trim()).is_ok_and(|v| v["uruchom"] == true)
-    })
+    engine::blocks(text).iter().any(|v| v["uruchom"] == true)
 }
 
 #[tauri::command(async)]
@@ -664,6 +787,7 @@ fn send(
     app: tauri::AppHandle,
     runs: State<Runs>,
     before: State<Before>,
+    held: State<Held>,
     servers: State<Servers>,
     run: u64,
     folder: PathBuf,
@@ -694,6 +818,9 @@ fn send(
     let project = folder.clone();
     // tylko OpenCode nie umie sam usuwać; rola bez pisania plików nie usuwa wcale
     let removes = matches!(agent.tool, engine::Tool::OpenCode | engine::Tool::Ollama | engine::Tool::LlamaCpp) && !engine::hands_off(&instructions);
+    let baseline = held.get(&folder).unwrap_or_else(|| check::scripts(&folder));
+    let accepted = baseline.clone();
+    held.keep(&folder, &baseline);
     let on_event = move |event: Event| {
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
         trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
@@ -705,16 +832,24 @@ fn send(
         }
         if matches!(&event, Event::Text(text) if wants_server(text)) {
             // brak skryptu widać w sekcji „Projekt” (nie ma tam wiersza), więc błąd można pominąć
-            let _ = handle.state::<Servers>().start(&project);
+            // agent nie uruchomi w ten sposób skryptów, które sam podmienił
+            let swapped = accepted.is_object() && accepted != check::scripts(&project);
+            if !swapped {
+                let _ = handle.state::<Servers>().start(&project);
+            }
         }
         if event == Event::Done {
             if let Ok(mut running) = handle.state::<Runs>().0.lock() {
                 running.remove(&run);
+                // gdy ktoś jeszcze pracuje, może to on zmieni skrypty, więc kopia zostaje
+                if running.is_empty() {
+                    handle.state::<Held>().settle(&project);
+                }
             }
         }
     };
     if let Ok(mut all) = before.0.lock() {
-        all.insert(run, check::scripts(&folder));
+        all.insert(run, baseline);
     }
     trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
     let process = engine::start(&folder, &agent, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
@@ -825,6 +960,10 @@ fn main() {
         engine::set_lang(std::env::args().nth(2).as_deref().unwrap_or_default());
         std::process::exit(engine::guard());
     }
+    // cmd szuka programów najpierw w bieżącym folderze, więc `npx.bat` albo `node.exe` z obcego projektu zastąpiłby
+    // prawdziwe. Ta zmienna to wyłącza, a dziedziczą ją wszyscy uruchamiani stąd agenci i ich serwery MCP.
+    // bezpieczne: to pierwsze linie programu, przed jakimkolwiek wątkiem
+    unsafe { std::env::set_var(engine::NO_CWD, "1") };
     // `tauri dev` startuje w src-tauri, a koordo.json leży w folderze projektu
     if std::env::current_dir().is_ok_and(|dir| dir.ends_with("src-tauri")) {
         let _ = std::env::set_current_dir("..");
@@ -853,10 +992,11 @@ fn main() {
     tauri::Builder::default()
         .manage(Runs::default())
         .manage(Before::default())
+        .manage(Held::default())
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login, supabase_connect, supabase_create, resend_status, resend_save, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -868,6 +1008,7 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 // ten sam kolor co pasek projektów (--bar w styles.css)
                 paint_title_bar(&window, [0x22, 0x23, 0x27]);
+                drop::watch(&window);
             }
             Ok(())
         })

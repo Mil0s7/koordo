@@ -1,6 +1,7 @@
 // Karta Cloudflare w czacie, jak kroki agenta: logowanie, konfiguracja i wdrożenie po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CliAccount, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
@@ -13,7 +14,8 @@ type State = 'done' | 'now' | 'wait' | 'failed';
 export function Row({ state, text, children }: { state: State; text: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="row">
-      <div className={`step ${state}`}>
+      {/* długi napis bywa ucięty, całość widać po najechaniu */}
+      <div className={`step ${state}`} title={typeof text === 'string' ? text : undefined}>
         {state === 'done' ? (
           <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
         ) : state === 'failed' ? (
@@ -39,6 +41,7 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
   // czy agenci dostaną narzędzia Cloudflare; `undefined`: jeszcze sprawdzam
   const [mcp, setMcp] = useState<boolean>();
   const card = useRef<HTMLElement>(null);
+  const [chosen, use] = useAccount('cloudflare', folder);
 
   // po pracy agentów mógł pojawić się plik wrangler
   useEffect(() => {
@@ -47,10 +50,11 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
 
   // zalogowany Cloudflare włącza agentom jego MCP
   useEffect(() => {
-    if (!status?.loggedIn) return;
+    // agenci dostają MCP dopiero po wyborze konta
+    if (!status?.loggedIn || !chosen) return;
     window.dispatchEvent(new CustomEvent('cloud-signed-in', { detail: { folder } }));
     window.dispatchEvent(new Event('project-changed'));
-  }, [folder, status?.loggedIn]);
+  }, [folder, status?.loggedIn, chosen]);
 
   const checkMcp = () => {
     setMcp(undefined);
@@ -89,7 +93,7 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
     });
 
   return (
-    <article className="message" ref={card}>
+    <article className="message" data-card="cloud" ref={card}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -107,7 +111,7 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
           {!status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : status.loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
+            <CliAccount service="cloudflare" folder={folder} chosen={chosen} use={use} />
           ) : doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
@@ -118,7 +122,7 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
             </Row>
           )}
 
-          {status?.loggedIn &&
+          {status?.loggedIn && chosen &&
             (mcp === false ? (
               <Row state="failed" text={t('The Cloudflare MCP does not answer', 'MCP Cloudflare nie odpowiada', 'El MCP de Cloudflare no responde')}>
                 <button className="action" onClick={checkMcp}>
@@ -130,7 +134,7 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
             ))}
 
           {/* bez odpowiedzi nie wiemy, co już jest zrobione, więc nie zgadujemy */}
-          {status && <>
+          {status && (!status.loggedIn || chosen) && <>
           {status.config ? (
             <Row state="done" text={t('Project is configured', 'Projekt skonfigurowany', 'El proyecto está configurado')} />
           ) : (

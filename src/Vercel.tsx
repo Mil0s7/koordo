@@ -1,6 +1,7 @@
 // Karta Vercel w czacie, jak Cloudflare: logowanie, wdrożenie i wdrażanie po pushu po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CliAccount, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
@@ -19,10 +20,11 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
   // projekt bez repozytorium: najpierw karta GitHub, po wysyłce łączymy dalej
   const [waiting, setWaiting] = useState(false);
   const card = useRef<HTMLElement>(null);
+  const [chosen, use] = useAccount('vercel', folder);
 
   useEffect(() => {
-    invoke<boolean>('vercel_logged_in', { folder }).then(setLoggedIn);
-    invoke<string | null>('vercel_site', { folder }).then(setUrl);
+    // oba naraz, żeby karta nie przeskakiwała
+    Promise.all([invoke<boolean>('vercel_logged_in', { folder }), invoke<string | null>('vercel_site', { folder })]).then(([found, site]) => (setLoggedIn(found), setUrl(site)));
   }, [folder]);
 
   useLayoutEffect(() => {
@@ -53,6 +55,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
       setWaiting(false);
       await invoke('vercel_connect', { folder });
       setConnected(true);
+      window.dispatchEvent(new CustomEvent('connected', { detail: { folder, host: 'Vercel' } }));
     });
   const turnOn = async () => {
     if (await invoke<string | null>('github', { folder })) return connect();
@@ -66,7 +69,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
   });
 
   return (
-    <article className="message" ref={card}>
+    <article className="message" data-card="vercel" ref={card}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -84,7 +87,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
           {loggedIn === undefined ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : loggedIn ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
+            <CliAccount service="vercel" folder={folder} chosen={chosen} use={use} />
           ) : doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
@@ -95,7 +98,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
             </Row>
           )}
 
-          {doing === 'deploy' ? (
+          {loggedIn !== undefined && (!loggedIn || chosen) && (doing === 'deploy' ? (
             <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
           ) : url !== null && failed?.step !== 'deploy' ? (
             <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
@@ -116,9 +119,9 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
                 </button>
               )}
             </Row>
-          )}
+          ))}
 
-          {url !== null &&
+          {url !== null && chosen &&
             (connected ? (
               <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na', 'Se despliega solo cuando haces push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>} />
             ) : waiting ? (

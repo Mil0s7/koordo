@@ -937,15 +937,55 @@ fn starts_server(command: &str) -> bool {
 
 /// Czy polecenie tylko czyta. Rola bez prawa pisania dostaje powłokę wyłącznie na takich poleceniach,
 /// bo bez tego pisze przez `echo > plik`. Lista dozwolonych, nie zakazanych: zakazów jest nieskończenie wiele.
+/// PowerShell wykonuje to, co w nawiasach, także jako argument: `echo (Remove-Item a)`. Nawiasy i klamry
+/// przechodzą więc tylko w cudzysłowie, a ten musi zamknąć się w tej samej linii.
+fn plain_quoting(command: &str) -> bool {
+    // PowerShell uznaje też „inteligentne” cudzysłowy, których tu nie śledzimy
+    if command.contains(['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}', '\u{201c}', '\u{201d}', '\u{201e}']) {
+        return false;
+    }
+    command.split(['\n', '\r']).all(|line| {
+        let mut quote = None;
+        let outside = line.chars().all(|c| match quote {
+            Some(open) => {
+                quote = (c != open).then_some(open);
+                true
+            }
+            None => {
+                quote = matches!(c, '"' | '\'').then_some(c);
+                !matches!(c, '(' | ')' | '{' | '}')
+            }
+        });
+        outside && quote.is_none()
+    })
+}
+
+/// Przełączniki, którymi czytające polecenie uruchamia inny program.
+fn runs_program(part: &str) -> bool {
+    let words: Vec<String> = part.split_whitespace().map(|w| w.replace(['"', '\'', '\\'], "")).collect();
+    let flags = || words.iter().filter(|w| w.starts_with('-'));
+    match words.first().map(|w| w.to_lowercase()).as_deref() {
+        Some("rg") => flags().any(|w| w == "--pre" || w.starts_with("--pre=") || w.starts_with("--hostname-bin") || w.contains('$')),
+        // `git grep -O<program>`, także w skupisku (`-nO`), i `--open-files-in-pager`
+        Some("git") if words.iter().any(|w| w == "grep") => flags().any(|w| w.starts_with("--op") || w.contains('$') || (!w.starts_with("--") && w.contains('O'))),
+        _ => false,
+    }
+}
+
 fn reads_only(command: &str) -> bool {
     const FREE: [&str; 17] = ["ls", "dir", "cat", "type", "head", "tail", "wc", "rg", "grep", "findstr", "select-string", "get-content", "get-childitem", "get-item", "pwd", "echo", "which"];
     const GIT: [&str; 9] = ["status", "diff", "log", "show", "ls-files", "blame", "rev-parse", "shortlog", "grep"];
     // przekierowania, podstawienia poleceń i zapis wyniku diffa
-    if command.contains(['>', '<', '`']) || command.contains("$(") || command.contains("--output") {
+    // `$'…'` rozwija powłoka już po naszym sprawdzeniu, a cudzysłowy i „\” w środku słowa niczego nie zmieniają
+    let bare = command.replace(['"', '\'', '\\'], "");
+    if command.contains(['>', '<', '`']) || command.contains("$(") || command.contains("$'") || bare.contains("--output") {
+        return false;
+    }
+    if !plain_quoting(command) {
         return false;
     }
     let words = |part: &str| part.split_whitespace().map(|w| w.trim_matches(['"', '\'']).to_lowercase()).collect::<Vec<_>>();
-    command.split(['|', ';', '&', '\n']).filter(|part| !part.trim().is_empty()).all(|part| match words(part).as_slice() {
+    command.split(['|', ';', '&', '\n', '\r']).filter(|part| !part.trim().is_empty()).all(|part| !runs_program(part) && match words(part).as_slice() {
         [first, sub, ..] if first == "git" => GIT.contains(&sub.as_str()),
         [first, ..] => FREE.contains(&first.as_str()),
         [] => true,
@@ -994,8 +1034,48 @@ fn guard_settings(read_only: bool) -> Option<String> {
     Some(serde_json::json!({ "hooks": { "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [hook] }] } }).to_string())
 }
 
+/// Klucze protokołu w bloku z odpowiedzi agenta (te same co `KEYS` w state.ts).
+const KEYS: [&str; 7] = ["zlec", "pomysly", "zadania", "decyzje", "commit", "uruchom", "usun"];
+
+/// „słowo" z prostym cudzysłowem na końcu rozcina napis w JSON, a po polsku modele piszą tak często.
+fn close_polish_quotes(body: &str) -> String {
+    let mut open = false;
+    let mut last = ' ';
+    body.chars()
+        .map(|c| {
+            let fixed = if open && c == '"' && last != '\\' { '”' } else { c };
+            open = c == '„' || (open && !matches!(fixed, '”' | '"' | '\n'));
+            last = c;
+            fixed
+        })
+        .collect()
+}
+
+/// Obiekty z bloków `koordo` w odpowiedzi agenta. Małe modele piszą też „json” i kilka obiektów w jednym bloku;
+/// zwykły „json” liczy się tylko wtedy, gdy ma same klucze protokołu.
+pub fn blocks(text: &str) -> Vec<Value> {
+    let mut found = Vec::new();
+    for (fence, strict) in [("```koordo", false), ("```json", true)] {
+        for rest in text.split(fence).skip(1) {
+            let body = rest.split("```").next().unwrap_or_default();
+            let read = |text: &str| serde_json::Deserializer::from_str(text.trim()).into_iter().collect::<Result<Vec<Value>, _>>();
+            // poprawny JSON zostaje nietknięty; cudzysłowy naprawiamy dopiero, gdy się nie czyta
+            let parsed = read(body).or_else(|_| read(&close_polish_quotes(body)));
+            let Ok(list) = parsed else { continue };
+            let ours = |v: &Value| v.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| KEYS.contains(&k.as_str())));
+            if !strict || list.iter().all(ours) {
+                found.extend(list);
+            }
+        }
+    }
+    found
+}
+
+/// Zmienna Windows: nie szukaj programów w bieżącym folderze.
+pub const NO_CWD: &str = "NoDefaultCurrentDirectoryInExePath";
+
 /// Zdanie z instrukcji dowodzącego, który ma programistę (`HANDS_OFF` w state.ts).
-const HANDS_OFF: [&str; 2] = ["You do not write files", "Nie piszesz plików"];
+const HANDS_OFF: [&str; 3] = ["You do not write files", "Nie piszesz plików", "Tú no escribes archivos"];
 
 pub fn hands_off(system: &str) -> bool {
     HANDS_OFF.iter().any(|s| system.contains(s))
@@ -1216,11 +1296,13 @@ pub fn start(
     let tool = agent.tool;
     let role = if agent.role.is_empty() { tr("programming helper", "pomocnik programisty", "ayudante de programación") } else { &agent.role };
     let mut all = mcp::servers(folder);
+    // nazwy liczymy przed dołożeniem tokenów, bo po nim serwer nie wygląda już jak nasz
+    let enabled = &mcp::enabled(&all, enabled);
     // token tylko wtedy, gdy serwer Supabase jest włączony (czytanie trwa chwilę)
     if enabled.iter().any(|n| n == "supabase") {
         mcp::secrets(&mut all);
     }
-    if let (true, Some(key)) = (enabled.iter().any(|n| n == "resend"), crate::resend::key(folder)) {
+    if let (true, Some(key)) = (enabled.iter().any(|n| n == "resend"), crate::resend::token(folder)) {
         mcp::authorize(&mut all, "resend", crate::resend::URL, &key);
     }
     if enabled.iter().any(|n| n == "cloudflare") {
@@ -1228,7 +1310,11 @@ pub fn start(
             mcp::authorize(&mut all, "cloudflare", crate::cloud::MCP_URL, &token);
         }
     }
-    let enabled = &mcp::enabled(&all, enabled);
+    if enabled.iter().any(|n| n == "github") {
+        if let Some(token) = crate::publish::token(folder) {
+            mcp::authorize(&mut all, "github", mcp::GITHUB_URL, &token);
+        }
+    }
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
     let mut system = format!(
         "{}: {role}. {instructions}\n{}",
@@ -1524,12 +1610,31 @@ mod tests {
 
     #[test]
     fn read_only_roles_get_only_reading_commands() {
-        for ok in ["git diff HEAD~1 -- src/a.ts", "git status --short", "rg foo src | head -20", "ls -la && cat README.md", "Get-Content a.txt", "grep -rn \"x\" src"] {
+        for ok in ["rg \"foo(bar)\" src", "grep -n 'if (x) {' a.js", "rg --pretty foo", "git grep -on foo", "git diff HEAD~1 -- src/a.ts", "git status --short", "rg foo src | head -20", "ls -la && cat README.md", "Get-Content a.txt", "grep -rn \"x\" src"] {
             assert!(reads_only(ok), "{ok}");
         }
-        for bad in ["echo hi > proof.txt", "cat a >> b", "rm a.txt", "git commit -am x", "git diff --output=x", "node -e \"1\"", "ls; del a.txt", "echo $(rm a)", "Set-Content a.txt hi", "sed -i s/a/b/ f", "git -c x=y diff"] {
+        for bad in ["echo a\rRemove-Item x", "echo #'\recho (del a) #'", "git grep --op=echo foo", "rg $'--pre=sh' x .", "git diff --o\"utput\"=x", "echo (Remove-Item a.txt)", "echo @(rm a)", "rg --pre ./x.sh foo .", "rg --p\"r\"e=sh foo", "git grep -Orm foo", "git grep -nOrm foo", "git grep --open-files-in-pager=rm x", "echo #'\necho (del a) #'", "echo 'x\u{2019} (del a)", "echo hi > proof.txt", "cat a >> b", "rm a.txt", "git commit -am x", "git diff --output=x", "node -e \"1\"", "ls; del a.txt", "echo $(rm a)", "Set-Content a.txt hi", "sed -i s/a/b/ f", "git -c x=y diff"] {
             assert!(!reads_only(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn hands_off_sentence_matches_the_window_in_every_language() {
+        let window = include_str!("../../src/state.ts");
+        for sentence in super::HANDS_OFF {
+            assert!(window.contains(&format!("'{sentence}'")), "{sentence}");
+        }
+        assert!(super::hands_off("Tú no escribes archivos, ni siquiera"));
+    }
+
+    #[test]
+    fn blocks_of_small_models_are_read() {
+        let two = "```koordo\n{\"commit\": \"x\"}\n{\"uruchom\": true}\n```";
+        assert!(super::blocks(two).iter().any(|v| v["uruchom"] == true));
+        assert_eq!(super::blocks("```json\n{\"usun\":[\"a\"]}\n```")[0]["usun"][0], "a");
+        assert!(super::blocks("```json\n{\"name\":\"app\",\"usun\":[\"a\"]}\n```").is_empty());
+        assert_eq!(super::blocks("```koordo\n{\"commit\":\"„a\" b\"}\n```")[0]["commit"], "„a” b");
+        assert_eq!(super::blocks("```koordo\n{\"commit\":\"„menu“\",\"uruchom\":true}\n```")[0]["uruchom"], true);
     }
 
     #[test]

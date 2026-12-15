@@ -3,9 +3,13 @@
 use crate::engine::{hidden, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use std::collections::{hash_map::RandomState, HashMap};
 use std::hash::{BuildHasher, Hasher};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -18,8 +22,8 @@ pub struct Project {
     pub name: String,
 }
 
-/// Wywołanie `supabase` (a bez niego `npx supabase`). Dane poufne idą przez stdin, nie przez argumenty.
-fn cli(args: &[&str], stdin: &str) -> Result<String, String> {
+/// Wywołanie `supabase` (a bez niego `npx supabase`).
+fn cli(args: &[&str]) -> Result<String, String> {
     let installed = hidden("supabase").arg("--version").output().is_ok();
     let mut command = if installed {
         hidden("supabase")
@@ -29,11 +33,7 @@ fn cli(args: &[&str], stdin: &str) -> Result<String, String> {
         npx
     };
     // z folderu tymczasowego: CLI zostawia po sobie `supabase/.temp`, a to nie ma trafić do folderów projektów
-    let mut child = command.current_dir(std::env::temp_dir()).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-    if let Some(mut pipe) = child.stdin.take() {
-        let _ = pipe.write_all(stdin.as_bytes());
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let out = command.current_dir(std::env::temp_dir()).args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -49,16 +49,140 @@ fn parse(list: &str) -> Vec<Project> {
 
 /// `None`: nie zalogowano (albo brak sieci). Lista jest pusta, gdy konto nie ma jeszcze projektów.
 pub fn projects() -> Option<Vec<Project>> {
-    cli(&["projects", "list", "-o", "json"], "").ok().map(|list| parse(&list))
+    cli(&["projects", "list", "-o", "json"]).ok().map(|list| parse(&list))
 }
 
-/// Token z dashboard/account/tokens; `supabase login` czyta go ze stdin.
-pub fn login(token: &str) -> Result<(), String> {
-    let token = token.trim();
-    if !token.starts_with("sbp_") || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(tr("That is not a Supabase access token (it starts with sbp_).", "To nie jest token dostępu Supabase (zaczyna się od sbp_).", "Ese no es un token de acceso de Supabase (empieza por sbp_).").into());
+/// `supabase login` czekający na kod z przeglądarki.
+struct Pending {
+    child: Box<dyn Child + Send + Sync>,
+    writer: Box<dyn Write + Send>,
+    screen: Receiver<String>,
+    // zamknięcie terminala kończy CLI, więc trzymamy go do końca logowania
+    _master: Box<dyn MasterPty + Send>,
+}
+
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+
+pub fn login_cancel() {
+    if let Some(mut pending) = PENDING.lock().ok().and_then(|mut held| held.take()) {
+        let _ = pending.child.kill();
     }
-    cli(&["login", "--no-browser"], token).map(drop)
+}
+
+fn failed(screen: &str) -> String {
+    let text = tr("The Supabase sign-in did not finish.", "Logowanie do Supabase nie doszło do końca.", "El inicio de sesión en Supabase no terminó.");
+    format!("{text}\n{}", screen.trim())
+}
+
+/// Adres strony logowania z ekranu CLI; kończy się na spacji albo sekwencji sterującej.
+fn link(screen: &str) -> Option<String> {
+    let rest = &screen[screen.find("https://supabase.com/dashboard/cli/login?")?..];
+    Some(rest[..rest.find(|c: char| c.is_whitespace() || c.is_control())?].to_string())
+}
+
+/// CLI loguje przez przeglądarkę tylko w terminalu, więc dostaje udawany. Zwraca adres strony, na której jest kod.
+pub fn login_start() -> Result<String, String> {
+    login_cancel();
+    // szeroki, żeby długi adres się nie łamał
+    let pair = native_pty_system().openpty(PtySize { rows: 50, cols: 1000, pixel_width: 0, pixel_height: 0 }).map_err(|e| e.to_string())?;
+    let installed = hidden("supabase").arg("--version").output().is_ok();
+    let mut command = if cfg!(windows) {
+        let mut shell = CommandBuilder::new("cmd");
+        shell.arg("/C");
+        shell
+    } else {
+        CommandBuilder::new("env")
+    };
+    command.args(if installed { &["supabase"][..] } else { &["npx", "--yes", "supabase"][..] });
+    command.args(["login", "--no-browser"]);
+    command.cwd(std::env::temp_dir());
+    let child = pair.slave.spawn_command(command).map_err(|e| e.to_string())?;
+    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let (send, screen) = channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 4096];
+        while let Ok(read @ 1..) = reader.read(&mut buffer) {
+            if send.send(String::from_utf8_lossy(&buffer[..read]).into_owned()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut seen = String::new();
+    let (mut answered, mut entered) = (false, false);
+    // pierwsze uruchomienie przez `npx` pobiera CLI, stąd długi limit
+    let until = Instant::now() + Duration::from_secs(120);
+    let url = loop {
+        let Ok(part) = screen.recv_timeout(until.saturating_duration_since(Instant::now())) else { break None };
+        seen.push_str(&part);
+        // Windows pyta terminal o pozycję kursora i czeka na odpowiedź
+        if !answered && seen.contains("\x1b[6n") {
+            answered = writer.write_all(b"\x1b[1;1R").is_ok();
+        }
+        if !entered && seen.contains("Press Enter") {
+            entered = writer.write_all(b"\r").is_ok();
+        }
+        if let Some(url) = link(&seen) {
+            break Some(url);
+        }
+    };
+    let mut pending = Pending { child, writer, screen, _master: pair.master };
+    let Some(url) = url else {
+        let _ = pending.child.kill();
+        return Err(failed(&seen));
+    };
+    *PENDING.lock().map_err(|e| e.to_string())? = Some(pending);
+    Ok(url)
+}
+
+/// Kod z przeglądarki, wpisany w karcie.
+pub fn login_code(code: &str) -> Result<(), String> {
+    let code = code.trim();
+    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(tr("That is not the code from the browser.", "To nie jest kod z przeglądarki.", "Ese no es el código del navegador.").into());
+    }
+    let mut pending = PENDING.lock().map_err(|e| e.to_string())?.take().ok_or_else(|| failed(""))?;
+    pending.writer.write_all(format!("{code}\r").as_bytes()).map_err(|e| e.to_string())?;
+    let until = Instant::now() + Duration::from_secs(60);
+    let mut seen = String::new();
+    while Instant::now() < until {
+        seen.extend(pending.screen.try_iter());
+        if let Some(status) = pending.child.try_wait().map_err(|e| e.to_string())? {
+            return status.success().then_some(()).ok_or_else(|| failed(&seen));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = pending.child.kill();
+    Err(failed(&seen))
+}
+
+/// E-mail konta; gdy nie da się go odczytać, nazwy organizacji (CLI nie podaje loginu ani e-maila).
+pub fn account() -> Option<String> {
+    if let Some(email) = profile() {
+        return Some(email);
+    }
+    let list = cli(&["orgs", "list", "-o", "json"]).ok()?;
+    let all: Vec<Value> = serde_json::from_str(&list).ok()?;
+    Some(all.iter().filter_map(|o| o["name"].as_str()).collect::<Vec<_>>().join(", ")).filter(|names| !names.is_empty())
+}
+
+/// `/v1/profile` z tokenem, który trzyma CLI. Nagłówek idzie przez stdin, żeby nie było go widać na liście procesów.
+fn profile() -> Option<String> {
+    let token = token().filter(|t| t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))?;
+    let mut child = hidden("curl")
+        .args(["-sf", "--max-time", "10", "-A", "Koordo", "-K", "-", "https://api.supabase.com/v1/profile"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes()).ok()?;
+    email(&String::from_utf8_lossy(&child.wait_with_output().ok()?.stdout))
+}
+
+fn email(profile: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(profile).ok()?;
+    v["primary_email"].as_str().or_else(|| v["username"].as_str()).filter(|name| !name.is_empty()).map(String::from)
 }
 
 fn links() -> HashMap<String, Project> {
@@ -131,9 +255,9 @@ pub fn create(folder: &Path, name: &str) -> Result<Project, String> {
     if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
         return Err(tr("Give the project a name of up to 60 characters.", "Podaj nazwę projektu do 60 znaków.", "Da al proyecto un nombre de hasta 60 caracteres.").into());
     }
-    let orgs: Vec<Value> = serde_json::from_str(&cli(&["orgs", "list", "-o", "json"], "")?).unwrap_or_default();
+    let orgs: Vec<Value> = serde_json::from_str(&cli(&["orgs", "list", "-o", "json"])?).unwrap_or_default();
     let org = orgs.first().and_then(|o| o["id"].as_str()).ok_or_else(|| tr("The account has no organization.", "Konto nie ma organizacji.", "La cuenta no tiene ninguna organización.").to_string())?;
-    let made = cli(&["projects", "create", name, "--org-id", org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json"], "")?;
+    let made = cli(&["projects", "create", name, "--org-id", org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json"])?;
     let id = serde_json::from_str::<Value>(&made).ok().and_then(|v| v["ref"].as_str().or(v["id"].as_str()).map(str::to_string)).ok_or(made)?;
     connect(folder, &id)
 }
@@ -143,12 +267,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_projects_and_rejects_bad_tokens() {
+    fn finds_the_login_link() {
+        assert_eq!(link("open \x1b[36mhttps://supabase.com/dashboard/cli/login?session_id=a&public_key=b\x1b[0m\r\n").as_deref(), Some("https://supabase.com/dashboard/cli/login?session_id=a&public_key=b"));
+        // urwany w połowie odczytu jeszcze się nie liczy
+        assert_eq!(link("https://supabase.com/dashboard/cli/login?session_id=a"), None);
+    }
+
+    /// Prawdziwe CLI w udawanym terminalu, bez kończenia logowania: `cargo test -- --ignored live_login_link --nocapture`
+    #[test]
+    #[ignore]
+    fn live_login_link() {
+        let url = login_start();
+        login_cancel();
+        assert!(url.as_deref().is_ok_and(|u| u.contains("session_id=")), "{url:?}");
+    }
+
+    #[test]
+    fn reads_the_account_from_the_profile() {
+        assert_eq!(email(r#"{"gotrue_id":"x","primary_email":"a@b.pl","username":"ala"}"#).as_deref(), Some("a@b.pl"));
+        assert_eq!(email(r#"{"primary_email":null,"username":"ala"}"#).as_deref(), Some("ala"));
+        assert_eq!(email("not json"), None);
+    }
+
+    #[test]
+    fn reads_projects() {
         let list = r#"[{"ref":"abc","name":"Shop","status":"ACTIVE"},{"name":"no ref"}]"#;
         assert_eq!(parse(list), [Project { id: "abc".into(), name: "Shop".into() }]);
         assert!(parse("not json").is_empty());
-        assert!(login("hello").is_err());
-        assert!(login("sbp_x\"; calc").is_err());
         assert_eq!(password().len(), 48);
     }
 

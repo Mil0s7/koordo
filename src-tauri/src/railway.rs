@@ -28,6 +28,15 @@ fn bundled() -> Option<std::path::PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Jak uruchomić CLI jako serwer MCP.
+pub fn command() -> Vec<String> {
+    match bundled() {
+        Some(program) => vec![program.to_string_lossy().into_owned()],
+        None if cfg!(windows) => ["cmd", "/c", "railway"].map(String::from).to_vec(),
+        None => vec!["railway".into()],
+    }
+}
+
 fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
     if let Some(program) = bundled() {
         return check::run(dir, &program.to_string_lossy(), args, true, Duration::from_secs(limit));
@@ -83,6 +92,18 @@ pub fn installed(folder: &Path) -> bool {
 
 pub fn logged_in(folder: &Path) -> bool {
     cli(folder, &["whoami"], 60).ok
+}
+
+pub fn account(folder: &Path) -> Option<String> {
+    let who = cli(folder, &["whoami"], 60);
+    let name = who.output.split_once("Logged in as ")?.1.lines().next()?;
+    Some(name.trim_matches(|c: char| !c.is_alphanumeric() && c != ')').to_string()).filter(|n| who.ok && !n.is_empty())
+}
+
+/// Inne konto: CLI nie zaloguje nowego, dopóki stare jest zalogowane.
+pub fn switch(folder: &Path) -> Result<(), String> {
+    cli(folder, &["logout"], 60);
+    login(folder)
 }
 
 /// CLI samo otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.

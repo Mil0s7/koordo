@@ -24,6 +24,23 @@ pub struct Status {
     /// niewysłane wcześniejsze commity mają prywatny e-mail
     own_email: bool,
     name: String,
+    /// hosting, który wdrożył ostatni wysłany commit (jak `Ci::host`)
+    host: &'static str,
+}
+
+/// Odpowiedź API GitHuba o commicie; przy błędzie pusta.
+fn commit_api(folder: &Path, sha: &str, what: &str) -> serde_json::Value {
+    let out = gh(folder, &["api", &format!("repos/{{owner}}/{{repo}}/commits/{sha}/{what}")]).output().ok().filter(|out| out.status.success());
+    out.and_then(|out| serde_json::from_slice(&out.stdout).ok()).unwrap_or_default()
+}
+
+/// Wdrożenia Cloudflare i Vercela dla commita oraz nazwa hostingu.
+fn hosting(folder: &Path, sha: &str) -> (Vec<serde_json::Value>, &'static str) {
+    let mut runs = cloud_runs(&commit_api(folder, sha, "check-runs"));
+    let cloud = !runs.is_empty();
+    runs.extend(vercel_runs(&commit_api(folder, sha, "status")));
+    let host = if cloud { "Cloudflare" } else if runs.is_empty() { "" } else { "Vercel" };
+    (runs, host)
 }
 
 fn gh(folder: &Path, args: &[&str]) -> Command {
@@ -32,6 +49,17 @@ fn gh(folder: &Path, args: &[&str]) -> Command {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     command
+}
+
+pub fn has_repo(folder: &Path) -> bool {
+    repo(folder).is_some()
+}
+
+/// Token zalogowanego `gh`, tylko dla oficjalnego serwera MCP GitHuba.
+pub fn token(folder: &Path) -> Option<String> {
+    let out = gh(folder, &["auth", "token"]).output().ok()?;
+    let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !token.is_empty()).then_some(token)
 }
 
 /// Numer i login aktywnego konta; `None` w środku oznacza brak logowania.
@@ -101,7 +129,34 @@ fn changes(folder: &Path) -> Result<Changes, String> {
             changes.send.push(path.to_string());
         }
     }
+    // klucz dodany do commita idzie na GitHuba, nawet gdy w plikach już go nie ma
+    let patch = unsent(folder, &["-p", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent"]);
+    for path in leaked_in(&patch) {
+        let found = format!("{path} (commit)");
+        if !changes.blocked.contains(&found) {
+            changes.blocked.push(found);
+        }
+    }
     Ok(changes)
+}
+
+/// Pliki, do których któryś commit z `git log -p` dodał coś wyglądającego na klucz.
+fn leaked_in(patch: &str) -> Vec<String> {
+    let (mut found, mut path, mut added) = (Vec::new(), "", String::new());
+    for line in patch.lines().chain(["diff --git"]) {
+        if line.starts_with("diff --git") {
+            if secret_in(&added) {
+                found.push(path.to_string());
+            }
+            added.clear();
+        } else if let Some(name) = line.strip_prefix("+++ ") {
+            path = name.trim_start_matches("b/");
+        } else if let Some(text) = line.strip_prefix('+') {
+            added.push_str(text);
+            added.push('\n');
+        }
+    }
+    found
 }
 
 fn repo(folder: &Path) -> Option<String> {
@@ -123,10 +178,15 @@ pub fn status(folder: &Path) -> Result<Status, String> {
         .file_name()
         .map(|n| n.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect())
         .unwrap_or_default();
+    let repo = repo(folder);
+    // ostatni wysłany commit mówi, czy wysyłka od razu aktualizuje stronę
+    let pushed = repo.as_ref().filter(|_| account.is_some()).and_then(|_| git(folder, &["rev-parse", "--verify", "-q", "@{u}"]).ok());
+    let host = pushed.map(|sha| hosting(folder, &sha).1).unwrap_or_default();
     Ok(Status {
+        host,
         gh: installed,
         account: account.map(|(_, login)| login),
-        repo: repo(folder),
+        repo,
         files: changes.send,
         skipped: changes.skipped,
         blocked: changes.blocked,
@@ -238,8 +298,8 @@ pub struct Ci {
     name: String,
     url: String,
     log: String,
-    /// Cloudflare sam buduje i wdraża ten commit (Workers Builds)
-    cloud: bool,
+    /// hosting, który sam buduje i wdraża ten commit: "Cloudflare", "Vercel" albo żaden ("")
+    host: &'static str,
 }
 
 /// Budowania Cloudflare to „check runs” na GitHubie, a nie przebiegi Actions.
@@ -250,6 +310,20 @@ fn cloud_runs(checks: &serde_json::Value) -> Vec<serde_json::Value> {
         .flatten()
         .filter(|c| c["app"]["slug"].as_str().is_some_and(|slug| slug.contains("cloudflare")))
         .map(|c| serde_json::json!({ "status": c["status"], "conclusion": c["conclusion"], "name": c["name"], "url": c["details_url"] }))
+        .collect()
+}
+
+/// Vercel zgłasza się nie jako „check run”, tylko jako status commita („Vercel” albo „Vercel – projekt”).
+fn vercel_runs(status: &serde_json::Value) -> Vec<serde_json::Value> {
+    status["statuses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["context"].as_str().is_some_and(|context| context.starts_with("Vercel")))
+        .map(|s| {
+            let done = s["state"] != "pending";
+            serde_json::json!({ "status": if done { "completed" } else { "in_progress" }, "conclusion": s["state"], "name": s["context"], "url": s["target_url"] })
+        })
         .collect()
 }
 
@@ -265,7 +339,7 @@ fn judge(runs: &[serde_json::Value], workflows: bool) -> (Ci, Option<u64>) {
         name: run.and_then(|r| r["name"].as_str()).unwrap_or_default().into(),
         url: run.and_then(|r| r["url"].as_str()).unwrap_or_default().into(),
         log: String::new(),
-        cloud: false,
+        host: "",
     };
     if runs.is_empty() {
         return (ci(if workflows { "waiting" } else { "none" }, None), None);
@@ -288,19 +362,17 @@ pub fn ci(folder: &Path, sha: &str) -> Result<Ci, String> {
     };
     let list = run(&["run", "list", "--commit", sha, "--json", "databaseId,status,conclusion,name,url"])?;
     let mut runs: Vec<serde_json::Value> = serde_json::from_str(&list).map_err(|e| e.to_string())?;
-    let checks = run(&["api", &format!("repos/{{owner}}/{{repo}}/commits/{sha}/check-runs")]).ok();
-    let cloud = cloud_runs(&checks.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default());
+    let (deployments, host) = hosting(folder, sha);
     let workflows = has_workflows(folder);
     let actions_missing = workflows && runs.is_empty();
-    let connected = !cloud.is_empty();
-    runs.extend(cloud);
+    runs.extend(deployments);
     let (mut result, failed) = judge(&runs, workflows);
-    result.cloud = connected;
-    // sam udany Cloudflare nie znaczy, że testy z Actions już przeszły
+    result.host = host;
+    // samo udane wdrożenie nie znaczy, że testy z Actions już przeszły
     if actions_missing && result.state == "passed" {
         result.state = "waiting";
     }
-    // Cloudflare nie daje logu bez osobnego tokenu, więc powtarzamy sprawdzenia u siebie
+    // hosting nie daje logu bez osobnego tokenu, więc powtarzamy sprawdzenia u siebie
     if result.state == "failed" && failed.is_none() {
         let dir = crate::cloud::config_dir(folder).unwrap_or_else(|| folder.to_path_buf());
         result.log = crate::check::all(&dir).into_iter().find(|c| !c.ok).map(|c| format!("{}\n{}", c.name, c.output)).unwrap_or_default();
@@ -317,6 +389,18 @@ pub fn ci(folder: &Path, sha: &str) -> Result<Ci, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sees_vercel_deployments() {
+        let status = serde_json::json!({ "statuses": [
+            { "context": "Vercel", "state": "failure", "target_url": "u" },
+            { "context": "ci/other", "state": "success", "target_url": "o" },
+        ] });
+        let (ci, run) = judge(&vercel_runs(&status), false);
+        assert_eq!((ci.state, ci.name.as_str(), run), ("failed", "Vercel", None));
+        let pending = serde_json::json!({ "statuses": [{ "context": "Vercel – a", "state": "pending" }] });
+        assert_eq!(judge(&vercel_runs(&pending), false).0.state, "running");
+    }
 
     #[test]
     fn sees_cloudflare_builds() {
@@ -391,6 +475,8 @@ mod tests {
         });
         let _ = std::fs::remove_dir_all(dir);
 
+        let patch = format!("diff --git a/a.js b/a.js\n+++ b/a.js\n+{key}\ndiff --git a/b.js b/b.js\n+++ b/b.js\n-{key}\n+ok");
+        assert_eq!(leaked_in(&patch), ["a.js"]);
         assert!(!secret_in("[(\"ghp_\", 36), (\"AKIA\", 16)]"));
         assert_eq!(code_in("! First copy your one-time code: AB12-CD34").as_deref(), Some("AB12-CD34"));
         assert!(valid_name("koordo.dev") && !valid_name("-x") && !valid_name("a b") && !valid_name(""));

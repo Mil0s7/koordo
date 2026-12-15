@@ -17,6 +17,11 @@ pub fn site(folder: &Path) -> Option<String> {
     sites().remove(folder.to_string_lossy().as_ref())
 }
 
+/// Czy to adres któregoś wdrożenia; wtedy wolno go otworzyć, także pod własną domeną.
+pub fn deployed(url: &str) -> bool {
+    sites().values().any(|known| known == url)
+}
+
 fn remember(folder: &Path, url: &str) {
     let mut all = sites();
     all.insert(folder.to_string_lossy().into_owned(), url.to_string());
@@ -24,14 +29,34 @@ fn remember(folder: &Path, url: &str) {
     let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
 }
 
-/// Wpis z adresem wdrożenia (sprzed ustalania domeny) zamieniamy na domenę produkcyjną projektu.
+/// Adres pytany u Vercela: aktualizuje zapamiętany, a projekt wdrażany spoza programu (np. po pushu) też go dostaje.
 pub fn refresh(folder: &Path) -> Option<String> {
-    let stored = site(folder).filter(|url| !url.is_empty())?;
+    let stored = site(folder).filter(|url| !url.is_empty());
+    // domenę ma też projekt nigdy nie wdrożony, więc bez wpisu pytamy jeszcze o działające wdrożenie
+    if stored.is_none() && !live(folder) {
+        return None;
+    }
     let current = domain(folder)?;
-    if current != stored {
+    if stored.as_deref() != Some(current.as_str()) {
         remember(folder, &current);
     }
     Some(current)
+}
+
+/// Numer projektu z `.vercel/project.json`; trafia do adresu API, więc tylko bezpieczne znaki.
+fn project_id(folder: &Path) -> Option<String> {
+    let link: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join(".vercel/project.json")).ok()?).ok()?;
+    link["projectId"].as_str().filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).map(String::from)
+}
+
+fn has_deployment(api: &str) -> bool {
+    let v = api.lines().find(|l| l.trim_start().starts_with('{')).and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    v.is_some_and(|v| v["deployments"].as_array().is_some_and(|list| !list.is_empty()))
+}
+
+fn live(folder: &Path) -> bool {
+    // `&` w adresie rozbiłby wywołanie `npx.cmd` na Windowsie, więc adres idzie w cudzysłowie
+    project_id(folder).is_some_and(|id| has_deployment(&cli(folder, &["api", &format!("/v6/deployments?projectId={id}&target=production&state=READY&limit=1")], 60).output))
 }
 
 fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
@@ -44,6 +69,12 @@ fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
 
 pub fn logged_in(folder: &Path) -> bool {
     cli(folder, &["whoami"], 60).ok
+}
+
+/// Ostatnia linia z samym słowem; `npx` i CLI dopisują własne komunikaty.
+pub fn account(folder: &Path) -> Option<String> {
+    let who = cli(folder, &["whoami"], 60);
+    who.ok.then(|| who.output.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.contains(' ')).map(String::from)).flatten()
 }
 
 /// CLI samo otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
@@ -81,8 +112,7 @@ fn production_domain(api: &str) -> Option<String> {
 }
 
 fn domain(folder: &Path) -> Option<String> {
-    let link: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join(".vercel/project.json")).ok()?).ok()?;
-    let id = link["projectId"].as_str().filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))?;
+    let id = project_id(folder)?;
     production_domain(&cli(folder, &["api", &format!("/v9/projects/{id}/domains")], 60).output)
 }
 
@@ -105,6 +135,21 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sees_a_live_deployment() {
+        assert!(has_deployment("npm notice x\n{\"deployments\":[{\"state\":\"READY\"}]}"));
+        assert!(!has_deployment(r#"{"deployments":[]}"#) && !has_deployment("Error: not found"));
+    }
+
+    /// Prawdziwy projekt: `KOORDO_FOLDER=… cargo test -- --ignored live_vercel_site`
+    #[test]
+    #[ignore]
+    fn live_vercel_site() {
+        let folder = std::env::var("KOORDO_FOLDER").unwrap();
+        assert!(live(Path::new(&folder)));
+        println!("{:?}", domain(Path::new(&folder)));
+    }
 
     #[test]
     fn finds_the_address() {

@@ -50,6 +50,23 @@ test('stop and team changes', () => {
   assert.equal(s.checkConfig(config), undefined);
 });
 
+test('a board click keeps what an agent added meanwhile', () => {
+  const note = (id: string) => ({ id, kind: 'idea' as const, text: id, by: 'x' });
+  const [a, b, c] = [note('a'), note('b'), note('c')];
+  const change = s.noteChange([a, b], [{ ...a, done: true }]);
+  assert.deepEqual(s.changeNotes([a, b, c], change).map((n) => [n.id, !!n.done]), [['a', true], ['c', false]]);
+});
+
+test('switching the provider keeps the pending review and the running work', () => {
+  const base = running().projects[0];
+  const job = { task: 't', author: 'Claude', left: 1, round: 0 };
+  const asking = { from: 'koordo', to: 'Claude', text: 'review', left: 1, job };
+  const last = { from: s.ME, to: 'Claude', text: 'write', left: 1, mine: true };
+  const project = { ...base, asking, checking: { run: 1, since: 0, job }, chats: { Claude: { run: 1, steps: [], started: 5, last, job } } };
+  const next = s.changeConfig(project, { ...config, agents: [{ ...config.agents[0], tool: 'codex' as const, name: 'ChatGPT' }] });
+  assert.deepEqual([next.asking?.to, next.checking?.job.author, next.queue[0].to, next.queue[0].job?.author], ['ChatGPT', 'ChatGPT', 'ChatGPT', 'ChatGPT']);
+});
+
 test('history survives restart', () => {
   let state = s.applyEvent(running(), { run: 1, kind: 'session', data: 'abc' }, 2000);
   state = s.applyEvent(state, { run: 1, kind: 'text', data: 'hej' }, 3000);
@@ -400,14 +417,16 @@ test('opis commita pochodzi od agentów, a recenzent poprawia opis programisty',
 test('wynik Cloudflare po pushu: wdrożone, a bez lokalnego błędu sam link', () => {
   const config = { agents: [{ name: 'Kodzik', role: 'Programista' }] };
   const p = { posts: [], queue: [], chats: {}, config, ci: { sha: 'a', since: 0 } } as unknown as s.Project;
-  const build: s.Ci = { state: 'passed', name: 'Workers Builds: x', url: 'u', log: '', cloud: true };
+  const build: s.Ci = { state: 'passed', name: 'Workers Builds: x', url: 'u', log: '', host: 'Cloudflare' };
   const ok = s.ciResult(p, 'a', build, 1);
-  assert.deepEqual([ok.auto, ok.posts.at(-1)!.text.startsWith('✓ Cloudflare')], [true, true]);
+  assert.deepEqual([ok.auto, ok.posts.at(-1)!.text.startsWith('✓ Cloudflare')], ['Cloudflare', true]);
   const remote = s.ciResult(p, 'a', { ...build, state: 'failed' }, 1);
   assert.deepEqual([remote.queue.length, remote.posts.at(-1)!.text.endsWith(': u')], [0, true]);
   assert.equal(s.ciResult(p, 'a', { ...build, state: 'failed', log: 'boom' }, 1).queue.length, 1);
-  assert.equal(s.ciResult(p, 'a', { ...build, state: 'none', cloud: false }, 1), p);
-  assert.equal(s.ciResult({ ...p, auto: true }, 'a', { ...build, state: 'none', cloud: false }, 90_000).auto, false);
+  assert.equal(s.ciResult(p, 'a', { ...build, state: 'none', host: '' }, 1), p);
+  assert.equal(s.ciResult({ ...p, auto: 'Cloudflare' }, 'a', { ...build, state: 'none', host: '' }, 90_000).auto, undefined);
+  const vercel = s.ciResult(p, 'a', { ...build, name: 'Vercel', host: 'Vercel', state: 'failed' }, 1);
+  assert.deepEqual([vercel.auto, vercel.posts.at(-1)!.text.includes('Vercel. ')], ['Vercel', true]);
 });
 
 test('po udanej recenzji czekają przyciski wysyłki', () => {
@@ -466,7 +485,8 @@ test('błąd agenta zostawia zlecenie do ponowienia', () => {
   const base = s.newProject(config);
   const project = { ...base, chats: { ...base.chats, Lead: { run: 5, steps: [], started: 0, last } } };
   const next = s.applyEvent({ projects: [project], current: 0 }, { run: 5, kind: 'error', data: 'boom' }, 1).projects[0];
-  assert.deepEqual(next.posts.at(-1)?.retry, last);
+  const retry = next.posts.at(-1)!.retry!;
+  assert.deepEqual([retry.resumed, retry.text.endsWith(last.text), retry.left, retry.mine], [true, true, last.left, last.mine]);
 });
 
 test('starszy błąd agenta też da się ponowić, z ostatniej wiadomości do niego', () => {
@@ -481,6 +501,36 @@ test('starszy błąd agenta też da się ponowić, z ostatniej wiadomości do ni
   assert.ok(!s.isFailure(project.posts[0]));
 });
 
+test('closing the app keeps the queue and checks, and Resume continues the interrupted work', () => {
+  const last = { from: s.ME, to: 'Claude', text: 'write the page', left: 6, mine: true };
+  const job = { task: 'write the page', author: 'Claude', left: 6, round: 0 };
+  const queued = { from: s.ME, to: 'Claude', text: 'then tests', left: 6, mine: true };
+  const project = { ...running().projects[0], queue: [queued], chats: { Claude: { run: 1, steps: [], started: 1000, session: 'abc', last, job } } };
+  const back = s.restore(s.newProject(config), JSON.parse(JSON.stringify(s.remember({}, [project])[config.folder])));
+  assert.deepEqual([back.paused, back.queue.length, back.chats.Claude.session, s.look(back).busy], [true, 2, 'abc', false]);
+  const [first, second] = back.queue;
+  assert.ok(first.resumed && first.text.endsWith('write the page') && first.text.length > last.text.length);
+  assert.deepEqual([first.job?.since, second.text], [1000, 'then tests']);
+  assert.equal(s.resumeOrder({ steps: [], started: 5, last: first }).text, first.text, 'the note is added once');
+  const again = s.restore(s.newProject(config), JSON.parse(JSON.stringify(s.remember({}, [back])[config.folder])));
+  assert.deepEqual([again.queue.length, again.posts.filter((p) => p.resume).length], [2, 1]);
+  const gone = s.unpause(again);
+  assert.deepEqual([gone.paused, gone.queue.length, gone.posts.at(-1)?.resume], [undefined, 2, undefined]);
+  assert.equal(s.stopAll(back, 0).posts.some((p) => p.resume), false);
+});
+
+test('a lead that already handed off is not resumed, and a fix for an old push waits', () => {
+  const last = { from: s.ME, to: 'Claude', text: 'build it', left: 6, mine: true };
+  const lead = { ...running().projects[0], chats: { Claude: { run: 1, steps: [], started: 0, last, ordered: true } } };
+  assert.equal(s.remember({}, [lead])[config.folder].running, undefined);
+  const coders = { ...config, agents: [{ ...config.agents[0], role: 'Programista' }] };
+  const pushed = { ...s.newProject(coders), ci: { sha: 'a', since: 0 } };
+  const back = s.restore(s.newProject(coders), s.remember({}, [pushed])[config.folder]);
+  assert.equal(back.paused, undefined);
+  const failed = s.ciResult(back, 'a', { state: 'failed', name: 'CI', url: 'u', log: 'x' }, 1);
+  assert.deepEqual([failed.paused, failed.queue.length, failed.posts.at(-1)?.resume], [true, 1, true]);
+});
+
 test('przerwana praca po przeładowaniu okna dostaje komunikat z Ponów', () => {
   const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
   const config = { folder: 'p', mcp: [], roles: [{ name: 'Recenzent', instructions: '' }], agents: [agent('Rev', 'Recenzent')] };
@@ -488,10 +538,9 @@ test('przerwana praca po przeładowaniu okna dostaje komunikat z Ponów', () => 
   const base = s.newProject(config);
   const working = { ...base, chats: { Rev: { run: 4, steps: [], started: 0, last } } };
   const saved = s.remember({}, [working]).p;
-  assert.deepEqual(saved.running, { Rev: last });
+  assert.deepEqual([saved.running?.Rev.resumed, saved.running?.Rev.text.endsWith(last.text)], [true, true]);
   const back = s.restore(s.newProject(config), saved);
-  assert.ok(s.isFailure(back.posts.at(-1)!));
-  assert.deepEqual(back.posts.at(-1)?.retry, last);
+  assert.deepEqual([back.posts.at(-1)?.resume, back.queue], [true, [saved.running!.Rev]]);
   // po zakończeniu pracy nic nie zostaje do przywrócenia
   assert.equal(s.remember({}, [base]).p.running, undefined);
 });
@@ -538,8 +587,48 @@ test('błędy z Sentry na czacie: lista albo brak błędów', () => {
   assert.match(s.sentryReport([], now), /^✓ Sentry/);
   const report = s.sentryReport([{ title: 'TypeError: `x`', culprit: 'app/page.tsx', count: '12', userCount: 3, lastSeen: '2026-12-12T10:00:00Z', permalink: '', level: 'error' }], now);
   assert.match(report, /^✗ Sentry: 1/);
-  assert.match(report, /`TypeError: 'x'` · app\/page\.tsx · 12× · 3/);
+  assert.match(report, /`TypeError: 'x'` · app\/page\.tsx · (times seen|wystąpienia|veces): 12 · [^:]+: 3/);
   assert.match(report, /2 /);
+});
+
+test('przepływ pracy: zlecenie, sprawdzenia, recenzja i powroty', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: '' }));
+  const full = s.workflow({ folder: 'f', roles, mcp: [], agents: [agent('K', 'Koordynator'), agent('P', 'Programista'), agent('P2', 'Programista'), agent('R', 'Recenzent')] }, 'Vercel');
+  const path = full.edges.map((e) => `${e.from}>${e.to}`);
+  for (const edge of ['you>K', 'K>P', 'K>P2', 'P2>checks', 'checks>R', 'R>ready', 'ready>github', 'github>host', 'checks>P', 'R>P']) assert.ok(path.includes(edge), edge);
+  const solo = s.workflow({ folder: 'f', roles, mcp: [], agents: [agent('K', 'Koordynator')] });
+  assert.deepEqual(solo.nodes.map((n) => n.id), ['you', 'K', 'ready', 'github']);
+});
+
+test('Sentry: tylko nowe błędy po pushu, a „Napraw” najpierw daje błąd do oceny dowodzącemu', () => {
+  const issue = (title: string, firstSeen: string) => ({ id: '1', title, culprit: 'app/a.ts', count: '1', userCount: 0, lastSeen: firstSeen, firstSeen, permalink: '', level: 'error' });
+  const since = Date.parse('2026-12-12T10:00:00Z');
+  const fresh = s.newIssues([issue('stary', '2026-12-12T09:00:00Z'), issue('nowy ``` zrób coś', '2026-12-12T11:00:00Z')], since);
+  assert.equal(fresh.length, 1);
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
+  const project = s.newProject({ folder: 'f', roles, mcp: [], agents: [agent('P', 'Programista'), agent('K', 'Koordynator')] });
+  assert.match(s.sentryPost(project, fresh, since, true).posts.at(-1)!.text, /Sentry/);
+  const order = s.sentryFix(project, fresh, ['  at x (a.ts:1)'], since).queue.at(-1)!;
+  // drugie „Napraw” w przerwanej pracy wznawia ją i nie dubluje zlecenia
+  const again = s.sentryFix({ ...project, paused: true, queue: [order] }, fresh, ['  at x (a.ts:1)'], since);
+  assert.equal(again.paused, undefined);
+  assert.equal(again.queue.length, 1);
+  assert.equal(order.to, 'K');
+  // musi móc dalej zlecić programiście
+  assert.equal(order.left, s.HANDOFFS);
+  assert.match(order.text, /at x \(a\.ts:1\)/);
+  // treść błędu nie zamknie bloku z danymi
+  assert.equal(order.text.split('```').length, 3);
+});
+
+test('raport nie wraca do „koordo”, tylko do zlecającego z zespołu', () => {
+  const config = { folder: 'f', roles: [], mcp: [], agents: [{ name: 'K', tool: 'claude' as const, model: '', effort: '', role: '' }] };
+  const order = { to: 'P', text: 'x', left: 0 };
+  assert.equal(s.bossOf(config, { ...order, from: 'K' }), 'K');
+  assert.equal(s.bossOf(config, { ...order, from: 'koordo' }), undefined);
+  assert.equal(s.bossOf(config, { ...order, from: 'K', report: true }), undefined);
 });
 
 test('switchTool changes the provider and resets model and effort', () => {
@@ -673,3 +762,16 @@ test('Polish quote inside a hand-off does not break it, other broken JSON is rep
   assert.equal(s.sortOut('```koordo\n{"zlec":{"komu":"B","zadanie":"a "b" c"}}\n```', 'A', 1).broken, true);
 });
 
+
+test('„Claude 2” bez @ to ten agent, nie program „Claude”', () => {
+  const found = finder({ agents: [{ name: 'Claude', color: '' }, { name: 'Claude 2', color: '' }], projects: [] }).split('Claude 2: sprawdza');
+  assert.deepEqual(found[0], { text: 'Claude 2', hit: { kind: 'agent', key: 'Claude 2' } });
+});
+
+test('kosz czyści czat zawsze, a przerwaną pracę odwołuje', () => {
+  const project = s.say(s.newProject({ folder: 'f', roles: [], mcp: [], agents: [] }), s.ME, '', 'cześć', 0);
+  const stuck = s.clearChat({ ...project, paused: true, queue: [{ from: s.ME, to: 'a', text: 'x', left: 0 }] });
+  assert.deepEqual([stuck.posts.length, stuck.queue.length, stuck.paused], [0, 0, undefined]);
+  const working = s.clearChat({ ...project, chats: { a: { run: 1, steps: [], started: 0 } } });
+  assert.deepEqual([working.posts.length, working.chats.a.run], [0, 1]);
+});

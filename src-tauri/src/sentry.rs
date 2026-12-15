@@ -69,13 +69,20 @@ fn slug(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
 }
 
-/// Folder projektu → „organizacja/projekt” wybrane na karcie, obok koordo.json. Bez sekretów.
+/// Folder projektu → „organizacja/projekt” (kilka po przecinku) wybrane na karcie, obok koordo.json. Bez sekretów.
 const CHOICES: &str = "sentry-projects.json";
 
-fn chosen(folder: &Path) -> Option<(String, String)> {
-    let all: std::collections::HashMap<String, String> = serde_json::from_str(&std::fs::read_to_string(CHOICES).ok()?).ok()?;
-    let (org, project) = all.get(folder.to_string_lossy().as_ref())?.split_once('/')?;
-    Some((slug(Some(org.into()))?, slug(Some(project.into()))?))
+/// „org/a,org/b” na pary; niepoprawne wpisy wypadają.
+fn targets(value: &str) -> Vec<(String, String)> {
+    value.split(',').filter_map(|one| {
+        let (org, project) = one.split_once('/')?;
+        Some((slug(Some(org.into()))?, slug(Some(project.into()))?))
+    }).collect()
+}
+
+fn chosen(folder: &Path) -> Vec<(String, String)> {
+    let all: Option<std::collections::HashMap<String, String>> = std::fs::read_to_string(CHOICES).ok().and_then(|text| serde_json::from_str(&text).ok());
+    all.and_then(|all| all.get(folder.to_string_lossy().as_ref()).map(|value| targets(value))).unwrap_or_default()
 }
 
 pub fn detect(folder: &Path) -> Option<Setup> {
@@ -91,8 +98,10 @@ pub fn detect(folder: &Path) -> Option<Setup> {
     };
     let (mut org, mut project) = (find("SENTRY_ORG", "defaults.org", "org:"), find("SENTRY_PROJECT", "defaults.project", "project:"));
     // wybór z karty jest świadomy, więc wygrywa z plikami projektu (które często nie mówią nic, bo projekt bierze hosting)
-    if let Some((o, p)) = chosen(folder) {
-        (org, project) = (Some(o), Some(p));
+    let picked = chosen(folder);
+    if let Some((first, _)) = picked.first() {
+        org = Some(first.clone());
+        project = Some(picked.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>().join(", "));
     }
     Some(Setup { org, project })
 }
@@ -107,6 +116,9 @@ fn token(folder: &Path) -> Option<String> {
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Issue {
+    /// numer błędu w Sentry, po nim bierzemy ślad stosu
+    id: String,
+    first_seen: String,
     title: String,
     culprit: String,
     count: String,
@@ -122,6 +134,7 @@ fn parse(body: &str) -> Option<Vec<Issue>> {
     let list: Value = serde_json::from_str(body).ok()?;
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     Some(list.as_array()?.iter().map(|i| Issue {
+        id: text(&i["id"]), first_seen: text(&i["firstSeen"]),
         title: text(&i["title"]), culprit: text(&i["culprit"]), count: text(&i["count"]), user_count: i["userCount"].as_u64().unwrap_or(0),
         last_seen: text(&i["lastSeen"]), permalink: text(&i["permalink"]), level: text(&i["level"]), project: text(&i["project"]["slug"]),
     }).collect())
@@ -179,17 +192,26 @@ pub struct Status {
     project: Option<String>,
     /// czemu token nie działa, gdy jakiś jest
     error: Option<String>,
+    /// logowanie CLI (z niego korzystają agenci) nie pozwala zmienić statusu błędu
+    read_only: bool,
+}
+
+/// Uprawnienia z `GET /api/0/`; `None`, gdy odpowiedź ich nie podaje.
+fn read_only(root: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(root).ok()?;
+    Some(!v["auth"]["scopes"].as_array()?.iter().any(|s| matches!(s.as_str(), Some("event:write" | "event:admin"))))
 }
 
 /// Czy mamy działający token i który to projekt. Bez tokenu nie pytamy sieci.
 pub fn status(folder: &Path) -> Status {
-    let Some(token) = token(folder) else { return Status { logged_in: false, project: None, error: None } };
+    let Some(token) = token(folder) else { return Status { logged_in: false, project: None, error: None, read_only: false } };
     match get(&token, "projects/") {
-        Err(error) => Status { logged_in: false, project: None, error: Some(error) },
+        Err(error) => Status { logged_in: false, project: None, error: Some(error), read_only: false },
         Ok(list) => {
             let setup = detect(folder);
             let project = setup.as_ref().and_then(|s| s.project.clone()).or_else(|| pick_project(&list, dsn_project(folder).as_deref()).map(|(_, project)| project));
-            Status { logged_in: true, project, error: None }
+            let read_only = cli_token().and_then(|t| read_only(&get(&t, "").ok()?)).unwrap_or(false);
+            Status { logged_in: true, project, error: None, read_only }
         }
     }
 }
@@ -201,10 +223,39 @@ fn cli(args: &[&str], limit: u64) -> crate::check::Check {
     crate::check::run(Path::new("."), npx, &all, false, std::time::Duration::from_secs(limit))
 }
 
+/// E-mail z `whoami` CLI; `npx` dopisuje przed i po swoje komunikaty.
+fn email(output: &str) -> Option<String> {
+    let json = output.get(output.find('{')?..=output.rfind('}')?)?;
+    serde_json::from_str::<Value>(json).ok()?["email"].as_str().map(String::from)
+}
+
+/// E-mail konta, na którym jesteśmy, a gdy się nie da, nazwy organizacji.
+pub fn account(folder: &Path) -> Option<String> {
+    // token wpisany w projekcie wygrywa z logowaniem CLI, więc e-mail z CLI mógłby być nie ten
+    if from_files(folder, "SENTRY_READ_TOKEN").is_none() {
+        // tylko jedno pole, bo `check::run` zostawia ostatnie 40 linii i pełna odpowiedź gubi początek
+        if let Some(email) = email(&cli(&["auth", "whoami", "--json", "--fields", "email"], 90).output) {
+            return Some(email);
+        }
+    }
+    let list: Value = serde_json::from_str(&get(&token(folder)?, "organizations/").ok()?).ok()?;
+    Some(list.as_array()?.iter().filter_map(|o| o["name"].as_str()).collect::<Vec<_>>().join(", ")).filter(|names| !names.is_empty())
+}
+
+// `npx` startuje kilka sekund, a token jest potrzebny przy każdym kliknięciu, więc trzymamy go w pamięci 10 minut
+static CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> = std::sync::Mutex::new(None);
+
+/// Inne konto: wylogowanie, zapomniany token i logowanie od nowa.
+pub fn switch() -> Result<(), String> {
+    cli(&["auth", "logout"], 60);
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = None;
+    }
+    login()
+}
+
 /// Token z logowania przez przeglądarkę (OAuth), który trzyma CLI Sentry.
 fn cli_token() -> Option<String> {
-    // `npx` startuje kilka sekund, a token jest potrzebny przy każdym kliknięciu, więc trzymamy go w pamięci 10 minut
-    static CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> = std::sync::Mutex::new(None);
     if let Some((at, token)) = CACHE.lock().ok()?.as_ref() {
         if at.elapsed() < std::time::Duration::from_secs(600) {
             return Some(token.clone());
@@ -222,9 +273,13 @@ fn token_line(output: &str) -> Option<String> {
 }
 
 /// Logowanie przez przeglądarkę: CLI samo otwiera stronę z kodem i czeka na zgodę; hasła program nie widzi.
-/// `--read-only`: dostajemy tylko odczyt, bo tylko czytamy błędy.
+/// Odczyt i `event:write`, żeby koordynator mógł oznaczyć błąd jako rozwiązany; projektów i zespołów nie ruszamy.
 pub fn login() -> Result<(), String> {
-    let result = cli(&["auth", "login", "--read-only"], 300);
+    // `--force`: zastępuje dotychczasowe logowanie, więc stare uprawnienia nie zostają
+    let result = cli(&["auth", "login", "--force", "--scope", "org:read,project:read,team:read,member:read,event:read,event:write"], 300);
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = None;
+    }
     result.ok.then_some(()).ok_or(result.output)
 }
 
@@ -253,12 +308,13 @@ pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
     }))
 }
 
-pub fn choose(folder: &Path, org: &str, project: &str) -> Result<(), String> {
-    let (Some(org), Some(project)) = (slug(Some(org.into())), slug(Some(project.into()))) else {
+pub fn choose(folder: &Path, projects: &[String]) -> Result<(), String> {
+    let value = projects.join(",");
+    if projects.is_empty() || targets(&value).len() != projects.len() {
         return Err(tr("That is not a valid Sentry project.", "To nie jest poprawny projekt Sentry.", "Ese no es un proyecto de Sentry válido.").into());
-    };
+    }
     let mut all: std::collections::HashMap<String, String> = std::fs::read_to_string(CHOICES).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    all.insert(folder.to_string_lossy().into_owned(), format!("{org}/{project}"));
+    all.insert(folder.to_string_lossy().into_owned(), value);
     std::fs::write(CHOICES, serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
@@ -269,26 +325,96 @@ pub fn issues(folder: &Path) -> Result<Vec<Issue>, String> {
         "Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).",
         "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).", "No has iniciado sesión en Sentry. Hazlo en la tarjeta de Sentry (el icono del pulso).",
     ).to_string())?;
-    let (org, project) = match (setup.org, setup.project) {
-        (Some(org), Some(project)) => (org, project),
-        _ => pick_project(&get(&token, "projects/")?, dsn_project(folder).as_deref()).ok_or_else(|| tr(
+    let mut wanted = chosen(folder);
+    if wanted.is_empty() {
+        wanted.push(match (setup.org, setup.project) {
+            (Some(org), Some(project)) => (org, project),
+            _ => pick_project(&get(&token, "projects/")?, dsn_project(folder).as_deref()).ok_or_else(|| tr(
             "I could not tell which Sentry project this is. Set SENTRY_ORG and SENTRY_PROJECT in .env.local.",
             "Nie wiem, który to projekt w Sentry. Ustaw SENTRY_ORG i SENTRY_PROJECT w .env.local.", "No pude saber qué proyecto de Sentry es. Define SENTRY_ORG y SENTRY_PROJECT en .env.local.",
         ).to_string())?,
-    };
+        });
+    }
     let query = "query=is%3Aunresolved&statsPeriod=14d&sort=date";
-    let body = if project == ALL {
-        // wszystkie projekty organizacji naraz (`project=-1`)
-        get(&token, &format!("organizations/{org}/issues/?{query}&project=-1&limit=25"))?
-    } else {
-        get(&token, &format!("projects/{org}/{project}/issues/?{query}&limit=10"))?
-    };
-    parse(&body).ok_or_else(|| tr("Unexpected answer from Sentry.", "Nieoczekiwana odpowiedź Sentry.", "Respuesta inesperada de Sentry.").to_string())
+    let mut found = Vec::new();
+    // ponytail: projekty pytane po kolei; przy kilkunastu naraz warto by to zrównoleglić
+    for (org, project) in wanted {
+        let body = if project == ALL {
+            // wszystkie projekty organizacji naraz (`project=-1`)
+            get(&token, &format!("organizations/{org}/issues/?{query}&project=-1&limit=25"))?
+        } else {
+            get(&token, &format!("projects/{org}/{project}/issues/?{query}&limit=10"))?
+        };
+        found.extend(parse(&body).ok_or_else(|| tr("Unexpected answer from Sentry.", "Nieoczekiwana odpowiedź Sentry.", "Respuesta inesperada de Sentry.").to_string())?);
+    }
+    // daty ISO porównują się jak napisy
+    found.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+    found.truncate(25);
+    Ok(found)
+}
+
+/// Ostatnie zdarzenie błędu jako tekst: komunikat i ślad stosu, od miejsca, w którym poleciało.
+fn stack(body: &str) -> String {
+    let event: Value = serde_json::from_str(body).unwrap_or_default();
+    let mut lines = Vec::new();
+    for entry in event["entries"].as_array().into_iter().flatten().filter(|e| e["type"] == "exception") {
+        for error in entry["data"]["values"].as_array().into_iter().flatten() {
+            lines.push(format!("{}: {}", error["type"].as_str().unwrap_or("Error"), error["value"].as_str().unwrap_or_default()));
+            // Sentry podaje ramki od najstarszej; z bibliotek nic nie naprawimy, więc bierzemy tylko kod aplikacji (gdy jakiś jest)
+            let frames = error["stacktrace"]["frames"].as_array().cloned().unwrap_or_default();
+            let own = frames.iter().any(|f| f["inApp"] == true);
+            for f in frames.iter().rev().filter(|f| !own || f["inApp"] == true).take(15) {
+                lines.push(format!("  at {} ({}:{})", f["function"].as_str().unwrap_or("?"), f["filename"].as_str().unwrap_or("?"), f["lineNo"].as_u64().unwrap_or(0)));
+            }
+        }
+    }
+    lines.join("\n").chars().take(4000).collect()
+}
+
+/// Ślad stosu jednego błędu, do zadania dla programisty.
+pub fn trace(folder: &Path, id: &str) -> Result<String, String> {
+    let org = chosen(folder).first().map(|(org, _)| org.clone()).or_else(|| detect(folder).and_then(|s| s.org));
+    let (Some(org), Some(token)) = (org, token(folder)) else { return Ok(String::new()) };
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(String::new());
+    }
+    Ok(stack(&get(&token, &format!("organizations/{org}/issues/{id}/events/latest/"))?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Prawdziwe konto: `KOORDO_FOLDER=… cargo test -- --ignored live_sentry_account --nocapture`
+    #[test]
+    #[ignore]
+    fn live_sentry_account() {
+        let name = account(Path::new(&std::env::var("KOORDO_FOLDER").unwrap()));
+        assert!(name.as_deref().is_some_and(|n| n.contains('@')), "{name:?}");
+    }
+
+    #[test]
+    fn knows_a_read_only_login() {
+        assert_eq!(read_only(r#"{"auth":{"scopes":["event:read","org:read"]}}"#), Some(true));
+        assert_eq!(read_only(r#"{"auth":{"scopes":["event:write"]}}"#), Some(false));
+        assert_eq!(read_only(r#"{"version":"0"}"#), None);
+    }
+
+    /// Prawdziwe logowanie: wypisuje tylko, czy jest samo do odczytu.
+    #[test]
+    #[ignore]
+    fn live_sentry_scopes() {
+        let root = get(&cli_token().unwrap(), "").unwrap();
+        let found = read_only(&root);
+        println!("read_only: {found:?}");
+        assert!(found.is_some());
+    }
+
+    #[test]
+    fn reads_the_account_email() {
+        assert_eq!(email("npm notice run x\n{\n  \"email\": \"a@b.pl\"\n}\nnpm notice").as_deref(), Some("a@b.pl"));
+        assert_eq!(email("Not authenticated"), None);
+    }
 
     #[test]
     fn reads_setup_from_the_project() {
@@ -308,6 +434,31 @@ mod tests {
         assert_eq!(from_files(&dir, "SENTRY_AUTH_TOKEN").as_deref(), Some("sntrys_abc"));
         assert_eq!(env_value("SENTRY_ORG=\n", "SENTRY_ORG"), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_several_chosen_projects() {
+        assert_eq!(targets("o/web,o/api"), vec![("o".into(), "web".into()), ("o".into(), "api".into())]);
+        assert_eq!(targets("o/*"), vec![("o".into(), "*".into())]);
+        assert_eq!(targets("o/a b,zle"), vec![]);
+    }
+
+    /// Prawdziwe konto: `KOORDO_FOLDER=… cargo test -- --ignored live_sentry_trace --nocapture`
+    #[test]
+    #[ignore]
+    fn live_sentry_trace() {
+        let folder = std::env::var("KOORDO_FOLDER").unwrap();
+        let found = issues(Path::new(&folder)).unwrap();
+        let first = found.first().expect("brak błędów");
+        assert!(!first.id.is_empty() && !first.first_seen.is_empty());
+        println!("TRACE:{}", trace(Path::new(&folder), &first.id).unwrap());
+    }
+
+    #[test]
+    fn reads_the_stack_of_app_frames() {
+        let body = r#"{"entries":[{"type":"exception","data":{"values":[{"type":"TypeError","value":"x is undefined","stacktrace":{"frames":[{"function":"lib","filename":"node_modules/a.js","lineNo":1,"inApp":false},{"function":"outer","filename":"app/a.ts","lineNo":3,"inApp":true},{"function":"inner","filename":"app/b.ts","lineNo":9,"inApp":true}]}}]}}]}"#;
+        assert_eq!(stack(body), "TypeError: x is undefined\n  at inner (app/b.ts:9)\n  at outer (app/a.ts:3)");
+        assert_eq!(stack("{}"), "");
     }
 
     #[test]

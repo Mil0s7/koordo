@@ -23,7 +23,7 @@ let source: (() => string) | undefined;
 /** Kliknięcia z przeglądarki, które zmieniają stan okna. */
 let act: (name: string, args: unknown[]) => void = () => {};
 // te zostają tylko przy komputerze: same włączają i wyłączają dostęp zdalny albo otwierają tu okno
-const HOST_ONLY = new Set(['lan_start', 'lan_stop', 'lan_open', 'lan_publish', 'lan_current', 'lan_reply', 'remote_config', 'pick_folder', 'card_show', 'card_open', 'card_close', 'set_theme']);
+const HOST_ONLY = new Set(['load', 'lan_start', 'lan_stop', 'lan_open', 'lan_publish', 'lan_current', 'lan_reply', 'remote_config', 'pick_folder', 'card_show', 'card_open', 'card_close', 'set_theme']);
 const join = collector();
 
 /** Polecenie z przeglądarki (sieć lokalna albo Supabase): akcja okna albo to samo polecenie, co kliknięcie przy komputerze. */

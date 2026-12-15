@@ -1,22 +1,32 @@
-// Karta Supabase w czacie: logowanie tokenem, wybór istniejącego projektu albo założenie nowego, po Twoim kliknięciu.
+// Karta Supabase w czacie: logowanie przez przeglądarkę z kodem, wybór istniejącego projektu albo założenie nowego, po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useLayoutEffect, useRef, useState, useEffect } from 'react';
+import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import { Menu, type MenuState } from './Menu.tsx';
 
 type Project = { id: string; name: string };
-type Status = { projects: Project[] | null; linked: Project | null };
+type Status = { projects: Project[] | null; account: string | null; linked: Project | null };
 
 export function Supabase({ folder, close }: { folder: string; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [doing, setDoing] = useState<'' | 'login' | 'connect' | 'create'>('');
   const [error, setError] = useState('');
-  const [token, setToken] = useState('');
+  // który krok się nie udał, żeby to przy nim stanął krzyżyk
+  const [broke, setBroke] = useState('');
+  // jest adres: przeglądarka otwarta, czekamy na kod
+  const [url, setUrl] = useState('');
+  const [code, setCode] = useState('');
   const [pick, setPick] = useState('');
   const [name, setName] = useState('');
   const [changing, setChanging] = useState(false);
+  // najpierw pytamy, które konto; dopiero potem projekt
+  const [chosen, use] = useAccount('supabase', folder);
+  const [other, setOther] = useState(false);
+  const [menu, setMenu] = useState<MenuState>();
   const card = useRef<HTMLElement>(null);
 
   const read = () => invoke<Status>('supabase_status', { folder }).then(setStatus);
@@ -25,16 +35,19 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
   }, [folder]);
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, error, changing]);
+  }, [status, doing, error, changing, other]);
 
   const run = (step: 'login' | 'connect' | 'create', action: () => Promise<unknown>) => {
     setDoing(step);
     setError('');
+    setBroke('');
     action()
       .then(async (result) => {
         await read();
-        setToken('');
+        setCode('');
+        setUrl('');
         setChanging(false);
+        if (step === 'login') (setOther(false), use());
         if (step !== 'login') {
           window.dispatchEvent(new Event('project-changed'));
           // ślad na czacie, jak przy wdrożeniu na Cloudflare
@@ -42,15 +55,29 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           setTimeout(close, 4000);
         }
       })
+      .catch((e) => (setError(String(e)), setBroke(step)))
+      .finally(() => setDoing(''));
+  };
+  // zamknięta karta kończy czekające CLI
+  useEffect(() => () => void invoke('supabase_login_cancel'), []);
+  const open = (address: string) => invoke('open_url', { url: address }).catch((e) => setError(String(e)));
+  const start = () => {
+    setDoing('login');
+    setError('');
+    setUrl('');
+    invoke<string>('supabase_login_start')
+      .then((found) => (setUrl(found), open(found)))
       .catch((e) => setError(String(e)))
       .finally(() => setDoing(''));
   };
+  const confirm = () => code.trim() && run('login', () => invoke('supabase_login_code', { code }).finally(() => setUrl('')));
   const projects = status?.projects ?? [];
   const choice = pick || projects[0]?.id || '';
   const linked = status?.linked && !changing ? status.linked : null;
+  const form = !!status && (!status.projects || other);
 
   return (
-    <article className="message" ref={card}>
+    <article className="message" data-card="supabase" ref={card}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -67,24 +94,32 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
 
           {!status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
-          ) : status.projects ? (
-            <Row state="done" text={t('Signed in', 'Zalogowano', 'Sesión iniciada')} />
+          ) : status.projects && !form ? (
+            <AccountRow name={status.account} chosen={chosen} use={use} other={() => setOther(true)} />
           ) : (
             <>
-              <Row state={doing === 'login' ? 'now' : error ? 'failed' : 'wait'} text={t('Sign in with an access token', 'Zaloguj się tokenem dostępu', 'Iniciar sesión con un token de acceso')} />
-              <div className="fields">
-                <input type="password" placeholder="sbp_…" aria-label={t('Access token', 'Token dostępu', 'Token de acceso')} value={token} onChange={(e) => setToken(e.target.value)} />
-                <button className="action" onClick={() => invoke('open_url', { url: 'https://supabase.com/dashboard/account/tokens' }).catch((e) => setError(String(e)))}>
-                  {t('Get token', 'Weź token', 'Obtener token')}
-                </button>
-                <button className="action" disabled={!token || doing === 'login'} onClick={() => run('login', () => invoke('supabase_login', { token }))}>
-                  {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
-                </button>
-              </div>
+              <Row state={doing === 'login' ? 'now' : error ? 'failed' : 'wait'} text={url ? t('Enter the code from the browser', 'Wpisz kod z przeglądarki', 'Escribe el código del navegador') : t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+                {!url && (
+                  <button className="action" disabled={doing === 'login'} onClick={start}>
+                    {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
+                  </button>
+                )}
+              </Row>
+              {url && (
+                <div className="fields">
+                  <input autoFocus aria-label={t('Code', 'Kod', 'Código')} placeholder={t('Code', 'Kod', 'Código')} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && confirm()} />
+                  <button className="action" onClick={() => open(url)}>
+                    {t('Open page', 'Otwórz stronę', 'Abrir página')}
+                  </button>
+                  <button className="action" disabled={!code.trim() || doing === 'login'} onClick={confirm}>
+                    {t('Confirm', 'Potwierdź', 'Confirmar')}
+                  </button>
+                </div>
+              )}
             </>
           )}
 
-          {status?.projects &&
+          {status?.projects && !form && chosen &&
             (linked ? (
               <Row state="done" text={linked.name}>
                 <span className="after">
@@ -98,22 +133,27 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
               <>
                 {projects.length > 0 && (
                   <>
-                    <Row state={doing === 'connect' ? 'now' : 'wait'} text={t('Use an existing project', 'Użyj istniejącego projektu', 'Usar un proyecto existente')} />
+                    <Row state={doing === 'connect' ? 'now' : broke === 'connect' ? 'failed' : 'wait'} text={t('Use an existing project', 'Użyj istniejącego projektu', 'Usar un proyecto existente')} />
                     <div className="fields">
-                      <select aria-label={t('Project', 'Projekt', 'Proyecto')} value={choice} onChange={(e) => setPick(e.target.value)}>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
+                      <button
+                        className="pick"
+                        aria-label={t('Project', 'Projekt', 'Proyecto')}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          const box = e.currentTarget.getBoundingClientRect();
+                          setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items: () => projects.map((p) => ({ label: p.name, checked: p.id === choice, onClick: () => setPick(p.id) })) });
+                        }}
+                      >
+                        <span>{projects.find((p) => p.id === choice)?.name}</span>
+                        <span className="arrow">⌄</span>
+                      </button>
                       <button className="action" disabled={doing !== ''} onClick={() => run('connect', () => invoke('supabase_connect', { folder, id: choice }))}>
                         {t('Connect', 'Połącz', 'Conectar')}
                       </button>
                     </div>
                   </>
                 )}
-                <Row state={doing === 'create' ? 'now' : 'wait'} text={t('Or create a new project', 'Albo załóż nowy projekt', 'O crea un proyecto nuevo')} />
+                <Row state={doing === 'create' ? 'now' : broke === 'create' ? 'failed' : 'wait'} text={t('Or create a new project', 'Albo załóż nowy projekt', 'O crea un proyecto nuevo')} />
                 <div className="fields">
                   <input aria-label={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} placeholder={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} value={name} onChange={(e) => setName(e.target.value)} />
                   <button className="action" disabled={!name.trim() || doing !== ''} onClick={() => run('create', () => invoke('supabase_create', { folder, name }))}>
@@ -125,6 +165,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
 
           {error && <pre>{error}</pre>}
         </div>
+        {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
       </div>
     </article>
   );

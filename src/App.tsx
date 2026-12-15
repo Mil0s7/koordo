@@ -17,7 +17,7 @@ import { act, watch, web } from './web.ts';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
 /** Zdarzenia z kart w czacie, które zmieniają stan; z przeglądarki idą do komputera. */
-const CARD_EVENTS = ['pushed', 'connected', 'deployed', 'sentry', 'supabase-linked', 'resend-linked', 'cloud-signed-in', 'review', 'review-mode'];
+const CARD_EVENTS = ['pushed', 'connected', 'deployed', 'sentry', 'sentry-fix', 'supabase-linked', 'resend-linked', 'cloud-signed-in', 'review', 'review-mode'];
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
 
@@ -38,6 +38,8 @@ export function App() {
     }
   });
   const [menu, setMenu] = useState<MenuState>();
+  // ile usług otwartego projektu czeka na zalogowanie (liczba przy „# ogólny”)
+  const [logins, setLogins] = useState(0);
   // podpowiedź nad ikoną projektu w pasku po lewej
   const [tip, setTip] = useState<{ i: number; x: number; y: number }>();
   const [servers, setServers] = useState<s.Server[]>([]);
@@ -59,7 +61,11 @@ export function App() {
   const [host, setHost] = useState<string | null>(null);
   // karty usług otwarte w czacie, osobno dla każdego projektu
   const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
-  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend', open: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
+  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend', open: boolean) => {
+    setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
+    // otwarta wcześniej karta mogła zostać wyżej w historii
+    if (open) requestAnimationFrame(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }));
+  };
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -114,6 +120,13 @@ export function App() {
       setServers(got.servers);
       setHost(got.user);
     }, setOffline);
+  }, []);
+
+  // folder upuszczony na pasek projektów idzie tą samą drogą co dodanie z telefonu
+  useEffect(() => {
+    if (web) return;
+    const unlisten = listen<string>('folder-dropped', (e) => onCall.current('add', [e.payload]));
+    return () => void unlisten.then((stop) => stop());
   }, []);
 
   useEffect(() => {
@@ -184,7 +197,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, p.asking, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, p.asking, p.queue, p.checking, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -275,6 +288,7 @@ export function App() {
     const again = (e: Event) => {
       const post = (e as CustomEvent<s.Post>).detail;
       setState((st) => st && { ...st, projects: st.projects.map((p) => {
+        if (post.resume && p.posts.includes(post)) return s.unpause(p);
         const order = p.posts.includes(post) ? s.retryOrder(p, post) : undefined;
         if (!order) return p;
         // po kliknięciu przycisk znika, bo sprawa jest obsłużona
@@ -289,7 +303,7 @@ export function App() {
           const team = p.config.agents.map((a) => a.name).join(', ');
           return s.say(cleared, 'koordo', s.YELLOW, t(`${order.to} is no longer on the team, so this task has no addressee. Write it to one of: ${team}.`, `${order.to} nie ma już w zespole, więc to zadanie nie ma adresata. Napisz je do jednego z: ${team}.`, `${order.to} ya no está en el equipo, así que esta tarea no tiene destinatario. Escríbela a uno de estos: ${team}.`), Date.now());
         }
-        return { ...cleared, queue: [...p.queue, order] };
+        return s.unpause({ ...cleared, queue: [...p.queue, order] });
       }) });
     };
     window.addEventListener('retry', again);
@@ -301,7 +315,7 @@ export function App() {
     if (web) return;
     const choose = (e: Event) => {
       const { folder, choice } = (e as CustomEvent<{ folder: string; choice: s.ReviewChoice }>).detail;
-      update(folder, (p) => s.decide(p, choice, Date.now()));
+      update(folder, (p) => s.unpause(s.decide(p, choice, Date.now())));
     };
     const mode = (e: Event) => {
       const { folder, ask } = (e as CustomEvent<{ folder: string; ask: boolean }>).detail;
@@ -318,6 +332,7 @@ export function App() {
   // zlecenia i raporty ruszają, gdy adresat jest wolny
   useEffect(() => {
     for (const p of web ? [] : (state?.projects ?? [])) {
+      if (p.paused) continue;
       // paczka, z której ktoś odpadł bez słowa (usunięty z zespołu), też musi trafić do sprawdzeń
       if (s.settle(p) !== p) {
         update(p.config.folder, s.settle);
@@ -337,10 +352,10 @@ export function App() {
         launch(p, agent, order.text, { left: order.left }, undefined, order, order.images);
         continue;
       }
-      const post: [string, string, string] | undefined = order.report
+      const post: [string, string, string] | undefined = order.report || order.resumed
         ? undefined
         : [order.from, s.agentColor(p.config, order.from), `@${order.to} ${order.text}`];
-      launch(p, agent, order.text, { left: order.left, boss: order.report ? undefined : order.from }, post, order);
+      launch(p, agent, order.text, { left: order.left, boss: s.bossOf(p.config, order) }, post, order);
     }
   }, [state]);
 
@@ -372,14 +387,14 @@ export function App() {
       const { folder, sha, title } = (e as CustomEvent<{ folder: string; sha: string; title: string }>).detail;
       // wysłane zmiany mają już swój opis w historii
       const done = `✓ GitHub: ${t(`sent “${title}”`, `wysłane „${title}”`, `envió “${title}”`)}`;
-      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto && kind === 'cloud')), ci: { sha, since: Date.now() } }));
+      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto === 'Cloudflare' && kind === 'cloud')), ci: { sha, since: Date.now() } }));
     };
     window.addEventListener('pushed', pushed);
-    // Cloudflare podłączony w panelu; następny krok to wysyłka, więc od razu karta GitHub
+    // hosting podłączony do repozytorium; po panelu Cloudflare następny krok to wysyłka, więc od razu karta GitHub
     const connected = (event: Event) => {
-      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
-      update(folder, (p) => ({ ...p, auto: true }));
-      card(folder, 'github', true);
+      const { folder, host = 'Cloudflare' } = (event as CustomEvent<{ folder: string; host?: s.Host }>).detail;
+      update(folder, (p) => ({ ...p, auto: host }));
+      if (host === 'Cloudflare') card(folder, 'github', true);
     };
     window.addEventListener('connected', connected);
     // ręczne wdrożenie też zostawia ślad na czacie, jak wysyłka
@@ -392,9 +407,16 @@ export function App() {
     const sentry = (event: Event) => {
       const { folder, issues, error } = (event as CustomEvent<{ folder: string; issues?: s.SentryIssue[]; error?: string }>).detail;
       const now = Date.now();
-      update(folder, (p) => s.say(p, 'koordo', issues?.length || error ? s.RED : s.YELLOW, error ? `✗ Sentry: ${error}` : s.sentryReport(issues ?? [], now), now));
+      update(folder, (p) => (error ? s.say(p, 'koordo', s.RED, `✗ Sentry: ${error}`, now) : s.sentryPost(p, issues ?? [], now)));
     };
     window.addEventListener('sentry', sentry);
+    // „Napraw” pod błędem: ślad stosu z Sentry i zadanie dla programisty
+    const fix = (event: Event) => {
+      const { folder, issues } = (event as CustomEvent<{ folder: string; issues: s.SentryIssue[] }>).detail;
+      void Promise.all(issues.map((i) => invoke<string>('sentry_trace', { folder, id: i.id ?? '' }).catch(() => '')))
+        .then((traces) => update(folder, (p) => s.sentryFix(p, issues, traces, Date.now())));
+    };
+    window.addEventListener('sentry-fix', fix);
     // projekt Supabase wybrany albo założony na karcie
     const linked = (event: Event) => {
       const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
@@ -423,13 +445,14 @@ export function App() {
     };
     window.addEventListener('cloud-signed-in', cloud);
     return () => {
+      window.removeEventListener('sentry', sentry);
+      window.removeEventListener('sentry-fix', fix);
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('resend-linked', mail);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('connected', connected);
       window.removeEventListener('deployed', deployed);
-      window.removeEventListener('sentry', sentry);
     };
   }, [update]);
   const pushes = JSON.stringify((web ? undefined : state)?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
@@ -447,7 +470,18 @@ export function App() {
           .catch((): s.Ci => ({ state: 'running', name: '', url: '', log: '' }))
           .then((result) => {
             asking.current.delete(sha);
+            const since = latest.current?.projects.find((p) => p.config.folder === folder && p.ci?.sha === sha)?.ci?.since;
             update(folder, (p) => s.ciResult(p, sha, result, Date.now()));
+            // wdrożone: po chwili ruchu na stronie pytamy Sentry, czy pojawiło się coś nowego
+            // ponytail: czeka w pamięci (restart programu gubi) i tylko po wysyłce, nie po ręcznym wdrożeniu
+            if (result.state === 'passed' && result.host && since) {
+              setTimeout(() => {
+                invoke<s.SentryIssue[]>('sentry_issues', { folder }).then((list) => {
+                  const fresh = s.newIssues(list, since);
+                  if (fresh.length) update(folder, (p) => s.sentryPost(p, fresh, Date.now(), true));
+                }, () => {});
+              }, 5 * 60_000);
+            }
             // karta z przyciskiem „Wyślij” czeka na poprawkę
             if (result.state === 'failed') card(folder, 'github', true);
           });
@@ -461,7 +495,7 @@ export function App() {
     for (const p of web ? [] : (state?.projects ?? [])) {
       const { folder } = p.config;
       const check = p.checking;
-      if (!check || verifying.current.has(check.run)) continue;
+      if (p.paused || !check || verifying.current.has(check.run)) continue;
       verifying.current.add(check.run);
       invoke<s.Verified>('verify', { folder, run: check.run, since: check.since })
         .catch((error) => ({ files: ['?'], checks: [], note: String(error) }))
@@ -550,12 +584,15 @@ export function App() {
         return true;
       }
     }
+    // przerwana praca rusza razem z nową; agent, na którego czeka zlecenie, dostanie tę wiadomość przez kolejkę
+    const owed = !!agent && !!project.paused && project.queue.some((o) => o.to === agent.name);
+    if (project.paused) update(folder, s.unpause);
     if (!agent) {
       update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.', 'Elige a quién escribes a la derecha.'), Date.now()));
       return false;
     }
     const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
-    if (waits || project.chats[agent.name]?.run !== undefined) {
+    if (waits || owed || project.chats[agent.name]?.run !== undefined) {
       update(folder, (p) => {
         const queued = s.queueMine(p, agent.name, text, images, Date.now(), note, reply);
         return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`, `@${agent.name} empezará cuando el cambio actual pase la revisión.`), Date.now()) : queued;
@@ -581,10 +618,12 @@ export function App() {
   const answer = (note: s.Note, text: string) => answerIn(project, note, text);
 
   const stopAll = () => (web ? void act('stop', folder) : update(folder, (p) => s.stopAll(p, Date.now())));
-  const setNotes = (target: string, notes: s.Note[]) => {
-    if (web) return preview(target, (p) => ({ ...p, notes })), void act('notes', target, notes);
-    update(target, (p) => ({ ...p, notes }));
+  const applyNotes = (target: string, change: s.NoteChange) => {
+    const apply = (p: s.Project) => ({ ...p, notes: s.changeNotes(p.notes, change) });
+    if (web) return preview(target, apply), void act('notes', target, change);
+    update(target, apply);
   };
+  const setNotes = (target: string, notes: s.Note[]) => applyNotes(target, s.noteChange(state.projects.find((p) => p.config.folder === target)?.notes ?? [], notes));
   const dismiss = (target: string) => (web ? void act('dismiss', target) : update(target, (p) => ({ ...p, ready: undefined })));
   const remove = (index: number) => (web ? void act('remove', state.projects[index].config.folder) : setState((st) => st && s.removeProject(st, index)));
   const move = (from: number, to: number) => (web ? void act('move', from, to) : setState((st) => st && s.moveProject(st, from, to)));
@@ -659,7 +698,8 @@ export function App() {
       const post = [...target.posts].reverse().find((p) => p.author === rest[0].author && p.time === rest[0].time && p.text.startsWith(rest[0].text));
       if (post) window.dispatchEvent(new CustomEvent('retry', { detail: post }));
     } else if (name === 'config') change(first)(rest[0]);
-    else if (name === 'notes') setNotes(first, rest[0]);
+    // starsza strona w przeglądarce przysyła jeszcze całą listę
+    else if (name === 'notes') Array.isArray(rest[0]) ? setNotes(first, rest[0]) : applyNotes(first, rest[0]);
     else if (name === 'dismiss') dismiss(first);
     else if (name === 'stop') update(first, (p) => s.stopAll(p, Date.now()));
     else if (name === 'remove' && state!.projects.length > 1) remove(index);
@@ -675,7 +715,12 @@ export function App() {
   // podpowiedź nie ma sensu pod otwartym menu, które otwiera się w tym samym miejscu
   const tipped = !menu && tip && state.projects[tip.i];
   const rail = (
-    <nav className="rail">
+    <nav
+      className="rail"
+      // folder upuszczony na pasek staje się projektem; ścieżkę odczytuje Rust (drop.rs)
+      onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
+      onDrop={(e) => e.dataTransfer.files.length && (window as any).chrome?.webview?.postMessageWithAdditionalObjects({ koordoDrop: true }, e.dataTransfer.files)}
+    >
       {state.projects.map((p, i) => (
         <button
           key={p.config.folder}
@@ -853,15 +898,30 @@ export function App() {
           </span>
         </button>
         {CHANNELS.map((name) => (
-          <button
-            key={name}
-            className={project.channel === name ? 'channel active' : 'channel'}
-            onClick={() => (setScreen('chat'), update(folder, (p) => ({ ...p, channel: name })))}
-          >
-            <span className="hash">#</span>
-            {channelName(name)}
-            {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
-          </button>
+          <div key={name} className="channel-row">
+            <button
+              className={project.channel === name ? 'channel active' : 'channel'}
+              onClick={() => (setScreen('chat'), update(folder, (p) => ({ ...p, channel: name })))}
+            >
+              <span className="hash">#</span>
+              {channelName(name)}
+              {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
+              {name === 'general' && logins > 0 && <i className="count" title={t('Sign-ins needed', 'Trzeba się zalogować', 'Hay que iniciar sesión')}>{logins}</i>}
+            </button>
+            {name === 'general' && !web && (
+              <button
+                className="wipe"
+                title={t('Clear the chat', 'Wyczyść czat', 'Vaciar el chat')}
+                aria-label={t('Clear the chat', 'Wyczyść czat', 'Vaciar el chat')}
+                // skasowanych wiadomości nie da się przywrócić, więc potrzebne drugie kliknięcie
+                onClick={(e) => setMenu({ x: e.clientX, y: e.clientY, items: () => [{ label: project.paused ? t('Delete all messages and drop the interrupted work', 'Usuń wiadomości i przerwaną pracę (nie da się cofnąć)', 'Borrar los mensajes y el trabajo interrumpido') : t('Delete all messages (cannot be undone)', 'Usuń wszystkie wiadomości (nie da się cofnąć)', 'Borrar todos los mensajes (no se puede deshacer)'), color: s.RED, onClick: () => update(folder, s.clearChat) }] })}
+              >
+                <svg viewBox="0 0 16 16">
+                  <path d="M2.5 4h11M6 4V2.8h4V4M4 4l.7 9.2h6.6L12 4M6.6 6.5v4.5M9.4 6.5v4.5" />
+                </svg>
+              </button>
+            )}
+          </div>
         ))}
         {web && (
           <div className="me">
@@ -875,7 +935,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat openCard={(kind) => card(folder, kind, true)} dismissReady={() => dismiss(folder)} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={stopAll} answer={answer} />
+      <Chat countLogins={setLogins} openCard={(kind) => card(folder, kind, true)} dismissReady={() => dismiss(folder)} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={stopAll} answer={answer} />
       {project.channel !== 'general' && (
         <Board
           project={project}
@@ -917,7 +977,7 @@ export function App() {
       {settings && (
         <Settings start={settings} busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role && <RoleWindow draft={role} config={project.config} change={change(folder)} close={() => setRole(undefined)} />}
+      {role && <RoleWindow draft={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} />}
     </div>
   );
 }

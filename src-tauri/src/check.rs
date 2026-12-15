@@ -55,7 +55,7 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
             if !SKIP.contains(&name.as_str()) {
                 changed(root, &path, since, found);
             }
-        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "koordo.json", "cloudflare.json", "vercel-sites.json", "railway-sites.json", "sentry-projects.json", "supabase.json", "resend.json", "remote.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
+        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "scripts.json", "koordo.json", "cloudflare.json", "vercel-sites.json", "railway-sites.json", "sentry-projects.json", "supabase.json", "resend.json", "remote.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
             found.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }
@@ -69,6 +69,9 @@ pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duratio
     let mut command = Command::new(program);
     if ci {
         command.env("CI", "1");
+    }
+    if program.starts_with("npm") || program == "cargo" {
+        command.env_remove(engine::NO_CWD);
     }
     command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -155,8 +158,8 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
     let now = scripts(folder);
     if before.is_some_and(|before| before != now) {
         let note = engine::tr(
-            "The agent changed the scripts in package.json, so I will not run them myself. Look them over.",
-            "Agent zmienił skrypty w package.json, więc nie uruchamiam ich sam. Przejrzyj je.", "El agente cambió los scripts de package.json, así que no los ejecutaré por mi cuenta. Revísalos.",
+            "The agent changed the scripts in package.json, so I will not run them myself. Look them over; checks come back once you run the project.",
+            "Agent zmienił skrypty w package.json, więc nie uruchamiam ich sam. Przejrzyj je; sprawdzenia wrócą, gdy sam uruchomisz projekt.", "El agente cambió los scripts de package.json, así que no los ejecutaré por mi cuenta. Revísalos; las comprobaciones vuelven cuando arranques el proyecto.",
         );
         report.note = Some(note.into());
         return report;

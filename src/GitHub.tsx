@@ -1,11 +1,13 @@
 // Karta GitHub w czacie: konto, repozytorium, lista plików i wysyłka po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
-import { commitMessage, type Commit } from './state.ts';
+import { Menu, type MenuState } from './Menu.tsx';
+import { commitMessage, type Commit, type Host } from './state.ts';
 
 type Status = {
   gh: boolean;
@@ -17,12 +19,13 @@ type Status = {
   unpushed: number;
   ownEmail: boolean;
   name: string;
+  host: Host | '';
 };
 
 const DEVICE = 'https://github.com/login/device';
 
 /** `busy`: agenci pracują, więc pliki mogą być w połowie zmiany. */
-export function GitHub({ folder, commits, auto, busy, close }: { folder: string; commits?: Commit[]; auto?: boolean; busy: boolean; close: () => void }) {
+export function GitHub({ folder, commits, auto, busy, close }: { folder: string; commits?: Commit[]; auto?: Host; busy: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [code, setCode] = useState('');
   const [sending, setSending] = useState(false);
@@ -34,7 +37,11 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const [message, setMessage] = useState<string>();
   const [deploy, setDeploy] = useState(true);
   const [held, setHeld] = useState(false);
+  const [menu, setMenu] = useState<MenuState>();
   const card = useRef<HTMLElement>(null);
+  const [chosen, use] = useAccount('github', folder);
+  // konto, z którego właśnie przechodzisz na inne
+  const [previous, setPrevious] = useState<string | null>(null);
 
   const read = () =>
     invoke<Status>('github_status', { folder }).then(
@@ -45,10 +52,15 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
 
   // po wpisaniu kodu w przeglądarce karta sama zauważy logowanie
   useEffect(() => {
-    if (!code || status?.account) return;
+    if (!code) return;
+    if (status?.account && status.account !== previous) {
+      // nowe konto wybrałeś logując się, więc nie pytamy drugi raz
+      if (previous) (use(), setPrevious(null), setCode(''));
+      return;
+    }
     const timer = setInterval(read, 3000);
     return () => clearInterval(timer);
-  }, [code, status?.account]);
+  }, [code, status?.account, previous]);
 
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
@@ -65,6 +77,8 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
     );
   };
 
+  // przed pierwszą wysyłką z koordo hosting znamy tylko z ostatniego commita
+  const host = auto ?? status?.host;
   const account = status?.account;
   const repo = status?.repo;
   const repoName = name ?? status?.name ?? '';
@@ -72,14 +86,16 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const suggested = repo ? commitMessage(commits, files) : 'Initial commit';
   const nothing = !!status && !!repo && !files.length && !status.unpushed;
 
+  const visibility = (value: boolean) => (value ? t('public', 'publiczne', 'público') : t('private', 'prywatne', 'privado'));
+
   const publish = () => {
     setSending(true);
     setFailed('');
-    invoke<{ url: string; sha: string }>('github_publish', { folder, name: repoName, private: !open, message: message ?? suggested, hold: !!auto && !deploy })
+    invoke<{ url: string; sha: string }>('github_publish', { folder, name: repoName, private: !open, message: message ?? suggested, hold: !!host && !deploy })
       .then(
         ({ url, sha }) => {
           // bez wdrożenia: zmiany czekają na gałęzi koordo-preview, główna i strona bez zmian
-          if (auto && !deploy) return setHeld(true);
+          if (host && !deploy) return setHeld(true);
           setSent(url);
           window.dispatchEvent(new CustomEvent('pushed', { detail: { folder, sha, title: (message ?? suggested).split('\n')[0] } }));
           window.dispatchEvent(new Event('project-changed'));
@@ -94,7 +110,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   };
 
   return (
-    <article className="message" ref={card}>
+    <article className="message" data-card="github" ref={card}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -110,11 +126,11 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
           </div>
 
           {!status ? (
-            <Row state="now" text={t('Checking your account…', 'Sprawdzam konto…', 'Comprobando tu cuenta…')} />
+            <Row state={unread ? 'failed' : 'now'} text={unread ? t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta') : t('Checking your account…', 'Sprawdzam konto…', 'Comprobando tu cuenta…')} />
           ) : !status.gh ? (
             <Row state="failed" text={t('Install GitHub CLI first: cli.github.com', 'Najpierw zainstaluj GitHub CLI: cli.github.com', 'Primero instala GitHub CLI: cli.github.com')} />
-          ) : account ? (
-            <Row state="done" text={`${t('Account', 'Konto', 'Cuenta')}: ${account}`} />
+          ) : account && !previous ? (
+            <AccountRow name={account} chosen={chosen} use={use} other={() => (setPrevious(account), login())} />
           ) : code ? (
             <Row state="now" text={`${t('Enter this code', 'Wpisz ten kod', 'Introduce este código')}: ${code}`}>
               <button className="action" onClick={() => invoke('open_url', { url: DEVICE })}>
@@ -122,14 +138,14 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
               </button>
             </Row>
           ) : (
-            <Row state="wait" text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <Row state={failed ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
             </Row>
           )}
 
-          {account && status && !sent && (
+          {account && chosen && status && !sent && (
             <>
               {repo ? (
                 <Row state="done" text={repo} />
@@ -138,10 +154,18 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
                   <Row state="wait" text={t('New repository', 'Nowe repozytorium', 'Nuevo repositorio')} />
                   <div className="fields">
                     <input aria-label={t('Repository name', 'Nazwa repozytorium', 'Nombre del repositorio')} value={repoName} onChange={(e) => setName(e.target.value)} />
-                    <select aria-label={t('Visibility', 'Widoczność', 'Visibilidad')} value={open ? 'public' : 'private'} onChange={(e) => setOpen(e.target.value === 'public')}>
-                      <option value="private">{t('private', 'prywatne', 'privado')}</option>
-                      <option value="public">{t('public', 'publiczne', 'público')}</option>
-                    </select>
+                    <button
+                      className="pick"
+                      aria-label={t('Visibility', 'Widoczność', 'Visibilidad')}
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        const box = e.currentTarget.getBoundingClientRect();
+                        setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items: () => [false, true].map((value) => ({ label: visibility(value), checked: value === open, onClick: () => setOpen(value) })) });
+                      }}
+                    >
+                      <span>{visibility(open)}</span>
+                      <span className="arrow">⌄</span>
+                    </button>
                   </div>
                 </>
               )}
@@ -163,11 +187,11 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
                       onChange={(e) => setMessage(e.target.value)}
                     />
                   </div>
-                  {auto && (
+                  {host && (
                     <div className="row">
                       <label className="step">
                         <input type="checkbox" checked={deploy} onChange={(e) => (setDeploy(e.target.checked), setHeld(false))} />
-                        <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na', 'Actualizar el sitio publicado en')} <Mark service="cloudflare" />Cloudflare</span>
+                        <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na', 'Actualizar el sitio publicado en')} <Mark service={host === 'Vercel' ? 'vercel' : 'cloudflare'} />{host}</span>
                       </label>
                     </div>
                   )}
@@ -189,6 +213,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
             </Row>
           ) : (
             account &&
+            chosen &&
             status && (
               <Row state={failed ? 'failed' : 'wait'} text={failed ? t('Not sent', 'Nie wysłano', 'No enviado') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Ready to send', 'Gotowe do wysłania', 'Listo para enviar')}>
                 <button className="action" disabled={busy || status.blocked.length > 0 || (!files.length && !status.unpushed)} onClick={publish}>
@@ -200,6 +225,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
 
           {(failed || unread) && <pre>{failed || unread}</pre>}
         </div>
+        {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
       </div>
     </article>
   );

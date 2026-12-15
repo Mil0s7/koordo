@@ -66,6 +66,16 @@ pub fn logged_in(folder: &Path) -> bool {
     who.ok && !who.output.contains("not authenticated")
 }
 
+pub fn account(folder: &Path) -> Option<String> {
+    let who = wrangler(folder, "whoami");
+    email(&who.output).filter(|_| who.ok)
+}
+
+fn email(output: &str) -> Option<String> {
+    let word = output.split_once("associated with the email ")?.1.split_whitespace().next()?;
+    Some(word.trim_end_matches(['.', '!', ',']).to_string())
+}
+
 /// Wrangler sam otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
 pub fn login(folder: &Path) -> Result<(), String> {
     let result = wrangler(folder, "login");
@@ -158,6 +168,12 @@ mod tests {
     #[ignore]
     fn live_mcp_answers() {
         assert!(mcp_answers(Path::new(&std::env::var("KOORDO_FOLDER").unwrap())));
+    }
+
+    #[test]
+    fn reads_the_account_email() {
+        assert_eq!(email("👋 You are logged in with an OAuth Token, associated with the email a@b.pl.").as_deref(), Some("a@b.pl"));
+        assert_eq!(email("npm notice wrangler@4"), None);
     }
 
     #[test]
