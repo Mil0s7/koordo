@@ -693,7 +693,7 @@ fn send(
     let handle = app.clone();
     let project = folder.clone();
     // tylko OpenCode nie umie sam usuwać; rola bez pisania plików nie usuwa wcale
-    let removes = matches!(agent.tool, engine::Tool::OpenCode | engine::Tool::Ollama) && !engine::hands_off(&instructions);
+    let removes = matches!(agent.tool, engine::Tool::OpenCode | engine::Tool::Ollama | engine::Tool::LlamaCpp) && !engine::hands_off(&instructions);
     let on_event = move |event: Event| {
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
         trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));

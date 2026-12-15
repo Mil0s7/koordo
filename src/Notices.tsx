@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { chime, notifyOn, soundOn } from './alerts.ts';
 import { Face } from './Face.tsx';
 import { t } from './i18n.ts';
+import logo from './logos/logo.png';
 import { folderName, look, type Project } from './state.ts';
 import { web } from './web.ts';
 
@@ -25,7 +26,7 @@ export function Notice({ folder, kind, body, open, close }: ViewProps) {
     <div className={`notice ${kind}`}>
       <button className="go" onClick={open}>
         <span className="face-box">
-          <Face folder={folder} />
+          <Face folder={folder} fallback={<img src={logo} alt="" />} />
         </span>
         <span>
           <b>{folderName(folder)}</b>

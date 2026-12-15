@@ -2,11 +2,11 @@
 
 import { t } from './i18n.ts';
 
-export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'ollama';
+export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'ollama' | 'llamacpp';
 /** Zainstalowany program agenta; `newer` to wersja do pobrania. */
 export type Cli = { tool: Tool; current: string; newer: string | null };
-export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'ollama'];
-export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', ollama: 'Ollama' };
+export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'ollama', 'llamacpp'];
+export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', ollama: 'Ollama', llamacpp: 'llama.cpp' };
 
 export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string };
@@ -327,7 +327,8 @@ export function retryOrder(project: Project, post: Post): Order | undefined {
   const at = project.posts.indexOf(post);
   for (let i = at - 1; i >= 0; i--) {
     const before = project.posts[i];
-    if (!before.text.startsWith(`@${name} `)) continue;
+    // „@Ollama 2 …” zaczyna się też od „@Ollama ”, więc adresata wybiera najdłuższa pasująca nazwa
+    if (addressee(project.config.agents, before.text).to !== name) continue;
     const text = before.text.slice(name.length + 2);
     return before.author === ME ? { from: ME, to: name, text, left: HANDOFFS, mine: true, reply: before.reply } : { from: before.author, to: name, text, left: 0 };
   }
@@ -347,7 +348,24 @@ export function queueMine(project: Project, to: string, text: string, images: st
 }
 
 // blok dla programu, o który prosi instrukcja w engine.rs
-const BLOCK = /```koordo[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
+// Małe modele (Ollama) piszą „json” zamiast „koordo” i wrzucają kilka obiektów do jednego bloku
+const BLOCK = /```(koordo|json)[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
+const KEYS = ['zlec', 'pomysly', 'zadania', 'decyzje', 'commit'];
+
+/** Obiekty z bloku. Zwykły „json” liczy się tylko wtedy, gdy ma same klucze protokołu; inaczej to treść odpowiedzi. */
+function blockData(fence: string, body: string): Record<string, any>[] {
+  let list: any;
+  try {
+    list = [JSON.parse(body)];
+  } catch {
+    // „słowo" z prostym cudzysłowem na końcu rozcina napis w JSON, a po polsku modele piszą tak często
+    const quoted = body.trim().replace(/„([^"„”\\\n]*)"/g, '„$1”');
+    list = JSON.parse(`[${quoted.replace(/\}\s*\n\s*\{/g, '},{')}]`);
+  }
+  const ours = (data: object) => Object.keys(data).every((key) => KEYS.includes(key));
+  if (fence === 'json' && !list.every((data: unknown) => data && typeof data === 'object' && Object.keys(data).length && ours(data))) throw new Error('not a protocol block');
+  return list;
+}
 
 /**
  * Foldery, które wskazałeś w swoich wiadomościach (ze spacjami: w cudzysłowie). Agent dostaje je do odczytu.
@@ -447,7 +465,7 @@ export function onlyRun(text: string): boolean {
 }
 
 /** „@Nazwa treść” kieruje wiadomość do tego agenta; dłuższa nazwa wygrywa („Claude 2” przed „Claude”). */
-export function addressee(agents: Agent[], text: string): { to?: string; text: string } {
+export function addressee(agents: { name: string }[], text: string): { to?: string; text: string } {
   const lead = [...agents].sort((a, b) => b.name.length - a.name.length).find((a) => text.toLowerCase().startsWith(`@${a.name.toLowerCase()} `));
   return lead ? { to: lead.name, text: text.slice(lead.name.length + 2).trim() } : { text };
 }
@@ -601,7 +619,7 @@ export function briefing(config: Config, name: string): string {
   const programmer = team.some((a) => isRole(a.role, 'programmer'));
   if (isRole(role, 'reviewer') && programmer) return `\n\n${handsOff()}${t(': you only read and judge.', ': tylko czytasz i oceniasz.', ': tú solo lees y valoras.')}`;
   if (!leads(config, name) || !team.length) return '';
-  const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli', 'sin rol')}, ${a.tool}${a.tool === 'opencode' || a.tool === 'ollama' ? t(', cannot run commands', ', nie uruchamia poleceń', ', no puede ejecutar comandos') : ''})`).join('\n');
+  const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli', 'sin rol')}, ${a.tool}${['opencode', 'ollama', 'llamacpp'].includes(a.tool) ? t(', cannot run commands', ', nie uruchamia poleceń', ', no puede ejecutar comandos') : ''})`).join('\n');
   // z Programistą w zespole dowodzący traci narzędzia do pisania (engine.rs), bo sama prośba nie wystarczała
   const work = programmer
     ? handsOff() +
@@ -636,30 +654,33 @@ export function remind(config: Config, name: string): string {
 }
 
 /** Wyjmuje z odpowiedzi to, co ma trafić na kanały. Niezrozumiały blok zostaje w tekście. */
-export function sortOut(text: string, by: string, now: number): { text: string; notes: Note[]; orders: { to: string; text: string }[]; commit?: string } {
+export function sortOut(text: string, by: string, now: number): { text: string; notes: Note[]; orders: { to: string; text: string }[]; commit?: string; broken: boolean } {
   const notes: Note[] = [];
   let orders: { to: string; text: string }[] = [];
   let commit: string | undefined;
+  let broken = false;
   const add = (kind: Kind, value: unknown, options?: unknown) => {
     if (typeof value !== 'string' || !value.trim()) return;
     const list = Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string' && !!o.trim()) : undefined;
     notes.push({ id: `${now}-${notes.length}`, kind, text: value.trim(), by, options: list });
   };
-  const rest = text.replace(BLOCK, (block, json) => {
+  const rest = text.replace(BLOCK, (block, fence, json) => {
     try {
-      const data = JSON.parse(json);
-      for (const idea of data.pomysly ?? []) add('idea', idea);
-      for (const task of data.zadania ?? []) add('task', task);
-      for (const d of data.decyzje ?? []) add('decision', d?.pytanie, d?.opcje);
-      if (typeof data.commit === 'string') commit = data.commit.replace(/\s+/g, ' ').trim().slice(0, 100) || commit;
-      const wanted = [data.zlec ?? []].flat().flatMap(({ komu, zadanie }) => (typeof komu === 'string' && typeof zadanie === 'string' && zadanie.trim() ? [{ to: komu, text: zadanie.trim() }] : []));
-      if (wanted.length) orders = wanted;
+      for (const data of blockData(fence, json)) {
+        for (const idea of data.pomysly ?? []) add('idea', idea);
+        for (const task of data.zadania ?? []) add('task', task);
+        for (const d of data.decyzje ?? []) add('decision', d?.pytanie, d?.opcje);
+        if (typeof data.commit === 'string') commit = data.commit.replace(/\s+/g, ' ').trim().slice(0, 100) || commit;
+        const wanted = [data.zlec ?? []].flat().flatMap(({ komu, zadanie }) => (typeof komu === 'string' && typeof zadanie === 'string' && zadanie.trim() ? [{ to: komu, text: zadanie.trim() }] : []));
+        if (wanted.length) orders = wanted;
+      }
       return '';
     } catch {
+      broken ||= json.includes('"zlec"');
       return block;
     }
   });
-  return { text: rest.trim(), notes, orders, commit };
+  return { text: rest.trim(), notes, orders, commit, broken };
 }
 
 /** Kolejny opis tego samego zadania (poprawka albo recenzent, który czytał różnicę) zastępuje poprzedni. */
@@ -734,14 +755,22 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       case 'text':
         // kroki sprzed tej wiadomości są już za nami
         {
-        const { text, orders, commit } = sortOut(event.data, name, now);
+        const { text, orders, commit, broken } = sortOut(event.data, name, now);
         let said = reply(update({ steps: [], said: text }), name, event.data, now);
         // recenzent widzi całą niewysłaną różnicę, więc jego jedno zdanie zastępuje listę
         if (commit) said = chat.job?.review ? { ...said, commits: [{ task: chat.job.task, text: commit }] } : noteCommit(said, chat.job?.task ?? commit, commit);
         // zrobione kroki zostają przy odpowiedzi, którą poprzedziły
         if (chat.steps.length) said = { ...said, posts: [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, steps: chat.steps }] };
         const { config } = said;
-        if (!orders.length || chat.ordered || !leads(config, name)) return said;
+        if (chat.ordered || !leads(config, name)) return said;
+        // zepsuty blok nie może zatrzymać pracy po cichu: wraca do zlecającego
+        if (broken && !orders.length) {
+          const warn = t(`The task from ${name} could not be read (broken JSON).`, `Nie udało się odczytać zlecenia od ${name} (zepsuty JSON).`, `No se pudo leer la tarea de ${name} (JSON roto).`);
+          const bounce = t('[koordo: your "koordo" block is not valid JSON, so nobody got the task. Send the block again. Escape every " inside the text as \\", or use single quotes.]', '[koordo: Twój blok "koordo" nie jest poprawnym JSON-em, więc nikt nie dostał zadania. Wyślij blok jeszcze raz. Każdy znak " w treści zapisz jako \\" albo użyj apostrofów.]', '[koordo: tu bloque "koordo" no es un JSON válido, así que nadie recibió la tarea. Envíalo otra vez. Escapa cada " del texto como \\" o usa comillas simples.]');
+          const back = chat.left ? { ...said, queue: [...said.queue, { from: 'koordo', to: name, text: bounce, left: chat.left - 1 }] } : said;
+          return say(back, 'koordo', YELLOW, warn, now);
+        }
+        if (!orders.length) return said;
         const found = orders.map((order) => ({ ...order, target: findAgent(config.agents.filter((a) => a.name !== name), order.to) }));
         const order = found.find((o) => !o.target);
         if (order) {
@@ -1063,7 +1092,7 @@ export function effortsFor(accounts: Accounts, tool: Tool, model: string): strin
   const known = findModel(accounts, tool, model);
   if (known) return known.efforts;
   // w OpenCode wysiłek dokleja się do nazwy modelu, więc bez modelu go nie ma; w Antigravity jest częścią nazwy modelu, a Qwen go nie przyjmuje
-  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen' || tool === 'ollama') return [];
+  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen' || tool === 'ollama' || tool === 'llamacpp') return [];
   return tool === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high', 'xhigh'];
 }
 

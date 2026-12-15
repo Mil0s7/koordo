@@ -37,10 +37,12 @@ pub enum Tool {
     Qwen,
     /// modele z lokalnej Ollamy; agentem, który czyta i pisze pliki, jest OpenCode
     Ollama,
+    /// modele z llama-server (llama.cpp), też przez OpenCode
+    LlamaCpp,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Ollama];
+    pub const ALL: [Tool; 7] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Ollama, Tool::LlamaCpp];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -50,6 +52,7 @@ impl Tool {
             Tool::Agy => "agy",
             Tool::Qwen => "qwen",
             Tool::Ollama => "ollama",
+            Tool::LlamaCpp => "llamacpp",
         }
     }
 
@@ -62,6 +65,7 @@ impl Tool {
             Tool::Agy => "Antigravity",
             Tool::Qwen => "Qwen Code",
             Tool::Ollama => "Ollama",
+            Tool::LlamaCpp => "llama.cpp",
         }
     }
 }
@@ -468,8 +472,8 @@ fn latest_version(tool: Tool) -> Option<String> {
         Tool::OpenCode => "https://registry.npmjs.org/@opencode/cli/latest",
         Tool::Qwen => "https://registry.npmjs.org/@qwen-code/qwen-code/latest",
         Tool::Agy => "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
-        // Ollama nie ma polecenia aktualizacji, więc nie proponujemy nowszej
-        Tool::Ollama => return None,
+        // Ollama i llama.cpp nie mają polecenia aktualizacji, więc nie proponujemy nowszej
+        Tool::Ollama | Tool::LlamaCpp => return None,
     };
     let output = hidden("curl").args(["-s", "--max-time", "8", "-A", "Koordo", url]).output().ok()?;
     let v: Value = serde_json::from_slice(&output.stdout).ok()?;
@@ -579,21 +583,74 @@ fn ollama_widened(model: &str) -> Result<String, String> {
     let output = hidden("curl").args(["-s", "--max-time", "60", "-d", &body, &format!("{OLLAMA_URL}/api/create")]).output().map_err(|e| e.to_string())?;
     let answer = String::from_utf8_lossy(&output.stdout);
     if !answer.contains(r#""success""#) {
-        return Err(format!("{}: {answer}", tr("Ollama could not prepare the model. Is it running?", "Ollama nie przygotowała modelu. Czy jest włączona?", "Ollama no pudo preparar el modelo. ¿Está en marcha?")));
+        return Err(format!("{} {answer}", tr("Ollama could not prepare the model. Is it running?", "Ollama nie przygotowała modelu. Czy jest włączona?", "Ollama no pudo preparar el modelo. ¿Está en marcha?")));
     }
     Ok(format!("{OLLAMA}/{copy}"))
 }
 
-/// Dopisuje do konfiguracji OpenCode dostawcę z jednym modelem Ollamy.
-fn with_ollama(config: String, model: &str) -> String {
-    let Some(name) = model.strip_prefix(OLLAMA).and_then(|m| m.strip_prefix('/')) else { return config };
+/// Własna nazwa dostawcy llama.cpp w OpenCode.
+const LLAMA: &str = "koordo-llamacpp";
+/// Domyślny port llama-server i ten z przykładów llama.cpp.
+/// ponytail: dwa stałe porty; dodać pole z adresem w ustawieniach, gdy ktoś ma serwer gdzie indziej
+const LLAMA_URLS: [&str; 2] = ["http://127.0.0.1:8080", "http://127.0.0.1:8033"];
+/// Mniej nie pomieści instrukcji OpenCode i odpowiedzi.
+const LLAMA_MIN_CONTEXT: u32 = 16384;
+
+fn get(url: &str) -> String {
+    let output = hidden("curl").args(["-s", "--max-time", "3", url]).output();
+    output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// Nazwa pliku .gguf do pokazania: bez końcówki i numeru części („-00001-of-00002”), z „-” jako spacją.
+/// Dostawcy przed „/” i nazw innych modeli nie ruszamy.
+fn readable(name: &str) -> String {
+    let Some(stem) = name.strip_suffix(".gguf") else { return name.into() };
+    let part = stem.rsplit_once("-of-").and_then(|(head, _)| head.rsplit_once('-'));
+    let stem = part.filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit())).map_or(stem, |(head, _)| head);
+    let (provider, file) = stem.split_at(stem.rfind('/').map_or(0, |at| at + 1));
+    format!("{provider}{}", file.replace('-', " "))
+}
+
+/// Odpowiedź `GET /v1/models`. Tylko llama-server, żeby inny program na 8080 nie udawał modelu.
+fn llama_models(list: &str) -> Vec<Model> {
+    let v: Value = serde_json::from_str(list).unwrap_or_default();
+    let ours = v["data"].as_array().into_iter().flatten().filter(|m| m["owned_by"] == "llamacpp");
+    ours.filter_map(|m| m["id"].as_str())
+        .map(|id| Model { id: format!("{LLAMA}/{id}"), label: readable(id.rsplit(['/', '\\']).next().unwrap_or(id)), efforts: vec![] })
+        .collect()
+}
+
+/// Pierwszy działający llama-server: adres i jego modele.
+fn llama_server() -> Option<(&'static str, Vec<Model>)> {
+    LLAMA_URLS.into_iter().map(|url| (url, llama_models(&get(&format!("{url}/v1/models"))))).find(|(_, models)| !models.is_empty())
+}
+
+/// Okno, z jakim serwer załadował model (`-c`); gdy go nie podaje (tryb wielu modeli), zakładamy 32k.
+fn llama_context(props: &str) -> u32 {
+    let v: Value = serde_json::from_str(props).unwrap_or_default();
+    v["default_generation_settings"]["n_ctx"].as_u64().filter(|n| *n > 0).map_or(32768, |n| n as u32)
+}
+
+/// Model z serwera na tym komputerze, którego OpenCode nie zna.
+struct Local {
+    provider: &'static str,
+    title: &'static str,
+    url: &'static str,
+    context: u32,
+}
+
+/// Dopisuje do konfiguracji OpenCode dostawcę z jednym lokalnym modelem.
+fn with_local(config: String, model: &str, local: &Local) -> String {
+    let Some(name) = model.strip_prefix(local.provider).and_then(|m| m.strip_prefix('/')) else { return config };
     let mut v: Value = serde_json::from_str(&config).unwrap_or_default();
-    v["provider"][OLLAMA] = serde_json::json!({
+    v["provider"][local.provider] = serde_json::json!({
         "npm": "@ai-sdk/openai-compatible",
-        "name": "Ollama",
-        "options": { "baseURL": format!("{OLLAMA_URL}/v1") },
-        "models": { name: { "name": name, "limit": { "context": OLLAMA_CONTEXT, "output": 8192 } } },
+        "name": local.title,
+        "options": { "baseURL": format!("{}/v1", local.url) },
+        "models": { name: { "name": name, "limit": { "context": local.context, "output": (local.context / 4).min(8192) } } },
     });
+    // mały model sięga po Twoje globalne skille („TDD”, „brainstorming”) i gubi przy tym zadanie
+    v["permission"]["skill"] = "deny".into();
     v.to_string()
 }
 
@@ -622,6 +679,7 @@ pub fn account(tool: Tool) -> Account {
         // Qwen nie ma polecenia z listą modeli; modele są w ustawieniach dostawców.
         Tool::Qwen => qwen_models(&home_file(".qwen/settings.json")),
         Tool::Ollama => ollama_installed(),
+        Tool::LlamaCpp => llama_server().map(|s| s.1).unwrap_or_default(),
     };
     let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
     let logged_in = match tool {
@@ -631,8 +689,8 @@ pub fn account(tool: Tool) -> Account {
         Tool::Codex => status(&["login", "status"]).is_some_and(|o| o.status.success()),
         // OpenCode i Antigravity wymieniają modele tylko po zalogowaniu
         Tool::OpenCode | Tool::Agy => !models.is_empty(),
-        // Ollama działa i ma model, a jest czym go uruchomić
-        Tool::Ollama => !models.is_empty() && version(&output_within(command(Tool::OpenCode).arg("--version"), 20).unwrap_or_default()).is_some(),
+        // serwer działa i ma model, a jest czym go uruchomić
+        Tool::Ollama | Tool::LlamaCpp => !models.is_empty() && version(&output_within(command(Tool::OpenCode).arg("--version"), 20).unwrap_or_default()).is_some(),
         // Qwen ma ustawione modele, gdy jest skonfigurowany (OAuth albo własny dostawca)
         Tool::Qwen => !models.is_empty() && status(&["--version"]).is_some_and(|o| o.status.success()),
     };
@@ -827,7 +885,7 @@ fn opencode_models(list: &str, cache: &str) -> Vec<Model> {
             let options = cache[provider]["models"][model]["reasoning_options"].as_array();
             let effort = options.into_iter().flatten().find(|o| o["type"] == "effort");
             let efforts = effort.map_or_else(Vec::new, |o| strings(&o["values"], None));
-            Model { id: id.into(), label: id.into(), efforts }
+            Model { id: id.into(), label: readable(id), efforts }
         })
         .collect();
     models.sort_by_key(|m| !m.id.starts_with("opencode-go/"));
@@ -1034,7 +1092,7 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             }
             args.extend(mcp::qwen_args(on));
         }
-        Tool::OpenCode | Tool::Ollama => {
+        Tool::OpenCode | Tool::Ollama | Tool::LlamaCpp => {
             add(&["run", "--standalone", "--format", "json", "--agent", "build"]);
             // wysiłek w OpenCode to wariant modelu, więc wymaga wybranego modelu
             if !model.is_empty() {
@@ -1130,7 +1188,8 @@ pub fn start(
     dirs: &[PathBuf],
     on_event: impl Fn(Event) + Send + 'static,
 ) -> Result<Run, String> {
-    // agent Ollama to OpenCode z modelem z Ollamy
+    // agent Ollama i llama.cpp to OpenCode z lokalnym modelem
+    let mut local = None;
     let mut agent = agent.clone();
     if agent.tool == Tool::Ollama {
         agent.tool = Tool::OpenCode;
@@ -1139,6 +1198,19 @@ pub fn start(
             agent.model = ollama_installed().into_iter().next().map(|m| m.id).ok_or_else(|| tr("Ollama is not running or has no model. Start it and download one, e.g. ollama pull qwen3-coder", "Ollama nie działa albo nie ma modelu. Uruchom ją i pobierz jakiś, np. ollama pull qwen3-coder", "Ollama no está en marcha o no tiene ningún modelo. Arráncala y descarga uno, p. ej. ollama pull qwen3-coder").to_string())?;
         }
         agent.model = ollama_widened(&agent.model)?;
+        local = Some(Local { provider: OLLAMA, title: "Ollama", url: OLLAMA_URL, context: OLLAMA_CONTEXT });
+    }
+    if agent.tool == Tool::LlamaCpp {
+        agent.tool = Tool::OpenCode;
+        let (url, models) = llama_server().ok_or_else(|| tr("llama-server is not running. Start it on port 8080 or 8033, e.g. llama-server -m model.gguf -c 32768", "llama-server nie działa. Uruchom go na porcie 8080 albo 8033, np. llama-server -m model.gguf -c 32768", "llama-server no está en marcha. Arráncalo en el puerto 8080 u 8033, p. ej. llama-server -m model.gguf -c 32768").to_string())?;
+        if agent.model.is_empty() {
+            agent.model = models.into_iter().next().map(|m| m.id).unwrap_or_default();
+        }
+        let context = llama_context(&get(&format!("{url}/props")));
+        if context < LLAMA_MIN_CONTEXT {
+            return Err(format!("{} ({context}). {}", tr("The llama-server context window is too small", "Okno kontekstu llama-server jest za małe", "La ventana de contexto de llama-server es demasiado pequeña"), tr("Restart it with -c 32768", "Uruchom go z -c 32768", "Reinícialo con -c 32768")));
+        }
+        local = Some(Local { provider: LLAMA, title: "llama.cpp", url, context });
     }
     let agent = &agent;
     let tool = agent.tool;
@@ -1207,7 +1279,11 @@ pub fn start(
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().map(|d| d.0.clone())).collect();
     let mut process = command(tool);
     if tool == Tool::OpenCode {
-        process.env("OPENCODE_CONFIG_CONTENT", with_ollama(mcp::opencode_config(&all, enabled, hands_off(&system)), &agent.model));
+        let config = mcp::opencode_config(&all, enabled, hands_off(&system));
+        process.env("OPENCODE_CONFIG_CONTENT", match &local {
+            Some(local) => with_local(config, &agent.model, local),
+            None => config,
+        });
     }
     let mut child = process
         .args(args(folder, agent, &system, session, &on, &dirs))
@@ -1315,9 +1391,21 @@ mod tests {
         let models = super::ollama_models(r#"{"models":[{"name":"koordo-qwen3:8b"},{"name":"qwen3:8b"}]}"#);
         assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("koordo-ollama/qwen3:8b", "qwen3:8b"));
         assert!(super::ollama_models("").is_empty());
-        let config = super::with_ollama(r#"{"mcp":{}}"#.into(), &models[0].id);
-        assert!(config.contains(r#""qwen3:8b""#) && config.contains("11434/v1") && config.contains(r#""mcp""#));
-        assert_eq!(super::with_ollama("{}".into(), "opencode/x"), "{}");
+        let local = super::Local { provider: super::OLLAMA, title: "Ollama", url: super::OLLAMA_URL, context: super::OLLAMA_CONTEXT };
+        let config = super::with_local(r#"{"mcp":{}}"#.into(), &models[0].id, &local);
+        assert!(config.contains(r#""qwen3:8b""#) && config.contains("11434/v1") && config.contains(r#""mcp""#) && config.contains(r#""skill":"deny""#));
+        assert_eq!(super::with_local("{}".into(), "opencode/x", &local), "{}");
+    }
+
+    #[test]
+    fn llama_server_models_and_context() {
+        let models = super::llama_models(r#"{"data":[{"id":"C:\\m\\qwen.gguf","owned_by":"llamacpp"},{"id":"other","owned_by":"vllm"}]}"#);
+        assert_eq!(models.len(), 1);
+        assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("koordo-llamacpp/C:\\m\\qwen.gguf", "qwen"));
+        assert_eq!(super::readable("local-server/Q-IQ4_XS-00001-of-00002.gguf"), "local-server/Q IQ4_XS");
+        assert_eq!(super::readable("opencode-go/deepseek-v4"), "opencode-go/deepseek-v4");
+        assert_eq!(super::llama_context(r#"{"default_generation_settings":{"n_ctx":8192}}"#), 8192);
+        assert_eq!(super::llama_context(""), 32768);
     }
 
     #[test]
@@ -1511,20 +1599,33 @@ mod tests {
     #[test]
     #[ignore]
     fn live_ollama_reads_and_writes() {
-        let project = home(".koordo-live-ollama");
+        local_model_reads_and_writes(Tool::Ollama);
+    }
+
+    /// To samo przez llama-server na porcie 8080 albo 8033: `cargo test -- --ignored llamacpp`
+    #[test]
+    #[ignore]
+    fn live_llamacpp_reads_and_writes() {
+        local_model_reads_and_writes(Tool::LlamaCpp);
+    }
+
+    fn local_model_reads_and_writes(tool: Tool) {
+        let project = home(&format!(".koordo-live-{}", tool.name()));
         let _ = std::fs::remove_dir_all(&project);
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(project.join("slowo.txt"), "pelikan").unwrap();
-        // bez modelu: ma wziąć pobrany z Ollamy
-        let agent = Agent { name: "Test".into(), tool: Tool::Ollama, model: String::new(), effort: String::new(), role: String::new() };
+        // bez modelu: ma wziąć ten, który jest na tym komputerze
+        let agent = Agent { name: "Test".into(), tool, model: String::new(), effort: String::new(), role: String::new() };
         let (tx, events) = std::sync::mpsc::channel();
-        let prompt = "Read the file slowo.txt in the project, then create the file a.txt with exactly the same content.";
-        let _run = start(&project, &agent, "", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let prompt = "Read the file slowo.txt in the project, then create the file a.txt with exactly the same content. Then create index.html: a landing page about Ollama with a hero, a list of models and install steps, plain HTML and CSS.";
+        let _run = start(&project, &agent, "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("{log:?}");
         let written = std::fs::read_to_string(project.join("a.txt")).unwrap_or_default();
+        let page = project.join("index.html").is_file();
         let _ = std::fs::remove_dir_all(&project);
         assert_eq!(written.trim(), "pelikan", "{log:?}");
+        assert!(page, "{log:?}");
     }
 
     /// Dowodzący i recenzent przy Programiście nie mogą pisać żadnym sposobem: `cargo test -- --ignored no_write`

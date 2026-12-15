@@ -21,12 +21,13 @@ import logo from './logos/logo.png';
 import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
 import ollama from './logos/ollama.png';
+import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
-const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, ollama };
+const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, ollama, llamacpp };
 
 /** Programy spoza czwórki narzędzi: nazwa w tekście i jej znak w kolorze marki. */
 const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' } };
@@ -60,7 +61,7 @@ const PAGE = 100;
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
   const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
   const style = { '--color': color, color: kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined } as React.CSSProperties;
-  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', ollama: 'ollama' } as Record<string, Tool>)[name];
+  const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', ollama: 'ollama', 'llama.cpp': 'llamacpp' } as Record<string, Tool>)[name];
   // „OpenCode” bez „@” to program, ale gdy ktoś z zespołu tak się nazywa, dostaje kolor jego roli
   const member = kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name) : undefined;
   return (
@@ -140,7 +141,7 @@ function Quote({ reply, known }: { reply: Reply; known: Known }) {
 // memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
 export const Message = memo(function Message({ post, known, again, reply }: { post: Post; known: Known; again?: boolean; reply?: boolean }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
-  const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => post.text.startsWith(`@${a.name} `)) : undefined;
+  const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
   const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (

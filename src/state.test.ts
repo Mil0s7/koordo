@@ -659,3 +659,17 @@ test('kilku programistów pracuje naraz, a sprawdzenia idą raz po wszystkich', 
   assert.equal(dropped.checking, undefined);
   assert.equal(s.settle({ ...dropped, queue: [] }).checking?.job.author, 'Ala');
 });
+
+test('small model writes the hand-off as json with two objects', () => {
+  const out = s.sortOut('Hand-off.\n\n```json\n{"zlec":{"komu":"Ollama 2","zadanie":"page"}}\n\n{"commit": "Add page"}\n```', 'Ollama', 1);
+  assert.deepEqual([out.orders, out.commit, out.text], [[{ to: 'Ollama 2', text: 'page' }], 'Add page', 'Hand-off.']);
+  const own = '```json\n{"name":"app","commit":"abc"}\n```';
+  assert.equal(s.sortOut(own, 'Ollama', 1).text, own);
+});
+
+test('Polish quote inside a hand-off does not break it, other broken JSON is reported', () => {
+  const ok = s.sortOut('```koordo\n{"zlec":{"komu":"B","zadanie":"zachowaj „ollama" i \\"Z\\""}}\n```', 'A', 1);
+  assert.deepEqual([ok.orders, ok.broken], [[{ to: 'B', text: 'zachowaj „ollama” i "Z"' }], false]);
+  assert.equal(s.sortOut('```koordo\n{"zlec":{"komu":"B","zadanie":"a "b" c"}}\n```', 'A', 1).broken, true);
+});
+

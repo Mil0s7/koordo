@@ -155,11 +155,11 @@ export function App() {
         }),
       );
     s.TOOLS.forEach(check);
-    // Ollamę i jej modele uruchamia się i pobiera obok działającego Koordo
-    const ollama = () => void check('ollama');
-    window.addEventListener('focus', ollama);
+    // Ollamę i llama-server uruchamia się obok działającego Koordo
+    const local = () => (['ollama', 'llamacpp'] as const).forEach(check);
+    window.addEventListener('focus', local);
     return () => {
-      window.removeEventListener('focus', ollama);
+      window.removeEventListener('focus', local);
       void unlisten.then((stop) => stop());
     };
   }, []);

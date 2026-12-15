@@ -14,9 +14,12 @@ import context7 from './logos/context7.svg';
 /** `original` pusty = nowa rola */
 export type RoleDraft = { original?: string; name: string; instructions: string };
 
-/** Dlaczego dostawcy nie da się teraz wybrać. */
+// lokalne serwery się nie logują; wybrać można zawsze, a gdy serwer nie działa, powie o tym błąd przy starcie
+const local = (tool: s.Tool) => tool === 'ollama' || tool === 'llamacpp';
+
+/** Dopisek przy dostawcy, do którego trzeba się zalogować. */
 const unavailable = (tool: s.Tool) =>
-  tool === 'ollama' ? t(' (not running or no model)', ' (nie działa albo brak modelu)', ' (apagada o sin modelo)') : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
+  local(tool) ? '' : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
 
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
   return s.TOOLS.map((tool) => {
@@ -25,7 +28,7 @@ export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c
     return {
       label: s.TITLES[tool] + note,
       tool,
-      disabled: !account?.loggedIn,
+      disabled: !local(tool) && !account?.loggedIn,
       onClick: () =>
         change({ ...config, agents: [...config.agents, { name: s.freeName(config, s.TITLES[tool]), tool, model: '', effort: '', role }] }),
     };
@@ -87,7 +90,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
             label: s.TITLES[tool] + note,
             tool,
             checked: agent.tool === tool,
-            disabled: agent.tool !== tool && !other?.loggedIn,
+            disabled: agent.tool !== tool && !local(tool) && !other?.loggedIn,
             onClick: () => change(s.switchTool(config, agent, tool)),
           };
         }),
@@ -164,7 +167,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
     const about = working
       ? (chat.steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…'))
       : account && !account.loggedIn
-        ? t('not signed in', 'niezalogowany', 'sin sesión')
+        ? unavailable(agent.tool).replace(/^ \(|\)$/g, '')
         : !account
           ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
           : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny', 'modelo predeterminado'), agent.effort].filter(Boolean).join(' · ');
