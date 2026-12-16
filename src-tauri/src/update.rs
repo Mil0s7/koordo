@@ -41,6 +41,18 @@ fn latest() -> Result<(String, String), String> {
     pick(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| tr("Could not read the latest release from GitHub.", "Nie udało się odczytać najnowszego wydania z GitHuba.", "No se pudo leer la última versión desde GitHub.").to_string())
 }
 
+/// Opis wydania: bez wersji najnowszego, z wersją tego o takim numerze.
+pub fn notes(version: Option<&str>) -> Result<String, String> {
+    let tail = match version {
+        Some(v) if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.') => format!("tags/v{v}"),
+        Some(v) => return Err(v.to_string()),
+        None => "latest".into(),
+    };
+    let out = hidden("curl").args(["-sfL", "--max-time", "15", "-A", "Koordo", &format!("https://api.github.com/repos/Mil0s7/koordo/releases/{tail}")]).output().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    Ok(v["body"].as_str().unwrap_or_default().replace('\r', ""))
+}
+
 fn newer(latest: &str, current: &str) -> bool {
     let parts = |v: &str| v.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
     parts(latest) > parts(current)

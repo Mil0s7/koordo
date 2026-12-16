@@ -43,12 +43,13 @@ type Props = {
   select: (name: string) => void;
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
+  openWorkflow: () => void;
   server?: s.Server;
   openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void;
   toggleServer: (running: boolean) => void;
 };
 
-export function Team({ project, accounts, change, select, openMenu, editRole, server, toggleServer, openCard }: Props) {
+export function Team({ project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
   const { config } = project;
 
   // wyłącza je checkbox na karcie recenzji, a tu można włączyć z powrotem
@@ -213,7 +214,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
           {free.map(member)}
         </section>
       )}
-      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} />
+      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openWorkflow={openWorkflow} />
       <Skills folder={config.folder} />
     </aside>
   );
@@ -222,27 +223,19 @@ export function Team({ project, accounts, change, select, openMenu, editRole, se
 /** Sama domena do podpisu wiersza: bez https i ukośnika na końcu. */
 const host = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
-const ICONS = {
-  manage: <path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 3a1.5 1.5 0 100 3 1.5 1.5 0 000-3zM5.5 10a1.5 1.5 0 100 3 1.5 1.5 0 000-3z" />,
-  // puls: sprawdzenie, czy są błędy
-  pulse: <path d="M1.5 8h3l2-5 3 10 2-5h3" />,
-  // rakieta: wdrożenie
-  deploy: <path d="M8 1.8c2.2 1.2 3.4 3.4 3.4 6V11H4.6V7.8c0-2.6 1.2-4.8 3.4-6zM4.6 9.5l-1.8 2 1.8.3M11.4 9.5l1.8 2-1.8.3M8 12.8v1.6M8 5.3a1 1 0 100 2 1 1 0 000-2z" />,
-  // strzałka do drzwi: logowanie i łączenie z kontem
-  connect: <path d="M6.5 3H3.5v10h3M7 8h6.5M10.5 5l3 3-3 3" />,
-};
+const playIcon = <path d="M4.5 3l9 5-9 5z" />;
 
 /** Akcja wiersza usługi jako ikona; opis w podpowiedzi i dla czytników ekranu. */
-function Act({ kind, label, onClick }: { kind: keyof typeof ICONS; label: string; onClick: () => void }) {
+function Act({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button className="act" title={label} aria-label={label} onClick={onClick}>
-      <svg viewBox="0 0 16 16">{ICONS[kind]}</svg>
+    <button type="button" className="act launch" title={label} aria-label={label} onClick={onClick}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">{playIcon}</svg>
     </button>
   );
 }
 
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
-function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer' | 'openCard'>) {
+function Mcp({ config, change, server, toggleServer, openCard, openWorkflow }: { config: s.Config; change: (c: s.Config) => void } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openWorkflow'>) {
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
   const [hosted, setHosted] = useState<string | null>(null);
@@ -314,22 +307,24 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
     };
   }, [config.folder]);
 
-  const toggle = (name: string) =>
-    change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
   const [more, setMore] = useState(false);
   const builtin = servers.filter((m) => m.builtin);
-  // wbudowane i z podłączonych integracji są włączone, dopóki nie ma „!nazwa”
-  const byDefault = (m: s.McpServer) => m.builtin || m.auto;
-  const isOn = (m: s.McpServer) => (byDefault(m) ? !config.mcp.includes(`!${m.name}`) : config.mcp.includes(m.name));
-  const flip = (m: s.McpServer) =>
-    byDefault(m) ? change({ ...config, mcp: [...config.mcp.filter((n) => n !== m.name && n !== `!${m.name}`), ...(isOn(m) ? [`!${m.name}`] : [])] }) : toggle(m.name);
   const cloudflare = site.config || !!site.turnstile;
   const resend = mail.prepared || mail.connected;
   if (!resend && !server && !repo && hosted === null && vercelUrl === null && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
   const hasProject = resend || server || repo || hosted !== null || vercelUrl !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
     <section className="services">
-      <h3>{t('Project', 'Projekt', 'Proyecto')}</h3>
+      <h3>
+        {t('Project', 'Projekt', 'Proyecto')}
+        <button type="button" className="dots-menu" title={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-label={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-haspopup="dialog" onClick={openWorkflow}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="19" cy="12" r="1.8" />
+          </svg>
+        </button>
+      </h3>
       {server && (
         <div className="mcp repo" title={server.error ?? `npm run ${server.script}`}>
           <span className="service">
@@ -359,7 +354,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             onClick={() => toggleServer(server.running)}
           >
             <svg viewBox="0 0 16 16">
-              {server.running ? <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /> : <path d="M4.5 3l9 5-9 5z" />}
+              {server.running ? <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /> : playIcon}
             </svg>
           </button>
         </div>
@@ -375,7 +370,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             </span>
           </span>
           <Web url={`https://github.com/${repo}`} />
-          <Act kind="manage" label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('github')} />
+          <Act label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('github')} />
         </div>
       )}
       {(hosted !== null || vercelUrl !== null) && (
@@ -388,7 +383,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             </span>
           </span>
           {vercelUrl && <Web url={vercelUrl} />}
-          <Act kind={vercelUrl === null ? 'deploy' : 'manage'} label={vercelUrl === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('vercel')} />
+          <Act label={vercelUrl === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('vercel')} />
         </div>
       )}
       {railway !== null && (
@@ -401,7 +396,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             </span>
           </span>
           {railway && <Web url={railway} />}
-          <Act kind={railway ? 'manage' : 'deploy'} label={railway ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Deploy', 'Wdróż', 'Desplegar')} onClick={() => openCard('railway')} />
+          <Act label={railway ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Deploy', 'Wdróż', 'Desplegar')} onClick={() => openCard('railway')} />
         </div>
       )}
       {sentry !== null && (
@@ -414,7 +409,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             </span>
           </span>
           {sentry.org && <Web url={`https://sentry.io/organizations/${sentry.org}/issues/`} />}
-          <Act kind="pulse" label={t('Check errors', 'Sprawdź błędy', 'Ver errores')} onClick={() => openCard('sentry')} />
+          <Act label={t('Check errors', 'Sprawdź błędy', 'Ver errores')} onClick={() => openCard('sentry')} />
         </div>
       )}
       {cloudflare && (
@@ -426,10 +421,12 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{!site.config ? 'Turnstile' : site.url === null ? t('not deployed', 'niewdrożone', 'sin desplegar') : site.url ? host(site.url) : t('deployed', 'wdrożone', 'desplegado')}</small>
             </span>
           </span>
-          {/* sama integracja: nie ma czego wdrażać, więc zostaje link do panelu */}
           {!site.config && <Web url="https://dash.cloudflare.com/?to=/:account/turnstile" />}
           {site.url && <Web url={site.url} />}
-          {site.config && <Act kind={site.url === null ? 'deploy' : 'manage'} label={site.url === null ? t('Deploy', 'Wdróż', 'Desplegar') : t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('cloud')} />}
+          <Act
+            label={t('Open Cloudflare in chat', 'Otwórz Cloudflare w czacie', 'Abrir Cloudflare en el chat')}
+            onClick={() => openCard('cloud')}
+          />
         </div>
       )}
       {(base.prepared || base.linked) && (
@@ -442,7 +439,7 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
             </span>
           </span>
           {base.linked && <Web url={`https://supabase.com/dashboard/project/${base.linked.id}`} />}
-          <Act kind={base.linked ? 'manage' : 'connect'} label={base.linked ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('supabase')} />
+          <Act label={base.linked ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('supabase')} />
         </div>
       )}
       {resend && (
@@ -454,30 +451,13 @@ function Mcp({ config, change, server, toggleServer, openCard }: { config: s.Con
               <small>{mail.connected ? t('e-mail', 'e-maile', 'correo') : t('not connected', 'niepołączone', 'sin conectar')}</small>
             </span>
           </span>
-          <Act kind={mail.connected ? 'manage' : 'connect'} label={mail.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('resend')} />
+          <Web url="https://resend.com/emails" />
+          <Act label={mail.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('resend')} />
         </div>
       )}
     </section>
   ) : null;
-  const row = (m: s.McpServer) => {
-    const service = s.serviceOf(m);
-    return (
-      <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.', 'Activado: Claude usa Claude in Chrome (tu Chrome, con tus sesiones); los demás usan un navegador Playwright aparte.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.', 'Activado: los agentes pueden usar todas sus herramientas, incluidas las que cambian cosas.')}`}>
-        <span className="service">{s.isBrowser(m) ? (
-          <svg className="globe" viewBox="0 0 16 16">
-            <circle cx="8" cy="8" r="6.4" />
-            <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
-            <path d="M1.6 8h12.8" />
-          </svg>
-        ) : m.name === 'context7' && m.builtin ? <img src={context7} alt="" /> : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
-        <span className="who">
-          <b>{s.serverTitle(m)}</b>
-          <small>{s.categoryOf(m)}</small>
-        </span>
-        <input type="checkbox" role="switch" checked={isOn(m)} onChange={() => flip(m)} />
-      </label>
-    );
-  };
+  const row = mcpRow({ config, change });
   const mcp = servers.length > 0 ? (
     <section className="services">
       <h3>
@@ -550,12 +530,70 @@ function Skills({ folder }: { folder: string }) {
   );
 }
 
+type McpProps = { config: s.Config; change: (c: s.Config) => void };
+
+function McpPage({ config, change }: McpProps) {
+  const [servers, setServers] = useState<s.McpServer[] | null>();
+  useEffect(() => {
+    let stale = false;
+    invoke<s.McpServer[]>('mcp_servers', { folder: config.folder })
+      .then((list) => !stale && setServers(list), () => !stale && setServers(null));
+    return () => { stale = true; };
+  }, [config.folder]);
+
+  const row = mcpRow({ config, change });
+  const group = (title: string, list: s.McpServer[]) => list.length > 0 && (
+    <section>
+      <h3>{title}</h3>
+      {list.map(row)}
+    </section>
+  );
+  return (
+    <div className="scroll mcp-page">
+      {servers === undefined && <p>{t('Loading…', 'Ładowanie…', 'Cargando…')}</p>}
+      {servers === null && <p className="error">{t('Could not load MCP servers.', 'Nie udało się wczytać serwerów MCP.', 'No se pudieron cargar los servidores MCP.')}</p>}
+      {servers?.length === 0 && <p>{t('No MCP servers', 'Brak serwerów MCP', 'Sin servidores MCP')}</p>}
+      {servers && group(t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin))}
+      {servers && group(t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas'), servers.filter((m) => m.builtin))}
+    </div>
+  );
+}
+
+function mcpRow({ config, change }: McpProps) {
+  const toggle = (name: string) =>
+    change({ ...config, mcp: config.mcp.includes(name) ? config.mcp.filter((n) => n !== name) : [...config.mcp, name] });
+  // wbudowane i z podłączonych integracji są włączone, dopóki nie ma „!nazwa”
+  const byDefault = (m: s.McpServer) => m.builtin || m.auto;
+  const isOn = (m: s.McpServer) => (byDefault(m) ? !config.mcp.includes(`!${m.name}`) : config.mcp.includes(m.name));
+  const flip = (m: s.McpServer) =>
+    byDefault(m) ? change({ ...config, mcp: [...config.mcp.filter((n) => n !== m.name && n !== `!${m.name}`), ...(isOn(m) ? [`!${m.name}`] : [])] }) : toggle(m.name);
+  return (m: s.McpServer) => {
+    const service = s.serviceOf(m);
+    return (
+      <label className="mcp" key={m.name} title={s.isBrowser(m) ? t('On: Claude uses Claude in Chrome (your Chrome, with your sign-ins), the others use a separate Playwright browser.', 'Włączona: Claude używa Claude in Chrome (Twój Chrome, z Twoimi logowaniami), pozostali osobnej przeglądarki Playwright.', 'Activado: Claude usa Claude in Chrome (tu Chrome, con tus sesiones); los demás usan un navegador Playwright aparte.') : `MCP: ${m.target}\n\n${t('On: agents may use all of its tools, including the ones that change things.', 'Włączony: agenci mogą używać wszystkich jego narzędzi, także tych, które coś zmieniają.', 'Activado: los agentes pueden usar todas sus herramientas, incluidas las que cambian cosas.')}`}>
+        <span className="service">{s.isBrowser(m) ? (
+          <svg className="globe" viewBox="0 0 16 16">
+            <circle cx="8" cy="8" r="6.4" />
+            <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
+            <path d="M1.6 8h12.8" />
+          </svg>
+        ) : m.name === 'context7' && m.builtin ? <img src={context7} alt="" /> : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
+        <span className="who">
+          <b>{s.serverTitle(m)}</b>
+          <small>{s.categoryOf(m)}</small>
+        </span>
+        <input type="checkbox" role="switch" checked={isOn(m)} onChange={() => flip(m)} />
+      </label>
+    );
+  };
+}
+
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ draft, config, host, change, close }: { draft: RoleDraft; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void }) {
-  const [flow, setFlow] = useState(false);
+export function RoleWindow({ draft, config, host, change, close }: { draft?: RoleDraft; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void }) {
+  const [page, setPage] = useState<'role' | 'workflow' | 'mcp'>(draft ? 'role' : 'workflow');
   const blank = { original: undefined, name: '', instructions: '' };
-  const [roles, setRoles] = useState<RoleDraft[]>(() => [...config.roles.map((r) => ({ ...r, original: r.name })), ...(draft.original ? [] : [blank])]);
-  const [at, setAt] = useState(() => (draft.original ? config.roles.findIndex((r) => r.name === draft.original) : config.roles.length));
+  const [roles, setRoles] = useState<RoleDraft[]>(() => [...config.roles.map((r) => ({ ...r, original: r.name })), ...(draft && !draft.original ? [blank] : [])]);
+  const [at, setAt] = useState(() => (draft?.original ? config.roles.findIndex((r) => r.name === draft.original) : config.roles.length));
   const [error, setError] = useState('');
   const role = roles[at];
   const edit = (part: Partial<RoleDraft>) => setRoles(roles.map((r, i) => (i === at ? { ...r, ...part } : r)));
@@ -566,6 +604,7 @@ export function RoleWindow({ draft, config, host, change, close }: { draft: Role
   const title = (r: RoleDraft) => (r.name.trim() ? s.roleLabel(r.name) : t('New role', 'Nowa rola', 'Nuevo rol'));
   const save = (e: React.FormEvent) => {
     e.preventDefault();
+    if (page !== 'role') return;
     // dodana i niewypełniona rola po prostu znika
     const next = s.editRoles(config, roles.filter((r) => r.original || r.name.trim() || r.instructions.trim()));
     const problem = s.checkConfig(next);
@@ -577,30 +616,33 @@ export function RoleWindow({ draft, config, host, change, close }: { draft: Role
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <nav>
-          <button type="button" className={flow ? 'on' : ''} onClick={() => setFlow(true)}>
-            {t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')}
-          </button>
           <h3>{t('Roles', 'Role', 'Roles')}</h3>
           {roles.map((r, i) => (
-            <button type="button" key={i} className={!flow && i === at ? 'on' : ''} onClick={() => (setFlow(false), setAt(i))}>
+            <button type="button" key={i} className={page === 'role' && i === at ? 'on' : ''} onClick={() => (setPage('role'), setAt(i))}>
               <i style={{ background: s.ROLE_COLORS[i % s.ROLE_COLORS.length] }} />
               {title(r)}
             </button>
           ))}
-          <button type="button" onClick={() => (setFlow(false), add())}>
+          <button type="button" onClick={() => (setPage('role'), add())}>
             {t('+ New role', '+ Nowa rola', '+ Nuevo rol')}
+          </button>
+          <button type="button" className={page === 'workflow' ? 'workflow-link on' : 'workflow-link'} onClick={() => setPage('workflow')}>
+            {t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')}
+          </button>
+          <button type="button" className={page === 'mcp' ? 'on' : ''} onClick={() => setPage('mcp')}>
+            MCP
           </button>
         </nav>
         <div className="page">
           <header>
-            <span>{flow ? t('Workflow', 'Przepływ pracy', 'Flujo de trabajo') : title(role)}</span>
+            <span>{page === 'mcp' ? 'MCP' : page === 'workflow' ? t('Workflow', 'Przepływ pracy', 'Flujo de trabajo') : title(role)}</span>
             <button type="button" className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               <svg viewBox="0 0 24 24">
                 <path d="M6 6l12 12M18 6L6 18" />
               </svg>
             </button>
           </header>
-          {flow ? <Workflow config={config} host={host} /> : <div className="scroll">
+          {page === 'mcp' ? <McpPage config={config} change={change} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />

@@ -1,6 +1,7 @@
 // Karta Railway w czacie, jak Vercel: logowanie i wdrożenie po Twoim kliknięciu. Wymaga zainstalowanego CLI Railway.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { IntegrationCard } from './IntegrationCard.tsx';
 import { CliAccount, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -17,7 +18,6 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
   const [url, setUrl] = useState<string | null>(null);
   const [doing, setDoing] = useState<Step | ''>('');
   const [failed, setFailed] = useState<{ step: Step; log: string }>();
-  const card = useRef<HTMLElement>(null);
   const [chosen, use] = useAccount('railway', folder);
 
   useEffect(() => {
@@ -25,9 +25,6 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
     Promise.all([invoke<Status>('railway_status', { folder }), invoke<string | null>('railway', { folder })]).then(([found, site]) => (setStatus(found), setUrl(site || null)));
   }, [folder]);
 
-  useLayoutEffect(() => {
-    card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, url, doing, failed]);
 
   const run = (step: Step, action: () => Promise<void>) => {
     setDoing(step);
@@ -55,13 +52,13 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
     });
 
   return (
-    <article className="message" data-card="railway" ref={card}>
+    <article className="message" data-card="railway">
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <IntegrationCard>
           <div className="title">
             <Mark service="railway" />
             Railway
@@ -119,7 +116,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
 
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
-        </div>
+        </IntegrationCard>
       </div>
     </article>
   );

@@ -1,6 +1,7 @@
 // Karta Sentry w czacie: logowanie tokenem i sprawdzanie błędów projektu; wynik ląduje na czacie.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { IntegrationCard } from './IntegrationCard.tsx';
 import { CliAccount } from './Account.tsx';
 import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -10,7 +11,7 @@ import { Menu, type MenuState } from './Menu.tsx';
 import type { SentryIssue } from './state.ts';
 
 type Choice = { org: string; project: string; name: string; all: boolean };
-type Status = { loggedIn: boolean; project: string | null; error: string | null; readOnly: boolean };
+type Status = { loggedIn: boolean; project: string | null; error: string | null; readOnly: boolean; loginMethods?: string[] };
 const key = (c: Choice) => `${c.org}/${c.project}`;
 
 export function Sentry({ folder, busy, close }: { folder: string; busy: boolean; close: () => void }) {
@@ -21,11 +22,13 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
   // „Napraw”: zlecone, a potem zespół pracuje; po pracy sami czytamy błędy jeszcze raz
   const [fixing, setFixing] = useState<'' | 'sent' | 'working'>('');
   const spinning = doing === 'look' || fixing !== '';
+  // po udanym „Napraw” przycisk to pokazuje, dopóki nie sprawdzisz od nowa
+  const [repaired, setRepaired] = useState(false);
+  const fixed = repaired && found?.length === 0;
   const [choices, setChoices] = useState<Choice[]>();
   const [pick, setPick] = useState<string[]>([]);
   const [changing, setChanging] = useState(false);
   const [menu, setMenu] = useState<MenuState>();
-  const card = useRef<HTMLElement>(null);
 
   const read = () => invoke<Status>('sentry_status', { folder }).then(setStatus);
   useEffect(() => void read(), [folder]);
@@ -41,9 +44,6 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
       setPick((same.length ? same : list.slice(0, 1)).map(key));
     }, (e) => (setChoices([]), setError(String(e))));
   }, [status?.loggedIn, status?.project, changing, folder]);
-  useLayoutEffect(() => {
-    card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, error, found]);
 
   const login = () => {
     setDoing('login');
@@ -78,6 +78,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
     invoke<SentryIssue[]>('sentry_issues', { folder })
       .then((issues) => {
         setFound(issues);
+        setRepaired(false);
         window.dispatchEvent(new CustomEvent('sentry', { detail: { folder, issues } }));
       })
       .catch((e) => setError(String(e)))
@@ -90,7 +91,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
     if (fixing === 'working' && !busy) {
       // bez wiadomości na czacie: wystarczy, że wiersz w karcie pokaże nową liczbę
       void invoke<SentryIssue[]>('sentry_issues', { folder })
-        .then(setFound, (e) => setError(String(e)))
+        .then((issues) => (setFound(issues), setRepaired(true)), (e) => setError(String(e)))
         .finally(() => setFixing(''));
     }
     // gdyby zlecenie nie ruszyło (np. zespół bez agentów), kółko nie kręci się w nieskończoność
@@ -100,13 +101,13 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
   }, [fixing, busy, folder]);
 
   return (
-    <article className="message" data-card="sentry" ref={card}>
+    <article className="message" data-card="sentry">
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <IntegrationCard>
           <div className="title">
             <Mark service="sentry" />
             Sentry
@@ -120,6 +121,10 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
           ) : status.loggedIn ? (
             // bez pytania „Użyj tego”: tu tylko czytamy, więc zalogowane konto wystarcza
             <CliAccount service="sentry" folder={folder} chosen use={() => {}} changed={() => void read()}>
+              {!!status.loginMethods?.length && (
+                <Row state="done" text={t('Available sign-in methods', 'Dostępne metody logowania', 'Métodos de acceso disponibles') + ': ' +
+                  status.loginMethods.map(method => method === 'password' ? t('Password', 'Hasło', 'Contraseña') : method).join(', ')} />
+              )}
               {status.readOnly &&
                 (doing === 'login' ? (
                   <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
@@ -165,8 +170,8 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
               {status.project && !changing && (
                 <Row state={error || found?.length ? 'failed' : found === undefined ? 'wait' : 'done'} text={found === undefined ? t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver') : `${t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver')}: ${found.length}`}>
                   {/* w trakcie zamiast napisu kręci się kółko; napis zostaje niewidoczny, żeby przycisk nie zmieniał szerokości */}
-                  <button className={spinning ? 'action spinning' : 'action'} disabled={spinning} aria-busy={spinning} onClick={found?.length ? fix : look}>
-                    {found?.length ? t('Fix', 'Napraw', 'Arreglar') : found === undefined ? t('Check', 'Sprawdź', 'Comprobar') : t('Check again', 'Sprawdź ponownie', 'Comprobar de nuevo')}
+                  <button className={spinning ? 'action spinning' : fixed ? 'action fixed' : 'action'} disabled={spinning} aria-busy={spinning} onClick={found?.length ? fix : look}>
+                    {fixed ? t('Fixed', 'Naprawione', 'Arreglado') : found?.length ? t('Fix', 'Napraw', 'Arreglar') : found === undefined ? t('Check', 'Sprawdź', 'Comprobar') : t('Check again', 'Sprawdź ponownie', 'Comprobar de nuevo')}
                   </button>
                 </Row>
               )}
@@ -185,7 +190,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
           )}
 
           {error && <pre>{error}</pre>}
-        </div>
+        </IntegrationCard>
         {menu && <Menu menu={{ ...menu, items }} close={() => setMenu(undefined)} />}
       </div>
     </article>

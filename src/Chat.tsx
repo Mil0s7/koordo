@@ -416,6 +416,8 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef(true);
+  const [unread, setUnread] = useState(0);
+  const postCount = useRef(project.posts.length);
   const to = project.selected;
   const [replies, setReplies] = useState<Record<string, Reply | undefined>>({});
   const replying = replies[project.config.folder];
@@ -434,11 +436,11 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   });
   // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
   const CARDS = {
-    cloud: () => <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto === 'Cloudflare'} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />,
+    cloud: () => <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto === 'Cloudflare'} mcpEnabled={project.config.mcp.includes('cloudflare')} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />,
     vercel: () => <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />,
     sentry: () => <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking || (!project.paused && project.queue.length > 0)} close={() => closeCard('sentry')} />,
     railway: () => <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />,
-    resend: () => <Resend key={`re ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('resend')} />,
+    resend: () => <Resend key={`re ${project.config.folder}`} folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!resend')} close={() => closeCard('resend')} />,
     supabase: () => <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />,
     github: () => <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />,
   };
@@ -471,7 +473,16 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   // trzymamy się dołu, dopóki sam nie przewiniesz w górę
   useLayoutEffect(() => {
     bottom.current = true;
+    setUnread(0);
+    postCount.current = project.posts.length;
   }, [project.config.folder, project.channel]);
+  useEffect(() => {
+    const added = Math.max(0, project.posts.length - postCount.current);
+    postCount.current = project.posts.length;
+    if (!added) return;
+    if (bottom.current) scroll.current!.scrollTop = scroll.current!.scrollHeight;
+    else setUnread((count) => count + added);
+  }, [project.posts.length]);
   useLayoutEffect(() => {
     if (bottom.current) scroll.current!.scrollTop = scroll.current!.scrollHeight;
   });
@@ -507,6 +518,19 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
         <span className="hash">#</span>
         {t('general', 'ogólny', 'general')}
       </div>
+      {unread > 0 && (
+        <button
+          className="new-messages"
+          onClick={() => {
+            bottom.current = true;
+            setUnread(0);
+            scroll.current!.scrollTop = scroll.current!.scrollHeight;
+          }}
+        >
+          {t(`${unread} new messages`, `${unread} nowych wiadomości`, `${unread} mensajes nuevos`)}
+          <span>{t('Jump to present', 'Przejdź do najnowszych', 'Ir a lo más reciente')} ↓</span>
+        </button>
+      )}
       <div
         className="messages"
         ref={scroll}
@@ -568,10 +592,17 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
           </article>
         )}
         {project.checking && (
-          <div className="checking">
-            <span className="dots"><i /><i /><i /></span>
-            <span className="shimmer">{t('koordo is checking the work of', 'koordo sprawdza pracę:', 'koordo está comprobando el trabajo de')} {project.checking.job.author}</span>
-          </div>
+          <article className="message">
+            <Avatar name="koordo" color="" />
+            <div className="body">
+              <header>
+                <strong>koordo</strong>
+              </header>
+              <div className="card cloud">
+                <Row state="now" text={<>{t('Checking the work of', 'Sprawdzam pracę:', 'Comprobando el trabajo de')} <strong style={{ color: agentColor(project.config, project.checking.job.author) }}>{project.checking.job.author}</strong></>} />
+              </div>
+            </div>
+          </article>
         )}
         {
           working.map((a) => (

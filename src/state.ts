@@ -315,7 +315,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: true }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -1094,7 +1094,7 @@ export function ciResult(project: Project, sha: string, result: Ci, now: number)
   return waiting.restored ? pause(fix, [coder.name], now) : fix;
 }
 
-export type FlowNode = { id: string; title: string; sub: string; x: number; y: number; color?: string };
+export type FlowNode = { id: string; title: string; sub: string; x: number; y: number; color?: string; tool?: Tool; service?: Service };
 export type FlowEdge = { from: string; to: string; label?: string; back?: 'left' | 'right' };
 
 /** Droga zadania w tym zespole, do narysowania: te same reguły co `applyEvent`, `checked` i `ciResult`. */
@@ -1107,7 +1107,7 @@ export function workflow(config: Config, host?: Host, sentry = false): { nodes: 
     row++;
     return items.map((item) => item.id);
   };
-  const node = (a: Agent) => ({ id: a.name, title: a.name, sub: roleLabel(a.role) || t('no role', 'bez roli', 'sin rol'), color: agentColor(config, a.name) });
+  const node = (a: Agent) => ({ id: a.name, title: a.name, sub: roleLabel(a.role) || t('no role', 'bez roli', 'sin rol'), color: agentColor(config, a.name), tool: a.tool });
   const link = (from: string[], to: string[], label?: string) => from.forEach((a) => to.forEach((b, i) => edges.push({ from: a, to: b, ...(i === 0 && { label }) })));
 
   const lead = config.agents.find((a) => a.role === config.roles[0]?.name) ?? config.agents[0];
@@ -1131,10 +1131,10 @@ export function workflow(config: Config, host?: Host, sentry = false): { nodes: 
   }
   step([{ id: 'ready', title: t('Ready', 'Gotowe', 'Listo'), sub: reviewer && coders.length ? t('summary after review', 'podsumowanie po recenzji', 'resumen tras la revisión') : t('summary for you', 'podsumowanie dla Ciebie', 'resumen para ti') }], reviewer && coders.length ? 'OK' : undefined);
   if (lead && coders.length) edges.push({ from: 'ready', to: lead.name, label: t('report', 'raport', 'informe'), back: 'right' });
-  step([{ id: 'github', title: 'GitHub', sub: t('you click “Send”', '„Wyślij” klikasz Ty', 'pulsas «Enviar» tú') }]);
-  if (host) step([{ id: 'host', title: host, sub: t('deploys by itself after push', 'wdraża się sam po pushu', 'se despliega solo tras el push') }]);
+  step([{ id: 'github', title: 'GitHub', service: 'github', sub: t('you click “Send”', '„Wyślij” klikasz Ty', 'pulsas «Enviar» tú') }]);
+  if (host) step([{ id: 'host', title: host, service: host === 'Cloudflare' ? 'cloudflare' : 'vercel', sub: t('deploys by itself after push', 'wdraża się sam po pushu', 'se despliega solo tras el push') }]);
   if (host && sentry) {
-    step([{ id: 'sentry', title: 'Sentry', sub: t('new errors after deployment', 'nowe błędy po wdrożeniu', 'errores nuevos tras desplegar') }]);
+    step([{ id: 'sentry', title: 'Sentry', service: 'sentry', sub: t('new errors after deployment', 'nowe błędy po wdrożeniu', 'errores nuevos tras desplegar') }]);
     if (lead) edges.push({ from: 'sentry', to: lead.name, label: t('“Fix”: is it serious?', '„Napraw”: czy to poważne?', '«Arreglar»: ¿es grave?'), back: 'left' });
   }
   if (coders.length) edges.push({ from: 'github', to: coders[0].name, label: t('tests failed', 'testy padły', 'pruebas fallidas'), back: 'left' });
@@ -1301,4 +1301,12 @@ export function removeProject(state: State, index: number): State {
   if (state.projects.length < 2) return state;
   const current = state.current >= index ? Math.max(0, state.current - 1) : state.current;
   return { projects: state.projects.filter((_, i) => i !== index), current };
+}
+
+/** Część opisu wydania w danym języku: angielski stoi na wierzchu, pozostałe w `<details>`. Bez listy zmian: ''. */
+export function notesFor(body: string, lang: 'en' | 'pl' | 'es'): string {
+  const summary = { en: '', pl: 'Polski', es: 'Español' }[lang];
+  const own = summary && new RegExp(`<summary><b>${summary}</b></summary>([\\s\\S]*?)</details>`).exec(body)?.[1];
+  const notes = (own || body.split('<details>')[0].split(/^---\s*$/m)[0]).trim();
+  return /^#{2,3} /m.test(notes) ? notes : '';
 }

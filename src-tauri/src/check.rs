@@ -63,6 +63,19 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
 
 /// `ci` wyłącza pytania w terminalu; logowanie musi działać bez tego.
 pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration) -> Check {
+    run_command(folder, program, args, ci, limit, false)
+}
+
+/// Pełne stdout dla odpowiedzi JSON. Diagnostyka ze stderr pozostaje osobno.
+pub fn run_json(folder: &Path, program: &str, args: &[&str], limit: Duration) -> Option<serde_json::Value> {
+    let result = run_command(folder, program, args, false, limit, true);
+    if !result.ok {
+        return None;
+    }
+    serde_json::from_str(result.output.trim()).ok()
+}
+
+fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration, stdout_only: bool) -> Check {
     let name = args.last().map(|a| a.to_string()).unwrap_or_default();
     let name = if program == "cargo" { format!("cargo {name}") } else { name };
     let fail = |output: String| Check { name: name.clone(), ok: false, output };
@@ -100,7 +113,12 @@ pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duratio
         engine::kill_tree(&mut child);
         return fail(engine::tr("Did not finish in time.", "Nie skończyło się na czas.", "No terminó a tiempo.").into());
     };
-    let all = out.join().unwrap_or_default() + &err.join().unwrap_or_default();
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
+    if stdout_only {
+        return Check { name, ok: status.success(), output: stdout };
+    }
+    let all = stdout + &stderr;
     let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
     let output = lines[lines.len().saturating_sub(40)..].join("\n");
     Check { name, ok: status.success(), output }

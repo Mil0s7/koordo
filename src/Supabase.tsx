@@ -1,6 +1,7 @@
 // Karta Supabase w czacie: logowanie przez przeglądarkę z kodem, wybór istniejącego projektu albo założenie nowego, po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
-import { useLayoutEffect, useRef, useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import { IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -23,19 +24,17 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
   const [pick, setPick] = useState('');
   const [name, setName] = useState('');
   const [changing, setChanging] = useState(false);
-  // najpierw pytamy, które konto; dopiero potem projekt
-  const [chosen, use] = useAccount('supabase', folder);
+  const [accountSelected, use] = useAccount('supabase', folder);
+  const chosen = accountSelected || !!status?.linked;
   const [other, setOther] = useState(false);
   const [menu, setMenu] = useState<MenuState>();
-  const card = useRef<HTMLElement>(null);
 
   const read = () => invoke<Status>('supabase_status', { folder }).then(setStatus);
-  useEffect(() => {
-    read();
-  }, [folder]);
-  useLayoutEffect(() => {
-    card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, error, changing, other]);
+  const load = () => {
+    setError('');
+    void read().catch((e) => setError(String(e)));
+  };
+  useEffect(load, [folder]);
 
   const run = (step: 'login' | 'connect' | 'create', action: () => Promise<unknown>) => {
     setDoing(step);
@@ -77,13 +76,13 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
   const form = !!status && (!status.projects || other);
 
   return (
-    <article className="message" data-card="supabase" ref={card}>
+    <article className="message" data-card="supabase">
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <IntegrationCard>
           <div className="title">
             <Mark service="supabase" />
             Supabase
@@ -92,7 +91,11 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
             </button>
           </div>
 
-          {!status ? (
+          {!status && error ? (
+            <Row state="failed" text={t('Could not load Supabase', 'Nie udało się wczytać Supabase', 'No se pudo cargar Supabase')}>
+              <button className="action" onClick={load}>{t('Try again', 'Spróbuj ponownie', 'Reintentar')}</button>
+            </Row>
+          ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : status.projects && !form ? (
             <AccountRow name={status.account} chosen={chosen} use={use} other={() => setOther(true)} />
@@ -164,7 +167,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
             ))}
 
           {error && <pre>{error}</pre>}
-        </div>
+        </IntegrationCard>
         {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
       </div>
     </article>

@@ -1,13 +1,14 @@
 // Karta Cloudflare w czacie, jak kroki agenta: logowanie, konfiguracja i wdrożenie po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CliAccount, useAccount } from './Account.tsx';
+import { useEffect, useState } from 'react';
+import { IntegrationCard } from './IntegrationCard.tsx';
+import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-type Status = { config: boolean; loggedIn: boolean; url: string | null; connect: string | null };
+type Status = { config: boolean; turnstile: boolean; loggedIn: boolean; email: string | null; authType?: string | null; url: string | null; connect: string | null };
 type Deploy = { ok: boolean; url: string | null; log: string };
 type State = 'done' | 'now' | 'wait' | 'failed';
 
@@ -33,41 +34,58 @@ export function Row({ state, text, children }: { state: State; text: React.React
 }
 
 /** `busy`: agenci pracują, więc pliki mogą być w połowie zmiany. */
-export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: boolean; busy: boolean; close: () => void }) {
+export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: string; auto?: boolean; mcpEnabled: boolean; busy: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [doing, setDoing] = useState<'' | 'login' | 'deploy'>('');
   const [failed, setFailed] = useState<{ step: 'login' | 'deploy'; log: string }>();
-  const [guide, setGuide] = useState(false);
+  const [guide, setGuide] = useState<boolean>();
   // czy agenci dostaną narzędzia Cloudflare; `undefined`: jeszcze sprawdzam
   const [mcp, setMcp] = useState<boolean>();
-  const card = useRef<HTMLElement>(null);
-  const [chosen, use] = useAccount('cloudflare', folder);
+  const [refresh, setRefresh] = useState(0);
+  const [statusError, setStatusError] = useState('');
+  const [retryMcp, setRetryMcp] = useState(0);
+  const [accountSelected, use] = useAccount('cloudflare', folder);
+  const chosen = accountSelected || !!auto || mcpEnabled || !!status?.config || !!status?.turnstile;
 
   // po pracy agentów mógł pojawić się plik wrangler
   useEffect(() => {
-    invoke<Status>('cloud_status', { folder }).then(setStatus);
-  }, [folder, busy]);
+    if (doing === 'login') return;
+    setStatusError('');
+    let active = true;
+    invoke<Status>('cloud_status', { folder }).then(
+      (next) => {
+        if (!active) return;
+        setStatus(next);
+      },
+      (error) => {
+        if (active) {
+          setStatus(undefined);
+          setMcp(undefined);
+          setStatusError(String(error));
+        }
+      },
+    );
+    return () => { active = false; };
+  }, [folder, busy, refresh, doing === 'login']);
 
-  // zalogowany Cloudflare włącza agentom jego MCP
+  // Wybór konta na karcie włącza MCP. Otwarcie istniejącej integracji tylko pokazuje jej stan.
   useEffect(() => {
-    // agenci dostają MCP dopiero po wyborze konta
-    if (!status?.loggedIn || !chosen) return;
+    if (!status?.loggedIn || !accountSelected) return;
     window.dispatchEvent(new CustomEvent('cloud-signed-in', { detail: { folder } }));
     window.dispatchEvent(new Event('project-changed'));
-  }, [folder, status?.loggedIn, chosen]);
+  }, [folder, status?.loggedIn, accountSelected]);
 
-  const checkMcp = () => {
-    setMcp(undefined);
-    invoke<boolean>('cloud_mcp', { folder }).then(setMcp, () => setMcp(false));
-  };
+  const checkAccount = status?.loggedIn && chosen;
   useEffect(() => {
-    if (status?.loggedIn) checkMcp();
-  }, [folder, status?.loggedIn]);
+    if (!checkAccount) return;
+    let active = true;
+    setMcp(undefined);
+    invoke<boolean>('cloud_mcp', { folder }).catch(() => false).then((ok) => {
+      if (active) setMcp(ok);
+    });
+    return () => { active = false; };
+  }, [folder, checkAccount, status?.email, retryMcp]);
 
-  // karta rośnie sama, więc lista wiadomości o tym nie wie
-  useLayoutEffect(() => {
-    card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, doing, failed, guide, mcp]);
 
   const run = (step: 'login' | 'deploy', action: () => Promise<void>) => {
     setDoing(step);
@@ -76,11 +94,15 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
       .catch((error) => setFailed({ step, log: String(error) }))
       .finally(() => setDoing(''));
   };
-  const login = () =>
+  const login = () => {
+    setStatus(undefined);
+    setMcp(undefined);
+    setGuide(undefined);
     run('login', async () => {
       await invoke('cloud_login', { folder });
-      setStatus(await invoke<Status>('cloud_status', { folder }));
+      use();
     });
+  };
   const deploy = () =>
     run('deploy', async () => {
       const result = await invoke<Deploy>('cloud_deploy', { folder });
@@ -93,13 +115,13 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
     });
 
   return (
-    <article className="message" data-card="cloud" ref={card}>
+    <article className="message" data-card="cloud">
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <IntegrationCard>
           <div className="title">
             <Mark service="cloudflare" />
             Cloudflare
@@ -108,12 +130,18 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
             </button>
           </div>
 
-          {!status ? (
+          {doing === 'login' ? (
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+          ) : !status && statusError ? (
+            <Row state="failed" text={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
+              <button className="action" onClick={() => setRefresh((n) => n + 1)}>
+                {t('Try again', 'Spróbuj ponownie', 'Reintentar')}
+              </button>
+            </Row>
+          ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : status.loggedIn ? (
-            <CliAccount service="cloudflare" folder={folder} chosen={chosen} use={use} />
-          ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+            <AccountRow name={status.email ?? t('email unavailable', 'e-mail niedostępny', 'correo no disponible')} chosen={chosen} use={use} other={login} />
           ) : (
             <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
@@ -122,49 +150,60 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
             </Row>
           )}
 
-          {status?.loggedIn && chosen &&
+          {checkAccount && status?.authType && (
+            <Row state="done" text={`${t('CLI authorization', 'Autoryzacja CLI', 'Autorización CLI')}: ${status.authType}`} />
+          )}
+          {checkAccount &&
             (mcp === false ? (
               <Row state="failed" text={t('The Cloudflare MCP does not answer', 'MCP Cloudflare nie odpowiada', 'El MCP de Cloudflare no responde')}>
-                <button className="action" onClick={checkMcp}>
+                <button className="action" onClick={() => setRetryMcp((n) => n + 1)}>
                   {t('Check again', 'Sprawdź ponownie', 'Comprobar de nuevo')}
                 </button>
               </Row>
             ) : (
-              <Row state={mcp ? 'done' : 'now'} text={mcp ? t('Agents have the Cloudflare MCP', 'Agenci mają MCP Cloudflare', 'Los agentes tienen el MCP de Cloudflare') : t('Checking the MCP…', 'Sprawdzam MCP…', 'Comprobando el MCP…')} />
+              <Row state={mcp ? 'done' : 'now'} text={mcp ? t('Cloudflare MCP connected', 'Połączono z MCP Cloudflare', 'Conexión con MCP de Cloudflare establecida') : t('Checking the MCP…', 'Sprawdzam MCP…', 'Comprobando el MCP…')} />
             ))}
 
           {/* bez odpowiedzi nie wiemy, co już jest zrobione, więc nie zgadujemy */}
-          {status && (!status.loggedIn || chosen) && <>
+          {status?.turnstile && checkAccount && mcp !== undefined && (
+            <Row state="done" text={t('Turnstile detected in project', 'Wykryto Turnstile w projekcie', 'Turnstile detectado en el proyecto')} />
+          )}
+          {status && (!status.turnstile || status.config) && checkAccount && mcp !== undefined && <>
           {status.config ? (
             <Row state="done" text={t('Project is configured', 'Projekt skonfigurowany', 'El proyecto está configurado')} />
           ) : (
             <Row state={busy ? 'now' : 'wait'} text={t('The team prepares wrangler.jsonc', 'Zespół przygotuje wrangler.jsonc', 'El equipo prepara wrangler.jsonc')} />
           )}
 
-          {auto ? (
-            <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na', 'Se despliega solo cuando haces push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>} />
-          ) : (
-            status?.connect && (
-              <Row state="wait" text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na', 'Desplegar tras cada push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>}>
-                <button
-                  className="action"
-                  onClick={() => {
-                    if (guide) return void window.dispatchEvent(new CustomEvent('connected', { detail: { folder } }));
-                    setGuide(true);
-                    invoke('open_url', { url: status.connect }).catch((error) => setFailed({ step: 'deploy', log: String(error) }));
-                  }}
-                >
-                  {guide ? t('Done', 'Gotowe', 'Hecho') : t('Turn on', 'Włącz', 'Activar')}
-                </button>
-              </Row>
-            )
+          {status.connect && (
+            <div className="row">
+              <label className="step">
+                <input type="checkbox" checked={!!auto} disabled={guide !== undefined} onChange={(e) => {
+                  const enable = e.currentTarget.checked;
+                  setFailed(undefined);
+                  setGuide(enable);
+                  void invoke('open_url', { url: status.connect }).catch((error) => {
+                    setGuide(undefined);
+                    setFailed({ step: 'deploy', log: String(error) });
+                  });
+                }} />
+                <span>{t('Deploy after a GitHub push', 'Wdrażaj po pushu na GitHuba', 'Desplegar tras un push a GitHub')}</span>
+              </label>
+            </div>
           )}
-          {guide && !auto && (
-            <ol className="hint">
-              <li>Settings → Builds → Connect</li>
-              <li>{t('Pick this repository', 'Wybierz to repozytorium', 'Elige este repositorio')}</li>
-              <li>Build command: <code>npm run build</code></li>
-            </ol>
+          {guide !== undefined && status.connect && (
+            <div className="hint">
+              <p>{guide
+                ? t('Connect this repository under Settings → Builds.', 'Połącz repozytorium w Settings → Builds.', 'Conecta el repositorio en Settings → Builds.')
+                : t('Disconnect the repository under Settings → Builds.', 'Odłącz repozytorium w Settings → Builds.', 'Desconecta el repositorio en Settings → Builds.')}</p>
+              <div className="row">
+                <button className="action" onClick={() => setGuide(undefined)}>{t('Cancel', 'Anuluj', 'Cancelar')}</button>
+                <button className="action" onClick={() => {
+                  window.dispatchEvent(new CustomEvent('connected', { detail: { folder, host: 'Cloudflare', enabled: guide } }));
+                  setGuide(undefined);
+                }}>{t('Confirm change', 'Potwierdź zmianę', 'Confirmar cambio')}</button>
+              </div>
+            </div>
           )}
 
           {doing === 'deploy' ? (
@@ -192,9 +231,10 @@ export function Cloud({ folder, auto, busy, close }: { folder: string; auto?: bo
 
           </>}
 
+          {statusError && <pre>{statusError}</pre>}
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
-        </div>
+        </IntegrationCard>
       </div>
     </article>
   );

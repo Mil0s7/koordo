@@ -56,6 +56,16 @@ pub fn logged_in() -> bool {
     load().refresh.is_some()
 }
 
+/// Klucz lokalnej etykiety, niezależny od odświeżania tokenu. Nie służy do autoryzacji.
+pub fn account_key() -> Option<String> {
+    let access = load().access?;
+    let payload = URL_SAFE_NO_PAD.decode(access.split('.').nth(1)?).ok()?;
+    let claims: Value = serde_json::from_slice(&payload).ok()?;
+    let user = claims["sub"].as_str().filter(|s| !s.is_empty())?;
+    let team = claims["team_id"].as_str().filter(|s| !s.is_empty())?;
+    Some(URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{user}\0{team}"))))
+}
+
 pub fn connected(folder: &Path) -> bool {
     let all = load();
     all.refresh.is_some() && all.folders.contains(folder.to_string_lossy().as_ref())
@@ -213,7 +223,7 @@ pub fn login_wait(folder: &Path) -> Result<(), String> {
     let attempt = ATTEMPT.load(Ordering::SeqCst);
     let pending = PENDING.lock().map_err(|e| e.to_string())?.take().ok_or_else(|| failed(""))?;
     let until = Instant::now() + Duration::from_secs(300);
-    let code = loop {
+    let (mut stream, answer) = loop {
         if Instant::now() > until || ATTEMPT.load(Ordering::SeqCst) != attempt {
             return Err(failed(""));
         }
@@ -225,17 +235,23 @@ pub fn login_wait(folder: &Path) -> Result<(), String> {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let mut line = String::new();
         let _ = BufReader::new(&stream).read_line(&mut line);
-        let found = answer(&line, &pending.state);
-        let text = match &found {
-            Some(Ok(_)) => tr("Done. You can return to koordo.", "Gotowe. Możesz wrócić do koordo.", "Listo. Puedes volver a koordo."),
-            _ => tr("Sign-in failed.", "Logowanie nie wyszło.", "El inicio de sesión falló."),
-        };
-        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n{text}");
-        if let Some(found) = found {
-            break found?;
+        if let Some(found) = answer(&line, &pending.state) {
+            break (stream, found);
         }
+        let _ = write!(stream, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
     };
-    let body = form(&[("grant_type", "authorization_code"), ("client_id", &pending.client), ("code", &code), ("redirect_uri", &pending.redirect), ("code_verifier", &pending.verifier)]);
+    let result = answer.and_then(|code| finish_login(folder, &pending, &code));
+    let text = if result.is_ok() {
+        tr("Resend connected. You can return to Koordo.", "Połączono z Resend. Możesz wrócić do Koordo.", "Resend conectado. Puedes volver a Koordo.")
+    } else {
+        tr("Sign-in failed. Return to Koordo.", "Logowanie nie powiodło się. Wróć do Koordo.", "El inicio de sesión falló. Vuelve a Koordo.")
+    };
+    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{text}");
+    result
+}
+
+fn finish_login(folder: &Path, pending: &Pending, code: &str) -> Result<(), String> {
+    let body = form(&[("grant_type", "authorization_code"), ("client_id", &pending.client), ("code", code), ("redirect_uri", &pending.redirect), ("code_verifier", &pending.verifier)]);
     let reply = post("token", "application/x-www-form-urlencoded", &body)?;
     let _held = STORE.lock().map_err(|e| e.to_string())?;
     let mut all = load();
@@ -244,6 +260,34 @@ pub fn login_wait(folder: &Path) -> Result<(), String> {
     }
     all.folders.insert(folder.to_string_lossy().into_owned());
     store(&all)
+}
+
+/// Pokazujemy tylko adres nadawcy, bez nazwy, komentarzy i pozostałych zmiennych.
+pub fn sender(folder: &Path) -> Option<String> {
+    for file in [".env.local", ".env"] {
+        let path = folder.join(file);
+        if path.is_symlink() || !path.is_file() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let Some(value) = text.lines().rev().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "RESEND_FROM_EMAIL").then_some(value.trim())
+        }) else { continue };
+        let value = value.trim_matches(['"', '\'']);
+        let address = match value.rsplit_once('<') {
+            Some((_, rest)) => rest.split_once('>')?.0.trim(),
+            None => value,
+        };
+        let (local, domain) = address.split_once('@')?;
+        if !local.is_empty() && local.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
+            && domain.contains('.') && domain.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+        {
+            return Some(address.to_owned());
+        }
+        return None;
+    }
+    None
 }
 
 /// Czy projekt wysyła przez Resend: paczka `resend` albo zmienna w `.env*`. Z plików `.env` czytamy tylko nazwy.

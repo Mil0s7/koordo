@@ -749,9 +749,7 @@ fn home_file(path: &str) -> String {
 /// Limity: cache Claude (pisze go linia statusu Claude Code) i ostatni wpis z logów Codex leżą na dysku,
 /// a OpenCode Go i Antigravity podają je tylko przez sieć.
 pub fn usage() -> (String, String, String, String) {
-    let mut logs = Vec::new();
-    newest_files(&home(".codex/sessions"), 6, &mut logs);
-    let codex = logs.iter().find_map(|log| last_limits(log)).unwrap_or_default();
+    let codex = codex_usage(&home(".codex/sessions"));
     (home_file(".claude/usage_cache.json"), codex, opencode_usage().unwrap_or_default(), agy_usage().unwrap_or_default())
 }
 
@@ -829,32 +827,85 @@ fn opencode_usage() -> Option<String> {
     Some(String::from_utf8_lossy(&child.wait_with_output().ok()?.stdout).into_owned())
 }
 
-/// Najnowsze pliki: foldery i nazwy Codex to daty, więc wystarczy sortować malejąco.
-fn newest_files(dir: &Path, max: usize, out: &mut Vec<std::path::PathBuf>) {
+// Nazwa pliku oznacza pocz?tek rozmowy. Wznowiona sesja mo?e mie? naj?wie?szy pomiar.
+struct CodexSample {
+    timestamp: String,
+    limits: Value,
+}
+
+struct SessionTail {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    sample: Option<CodexSample>,
+}
+
+type SessionCache = std::collections::HashMap<PathBuf, SessionTail>;
+
+fn codex_usage(dir: &Path) -> String {
+    static CACHE: std::sync::OnceLock<Mutex<SessionCache>> = std::sync::OnceLock::new();
+    let mut cache = CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+    let mut current = SessionCache::new();
+    collect_sessions(dir, &mut cache, &mut current);
+    *cache = current;
+    // Codex zapisuje znaczniki czasu w UTC z milisekundami.
+    cache.values().filter_map(|entry| entry.sample.as_ref())
+        .max_by_key(|sample| &sample.timestamp)
+        .map(|sample| json!({"payload": {"rate_limits": sample.limits}}).to_string())
+        .unwrap_or_default()
+}
+
+fn collect_sessions(dir: &Path, previous: &mut SessionCache, current: &mut SessionCache) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths.into_iter().rev() {
-        if out.len() >= max {
-            return;
-        }
-        if path.is_dir() {
-            newest_files(&path, max, out);
-        } else {
-            out.push(path);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            collect_sessions(&path, previous, current);
+        } else if meta.is_file() && path.extension().is_some_and(|ext| ext == "jsonl") {
+            // Na Windows czas modyfikacji otwartego pliku mo?e si? nie zmieni? a? do zamkni?cia.
+            // Dane katalogu mogą też podawać starą długość. Odczytujemy ją z uchwytu.
+            let Ok(file) = std::fs::File::open(&path) else { continue };
+            let Ok(meta) = file.metadata() else { continue };
+            let size = meta.len();
+            let modified = meta.modified().ok();
+            let old = previous.remove(&path);
+            let tail = match old {
+                Some(tail) if tail.size == size && tail.modified == modified => tail,
+                _ => SessionTail { size, modified, sample: last_limits(file, size) },
+            };
+            current.insert(path, tail);
         }
     }
 }
 
-/// Ostatnia linia z limitami w końcówce logu (cały bywa duży).
-fn last_limits(log: &Path) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(log).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(1 << 20))).ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
-    String::from_utf8_lossy(&tail).lines().rev().find(|l| l.contains(r#""rate_limits":{"#)).map(str::to_string)
+fn last_limits(mut file: std::fs::File, length: u64) -> Option<CodexSample> {
+    use std::io::{Seek, SeekFrom};
+    for bytes in [32 * 1024, 1024 * 1024] {
+        let start = length.saturating_sub(bytes);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut tail = Vec::new();
+        (&mut file).take(length - start).read_to_end(&mut tail).ok()?;
+        if let Some(sample) = parse_codex_tail(&String::from_utf8_lossy(&tail)) {
+            return Some(sample);
+        }
+        if start == 0 { break; }
+    }
+    None
+}
+
+fn parse_codex_tail(tail: &str) -> Option<CodexSample> {
+    tail.lines().rev().filter(|line| line.contains(r#""rate_limits""#)).find_map(|line| {
+        let event: Value = serde_json::from_str(line).ok()?;
+        let limits = &event["payload"]["rate_limits"];
+        if event["payload"]["type"] != "token_count"
+            || limits["limit_id"].as_str().is_some_and(|id| id != "codex")
+            || !["primary", "secondary"].iter().any(|&key| {
+                limits[key]["used_percent"].is_number() && limits[key]["resets_at"].is_number()
+            }) {
+            return None;
+        }
+        Some(CodexSample { timestamp: event["timestamp"].as_str()?.to_owned(), limits: limits.clone() })
+    })
 }
 
 fn codex_models(cache: &str) -> Vec<Model> {
@@ -1449,6 +1500,34 @@ fn ending(tool: Tool, success: bool, said: bool, stderr: &str, last: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_usage_tracks_resumed_sessions() {
+        let dir = std::env::temp_dir().join(format!("koordo-usage-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("old")).unwrap();
+        let older = dir.join("old/session.jsonl");
+        let newer = dir.join("recent.jsonl");
+        let event = |time: &str, pct: u8, id: &str| json!({
+            "timestamp": time, "payload": {"type": "token_count", "rate_limits": {
+                "limit_id": id, "primary": {"used_percent": pct, "resets_at": 1800000000}
+            }}
+        }).to_string();
+        let used = || serde_json::from_str::<Value>(&codex_usage(&dir)).unwrap()
+            ["payload"]["rate_limits"]["primary"]["used_percent"].as_u64().unwrap();
+        std::fs::write(&older, event("01:00", 10, "codex")).unwrap();
+        std::fs::write(&newer, event("01:18", 20, "codex")).unwrap();
+        assert_eq!(used(), 20);
+        let mut file = std::fs::OpenOptions::new().append(true).open(&older).unwrap();
+        writeln!(file, "\n{}", event("01:54", 63, "codex")).unwrap();
+        writeln!(file, "{}", event("01:55", 99, "other")).unwrap();
+        write!(file, r#"{{"payload":{{"rate_limits":{{"#).unwrap();
+        assert_eq!(used(), 63);
+        drop(file);
+        std::fs::remove_file(older).unwrap();
+        std::fs::remove_file(newer).unwrap();
+        std::fs::remove_dir(dir.join("old")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn antigravity_never_waits_for_permission() {

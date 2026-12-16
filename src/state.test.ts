@@ -775,3 +775,11 @@ test('kosz czyści czat zawsze, a przerwaną pracę odwołuje', () => {
   const working = s.clearChat({ ...project, chats: { a: { run: 1, steps: [], started: 0 } } });
   assert.deepEqual([working.posts.length, working.chats.a.run], [0, 1]);
 });
+
+test('lista zmian w języku programu, a bez niej nic', () => {
+  const body = '## Changes\n- a\n\n<details>\n<summary><b>Polski</b></summary>\n\n### Nowe\n- b\n\n</details>\n\n---\nWindows installer.';
+  assert.equal(s.notesFor(body, 'pl'), '### Nowe\n- b');
+  assert.equal(s.notesFor(body, 'en'), '## Changes\n- a');
+  assert.equal(s.notesFor(body, 'es'), '## Changes\n- a');
+  assert.equal(s.notesFor('Windows installer. It is not code-signed.', 'pl'), '');
+});

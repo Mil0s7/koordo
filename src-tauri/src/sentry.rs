@@ -188,12 +188,40 @@ fn pick_project(list: &str, dsn_id: Option<&str>) -> Option<(String, String)> {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     logged_in: bool,
+    login_methods: Vec<String>,
     /// nazwa projektu w Sentry, gdy da się ją ustalić
     project: Option<String>,
     /// czemu token nie działa, gdy jakiś jest
     error: Option<String>,
     /// logowanie CLI (z niego korzystają agenci) nie pozwala zmienić statusu błędu
     read_only: bool,
+}
+
+// Metody dostępne na koncie. Lista nie mówi, którą wybrano przy ostatnim logowaniu.
+fn login_methods(user: &Value) -> Vec<String> {
+    let mut methods = Vec::new();
+    if user["hasPasswordAuth"] == true {
+        methods.push("password".to_owned());
+    }
+    if let Some(identities) = user["identities"].as_array() {
+        for identity in identities {
+            let provider = identity["provider"]["type"].as_str()
+                .or_else(|| identity["provider"].as_str());
+            let name = match provider {
+                Some("github") => "GitHub",
+                Some("google") => "Google",
+                Some("gitlab") => "GitLab",
+                Some("saml" | "saml2") => "SAML SSO",
+                Some("openid" | "oidc") => "OpenID Connect",
+                Some("microsoft" | "azure") => "Microsoft",
+                _ => continue,
+            };
+            if !methods.iter().any(|m| m == name) {
+                methods.push(name.to_owned());
+            }
+        }
+    }
+    methods
 }
 
 /// Uprawnienia z `GET /api/0/`; `None`, gdy odpowiedź ich nie podaje.
@@ -204,14 +232,18 @@ fn read_only(root: &str) -> Option<bool> {
 
 /// Czy mamy działający token i który to projekt. Bez tokenu nie pytamy sieci.
 pub fn status(folder: &Path) -> Status {
-    let Some(token) = token(folder) else { return Status { logged_in: false, project: None, error: None, read_only: false } };
+    let Some(token) = token(folder) else { return Status { logged_in: false, login_methods: vec![], project: None, error: None, read_only: false } };
     match get(&token, "projects/") {
-        Err(error) => Status { logged_in: false, project: None, error: Some(error), read_only: false },
+        Err(error) => Status { logged_in: false, login_methods: vec![], project: None, error: Some(error), read_only: false },
         Ok(list) => {
             let setup = detect(folder);
             let project = setup.as_ref().and_then(|s| s.project.clone()).or_else(|| pick_project(&list, dsn_project(folder).as_deref()).map(|(_, project)| project));
-            let read_only = cli_token().and_then(|t| read_only(&get(&t, "").ok()?)).unwrap_or(false);
-            Status { logged_in: true, project, error: None, read_only }
+            let credentials = cli_token().and_then(|t| get(&t, "").ok().map(|body| (t, body)));
+            let read_only = credentials.as_ref().and_then(|(_, body)| read_only(body)).unwrap_or(false);
+            let login_methods = credentials.filter(|(t, _)| t == &token)
+                .and_then(|(_, body)| serde_json::from_str::<Value>(&body).ok())
+                .map(|root| login_methods(&root["user"])).unwrap_or_default();
+            Status { logged_in: true, project, error: None, read_only, login_methods }
         }
     }
 }

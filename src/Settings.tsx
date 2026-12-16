@@ -502,6 +502,15 @@ export function Settings({ start, busy, clis, checkClis, updateCli, close }: { s
                       </button>
                     )}
                   </div>
+                  <div className="row">
+                    <div>
+                      <b>{t('What’s new', 'Co nowego', 'Novedades')}</b>
+                      <small>{t('Changes in the latest release', 'Zmiany w najnowszym wydaniu', 'Cambios de la última versión')}</small>
+                    </div>
+                    <button className="act" onClick={() => window.dispatchEvent(new Event('whats-new'))}>
+                      {t('Show', 'Pokaż', 'Mostrar')}
+                    </button>
+                  </div>
                   {status && <p className="note">{status}</p>}
                   {busy && <p className="note">{t('Wait until the agents finish.', 'Poczekaj, aż agenci skończą.', 'Espera a que terminen los agentes.')}</p>}
                   <h4 className="with-icon">

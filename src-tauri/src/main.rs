@@ -102,6 +102,11 @@ fn trace(folder: PathBuf, kind: String, data: Value) {
 
 // folderem programu jest bieżący folder: tam leżą ustawienia i start.bat
 #[tauri::command(async)]
+fn release_notes(version: Option<String>) -> Result<String, String> {
+    update::notes(version.as_deref())
+}
+
+#[tauri::command(async)]
 fn update_check(app: tauri::AppHandle) -> Result<update::Update, String> {
     update::check(".".as_ref(), &app.package_info().version.to_string())
 }
@@ -286,8 +291,11 @@ struct Site {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CloudStatus {
+    auth_type: Option<&'static str>,
     config: bool,
+    turnstile: bool,
     logged_in: bool,
+    email: Option<String>,
     url: Option<String>,
     /// gdzie włączyć wdrażanie po pushu; tylko gdy projekt jest już na GitHubie
     connect: Option<String>,
@@ -295,8 +303,17 @@ struct CloudStatus {
 
 #[tauri::command(async)]
 fn cloud_status(folder: PathBuf) -> CloudStatus {
+    let (logged_in, email, auth_type) = cloud::identity(&folder);
     let connect = github(folder.clone()).and_then(|_| cloud::settings_page(&folder));
-    CloudStatus { config: cloud::config_dir(&folder).is_some(), logged_in: cloud::logged_in(&folder), url: cloud::site(&folder), connect }
+    CloudStatus {
+        auth_type,
+        config: cloud::config_dir(&folder).is_some(),
+        turnstile: turnstile(&folder),
+        logged_in,
+        email,
+        url: cloud::site(&folder),
+        connect,
+    }
 }
 
 /// Osobno od `cloud_status`, bo pyta przez sieć i karta nie powinna na to czekać.
@@ -459,15 +476,25 @@ fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, S
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ResendStatus {
+    account_key: Option<String>,
     prepared: bool,
     connected: bool,
     logged_in: bool,
+    sender: Option<String>,
 }
 
 #[tauri::command]
 fn resend_status(folder: PathBuf) -> ResendStatus {
-    ResendStatus { prepared: resend::prepared(&folder), connected: resend::connected(&folder), logged_in: resend::logged_in() }
+    let connected = resend::connected(&folder);
+    ResendStatus {
+        account_key: resend::account_key(),
+        prepared: resend::prepared(&folder),
+        connected,
+        logged_in: resend::logged_in(),
+        sender: if connected { resend::sender(&folder) } else { None },
+    }
 }
 
 #[tauri::command]
@@ -615,7 +642,7 @@ fn vercel_connect(folder: PathBuf) -> Result<(), String> {
 fn account_name(folder: PathBuf, service: String) -> Option<String> {
     match service.as_str() {
         "vercel" => vercel::account(&folder),
-        "cloudflare" => cloud::account(&folder),
+        "cloudflare" => cloud::identity(&folder).1,
         "railway" => railway::account(&folder),
         "sentry" => sentry::account(&folder),
         _ => None,
@@ -996,7 +1023,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

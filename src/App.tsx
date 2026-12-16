@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, BOARDS, channelName } from './Board.tsx';
+import { WhatsNew } from './WhatsNew.tsx';
 import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
 import { FolderPick } from './FolderPick.tsx';
@@ -43,7 +44,7 @@ export function App() {
   // podpowiedź nad ikoną projektu w pasku po lewej
   const [tip, setTip] = useState<{ i: number; x: number; y: number }>();
   const [servers, setServers] = useState<s.Server[]>([]);
-  const [role, setRole] = useState<RoleDraft>();
+  const [role, setRole] = useState<RoleDraft | 'workflow'>();
   // otwarte ustawienia i strona, na której się zaczynają
   const [settings, setSettings] = useState<false | 'account' | 'general'>(false);
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
@@ -61,10 +62,16 @@ export function App() {
   const [host, setHost] = useState<string | null>(null);
   // karty usług otwarte w czacie, osobno dla każdego projektu
   const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
+  const cardsNow = useRef(cards);
+  cardsNow.current = cards;
   const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend', open: boolean) => {
-    setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: open } }));
-    // otwarta wcześniej karta mogła zostać wyżej w historii
-    if (open) requestAnimationFrame(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }));
+    const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
+    // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
+    if (open && cardsNow.current[dir]?.[kind]) {
+      set(false);
+      setTimeout(() => set(true), 0);
+    } else set(open);
+    if (open) setTimeout(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
   };
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
@@ -364,8 +371,8 @@ export function App() {
   useEffect(() => {
     if (!web) return;
     const forward = (e: Event) => {
-      const detail = (e as CustomEvent<{ folder: string }>).detail;
-      if (e.type === 'connected') card(detail.folder, 'github', true);
+      const detail = (e as CustomEvent<{ folder: string; enabled?: boolean }>).detail;
+      if (e.type === 'connected' && detail.enabled !== false) card(detail.folder, 'github', true);
       void act('event', e.type, detail);
     };
     const again = (e: Event) => {
@@ -392,9 +399,9 @@ export function App() {
     window.addEventListener('pushed', pushed);
     // hosting podłączony do repozytorium; po panelu Cloudflare następny krok to wysyłka, więc od razu karta GitHub
     const connected = (event: Event) => {
-      const { folder, host = 'Cloudflare' } = (event as CustomEvent<{ folder: string; host?: s.Host }>).detail;
-      update(folder, (p) => ({ ...p, auto: host }));
-      if (host === 'Cloudflare') card(folder, 'github', true);
+      const { folder, host = 'Cloudflare', enabled = true } = (event as CustomEvent<{ folder: string; host?: s.Host; enabled?: boolean }>).detail;
+      update(folder, (p) => enabled ? { ...p, auto: host } : p.auto === host ? { ...p, auto: undefined } : p);
+      if (host === 'Cloudflare' && enabled) card(folder, 'github', true);
     };
     window.addEventListener('connected', connected);
     // ręczne wdrożenie też zostawia ślad na czacie, jak wysyłka
@@ -964,6 +971,7 @@ export function App() {
         select={(name) => update(folder, (p) => ({ ...p, selected: name }))}
         openMenu={openMenu}
         editRole={setRole}
+        openWorkflow={() => setRole('workflow')}
       />
       {web && (
         <>
@@ -972,12 +980,13 @@ export function App() {
           {offline && <p className="offline">{offline}</p>}
         </>
       )}
+      {!web && <WhatsNew returning={state.projects.some((p) => p.posts.length > 0)} />}
       {menu && <Menu menu={menu} close={closeMenu} />}
       {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
       {settings && (
         <Settings start={settings} busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role && <RoleWindow draft={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} />}
+      {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} />}
     </div>
   );
 }

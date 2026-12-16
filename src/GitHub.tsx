@@ -1,6 +1,7 @@
 // Karta GitHub w czacie: konto, repozytorium, lista plików i wysyłka po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -38,8 +39,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const [deploy, setDeploy] = useState(true);
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState<MenuState>();
-  const card = useRef<HTMLElement>(null);
-  const [chosen, use] = useAccount('github', folder);
+  const [accountSelected, use] = useAccount('github', folder);
   // konto, z którego właśnie przechodzisz na inne
   const [previous, setPrevious] = useState<string | null>(null);
 
@@ -62,9 +62,6 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
     return () => clearInterval(timer);
   }, [code, status?.account, previous]);
 
-  useLayoutEffect(() => {
-    card.current?.scrollIntoView({ block: 'nearest' });
-  }, [status, code, sending, failed]);
 
   const login = () => {
     setFailed('');
@@ -81,6 +78,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const host = auto ?? status?.host;
   const account = status?.account;
   const repo = status?.repo;
+  const chosen = accountSelected || !!repo;
   const repoName = name ?? status?.name ?? '';
   const files = status?.files ?? [];
   const suggested = repo ? commitMessage(commits, files) : 'Initial commit';
@@ -110,13 +108,13 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   };
 
   return (
-    <article className="message" data-card="github" ref={card}>
+    <article className="message" data-card="github">
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud github">
+        <IntegrationCard className="github">
           <div className="title">
             <Mark service="github" />
             GitHub
@@ -224,7 +222,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
           )}
 
           {(failed || unread) && <pre>{failed || unread}</pre>}
-        </div>
+        </IntegrationCard>
         {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
       </div>
     </article>

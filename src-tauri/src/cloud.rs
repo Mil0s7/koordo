@@ -61,19 +61,35 @@ fn wrangler(dir: &Path, command: &str) -> check::Check {
     check::run(dir, npx, &["--yes", "wrangler", command], false, Duration::from_secs(300))
 }
 
-pub fn logged_in(folder: &Path) -> bool {
+pub fn identity(folder: &Path) -> (bool, Option<String>, Option<&'static str>) {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    let args = ["--yes", "wrangler", "whoami", "--json"];
+    if let Some(value) = check::run_json(folder, npx, &args, Duration::from_secs(30)) {
+        let logged_in = value["loggedIn"].as_bool().or_else(|| value["authenticated"].as_bool());
+        if logged_in == Some(false) {
+            return (false, None, None);
+        }
+        let address = value["email"].as_str().or_else(|| value["user"]["email"].as_str());
+        let address = address.filter(|address| address.contains('@')).map(str::to_owned);
+        let method = match value["authType"].as_str().unwrap_or_default().to_ascii_lowercase().as_str() {
+            "oauth" | "oauth token" | "oauth_token" => Some("OAuth"),
+            "api token" | "api_token" | "apitoken" => Some("API token"),
+            "api key" | "api_key" | "apikey" | "global api key" => Some("API key"),
+            _ => None,
+        };
+        if logged_in == Some(true) || address.is_some() {
+            return (true, address, method);
+        }
+    }
     let who = wrangler(folder, "whoami");
-    who.ok && !who.output.contains("not authenticated")
-}
-
-pub fn account(folder: &Path) -> Option<String> {
-    let who = wrangler(folder, "whoami");
-    email(&who.output).filter(|_| who.ok)
+    let logged_in = who.ok && !who.output.contains("not authenticated");
+    (logged_in, email(&who.output).filter(|_| logged_in), None)
 }
 
 fn email(output: &str) -> Option<String> {
-    let word = output.split_once("associated with the email ")?.1.split_whitespace().next()?;
-    Some(word.trim_end_matches(['.', '!', ',']).to_string())
+    let address = output.split_once("associated with the email ")?.1.split_whitespace().next()?
+        .trim_matches(['.', '!', ',', '"', '\'', '<', '>', '`']);
+    address.contains('@').then(|| address.to_string())
 }
 
 /// Wrangler sam otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.

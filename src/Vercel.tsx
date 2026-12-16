@@ -1,7 +1,8 @@
 // Karta Vercel w czacie, jak Cloudflare: logowanie, wdrożenie i wdrażanie po pushu po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CliAccount, useAccount } from './Account.tsx';
+import { useEffect, useState } from 'react';
+import { IntegrationCard } from './IntegrationCard.tsx';
+import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
@@ -10,26 +11,42 @@ import { Mark } from './Mark.tsx';
 
 type Deploy = { ok: boolean; url: string | null; log: string };
 type Step = 'login' | 'deploy' | 'connect';
+type Status = { account: string | null; loggedIn: boolean; linked: boolean; url: string | null };
+
+async function readStatus(folder: string): Promise<Status> {
+  const [account, project, url] = await Promise.all([
+    invoke<string | null>('account_name', { folder, service: 'vercel' }),
+    invoke<string | null>('vercel', { folder }),
+    invoke<string | null>('vercel_site', { folder }),
+  ]);
+  const loggedIn = !!account || await invoke<boolean>('vercel_logged_in', { folder });
+  return { account, loggedIn, linked: !!project || url !== null, url };
+}
 
 export function Vercel({ folder, busy, openGithub, close }: { folder: string; busy: boolean; openGithub: () => void; close: () => void }) {
-  const [loggedIn, setLoggedIn] = useState<boolean>();
-  const [url, setUrl] = useState<string | null>(null);
+  const [status, setStatus] = useState<Status>();
+  const [loadError, setLoadError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const loggedIn = status?.loggedIn;
+  const url = status?.url ?? null;
   const [doing, setDoing] = useState<Step | ''>('');
   const [failed, setFailed] = useState<{ step: Step; log: string }>();
   const [connected, setConnected] = useState(false);
   // projekt bez repozytorium: najpierw karta GitHub, po wysyłce łączymy dalej
   const [waiting, setWaiting] = useState(false);
-  const card = useRef<HTMLElement>(null);
-  const [chosen, use] = useAccount('vercel', folder);
+  const [accountSelected, use] = useAccount('vercel', folder);
+  const chosen = accountSelected || !!status?.linked;
 
   useEffect(() => {
-    // oba naraz, żeby karta nie przeskakiwała
-    Promise.all([invoke<boolean>('vercel_logged_in', { folder }), invoke<string | null>('vercel_site', { folder })]).then(([found, site]) => (setLoggedIn(found), setUrl(site)));
-  }, [folder]);
+    let active = true;
+    setLoadError('');
+    readStatus(folder).then(
+      (next) => { if (active) setStatus(next); },
+      (error) => { if (active) setLoadError(String(error)); },
+    );
+    return () => { active = false; };
+  }, [folder, refresh]);
 
-  useLayoutEffect(() => {
-    card.current?.scrollIntoView({ block: 'nearest' });
-  }, [loggedIn, url, doing, failed, connected]);
 
   const run = (step: Step, action: () => Promise<void>) => {
     setDoing(step);
@@ -40,14 +57,20 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
   };
   const login = () =>
     run('login', async () => {
-      await invoke('vercel_login', { folder });
-      setLoggedIn(await invoke<boolean>('vercel_logged_in', { folder }));
+      setStatus(undefined);
+      setWaiting(false);
+      try {
+        await invoke('vercel_login', { folder });
+        use();
+      } finally {
+        setRefresh((n) => n + 1);
+      }
     });
   const deploy = () =>
     run('deploy', async () => {
       const result = await invoke<Deploy>('vercel_deploy', { folder });
       if (!result.ok) return setFailed({ step: 'deploy', log: result.log });
-      setUrl(result.url ?? '');
+      setStatus((old) => old && { ...old, linked: true, url: result.url ?? '' });
       window.dispatchEvent(new Event('project-changed'));
     });
   const connect = () =>
@@ -69,13 +92,13 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
   });
 
   return (
-    <article className="message" data-card="vercel" ref={card}>
+    <article className="message" data-card="vercel">
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <IntegrationCard>
           <div className="title">
             <Mark service="vercel" />
             Vercel
@@ -84,12 +107,16 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
             </button>
           </div>
 
-          {loggedIn === undefined ? (
+          {doing === 'login' ? (
+            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+          ) : loadError ? (
+            <Row state="failed" text={t('Could not load Vercel', 'Nie udało się wczytać Vercela', 'No se pudo cargar Vercel')}>
+              <button className="action" onClick={() => setRefresh((n) => n + 1)}>{t('Try again', 'Spróbuj ponownie', 'Reintentar')}</button>
+            </Row>
+          ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : loggedIn ? (
-            <CliAccount service="vercel" folder={folder} chosen={chosen} use={use} />
-          ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+            <AccountRow name={status.account} chosen={chosen} use={use} other={login} />
           ) : (
             <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
               <button className="action" onClick={login}>
@@ -98,7 +125,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
             </Row>
           )}
 
-          {loggedIn !== undefined && (!loggedIn || chosen) && (doing === 'deploy' ? (
+          {loggedIn && chosen && (doing === 'deploy' ? (
             <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
           ) : url !== null && failed?.step !== 'deploy' ? (
             <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
@@ -121,7 +148,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
             </Row>
           ))}
 
-          {url !== null && chosen &&
+          {loggedIn && url !== null && chosen &&
             (connected ? (
               <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na', 'Se despliega solo cuando haces push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>} />
             ) : waiting ? (
@@ -136,9 +163,10 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
               </Row>
             ))}
 
+          {loadError && <pre>{loadError}</pre>}
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
-        </div>
+        </IntegrationCard>
       </div>
     </article>
   );

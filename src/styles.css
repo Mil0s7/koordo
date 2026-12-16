@@ -133,8 +133,11 @@ button:disabled { opacity: 0.45; cursor: default; }
 .limit-card small { color: var(--muted); }
 
 /* czat */
-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--chat); border-top: 1px solid var(--line); outline: 0; }
+main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--chat); border-top: 1px solid var(--line); outline: 0; }
 .header { height: 48px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 18px; border-bottom: 1px solid var(--line); font-weight: 600; color: var(--strong); }
+.new-messages { position: absolute; z-index: 3; top: 52px; left: 8px; right: 8px; min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; border-radius: 0 0 6px 6px; background: var(--blue); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px #0003; }
+.new-messages span { flex: none; }
+.new-messages:hover { filter: brightness(1.08); }
 .messages { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 4px 0 16px; }
 /* jak na Discordzie: krótka rozmowa leży przy polu pisania, nie u góry */
 .messages > * { flex-shrink: 0; }
@@ -381,7 +384,6 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .steps.order pre code { font: inherit; }
 /* dane z Sentry: jego znak przed tytułem błędu */
 .steps.order code.language-sentry::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; background: #a78bfa; mask: url('./logos/sentry.svg') center / contain no-repeat; }
-.checking { display: flex; align-items: center; gap: 10px; margin: 12px 0 0 76px; font-size: 13px; color: var(--muted); }
 .account { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--active); color: var(--muted); font-size: 14px; font-weight: 600; box-shadow: 0 0 0 2px transparent; }
 .account:hover { color: var(--strong); }
 .account.online { box-shadow: 0 0 0 2px var(--green); }
@@ -455,10 +457,21 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .choice button.on { border-color: var(--blue); background: var(--active); color: var(--strong); }
 /* karta Cloudflare w czacie */
 .card.cloud { --role: #f38020; gap: 8px; }
+.integration-viewport { overflow: clip; }
+.integration-rows { display: flex; flex-direction: column; gap: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .integration-viewport { transition: height 180ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-card] .card, [data-card] .step { animation: none; }
+}
 .cloud .title { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
 .cloud .title > .mark:first-child { width: 14px; height: 14px; margin: 0 5px; }
 .cloud .title button { margin-left: auto; color: var(--muted); }
 .cloud .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; }
+[data-card='supabase'] .row > .step > span:not(.dots),
+[data-card='sentry'] .row > .step > span:not(.dots),
+[data-card='cloud'] .row > .step > span:not(.dots) { white-space: normal; overflow-wrap: anywhere; }
 .cloud .step.failed svg { stroke: var(--red); }
 /* kropki tej samej wielkości co ptaszki i kółka obok */
 .cloud .dots { gap: 2px; }
@@ -468,6 +481,13 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .cloud .todo { width: 8px; height: 8px; margin: 0 8px; flex: none; border: 1px solid var(--muted); border-radius: 50%; }
 .cloud .action { flex: none; padding: 4px 14px; font-size: 13px; border-radius: 6px; background: var(--blue); color: #fff; }
 .cloud .action:disabled { opacity: .45; }
+.cloud .action.fixed { background: #248046; }
+.whats-new { margin: auto; width: min(560px, 92vw); max-height: 80vh; padding: 20px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--chat); color: var(--text); }
+.whats-new[open] { display: flex; flex-direction: column; gap: 12px; }
+.whats-new::backdrop { background: #000a; }
+.whats-new h3 { margin: 0; color: var(--strong); }
+.whats-new .text { overflow: auto; }
+.whats-new .action { align-self: flex-end; padding: 6px 24px; border-radius: 6px; background: var(--blue); color: #fff; }
 .cloud .action.spinning { position: relative; color: transparent; opacity: 1; }
 .cloud .action.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); left: calc(50% - 7px); width: 14px; height: 14px; box-sizing: border-box; border: 2px solid #ffffff55; border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
 .cloud pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; background: var(--bar); border-radius: 6px; user-select: text; }
@@ -475,10 +495,12 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .mcp .act { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); }
 .mcp .act:hover { background: var(--active); color: var(--text); }
 .mcp .act svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.mcp .act.launch svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
 .mcp .web + .act { margin-left: 0; }
 /* sam globus zostaje w swojej kolumnie, po lewej od przycisków funkcji */
 .mcp.repo:not(:has(.act:not(.web), .run)) > .web:last-child { margin-right: 40px; }
 .cloud .after { flex: none; display: flex; align-items: center; gap: 6px; }
+[data-card='resend'] .row > .step > span:not(.dots) { white-space: normal; overflow-wrap: anywhere; }
 .card.github { --role: var(--muted); }
 .cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
 .cloud .fields input { flex: 1; min-width: 0; }
@@ -628,17 +650,32 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .dots-menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* okno ról: układ jak w ustawieniach, instrukcja zajmuje resztę wysokości */
 .prefs.roles nav { overflow-y: auto; }
-.prefs.roles nav h3 { margin-top: 14px; }
-.flow { flex: 1; min-height: 0; width: 100%; cursor: grab; touch-action: none; user-select: none; }
+.prefs.roles nav .workflow-link { margin-top: auto; }
+.prefs.roles .mcp-page h3 { margin: 0 12px 8px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
+.prefs.roles .mcp-page label.mcp { flex-direction: row; align-items: center; gap: 12px; font-weight: 400; color: var(--text); text-transform: none; }
+.workflow-canvas { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.prefs.roles .workflow-returns { flex: none; flex-direction: row; align-items: center; gap: 8px; padding: 8px 16px; text-transform: none; }
+.workflow-returns input { margin: 0; accent-color: var(--blue); }
+.flow { flex: 1; min-height: 0; height: 0; width: 100%; cursor: grab; touch-action: none; user-select: none; }
 .flow:active { cursor: grabbing; }
 .flow pattern circle { fill: var(--line); }
 .flow .node { fill: var(--input); stroke: var(--line); }
-.flow text { fill: var(--strong); font-size: 14px; font-weight: 600; }
-.flow text.sub { fill: var(--muted); font-size: 12px; font-weight: 400; }
-.flow text.label { fill: var(--muted); font-size: 11px; font-weight: 400; paint-order: stroke; stroke: var(--chat); stroke-width: 5px; }
+.flow .tool-bg { fill: #2f3340; }
+.flow .tool-bg.claude { fill: #d97757; }
+.flow .tool-bg.agy { fill: none; }
+.flow .tool-bg.qwen, .flow .tool-bg.ollama { fill: #fff; }
+.flow .role-dot { stroke: var(--input); stroke-width: 1.5; }
+.flow .mark { display: block; width: 100%; height: 100%; }
+.flow-node-text { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3px; text-align: center; color: var(--strong); font-size: 14px; line-height: 1.2; }
+.flow-node-text.with-logo { justify-content: flex-start; }
+.flow-node-text strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-node-text small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.flow text.label { fill: var(--text); font-size: 14px; font-weight: 400; paint-order: stroke; stroke: var(--chat); stroke-width: 4px; }
 .flow .edge { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: round; }
-.flow .edge.back { stroke-dasharray: 5 4; opacity: 0.75; }
+.flow .main-edge { stroke: var(--link); stroke-width: 2; }
+.flow .return-edge { stroke-dasharray: 5 4; opacity: 0.75; }
 .flow marker path { fill: var(--muted); }
+.flow .flow-tip path { fill: var(--link); }
 .prefs.roles nav button i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .prefs.roles .scroll { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
 .prefs.roles label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
@@ -684,6 +721,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
   .prefs nav { width: auto; flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .prefs nav h3, .prefs nav .me { display: none; }
   .prefs nav button:not(.me) { white-space: nowrap; }
+  .prefs.roles nav .workflow-link { margin-top: 0; }
   .prefs .page { min-height: 0; }
   .prefs .scroll { padding: 8px 14px 30px; }
   .prefs .row { flex-wrap: wrap; gap: 12px; }
