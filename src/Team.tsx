@@ -9,7 +9,6 @@ import { Face } from './Face.tsx';
 import * as s from './state.ts';
 import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
-import context7 from './logos/context7.svg';
 
 
 /** `original` pusty = nowa rola */
@@ -577,7 +576,7 @@ function mcpRow({ config, change }: McpProps) {
             <ellipse cx="8" cy="8" rx="2.8" ry="6.4" />
             <path d="M1.6 8h12.8" />
           </svg>
-        ) : m.name === 'context7' && m.builtin ? <img src={context7} alt="" /> : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
+        ) : service ? <Mark service={service} /> : m.name.slice(0, 1).toUpperCase()}</span>
         <span className="who">
           <b>{s.serverTitle(m)}</b>
           <small>{s.categoryOf(m)}</small>

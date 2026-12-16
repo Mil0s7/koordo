@@ -129,6 +129,8 @@ test('mcp categories', () => {
   assert.deepEqual(list.map(s.serverTitle), ['baza', 'moje', 'Railway']);
   const steps = ['supabase: list_tables', 'Szuka w kodzie: vercel', 'Czyta: vercel.json', 'Czyta: main.rs'];
   assert.deepEqual(steps.map(s.stepService), ['supabase', 'vercel', 'vercel', undefined]);
+  assert.equal(s.stepService('koordo_context7: query-docs'), 'context7');
+  assert.equal(s.stepService('mcp__context7__resolve-library-id'), 'context7');
 });
 
 test('reply is sorted into channels', () => {

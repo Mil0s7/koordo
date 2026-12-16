@@ -17,6 +17,7 @@ export type Skill = { name: string; description: string; project: boolean };
 
 /** Znane usługi: kategoria na liście i kolor znaku (czarne marki dostają kolor tekstu). */
 export const SERVICES = {
+  context7: { category: ['Current library docs', 'Aktualne dokumentacje', 'Documentación actual de librerías'], color: '#059669' },
   supabase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#3ecf8e' },
   railway: { category: ['Hosting', 'Hosting', 'Hosting'], color: 'var(--text)' },
   vercel: { category: ['Hosting', 'Hosting', 'Hosting'], color: 'var(--text)' },
@@ -39,20 +40,19 @@ export const serviceOf = ({ name, target }: McpServer): Service | undefined =>
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
+  context7: 'Context7',
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', cloudflare: 'Cloudflare', github: 'GitHub', figma: 'Figma', sentry: 'Sentry', resend: 'Resend',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
 export function serverTitle(server: McpServer): string {
   if (isBrowser(server)) return t('Browser', 'Przeglądarka', 'Navegador');
-  if (server.name === 'context7') return 'Context7';
   const service = serviceOf(server);
   return service && server.name.toLowerCase() === service ? TITLES_OF_SERVICES[service] : server.name;
 }
 
 export function categoryOf(server: McpServer): string {
   if (isBrowser(server)) return t('sees the site', 'ogląda stronę', 've el sitio');
-  if (server.name === 'context7') return t('current library docs', 'aktualne dokumentacje', 'documentación actual de librerías');
   const service = serviceOf(server);
   if (!service) return t('MCP server', 'serwer MCP', 'servidor MCP');
   const [en, pl, es] = SERVICES[service].category;
