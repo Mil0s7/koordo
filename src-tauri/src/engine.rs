@@ -264,8 +264,152 @@ pub enum Event {
     Text(String),
     /// co agent właśnie robi
     Activity(String),
+    /// co agent robi w tej chwili, między krokami; nadpisuje poprzednie
+    Live(String),
     Error(String),
     Done,
+}
+
+/// Co pamiętamy między zdarzeniami serwera: rozumowanie do tej pory i nazwy narzędzi (są tylko w zdarzeniu startu).
+#[derive(Default)]
+struct Heard {
+    thought: String,
+    /// dokąd rozumowanie jest już rozliczone na kroki i kiedy padł ostatni taki krok
+    told: usize,
+    stepped: Option<Instant>,
+    tools: std::collections::HashMap<String, String>,
+}
+
+/// Co ile rozumowanie zostawia po sobie krok; częściej zalałoby listę.
+const THOUGHT_EVERY: std::time::Duration = std::time::Duration::from_secs(12);
+
+impl Heard {
+    /// Zdanie z rozumowania na listę kroków. `end`: myśl się skończyła, więc nie czekamy na swoją kolej.
+    fn thought_step(&mut self, end: bool) -> Option<Event> {
+        if !end && self.stepped.is_some_and(|at| at.elapsed() < THOUGHT_EVERY) {
+            return None;
+        }
+        let fresh = &self.thought[self.told..];
+        // tylko całe zdania, dopóki model jeszcze pisze
+        // kropka kończy zdanie tylko przed odstępem, inaczej cięłaby „poem.txt” i „2.5rem”
+        let bytes = fresh.as_bytes();
+        let ends: Vec<usize> = (0..bytes.len())
+            .filter(|&i| bytes[i] == b'\n' || (b".!?".contains(&bytes[i]) && bytes.get(i + 1).is_some_and(u8::is_ascii_whitespace)))
+            .map(|i| i + 1)
+            .collect();
+        let ready = if end { fresh.len() } else { ends.last().copied().unwrap_or(0) };
+        let mut from = 0;
+        let sentence = ends.iter().copied().filter(|&to| to < ready).chain([ready])
+            .map(|to| &fresh[std::mem::replace(&mut from, to)..to])
+            .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+            // bez urywków i bez kodu, który model sobie szkicuje
+            .find(|part| (25..=200).contains(&part.chars().count()) && !part.contains(['{', '}', ';', '`', '<', '>', '=']))?;
+        self.told += ready;
+        self.stepped = Some(Instant::now());
+        Some(Event::Activity(format!("{}: {}", tr("Thinks", "Myśli", "Piensa"), sentence.trim_end_matches(['.', ':']))))
+    }
+}
+
+/// Jedno zdarzenie z serwera OpenCode (`/api/event`) na to, co pokazać.
+fn opencode_live(line: &str, heard: &mut Heard) -> Option<Event> {
+    let v: Value = serde_json::from_str(line.strip_prefix("data:")?.trim()).ok()?;
+    let data = &v["data"];
+    let thinking = || Event::Live(tr("Thinking…", "Myśli…", "Pensando…").into());
+    Some(match v["type"].as_str()? {
+        "session.step.started" | "session.reasoning.started" => {
+            heard.thought.clear();
+            heard.told = 0;
+            thinking()
+        }
+        "session.reasoning.ended" => return heard.thought_step(true),
+        "session.tool.success" | "session.tool.failed" => thinking(),
+        "session.reasoning.delta" => {
+            heard.thought.push_str(data["delta"].as_str()?);
+            if let Some(step) = heard.thought_step(false) {
+                return Some(step);
+            }
+            let flat = heard.thought.split_whitespace().collect::<Vec<_>>().join(" ");
+            let skip = flat.chars().count().saturating_sub(120);
+            let tail: String = flat.chars().skip(skip).collect();
+            Event::Live(format!("{}: {}{tail}", tr("Thinks", "Myśli", "Piensa"), if skip > 0 { "…" } else { "" }))
+        }
+        "session.text.delta" => Event::Live(tr("Writing the answer…", "Pisze odpowiedź…", "Escribiendo la respuesta…").into()),
+        "session.tool.input.started" => {
+            let name = data["name"].as_str()?;
+            heard.tools.insert(data["id"].as_str()?.into(), name.into());
+            if !matches!(name, "write" | "edit" | "patch") {
+                return None;
+            }
+            Event::Live(tr("Writing code…", "Pisze kod…", "Escribiendo código…").into())
+        }
+        "session.tool.called" => {
+            let name = heard.tools.remove(data["id"].as_str()?).unwrap_or_else(|| "?".into());
+            let mut input = data["input"].clone();
+            // OpenCode podaje pełną ścieżkę w `path`; dla plików pokazujemy samą nazwę
+            if matches!(name.as_str(), "read" | "write" | "edit") {
+                input["filePath"] = input["path"].clone();
+            }
+            step(&name, &input)
+        },
+        _ => return None,
+    })
+}
+
+/// Prywatny serwer OpenCode i nasłuch jego zdarzeń. `opencode run` sam zgłasza narzędzie dopiero po fakcie.
+struct Watcher {
+    url: String,
+    password: String,
+    children: Vec<Child>,
+    events: BufReader<std::process::ChildStdout>,
+}
+
+impl Watcher {
+    /// `None`, gdy serwer albo nasłuch nie wstał; agent działa wtedy po staremu, z `--standalone`.
+    fn start(folder: &Path, config: &str) -> Option<Self> {
+        use std::hash::{BuildHasher, Hasher, RandomState};
+        let password: String = (0..3).map(|_| format!("{:016x}", RandomState::new().build_hasher().finish())).collect();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
+        let url = format!("http://127.0.0.1:{port}");
+        let mut server = command(Tool::OpenCode)
+            .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
+            .current_dir(folder)
+            .env("OPENCODE_CONFIG_CONTENT", config)
+            .env("OPENCODE_SERVER_PASSWORD", &password)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let began = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            if began.elapsed().as_secs() >= 15 || !matches!(server.try_wait(), Ok(None)) {
+                kill_tree(&mut server);
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        // hasło idzie przez stdin, żeby nie było go widać na liście procesów
+        let Ok(mut curl) = hidden("curl").args(["-s", "-N", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+            kill_tree(&mut server);
+            return None;
+        };
+        let asked = curl.stdin.take().is_some_and(|mut to| to.write_all(format!("url = \"{url}/api/event\"\nuser = \"opencode:{password}\"\nfail\n").as_bytes()).is_ok());
+        let mut events = BufReader::new(curl.stdout.take()?);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut first = String::new();
+            let ok = events.read_line(&mut first).is_ok_and(|_| first.starts_with("data:"));
+            let _ = tx.send(ok.then_some(events));
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Some(events)) if asked => Some(Self { url, password, children: vec![server, curl], events }),
+            _ => {
+                kill_tree(&mut curl);
+                kill_tree(&mut server);
+                None
+            }
+        }
+    }
 }
 
 /// Opis kroku agenta po ludzku: co robi i na czym.
@@ -946,6 +1090,15 @@ fn opencode_models(list: &str, cache: &str) -> Vec<Model> {
 /// Działający agent. Upuszczenie zatrzymuje proces.
 pub struct Run {
     child: Arc<Mutex<Child>>,
+    /// serwer OpenCode i nasłuch jego zdarzeń
+    helpers: Arc<Mutex<Vec<Child>>>,
+}
+
+fn kill_all(helpers: &Mutex<Vec<Child>>) {
+    for mut child in helpers.lock().map(|mut all| std::mem::take(&mut *all)).unwrap_or_default() {
+        kill_tree(&mut child);
+        let _ = child.wait();
+    }
 }
 
 /// Zabija proces razem z tym, co sam uruchomił (np. serwer zostawiony w tle).
@@ -968,6 +1121,7 @@ impl Drop for Run {
         if let Ok(mut child) = self.child.lock() {
             kill_tree(&mut child);
         }
+        kill_all(&self.helpers);
     }
 }
 
@@ -1394,6 +1548,13 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.", "Pide permiso antes de cambiar nada con ellas.")
         );
     }
+    if on.iter().any(|s| s.name == mcp::BROWSER) {
+        system += tr(
+            " Never read the system clipboard or wait for browser permissions. Test copying by intercepting writeText in the test page before clicking, verify its argument and UI feedback, then restore it. Report this as a simulation. If a browser call times out, do not repeat it. Continue with static checks and report what is unverified.",
+            " Nie odczytuj systemowego schowka ani nie czekaj na zgody przeglądarki. Kopiowanie sprawdź, przechwytując writeText na stronie testowej przed kliknięciem. Sprawdź argument i reakcję interfejsu, a potem przywróć metodę. Oznacz test jako symulację. Po przekroczeniu czasu wywołania przeglądarki nie ponawiaj go. Kontynuuj analizę statyczną i zgłoś, czego nie udało się potwierdzić.",
+            " No leas el portapapeles del sistema ni esperes permisos del navegador. Intercepta writeText en la página de prueba antes del clic, verifica el argumento y la respuesta visual y restaura el método. Indica que fue una simulación. Si una llamada al navegador agota el tiempo, no la repitas. Continúa con comprobaciones estáticas e indica qué quedó sin verificar.",
+        );
+    }
     // bez przypomnienia agent pisze z pamięci i po narzędzie nie sięga
     if on.iter().any(|s| s.name == mcp::DOCS) {
         system += tr(
@@ -1415,21 +1576,62 @@ pub fn start(
     };
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().map(|d| d.0.clone())).collect();
     let mut process = command(tool);
+    let mut arguments = args(folder, agent, &system, session, &on, &dirs);
+    let mut watcher = None;
     if tool == Tool::OpenCode {
         let config = mcp::opencode_config(&all, enabled, hands_off(&system));
-        process.env("OPENCODE_CONFIG_CONTENT", match &local {
+        let config = match &local {
             Some(local) => with_local(config, &agent.model, local),
             None => config,
-        });
+        };
+        watcher = Watcher::start(folder, &config);
+        if let (Some(w), Some(at)) = (&watcher, arguments.iter().position(|a| a == "--standalone")) {
+            arguments.splice(at..=at, ["--server".to_string(), w.url.clone()]);
+            process.env("OPENCODE_SERVER_PASSWORD", &w.password);
+        }
+        process.env("OPENCODE_CONFIG_CONTENT", config);
     }
-    let mut child = process
-        .args(args(folder, agent, &system, session, &on, &dirs))
+    let helpers = Arc::new(Mutex::new(Vec::new()));
+    let mut events = None;
+    if let Some(w) = watcher {
+        *helpers.lock().expect("nowy mutex") = w.children;
+        events = Some(w.events);
+    }
+    let watched = events.is_some();
+    let spawned = process
+        .args(arguments)
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{} {}: {e}", tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar"), tool.name()))?;
+        .spawn();
+    let mut child = spawned.map_err(|e| {
+        kill_all(&helpers);
+        format!("{} {}: {e}", tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar"), tool.name())
+    })?;
+    let on_event = Arc::new(Mutex::new(on_event));
+    fn emit<F: Fn(Event)>(to: &Mutex<F>, event: Event) {
+        if let Ok(f) = to.lock() {
+            f(event);
+        }
+    }
+    let listening = events.map(|events| {
+        let on_event = on_event.clone();
+        std::thread::spawn(move || {
+            let (mut heard, mut shown) = (Heard::default(), Instant::now());
+            for line in events.lines().map_while(Result::ok) {
+                let Some(event) = opencode_live(&line, &mut heard) else { continue };
+                // tokeny lecą dziesiątkami na sekundę, a oku wystarczy kilka zmian
+                if matches!(event, Event::Live(_)) && line.contains(".delta\"") {
+                    if shown.elapsed().as_millis() < 400 {
+                        continue;
+                    }
+                    shown = Instant::now();
+                }
+                emit(&on_event, event);
+            }
+        })
+    });
     // Prompt idzie przez stdin, żeby Windows nie psuł cudzysłowów i długich tekstów.
     let mut stdin = child.stdin.take().expect("stdin jest potokiem");
     let stdout = child.stdout.take().expect("stdout jest potokiem");
@@ -1444,6 +1646,7 @@ pub fn start(
         text
     });
     let waiting = child.clone();
+    let serving = helpers.clone();
     let over = Arc::new(Mutex::new(None));
     if tool == Tool::Claude {
         close_after_answer(child.clone(), over.clone());
@@ -1456,9 +1659,13 @@ pub fn start(
                 if matches!(event, Event::Session(_)) && std::mem::replace(&mut session_sent, true) {
                     continue;
                 }
+                // przy nasłuchu krok przyszedł już z serwera, w chwili startu
+                if watched && matches!(event, Event::Activity(_)) {
+                    continue;
+                }
                 failed |= matches!(event, Event::Error(_));
                 said |= matches!(event, Event::Text(_));
-                on_event(event);
+                emit(&on_event, event);
             }
             if let (Tool::Claude, Some(done), Ok(mut at)) = (tool, turn_over(&line), over.lock()) {
                 *at = done.then(std::time::Instant::now);
@@ -1472,15 +1679,20 @@ pub fn start(
         let status = waiting.lock().ok().and_then(|mut c| c.wait().ok());
         // program już nie działa, więc folder z serwerami i kluczami znika
         drop(agy);
+        kill_all(&serving);
+        // po „Done” nic już nie może przyjść
+        if let Some(listening) = listening {
+            let _ = listening.join();
+        }
         // po odpowiedzi nie czekamy na stderr: mogą go jeszcze trzymać procesy potomne
         let text = if answered { String::new() } else { errors.join().unwrap_or_default() };
         let success = answered || status.is_some_and(|s| s.success());
         if let Some(problem) = (!failed).then(|| ending(tool, success, said, &text, &last)).flatten() {
-            on_event(Event::Error(problem));
+            emit(&on_event, Event::Error(problem));
         }
-        on_event(Event::Done);
+        emit(&on_event, Event::Done);
     });
-    Ok(Run { child })
+    Ok(Run { child, helpers })
 }
 
 /// Co powiedzieć, gdy program się skończył, a nie wiadomo czemu nic z tego nie ma: cisza wygląda jak zawieszenie.
@@ -1586,6 +1798,57 @@ mod tests {
     #[ignore] // pyta opencode.ai prawdziwym kluczem
     fn opencode_usage_live() {
         println!("{:?}", opencode_usage());
+    }
+
+    #[test]
+    fn thinking_leaves_steps() {
+        let mut heard = Heard::default();
+        let mut say = |text: &str| opencode_live(&format!("data: {}", json!({"type": "session.reasoning.delta", "data": {"delta": text}})), &mut heard);
+        assert!(matches!(say("I will start with the layout"), Some(Event::Live(_))), "zdanie jeszcze trwa");
+        assert!(matches!(say(" and the hero section. "), Some(Event::Activity(a)) if a.ends_with(": I will start with the layout and the hero section")));
+        assert!(matches!(say("Then the pricing table needs three columns. "), Some(Event::Live(_))), "za wcześnie na kolejny krok");
+        let ended = opencode_live(r#"data: {"type":"session.reasoning.ended","data":{}}"#, &mut heard);
+        assert!(matches!(ended, Some(Event::Activity(a)) if a.ends_with("three columns")));
+        heard.thought.push_str(" --gutter: clamp(1rem, 4vw, 2.5rem); }");
+        assert_eq!(heard.thought_step(true), None, "kod to nie krok");
+    }
+
+    #[test]
+    fn opencode_events() {
+        let mut heard = Heard::default();
+        let mut one = |line: &str| opencode_live(line, &mut heard);
+        one(r#"data: {"type":"session.reasoning.delta","data":{"delta":"Need three"}}"#);
+        let Some(Event::Live(said)) = one(r#"data: {"type":"session.reasoning.delta","data":{"delta":"\n files"}}"#) else { panic!() };
+        assert!(said.ends_with(": Need three files"), "{said}");
+        assert!(matches!(one(r#"data: {"type":"session.tool.input.started","data":{"id":"c1","name":"write"}}"#), Some(Event::Live(_))));
+        assert!(matches!(one(r#"data: {"type":"session.tool.called","data":{"id":"c1","input":{"path":"C:\\\\x\\\\a.txt"}}}"#), Some(Event::Activity(a)) if a.ends_with(": a.txt")));
+        assert_eq!(one(r#"data: {"type":"session.usage.updated","data":{}}"#), None);
+        assert_eq!(one(""), None);
+    }
+
+    /// Prawdziwy OpenCode (zużywa trochę planu Go): cargo test opencode_is_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn opencode_is_live() {
+        let dir = std::env::temp_dir().join(format!("koordo-live-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let agent = Agent { name: "a".into(), tool: Tool::OpenCode, model: "opencode-go/deepseek-v4.1-flash".into(), effort: String::new(), role: String::new() };
+        let (tx, events) = std::sync::mpsc::channel();
+        let began = Instant::now();
+        let _run = start(&dir, &agent, "", "Create poem.txt with a 30 line poem about the sea, using the write tool. Then say OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let mut log = Vec::new();
+        loop {
+            let event = events.recv_timeout(std::time::Duration::from_secs(180)).expect("no event");
+            println!("{:5.1}s {event:?}", began.elapsed().as_secs_f32());
+            if event == Event::Done { break; }
+            log.push(event);
+        }
+        let file = dir.join("poem.txt").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(file, "brak pliku");
+        assert!(log.iter().any(|e| matches!(e, Event::Live(_))), "nic na żywo");
+        assert!(log.iter().any(|e| matches!(e, Event::Activity(a) if a.contains("poem.txt"))), "brak kroku");
+        assert!(!log.iter().any(|e| matches!(e, Event::Error(_))));
     }
 
     #[test]
@@ -1999,7 +2262,7 @@ Kolor projektu to: turkus.
                         Event::Session(s) => id = s,
                         Event::Error(e) => panic!("{tool:?}: {e}"),
                         Event::Done => break,
-                        Event::Activity(_) => {}
+                        Event::Activity(_) | Event::Live(_) => {}
                     }
                 }
                 (text, id)

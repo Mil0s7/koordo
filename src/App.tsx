@@ -175,8 +175,11 @@ export function App() {
         }),
       );
     s.TOOLS.forEach(check);
-    // Ollamę i llama-server uruchamia się obok działającego Koordo
-    const local = () => (['ollama', 'llamacpp'] as const).forEach(check);
+    // Ollamę i llama-server uruchamia się obok działającego Koordo, a logowanie odbywa się w terminalu lub przeglądarce
+    const local = () => {
+      const known = JSON.parse(localStorage.getItem('accounts') ?? '{}') as s.Accounts;
+      s.TOOLS.filter((tool) => tool === 'ollama' || tool === 'llamacpp' || !known[tool]?.loggedIn).forEach(check);
+    };
     window.addEventListener('focus', local);
     return () => {
       window.removeEventListener('focus', local);
@@ -186,20 +189,45 @@ export function App() {
 
   // nowsze wersje programów agentów: sprawdzane przy starcie i na żądanie w ustawieniach
   const [clis, setClis] = useState<s.Cli[]>();
-  const checkClis = useCallback(() => invoke<s.Cli[]>('cli_versions').then(setClis), []);
-  useEffect(() => void checkClis().catch((error) => console.error(error)), [checkClis]);
-  const updateCli = (tool: s.Tool) =>
-    invoke<s.Cli>('cli_update', { tool }).then((done) => {
+  const cliScan = useRef(0);
+  const checkClis = useCallback(async () => {
+    const scan = ++cliScan.current;
+    const versions = await invoke<s.Cli[]>('cli_versions');
+    if (scan === cliScan.current) setClis(versions);
+  }, []);
+  useEffect(() => {
+    if (web) return;
+    const check = () => void checkClis().catch((error) => console.error(error));
+    check();
+    const timer = setInterval(check, 3_600_000);
+    return () => clearInterval(timer);
+  }, [checkClis]);
+  const installing = useRef<s.CliUpdate | undefined>(undefined);
+  const [updating, setUpdating] = useState<s.Tool>();
+  const pendingStarts = useRef(new Set<number>());
+  const updateCli = (tool: s.Tool) => {
+    if (installing.current) return installing.current.finished;
+    setUpdating(tool);
+    const finished = invoke<s.Cli>('cli_update', { tool }).then((done) => {
+      // Skan rozpoczęty przed instalacją może jeszcze zwrócić starą wersję.
+      cliScan.current++;
       setClis((list) => list?.map((c) => (c.tool === tool ? done : c)));
       // nowsza wersja może mieć nowe modele
       invoke<s.Account>('account', { tool }).then((account) => setAccounts((a) => ({ ...a, [tool]: account })));
+    }).finally(() => {
+      installing.current = undefined;
+      setUpdating(undefined);
     });
+    installing.current = { tool, finished };
+    return finished;
+  };
 
   // zapis ustawień po każdej zmianie i zatrzymanie agentów, którzy zniknęli ze stanu
   useEffect(() => {
     if (!state || web) return;
     const ids = s.runningIds(state);
     const gone = running.current.filter((id) => !ids.includes(id));
+    for (const id of gone) pendingStarts.current.delete(id);
     if (gone.length) invoke('stop', { ids: gone });
     running.current = ids;
 
@@ -278,12 +306,28 @@ export function App() {
         if (images.length) next.posts[next.posts.length - 1].images = images;
         if (reply) next.posts[next.posts.length - 1].reply = reply;
       }
-      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
+      const orderPost = post && order && post[0] !== s.ME ? next.posts.length - 1 : undefined;
+      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
     });
     // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
     const mine = !order || !!order.mine;
     const dirs = s.mentionedFolders(p.posts, mine ? text : '');
-    invoke('send', { run, folder, agent, instructions, prompt: s.withReply(s.withImages(mine ? s.forAgent(text) : text, images), reply) + s.remind(p.config, agent.name), session, mcp: p.config.mcp, dirs }).catch((error) => {
+    const withoutBrowser = order?.withoutBrowser;
+    const mcp = withoutBrowser ? [...p.config.mcp, '!browser'] : p.config.mcp;
+    const recovery = withoutBrowser ? t(
+      ' Continue without a browser. Do not retry the blocked operation. Check files statically and report any unverified behavior.',
+      ' Kontynuuj bez przeglądarki. Nie ponawiaj zablokowanej operacji. Sprawdź pliki statycznie i zgłoś, czego nie udało się potwierdzić.',
+      ' Continúa sin navegador. No repitas la operación bloqueada. Revisa los archivos estáticamente e indica qué quedó sin verificar.',
+    ) : '';
+    const args = { run, folder, agent, instructions: instructions + recovery, prompt: s.withReply(s.withImages(mine ? s.forAgent(text) : text, images), reply) + s.remind(p.config, agent.name), session, mcp, dirs };
+    if (installing.current?.tool === agent.tool) pendingStarts.current.add(run);
+    // zadanie programisty dostaje własny branch, zanim agent dotknie plików; poprawki i recenzja zostają na nim
+    const branch = async () => {
+      if (!job || job.review) return;
+      const note = await invoke<string | null>('task_start', { folder, task: text }).catch((error) => String(error));
+      if (note) update(folder, (now) => s.say(now, 'koordo', s.YELLOW, note, Date.now()));
+    };
+    s.startAfterUpdate(installing.current, agent.tool, () => pendingStarts.current.delete(run), () => branch().then(() => invoke<void>('send', args))).catch((error) => {
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
     });
@@ -313,8 +357,16 @@ export function App() {
         return s.unpause({ ...cleared, queue: [...p.queue, order] });
       }) });
     };
+    const recover = (e: Event) => {
+      const run = (e as CustomEvent<number>).detail;
+      setState((st) => st && { ...st, projects: st.projects.map((p) => s.retryWithoutBrowser(p, run, Date.now())) });
+    };
     window.addEventListener('retry', again);
-    return () => window.removeEventListener('retry', again);
+    window.addEventListener('retry-without-browser', recover);
+    return () => {
+      window.removeEventListener('retry', again);
+      window.removeEventListener('retry-without-browser', recover);
+    };
   }, []);
 
   // karta recenzji i przełącznik „pytaj” z panelu zespołu
@@ -335,6 +387,23 @@ export function App() {
       window.removeEventListener('review-mode', mode);
     };
   }, [update]);
+
+  // zadanie przeszło: commit i scalenie jego brancha
+  const merging = useRef(new Set<string>());
+  useEffect(() => {
+    for (const p of web ? [] : (state?.projects ?? [])) {
+      const folder = p.config.folder;
+      if (!p.merge || p.paused || merging.current.has(folder)) continue;
+      if (Object.values(p.chats).some((c) => c.run !== undefined && c.job && !c.job.review)) continue;
+      merging.current.add(folder);
+      invoke<string | null>('task_finish', { folder, message: p.merge })
+        .then((said) => [s.MUTED, said] as const, (error) => [s.RED, String(error)] as const)
+        .then(([color, said]) => {
+          merging.current.delete(folder);
+          update(folder, (now) => ({ ...(said ? s.say(now, 'koordo', color, said, Date.now()) : now), merge: undefined }));
+        });
+    }
+  }, [state, update]);
 
   // zlecenia i raporty ruszają, gdy adresat jest wolny
   useEffect(() => {
@@ -721,6 +790,7 @@ export function App() {
 
   // podpowiedź nie ma sensu pod otwartym menu, które otwiera się w tym samym miejscu
   const tipped = !menu && tip && state.projects[tip.i];
+  const agentsBusy = state.projects.some((p) => s.look(p).busy);
   const rail = (
     <nav
       className="rail"
@@ -834,7 +904,7 @@ export function App() {
           update(folder, (p) => ({ ...p, channel }));
         }}
       />
-      <UpdateToasts busy={!!state && (s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0))} clis={clis} updateCli={updateCli} />
+      <UpdateToasts busy={agentsBusy} clis={clis} updating={updating} updateCli={updateCli} />
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}
@@ -873,7 +943,7 @@ export function App() {
         <aside className="team" />
         {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
         {menu && <Menu menu={menu} close={closeMenu} />}
-        {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />}
+        {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
     );
   }
@@ -984,7 +1054,7 @@ export function App() {
       {menu && <Menu menu={menu} close={closeMenu} />}
       {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
       {settings && (
-        <Settings start={settings} busy={s.runningIds(state).length > 0 || state.projects.some((p) => p.checking || p.asking || p.queue.length > 0)} clis={clis} checkClis={checkClis} updateCli={updateCli} close={() => setSettings(false)} />
+        <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} />}
     </div>

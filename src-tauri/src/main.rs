@@ -20,6 +20,7 @@ mod skills;
 mod supabase;
 mod trace;
 mod vercel;
+mod worktree;
 
 use engine::{Account, Agent, Config, Event, Tool};
 use serde::Serialize;
@@ -662,6 +663,21 @@ fn account_switch(folder: PathBuf, service: String) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+fn git_prepare(folder: PathBuf, create: bool) -> Result<bool, String> {
+    worktree::prepare(&folder, create)
+}
+
+#[tauri::command(async)]
+fn task_start(folder: PathBuf, task: String) -> Result<Option<String>, String> {
+    worktree::task_start(&folder, &task)
+}
+
+#[tauri::command(async)]
+fn task_finish(folder: PathBuf, message: String) -> Result<Option<String>, String> {
+    worktree::task_finish(&folder, &message)
+}
+
+#[tauri::command(async)]
 fn vercel_logged_in(folder: PathBuf) -> bool {
     vercel::logged_in(&folder)
 }
@@ -825,6 +841,7 @@ fn send(
     mcp: Vec<String>,
     dirs: Vec<PathBuf>,
 ) -> Result<(), String> {
+    let tree = worktree::watch(&folder, app.clone(), run);
     // blokada na czas startu, żeby „Done” nie wyprzedziło wpisania procesu na listę
     // z włączoną przeglądarką agent musi znać adres strony i wiedzieć, że wolno mu ją otworzyć
     let instructions = if mcp::enabled(&mcp::servers(&folder), &mcp).iter().any(|name| name == mcp::BROWSER) {
@@ -849,8 +866,13 @@ fn send(
     let accepted = baseline.clone();
     held.keep(&folder, &baseline);
     let on_event = move |event: Event| {
+        if matches!(event, Event::Text(_) | Event::Done) {
+            tree.refresh();
+        }
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
-        trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
+        if !matches!(event, Event::Live(_)) {
+            trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
+        }
         if let Event::Text(text) = &event {
             if let Some(note) = removes.then(|| remove::apply(&project, text)).flatten() {
                 trace::write(&project, "removed", serde_json::json!({ "run": run, "note": note }));
@@ -1023,7 +1045,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

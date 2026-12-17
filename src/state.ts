@@ -1,10 +1,25 @@
 // Cała logika okna bez Reacta, żeby dała się testować: `node --test src/state.test.ts`.
 
 import { t } from './i18n.ts';
+import { instructions, readProgress, type Findings, type ReviewReport } from './reviewReport.ts';
 
 export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'ollama' | 'llamacpp';
 /** Zainstalowany program agenta; `newer` to wersja do pobrania. */
 export type Cli = { tool: Tool; current: string; newer: string | null };
+export type CliUpdate = { tool: Tool; finished: Promise<void> };
+
+export async function startAfterUpdate(update: CliUpdate | undefined, tool: Tool, stillWanted: () => boolean, start: () => Promise<void>) {
+  if (update?.tool === tool) {
+    // Błąd pokazuje panel aktualizacji. Zadanie może ruszyć na dotychczasowej wersji.
+    await update.finished.catch(() => {});
+    if (!stillWanted()) return;
+  }
+  await start();
+}
+
+export function visibleUpdates<T extends { key: string; done: boolean }>(rows: T[], closed: string[]) {
+  return rows.some((row) => row.done || !closed.includes(row.key)) ? rows : [];
+}
 export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'ollama', 'llamacpp'];
 export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', ollama: 'Ollama', llamacpp: 'llama.cpp' };
 
@@ -64,7 +79,11 @@ export type Account = { loggedIn: boolean; models: Model[] };
 /** brak wpisu = jeszcze sprawdzam */
 export type Accounts = Partial<Record<Tool, Account>>;
 
+export type Worktree = { name: string; branch: string | null };
 export type Post = { asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[];
+  created?: number;
+  worktree?: Worktree;
+  review?: ReviewReport;
   /** błąd agenta: to samo zlecenie do ponowienia jednym kliknięciem */
   retry?: Order;
   /** przycisk „Wznów” dla wszystkiego, co przerwało zamknięcie programu */
@@ -75,7 +94,11 @@ export type Reply = { author: string; text: string };
 /** Rzecz odłożona na kanał: pomysł, zadanie albo pytanie do Ciebie. */
 export type Kind = 'idea' | 'task' | 'decision';
 export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean };
-export type Chat = {
+export type Chat = { live?: string;
+  lastProgressAt?: number;
+  lastCommentAt?: number;
+  worktree?: Worktree;
+  orderPost?: number;
   session?: string;
   run?: number;
   steps: string[];
@@ -95,7 +118,8 @@ export type Chat = {
   job?: Job;
 };
 export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean;
-  /** wybrana głębokość recenzji; poprawki po niej idą już bez pytania */
+  findings?: Findings; checks?: ReviewReport['checks'];
+  /** wybrana głębokość recenzji */
   light?: boolean; said?: string; marks?: string; note?: string;
   /** od kiedy liczyć zmiany, gdy to wznowiona praca: także te sprzed przerwania */
   since?: number;
@@ -104,6 +128,7 @@ export type Job = { task: string; author: string; boss?: string; left: number; r
 export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null };
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
+  withoutBrowser?: boolean;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[]; reply?: Reply;
   /** rola adresata w chwili zlecenia: po zmianie zespołu wiadomo, komu przekazać to samo zadanie */
@@ -113,6 +138,8 @@ export type Order = { from: string; to: string; text: string; left: number; repo
 export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** po ponownym uruchomieniu nic nie rusza samo, dopóki nie klikniesz „Wznów” */
   paused?: boolean;
+  /** zadanie się skończyło i jego branch czeka na scalenie; wartość to opis commita */
+  merge?: string;
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job };
   /** praca równoległa w toku: od kiedy liczyć zmiany i co już skończone */
@@ -139,10 +166,11 @@ export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, st
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order>;
   /** karta recenzji czekająca na Twój wybór */
-  asking?: Order } & Partial<Pick<Project, 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
+  asking?: Order } & Partial<Pick<Project, 'merge' | 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
 export type History = Record<string, Saved>;
 export type AgentEvent =
-  | { run: number; kind: 'session' | 'text' | 'activity' | 'error' | 'note'; data: string }
+  | { run: number; kind: 'worktree'; data: Worktree }
+  | { run: number; kind: 'session' | 'text' | 'activity' | 'live' | 'error' | 'note'; data: string }
   | { run: number; kind: 'done' };
 
 /** Jedno okno limitu: ile minut trwa, ile procent zużyte i kiedy się zeruje (ms). */
@@ -263,7 +291,7 @@ export function restore(project: Project, saved: Saved | undefined): Project {
   const cut = Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).map(([, order]) => order);
   const queue = [...cut, ...(saved.queue ?? [])];
   const ci = saved.ci && { ...saved.ci, restored: true };
-  const kept: Project = { ...back, queue, checking: saved.checking, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
+  const kept: Project = { ...back, queue, checking: saved.checking, merge: saved.merge, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
   if (!queue.length && !saved.checking && !saved.batch) return kept;
   const waiting = [...new Set(queue.map((o) => o.to))];
   if (saved.checking) waiting.push(t('checks', 'sprawdzenia', 'comprobaciones'));
@@ -272,9 +300,22 @@ export function restore(project: Project, saved: Saved | undefined): Project {
 
 /** Wstrzymuje kolejkę i sprawdzenia z jednym przyciskiem „Wznów” na końcu czatu. */
 function pause(project: Project, waiting: string[], now: number): Project {
-  const posts = project.posts.map((p) => (p.resume ? { ...p, resume: undefined } : p));
-  const next = say({ ...project, posts }, 'koordo', RED, `${t('The work was interrupted (the window was reloaded or closed). Waiting', 'Praca została przerwana (okno zostało przeładowane lub zamknięte). Czeka', 'El trabajo se interrumpió (la ventana se recargó o se cerró). En espera')}: ${waiting.join(', ') || '…'}. ${t('A new message from you resumes it too.', 'Nowa wiadomość od Ciebie też ją wznowi.', 'Un mensaje nuevo tuyo también lo reanuda.')}`, now);
-  next.posts[next.posts.length - 1].resume = true;
+  const active = project.posts.findIndex((p) => p.resume && p.author === 'koordo');
+  let first = active;
+  // Starsze wersje przy każdym przeładowaniu zostawiały kopię bez przycisku.
+  while (first > 0) {
+    const previous = project.posts[first - 1];
+    if (previous.author !== 'koordo' || previous.color !== RED || previous.text !== project.posts[active].text) break;
+    first--;
+  }
+  const posts = active < 0 ? project.posts : [...project.posts.slice(0, first), ...project.posts.slice(active + 1)];
+  const next = say({ ...project, posts }, 'koordo', YELLOW, `${t('The work was interrupted (the window was reloaded or closed). Waiting', 'Praca została przerwana (okno zostało przeładowane lub zamknięte). Czeka', 'El trabajo se interrumpió (la ventana se recargó o se cerró). En espera')}: ${waiting.join(', ') || '…'}. ${t('A new message from you resumes it too.', 'Nowa wiadomość od Ciebie też ją wznowi.', 'Un mensaje nuevo tuyo también lo reanuda.')}`, now);
+  const notice = next.posts.at(-1)!;
+  notice.resume = true;
+  if (first >= 0) {
+    notice.time = project.posts[first].time;
+    notice.created = project.posts[first].created;
+  }
   return { ...next, paused: true };
 }
 
@@ -315,7 +356,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -347,11 +388,25 @@ export const clock = (at: number) =>
 export const duration = (seconds: number) =>
   seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 
+/** Początek bieżącego etapu pracy agenta. */
+export const pendingSince = (chat: Chat) => chat.lastCommentAt ?? chat.started;
+
+/** Aktywna praca jest pod wypowiedziami zespołu, ale przed następną wiadomością użytkownika. */
+export function pendingIndex(posts: Post[], chat: Chat): number {
+  let index = posts.length;
+  const since = pendingSince(chat);
+  for (let i = posts.length - 1; i >= 0; i--) {
+    if ((posts[i].created ?? 0) <= since) break;
+    if (posts[i].author === ME) index = i;
+  }
+  return index;
+}
+
 export function say(project: Project, author: string, color: string, text: string, now: number): Project {
   const tool = project.config.agents.find((a) => a.name === author)?.tool;
   const chat = project.chats[author];
   const took = chat ? Math.floor((now - chat.started) / 1000) : undefined;
-  return { ...project, posts: [...project.posts, { author, color, text, tool, time: clock(now), took }] };
+  return { ...project, posts: [...project.posts, { author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
 }
 
 /** Błąd agenta od programu: „Nazwa: komunikat”. */
@@ -810,17 +865,29 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
     const entry = Object.entries(project.chats).find(([, chat]) => chat.run === event.run);
     if (!entry) return project;
     const [name, chat] = entry;
-    const update = (change: Partial<Chat>) => ({ ...project, chats: { ...project.chats, [name]: { ...chat, ...change } } });
+    const update = (change: Partial<Chat>) => ({ ...project, chats: { ...project.chats, [name]: {
+      ...chat, ...change, lastProgressAt: event.kind === 'worktree' ? chat.lastProgressAt : now,
+    } } });
     switch (event.kind) {
+      case 'worktree': {
+        const next = update({ worktree: event.data, orderPost: undefined });
+        const index = chat.orderPost;
+        if (index === undefined || !project.posts[index]?.text.startsWith(`@${name} `)) return next;
+        const posts = project.posts.slice();
+        posts[index] = { ...posts[index], worktree: event.data };
+        return { ...next, posts };
+      }
       case 'session':
         return update({ session: event.data });
       case 'activity':
-        return update({ steps: [...chat.steps, event.data] });
+        return update({ steps: [...chat.steps, event.data], ...(chat.live !== undefined && { live: '' }) });
+      case 'live':
+        return update({ live: event.data });
       case 'note':
         // słowo od samego programu, np. co usunął na prośbę agenta
         return say(project, 'koordo', YELLOW, event.data, now);
       case 'done': {
-        let next = update({ run: undefined, steps: [], job: undefined });
+        let next = update({ run: undefined, steps: [], live: undefined, job: undefined, worktree: undefined, orderPost: undefined });
         const { job } = chat;
         const good = !chat.said?.startsWith(errorSaid(''));
         const began = job?.since ?? chat.started;
@@ -832,7 +899,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
           if (good) return settle(next);
         }
         if (job && good) {
-          if (job.review) return reviewed(next, job, chat.said ?? '', now);
+          if (job.review) return reviewed(next, job, chat.said ?? '', now, name, chat.last, chat.worktree);
           // raport poczeka, aż praca przejdzie sprawdzenia
           return { ...next, checking: { run: event.run, since: began, job: { ...job, said: chat.said } } };
         }
@@ -843,8 +910,13 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       case 'text':
         // kroki sprzed tej wiadomości są już za nami
         {
-        const { text, orders, commit, broken } = sortOut(event.data, name, now);
-        let said = reply(update({ steps: [], said: text }), name, event.data, now);
+        const progress = chat.job?.review ? readProgress(event.data, chat.job.findings) : undefined;
+        const raw = progress?.text ?? event.data;
+        const job = progress && chat.job ? { ...chat.job, findings: progress.findings } : chat.job;
+        if (progress && !raw) return update({ job });
+        const { text, orders, commit, broken } = sortOut(raw, name, now);
+        if (progress && !text && commit) return { ...update({ job }), commits: [{ task: chat.job!.task, text: commit }] };
+        let said = reply(update({ job, steps: [], said: text, lastCommentAt: text ? now : chat.lastCommentAt }), name, raw, now);
         // recenzent widzi całą niewysłaną różnicę, więc jego jedno zdanie zastępuje listę
         if (commit) said = chat.job?.review ? { ...said, commits: [{ task: chat.job.task, text: commit }] } : noteCommit(said, chat.job?.task ?? commit, commit);
         // zrobione kroki zostają przy odpowiedzi, którą poprzedziły
@@ -906,6 +978,7 @@ export function held(project: Project, order: Order): boolean {
   if (order.job || order.report || !role || !isRole(role, 'programmer')) return false;
   // zlecenia z tej samej paczki nie czekają na siebie; wszystko inne czeka, aż paczka przejdzie
   const other = (job?: Job) => !!job && (!order.batch || job.batch !== order.batch);
+  if (project.merge) return true;
   if (project.batch && project.batch.id !== order.batch) return true;
   if (!order.batch && project.queue.some((o) => o !== order && !!o.batch && !o.job)) return true;
   return !!project.checking || !!project.asking || Object.values(project.chats).some((c) => c.run !== undefined && other(c.job)) || project.queue.some((o) => other(o.job));
@@ -933,16 +1006,17 @@ export const ROUNDS = 2;
 const sendBack = (project: Project, job: Job, why: string, text: string, now: number): Project => {
   if (job.round >= ROUNDS) {
     const stopped = say(project, 'koordo', RED, `${why} ${t(`Still not right after ${ROUNDS} fixes, so I am stopping. Decide what next.`, `Po ${ROUNDS} poprawkach nadal nie jest dobrze, więc zatrzymuję. Zdecyduj, co dalej.`, `Sigue sin estar bien tras ${ROUNDS} correcciones, así que paro. Decide qué hacer.`)}\n\n${text}`, now);
-    // zlecający koordynator decyduje, co dalej, zamiast zostawiać pracę bez opieki
     if (!job.boss) return stopped;
     const ask = t(
-      `Work on this stopped: after ${ROUNDS} fix rounds it is still not right (${why}). Decide: if the remarks are minor, accept the work and tell the user what is left; if the task needs rewording, delegate it again in a clearer way; if you need the user, ask them.\n\nRemarks:\n${text}\n\nThe task was:\n${job.task}`,
-      `Praca się zatrzymała: po ${ROUNDS} rundach poprawek nadal nie jest dobrze (${why}). Zdecyduj: jeśli uwagi są drobne, przyjmij pracę i powiedz użytkownikowi, co zostało; jeśli zadanie trzeba inaczej sformułować, zleć je ponownie jaśniej; jeśli potrzebujesz użytkownika, zapytaj go.\n\nUwagi:\n${text}\n\nZadanie było takie:\n${job.task}`, `El trabajo se ha parado: tras ${ROUNDS} rondas de correcciones sigue sin estar bien (${why}). Decide: si las observaciones son menores, acepta el trabajo y di al usuario qué queda; si hay que reformular la tarea, delégala de nuevo más claramente; si necesitas al usuario, pregúntale.\n\nObservaciones:\n${text}\n\nLa tarea era:\n${job.task}`,
-    );
+      'The automatic fix limit was reached. Summarize the remaining errors and ask the user what to do. Do not delegate or approve changes until they respond.',
+      'Osiągnięto limit automatycznych poprawek. Podsumuj pozostałe błędy i zapytaj użytkownika, co dalej. Wstrzymaj zlecenia i akceptację zmian do jego odpowiedzi.',
+      'Se alcanzó el límite de correcciones. Resume los errores pendientes y pregunta al usuario cómo seguir. Espera su respuesta antes de delegar o aprobar cambios.',
+    ) + `\n\n${job.task}\n${why}\n${text}`;
     return { ...stopped, queue: [...stopped.queue, { from: job.author, to: job.boss, text: ask, left: job.left, report: true }] };
   }
-  const order = { from: 'koordo', to: job.author, left: job.left, job: { ...job, review: false, round: job.round + 1 } };
-  return { ...project, queue: [...project.queue, { ...order, text: `${text}\n\n${t('Fix this. The task was:', 'Popraw to. Zadanie było takie:', 'Corrige esto. La tarea era:')}\n${job.task}` }] };
+  const order = { from: 'koordo', to: job.author, left: job.left, job: { ...job, findings: undefined, checks: undefined, review: false, round: job.round + 1 } };
+  const sent = say(project, 'koordo', RED, `${why} · ${t('Queued for fixes', 'W kolejce do poprawy', 'En cola para corregir')} → @${job.author} (${job.round + 1}/${ROUNDS})`, now);
+  return { ...sent, queue: [...project.queue, { ...order, text: `${text}\n\n${t('Fix this. The task was:', 'Popraw to. Zadanie było takie:', 'Corrige esto. La tarea era:')}\n${job.task}` }] };
 };
 
 /** Zadanie programisty ląduje w #budowa (albo wraca do już zapisanego), żeby samo oznaczyło się jako zrobione. */
@@ -964,12 +1038,16 @@ const finish = (project: Project, job: Job): Project => {
 /** Praca przeszła: podsumowanie dla Ciebie i raport do tego, kto zlecał. */
 const passed = (project: Project, job: Job, marks: string, now: number, remarks = ''): Project => {
   const head = remarks ? `${marks}\n\n${t('Reviewer notes (not blocking):', 'Uwagi recenzenta (nie blokują):', 'Notas del revisor (no bloquean):')}\n${remarks}` : marks;
-  const next: Project = finish({ ...say(project, 'koordo', MUTED, marks, now), ready: ['github', 'cloud'] }, job);
+  const next: Project = finish({ ...say(project, 'koordo', MUTED, marks, now), ready: ['github', 'cloud'], merge: project.commits?.at(-1)?.text || job.task.split('\n')[0] }, job);
   if (!job.boss) return next;
   const advice = remarks ? `\n\n${t('Decide: order the Programmer to apply the notes that are worth it, or accept the work as it is.', 'Zdecyduj: zleć Programiście te uwagi, które warto wprowadzić, albo przyjmij pracę taką, jaka jest.', 'Decide: encarga al Programador aplicar las notas que merezcan la pena o acepta el trabajo tal como está.')}` : '';
   const text = `${report(job.author, job.said || t('Finished without a description.', 'Koniec pracy bez opisu.', 'Terminó sin descripción.'))}\n\n${t('Checked', 'Sprawdzone', 'Comprobado')}: ${head}${advice}`;
   return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text, left: job.left, report: true }] };
 };
+
+function attachReport(project: Project, review: ReviewReport, worktree?: Worktree): Project {
+  return { ...project, posts: [...project.posts.slice(0, -1), { ...project.posts.at(-1)!, review, worktree }] };
+}
 
 /** Wynik sprawdzeń. Spóźniony (po „Stop wszystko”) jest ignorowany. */
 export function checked(project: Project, run: number, result: Verified, now: number): Project {
@@ -978,13 +1056,22 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   const next = { ...project, checking: undefined };
   // bez zmian w plikach nie ma czego sprawdzać
   if (!result.files.length) {
+    // pusty branch zadania też trzeba sprzątnąć
+    next.merge = job.task.split('\n')[0];
     if (!job.boss) return next;
     return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text: report(job.author, job.said || t('Finished without changing any files.', 'Koniec pracy bez zmian w plikach.', 'Terminó sin cambiar ningún archivo.')), left: job.left, report: true }] };
   }
   const marks = result.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.name}`).join(' ');
-  const noted = result.note ? say(next, 'koordo', YELLOW, result.note, now) : next;
+  const changed = { ...next, ready: undefined };
+  const noted = result.note ? say(changed, 'koordo', YELLOW, result.note, now) : changed;
   const failed = result.checks.find((c) => !c.ok);
-  if (failed) return sendBack(noted, { ...job, marks }, marks, `${t(`“${failed.name}” fails:`, `Nie przechodzi „${failed.name}”:`, `“${failed.name}” falla:`)}\n\`\`\`\n${failed.output}\n\`\`\``, now);
+  if (failed) {
+    const errors = result.checks.filter((c) => !c.ok).map((c) => `${c.name}\n\`\`\`\n${c.output}\n\`\`\``).join('\n');
+    return attachReport(sendBack(noted, { ...job, marks }, marks, errors, now), {
+      status: 'fail', automatedOnly: true, task: job.task.slice(0, 140), round: job.round, findings: {},
+      checks: result.checks.map(({ name, ok, output }) => ({ name, ok, output: ok ? undefined : output })),
+    });
+  }
   const reviewer = project.config.agents.find((a) => isRole(a.role, 'reviewer') && a.name !== job.author);
   if (!reviewer) return passed(noted, job, marks || t('The project has no checks and the team has no reviewer.', 'Brak sprawdzeń w projekcie i brak recenzenta.', 'El proyecto no tiene comprobaciones y el equipo no tiene revisor.'), now);
   const list = result.files.map((f) => `- ${f}`).join('\n');
@@ -993,18 +1080,21 @@ export function checked(project: Project, run: number, result: Verified, now: nu
     `Review a change in the project. Do not fix anything.\n\nThe task was:\n${job.task}\n\nChanged files (git diff shows the details if this is a repository):\n${list}\n\nJudge whether the change does what was asked, whether it has bugs or security holes, and whether it holds unneeded, duplicated or overcomplicated code. Report FIX only for what breaks behavior or security or clearly does not do what was asked; style, preferences and small improvements go after OK in a short list of notes. Do not report what you cannot check in the files (for example which version of a package exists online). If there is nothing, start your answer with the word OK. Otherwise start with the word FIX and list the remarks with file and line. When it is OK, put in the block {"commit": "..."}: one line of at most 72 characters that sums up everything not yet committed, not just this task. Descriptions so far:\n${unsent}`,
     `Przejrzyj zmianę w projekcie. Niczego nie poprawiaj.\n\nZadanie było takie:\n${job.task}\n\nZmienione pliki (szczegóły pokaże git diff, jeśli to repozytorium):\n${list}\n\nOceń, czy zmiana robi to, o co proszono, czy ma błędy lub dziury w bezpieczeństwie i czy nie ma w niej zbędnego, powielonego albo przekombinowanego kodu. POPRAW zgłaszaj tylko za to, co psuje działanie lub bezpieczeństwo albo wyraźnie nie robi tego, o co proszono; styl, upodobania i drobne ulepszenia dopisz po OK jako krótką listę uwag. Nie zgłaszaj tego, czego nie da się sprawdzić w plikach (np. jaka wersja pakietu istnieje w sieci). Gdy nic, zacznij odpowiedź słowem OK. Inaczej zacznij słowem POPRAW i wypisz uwagi z plikiem i linią. Gdy jest OK, dodaj w bloku {"commit": "..."}: jedną linię do 72 znaków, która streszcza wszystko, co nie jest jeszcze w commicie, nie tylko to zadanie. Dotychczasowe opisy:\n${unsent}`, `Revisa un cambio en el proyecto. No corrijas nada.\n\nLa tarea era:\n${job.task}\n\nArchivos cambiados (git diff muestra los detalles si es un repositorio):\n${list}\n\nValora si el cambio hace lo que se pidió, si tiene errores o agujeros de seguridad y si contiene código innecesario, duplicado o demasiado complicado. Marca FIX solo para lo que rompe el comportamiento o la seguridad o claramente no hace lo pedido; el estilo, las preferencias y las mejoras pequeñas van después de OK en una lista corta de notas. No informes de lo que no puedas comprobar en los archivos (por ejemplo, qué versión de un paquete existe en internet). Si no hay nada, empieza la respuesta con la palabra OK. Si no, empieza con la palabra FIX y enumera las observaciones con archivo y línea. Cuando esté OK, pon en el bloque {"commit": "..."}: una línea de 72 caracteres como máximo que resuma todo lo que aún no tiene commit, no solo esta tarea. Descripciones hasta ahora:\n${unsent}`,
   );
-  const order: Order = { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks, review: true } };
-  if (project.ask && job.light === undefined) return { ...noted, asking: order };
+  const checks = result.checks.map(({ name, ok }) => ({ name, ok }));
+  const order: Order = { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks, checks, review: true } };
+  if (project.ask) return { ...noted, asking: order };
   return { ...noted, queue: [...noted.queue, sized(order, !!job.light)] };
 }
 
 export type ReviewChoice = 'light' | 'deep' | 'skip';
 
 /** Lekka recenzja to ten sam recenzent na niskim wysiłku (App.tsx), który czyta tylko różnicę. */
-const sized = (order: Order, light: boolean): Order =>
-  light
+const sized = (base: Order, light: boolean): Order => {
+  const order = { ...base, text: base.text + instructions(light) };
+  return light
     ? { ...order, text: `${order.text}\n\n${t('Quick check: read only the diff of the changed files, do not explore the rest of the project and do not open the browser.', 'Lekka recenzja: przeczytaj tylko różnicę w zmienionych plikach, nie przeglądaj reszty projektu i nie otwieraj przeglądarki.', 'Revisión rápida: lee solo el diff de los archivos cambiados, no explores el resto del proyecto ni abras el navegador.')}` }
     : order;
+};
 
 /** Twój wybór na karcie recenzji. */
 export function decide(project: Project, choice: ReviewChoice, now: number): Project {
@@ -1017,13 +1107,30 @@ export function decide(project: Project, choice: ReviewChoice, now: number): Pro
   return { ...next, queue: [...next.queue, sized({ ...order, job: { ...job, light } }, light)] };
 }
 
-function reviewed(project: Project, job: Job, verdict: string, now: number): Project {
-  const ok = /^\W*OK\b/i.test(verdict);
+function reviewed(project: Project, job: Job, verdict: string, now: number, reviewer: string, last?: Order, worktree?: Worktree): Project {
+  const findings = job.findings ?? {};
+  const details = (status: string) => Object.values(findings).filter((f) => f.status === status).map((f) => f.detail).join('\n');
+  const errors = details('fail');
+  const warnings = details('warn');
+  const ok = !errors && /^\W*OK\b/i.test(verdict);
+  const blocked = !!errors || /^\W*(FIX|POPRAW)\b/i.test(verdict);
+  const report: ReviewReport = {
+    status: ok ? (warnings ? 'warn' : 'pass') : blocked ? 'fail' : 'skip',
+    reviewer, findings, checks: job.checks ?? [], light: job.light, task: job.task.slice(0, 140), round: job.round,
+  };
+  const attach = (p: Project) => attachReport(p, report, worktree);
+  if (!ok && !blocked) {
+    const pending = say(project, 'koordo', YELLOW, t('Missing review verdict. Choose how to proceed.', 'Brak werdyktu recenzenta. Wybierz, co dalej.', 'Falta el veredicto. Elige cómo continuar.'), now);
+    if (!last) return attach(pending);
+    const asking = { ...last, text: last.text.split(instructions(!!job.light))[0] };
+    return attach({ ...pending, asking });
+  }
   const marks = [job.marks, `${ok ? '✓' : '✗'} ${t('review', 'recenzja', 'revisión')}`].filter(Boolean).join(' ');
   // po OK zostają uwagi o jakości: idą do koordynatora (albo do Ciebie), a nie od razu do programisty
   const notes = verdict.replace(/^\W*OK\b[\s.:,;!-]*/i, '').trim();
-  if (ok) return passed(project, job, marks, now, /^(bez uwag|no (remarks|notes|issues|comments))\W*$/i.test(notes) ? '' : notes);
-  return sendBack(project, job, marks, `${t('Reviewer remarks:', 'Uwagi recenzenta:', 'Observaciones del revisor:')}\n${verdict}`, now);
+  if (ok) return attach(passed(project, job, marks, now, [/^(bez uwag|no (remarks|notes|issues|comments))\W*$/i.test(notes) ? '' : notes, warnings].filter(Boolean).join('\n')));
+  const issues = [errors, blocked && /^\W*OK\b/i.test(verdict) ? '' : verdict].filter(Boolean).join('\n');
+  return attach(sendBack(project, job, marks, `${t('Reviewer remarks:', 'Uwagi recenzenta:', 'Observaciones del revisor:')}\n${issues}`, now));
 }
 
 export const runningIds = (state: State) =>
@@ -1038,13 +1145,31 @@ export const look = (p: Project) => ({
 /** Kosz przy „# ogólny”: znikają wiadomości, a tablice i pamięć agentów zostają. Przerwanej pracy nie dałoby się już wznowić (przycisk jest wiadomością), więc ją odwołuje; trwającej nie rusza. */
 export const clearChat = (p: Project): Project => ({ ...(p.paused ? stopAll(p, 0) : p), posts: [] });
 
+export const isSilent = (chat: Chat, now: number) =>
+  chat.run !== undefined && now - (chat.lastProgressAt ?? chat.started) >= 300_000;
+
+export function retryWithoutBrowser(project: Project, run: number, now: number): Project {
+  const entry = Object.entries(project.chats).find(([, c]) => c.run === run);
+  if (!entry) return project;
+  const [name, chat] = entry;
+  if (!isSilent(chat, now) || !chat.last || chat.ordered || chat.last.withoutBrowser) return project;
+  const order = { ...resumeOrder(chat), withoutBrowser: true };
+  const chats = { ...project.chats, [name]: { session: chat.session, steps: [], started: 0 } };
+  const next = { ...project, chats, queue: [order, ...project.queue] };
+  return say(next, 'koordo', YELLOW, t(
+    `Restarting ${name} without the browser. Files have been kept.`,
+    `Wznawiam pracę ${name} bez przeglądarki. Zapisane pliki zostają.`,
+    `Reiniciando ${name} sin navegador. Se conservan los archivos.`,
+  ), now);
+}
+
 export function stopAll(project: Project, now: number): Project {
   const chats = Object.fromEntries(
     Object.entries(project.chats).map(([name, chat]) => [name, { ...chat, run: undefined, steps: [] }]),
   );
   const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0) + (project.paused ? project.queue.length : 0);
   const posts = project.paused ? project.posts.map((p) => (p.resume ? { ...p, resume: undefined } : p)) : project.posts;
-  const next = { ...project, posts, chats, queue: [], paused: undefined, checking: undefined, batch: undefined, asking: undefined, ci: undefined };
+  const next = { ...project, posts, chats, queue: [], paused: undefined, checking: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki', 'Mensajes en cola cancelados')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano', 'Parado')}: ${stopped}.${note}`, now) : next;
@@ -1309,4 +1434,14 @@ export function notesFor(body: string, lang: 'en' | 'pl' | 'es'): string {
   const own = summary && new RegExp(`<summary><b>${summary}</b></summary>([\\s\\S]*?)</details>`).exec(body)?.[1];
   const notes = (own || body.split('<details>')[0].split(/^---\s*$/m)[0]).trim();
   return /^#{2,3} /m.test(notes) ? notes : '';
+}
+
+/** Co agent już zrobił i co robi teraz. OpenCode (a przez niego modele lokalne) zgłasza narzędzie dopiero po jego zakończeniu. */
+export function liveSteps(tool: Tool, steps: string[], live?: string): { done: string[]; now: string } {
+  // `live` to słowo z serwera OpenCode; pusty napis: właśnie zaczął krok, który jest ostatni na liście
+  if (live) return { done: steps, now: live };
+  if (live === '') return { done: steps.slice(0, -1), now: steps.at(-1)! };
+  const after = tool === 'opencode' || tool === 'ollama' || tool === 'llamacpp';
+  if (after && steps.length) return { done: steps, now: t('Thinking or writing code…', 'Myśli albo pisze kod…', 'Pensando o escribiendo código…') };
+  return { done: steps.slice(0, -1), now: steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…') };
 }

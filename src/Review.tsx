@@ -13,7 +13,7 @@ export function Review({ folder, order, known }: { folder: string; order: Order;
   }, [order]);
   const [always, setAlways] = useState(false);
   const choose = (choice: ReviewChoice) => {
-    // to samo ustawienie co przełącznik „Pytaj przed recenzją” w panelu zespołu
+    // Włącza „Automatyczną recenzję” w panelu zespołu.
     if (always) window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder, ask: false } }));
     window.dispatchEvent(new CustomEvent('review', { detail: { folder, choice } }));
   };

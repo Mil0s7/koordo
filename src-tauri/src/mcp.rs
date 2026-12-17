@@ -308,16 +308,20 @@ pub fn opencode_config(all: &[Server], on: &[String], read_only: bool) -> String
         .iter()
         .map(|s| {
             let enabled = on.contains(&s.name);
-            let v = match &s.url {
+            let mut v = match &s.url {
                 Some(url) => json!({ "type": "remote", "url": url, "headers": s.headers, "enabled": enabled }),
                 None => json!({ "type": "local", "command": s.command, "environment": s.env, "enabled": enabled }),
             };
+            // Ograniczamy pojedyncze wywołanie Playwright, także gdy browser_evaluate czeka na zgodę.
+            if built_in_browser(s) {
+                v["timeout"] = json!({ "execution": 45_000 });
+            }
             (s.name.clone(), v)
         })
         .collect();
     // ta rola ma nie pisać (dowodzący i recenzent przy Programiście), więc edycję blokuje samo narzędzie, nie tylko instrukcja
     let edit = if read_only { "deny" } else { "allow" };
-    json!({ "mcp": list, "permission": { "edit": edit, "bash": "deny", "external_directory": "deny" } }).to_string()
+    json!({ "mcp": { "servers": list }, "permission": { "edit": edit, "bash": "deny", "external_directory": "deny" } }).to_string()
 }
 
 #[cfg(test)]
@@ -336,6 +340,11 @@ mod tests {
         all.retain(|s| s.name == BROWSER);
         assert_eq!(claude_args(&all), ["--chrome", "--allowedTools", "mcp__claude-in-chrome"]);
         assert!(codex_args(&all).iter().any(|a| a.contains(PLAYWRIGHT)));
+        let config: Value = serde_json::from_str(&opencode_config(&all, &[BROWSER.into()], false)).unwrap();
+        assert_eq!(config["mcp"]["servers"][BROWSER]["timeout"]["execution"], 45_000);
+        let off = enabled(&all, &["!browser".into()]);
+        let recovery: Value = serde_json::from_str(&opencode_config(&all, &off, false)).unwrap();
+        assert_eq!(recovery["mcp"]["servers"][BROWSER]["enabled"], false);
     }
 
     #[test]
@@ -383,7 +392,9 @@ mod tests {
         drop(dir);
         assert!(!path.exists() && agy_dir(&[]).unwrap().is_none());
         let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()], false)).unwrap();
-        assert_eq!((&config["mcp"]["db"]["enabled"], &config["mcp"]["cli"]["enabled"]), (&json!(false), &json!(true)));
+        let servers = &config["mcp"]["servers"];
+        assert_eq!((&servers["db"]["enabled"], &servers["cli"]["enabled"]), (&json!(false), &json!(true)));
+        assert!(servers["cli"].get("timeout").is_none());
         let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();
         assert_eq!((&locked["permission"]["edit"], &config["permission"]["edit"]), (&json!("deny"), &json!("allow")));
     }

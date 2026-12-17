@@ -103,6 +103,15 @@ struct Changes {
     blocked: Vec<String>,
 }
 
+/// Niezacommitowane pliki, które wolno dodać do commita (bez sekretów i paczek). Błąd, gdy w którymś jest klucz.
+pub(crate) fn safe_changes(folder: &Path) -> Result<Vec<String>, String> {
+    let changes = changes(folder)?;
+    if !changes.blocked.is_empty() {
+        return Err(format!("{}: {}", tr("Looks like a password or key in", "Wygląda na hasło lub klucz w", "Parece que hay una contraseña o una clave en"), changes.blocked.join(", ")));
+    }
+    Ok(changes.send)
+}
+
 fn changes(folder: &Path) -> Result<Changes, String> {
     let list = ["status", "--porcelain", "-z", "-uall", "--no-renames"];
     let out = if folder.join(".git").exists() {
@@ -191,7 +200,7 @@ pub fn status(folder: &Path) -> Result<Status, String> {
         skipped: changes.skipped,
         blocked: changes.blocked,
         unpushed: emails.lines().count(),
-        own_email: emails.lines().any(|email| !email.ends_with("noreply.github.com")),
+        own_email: emails.lines().any(|email| !email.ends_with("noreply.github.com") && email != crate::worktree::EMAIL),
         name,
     })
 }
@@ -242,6 +251,9 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     let changes = changes(folder)?;
     if !changes.blocked.is_empty() {
         return Err(format!("{}: {}", tr("Looks like a password or key in", "Wygląda na hasło lub klucz w", "Parece que hay una contraseña o una clave en"), changes.blocked.join(", ")));
+    }
+    if let Some(branch) = git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| b.starts_with("koordo/")) {
+        return Err(format!("{} {branch}", tr("A task is not merged yet. Finish it or switch to main first:", "Zadanie nie jest jeszcze scalone. Dokończ je albo przełącz się na main:", "Hay una tarea sin fusionar. Termínala o cambia a main primero:")));
     }
     if !folder.join(".git").exists() {
         git(folder, &["init", "-q", "-b", "main"])?;

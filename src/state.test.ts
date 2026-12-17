@@ -7,6 +7,31 @@ import * as s from './state.ts';
 // dawne testy sprawdzają polskie teksty
 setLang('pl');
 
+test('tylko nowe zadania aktualizowanego agenta czekają, anulowane nie startują', async () => {
+  const started: number[] = [];
+  let finish!: () => void;
+  const update = { tool: 'codex' as const, finished: new Promise<void>((resolve) => { finish = resolve; }) };
+  const start = (id: number, tool: s.Tool) => s.startAfterUpdate(update, tool, () => id !== 2, async () => { started.push(id); });
+  const jobs = [start(1, 'codex'), start(2, 'codex'), start(3, 'claude')];
+  assert.deepEqual(started, [3]);
+  finish();
+  await Promise.all(jobs);
+  assert.deepEqual(started, [3, 1]);
+});
+
+test('nieudana aktualizacja nie gubi następnego zadania', async () => {
+  let started = false;
+  await s.startAfterUpdate({ tool: 'qwen', finished: Promise.reject(new Error('update')) }, 'qwen', () => true, async () => { started = true; });
+  assert.equal(started, true);
+});
+
+test('nowa aktualizacja przywraca cały panel, także wcześniej zamknięte wersje', () => {
+  const rows = ['claude@2.1.349', 'codex@0.178.0', 'agy@1.5.32', 'qwen@0.30.3'].map((key) => ({ key, done: false }));
+  const closed = ['codex@0.178.0', 'qwen@0.30.3'];
+  assert.deepEqual(s.visibleUpdates(rows, closed), rows);
+  assert.deepEqual(s.visibleUpdates(rows, rows.map((row) => row.key)), []);
+});
+
 const config: s.Config = {
   folder: 'C:\\x\\koordo',
   roles: [{ name: 'Koordynator', instructions: '' }, { name: 'Recenzent', instructions: '' }],
@@ -16,6 +41,71 @@ const config: s.Config = {
 const running = (): s.State => ({
   projects: [{ ...s.newProject(config), chats: { Claude: { run: 1, steps: [], started: 1000 } } }],
   current: 0,
+});
+
+test('worktree w trakcie pracy zmienia się bez przepisywania historii', () => {
+  const tree = { name: 'landing', branch: 'koordo/landing' };
+  const live = s.applyEvent(running(), { run: 1, kind: 'worktree', data: tree }, 1100);
+  assert.deepEqual(live.projects[0].chats.Claude.worktree, tree);
+  const first = s.applyEvent(live, { run: 1, kind: 'text', data: 'Pierwsza' }, 1200);
+  const local = { name: '213', branch: null };
+  const changed = s.applyEvent(first, { run: 1, kind: 'worktree', data: local }, 1300);
+  const second = s.applyEvent(changed, { run: 1, kind: 'text', data: 'Druga' }, 1400);
+  const done = s.applyEvent(second, { run: 1, kind: 'done' }, 1500);
+  const restored = s.restore(s.newProject(config), s.remember({}, done.projects)[config.folder]);
+  assert.deepEqual(restored.posts.map((post) => post.worktree), [tree, local]);
+  assert.equal(done.projects[0].chats.Claude.worktree, undefined);
+});
+
+test('karta pracy zostaje przed późniejszą wiadomością także na telefonie', () => {
+  const first = s.say(running().projects[0], s.ME, '#fff', 'Zbuduj stronę', 900);
+  const update = s.say(first, s.ME, '#fff', 'Jeszcze zmień menu', 2000);
+  assert.equal(s.pendingIndex(update.posts, update.chats.Claude), 1);
+  const phone = s.mirror({ projects: [update], current: 0 }, 1).projects[0];
+  assert.equal(s.pendingIndex(phone.posts, phone.chats.Claude), 0);
+  assert.equal(s.pendingIndex(update.posts, { ...update.chats.Claude, started: 2100 }), 2);
+});
+
+test('karta programisty zostaje pod raportem koordynatora do następnej wiadomości użytkownika', () => {
+  const task = s.say(running().projects[0], 'ChatGPT', '#fff', '@Claude Popraw menu', 990);
+  const comment = s.say(task, 'ChatGPT', '#fff', 'Sprawdzam poprzednią zmianę', 1200);
+  const summary = s.say(comment, 'ChatGPT', '#fff', 'Przyjmuję zmianę', 1500);
+  const chat = summary.chats.Claude;
+  assert.equal(s.pendingIndex(summary.posts, chat), 3);
+  const question = s.say(summary, s.ME, '#fff', 'Kolejne pytanie', 1600);
+  const answer = s.say(question, 'ChatGPT', '#fff', 'Sprawdzam', 1700);
+  assert.equal(s.pendingIndex(answer.posts, chat), 3);
+  assert.equal(s.pendingIndex(answer.posts, { ...chat, started: 1650 }), 5);
+  assert.equal(s.pendingIndex(s.say(answer, s.ME, '#fff', 'Jeszcze jedno', 1800).posts, chat), 3);
+});
+
+test('karta recenzji trafia za komentarz recenzenta, przed kolejne wiadomości', () => {
+  const state = running();
+  state.projects[0].chats.Claude.job = { task: 'Menu', author: 'Dev', review: true, round: 0, left: 1 };
+  const said = s.applyEvent(state, { run: 1, kind: 'text', data: 'Sprawdzam pliki.' }, 2000);
+  const project = s.say(said.projects[0], s.ME, '#fff', 'Sprawdź też telefon', 3000);
+  const step = s.applyEvent({ ...said, projects: [project] }, { run: 1, kind: 'activity', data: 'Czyta plik' }, 4000);
+  const report = s.applyEvent(step, { run: 1, kind: 'text', data: '[review logic pass] działa' }, 5000).projects[0];
+  assert.equal(s.pendingIndex(report.posts, report.chats.Claude), 1);
+  assert.equal(report.chats.Claude.started, 1000);
+});
+
+test('po pięciu minutach ciszy można wznowić tylko jednego agenta bez przeglądarki', () => {
+  const state = running();
+  const p = state.projects[0];
+  p.chats.Claude.last = { from: s.ME, to: 'Claude', left: 3, text: 'Menu', mine: true };
+  p.chats.Claude.job = { task: 'Menu', author: 'Claude', round: 0, left: 3 };
+  p.chats.Other = { run: 2, started: 1000, steps: [] };
+  p.queue.push({ ...p.chats.Claude.last, text: 'Potem stopka' });
+  const live = s.applyEvent(state, { run: 1, kind: 'activity', data: 'execute' }, 9000).projects[0];
+  assert.equal(s.isSilent(live.chats.Claude, 308999), false);
+  assert.equal(s.isSilent(live.chats.Claude, 309000), true);
+  const next = s.retryWithoutBrowser(live, 1, 309000);
+  assert.deepEqual(s.runningIds({ ...state, projects: [next] }), [2]);
+  assert.equal(next.queue[0].withoutBrowser, true);
+  assert.equal(next.queue[0].job?.since, 1000);
+  assert.equal(next.queue[1].text, 'Potem stopka');
+  assert.equal(s.retryWithoutBrowser(next, 1, 310000), next);
 });
 
 test('events', () => {
@@ -237,6 +327,7 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.equal(s.checked(s.stopAll(done, 0), 7, result(true), 0).queue.length, 0, 'po stopie nic nie rusza');
 
   const broken = s.checked(done, 7, result(false), 0).queue[0];
+  assert.equal(s.checked(done, 7, result(false), 0).posts.at(-1)?.review?.checks[0].output, 'TS2304');
   assert.deepEqual([broken.to, broken.job?.round], ['Koder', 1]);
   assert.match(broken.text, /TS2304/);
   const gaveUp = s.checked(finish(s.newProject(config), 'Koder', { ...job, round: s.ROUNDS }, 'x'), 7, result(false), 0);
@@ -246,6 +337,28 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.match(gaveUp.posts.at(-1)!.text, /zatrzymuję/);
 
   const review = s.checked(done, 7, result(true), 0).queue[0];
+  assert.match(review.text, /\[review logic/);
+  const reviewing: s.Project = { ...s.newProject(config), chats: { Rec: { run: 7, steps: [], started: 0, job: review.job } } };
+  const progress = (p: s.Project, data: string) => s.applyEvent({ current: 0, projects: [p] }, { run: 7, kind: 'text', data }, 10).projects[0];
+  const partial = progress(reviewing, '[review logic fail] a.ts:9 podwójny zapis');
+  assert.equal(partial.posts.length, 0);
+  assert.equal(partial.chats.Rec.job?.findings?.logic?.status, 'fail');
+  const rejected = finish(partial, 'Rec', partial.chats.Rec.job!, 'OK');
+  assert.match(rejected.queue[0].text, /a.ts:9 podwójny zapis/);
+  assert.equal(rejected.queue[0].job?.findings, undefined);
+  assert.equal(rejected.posts.at(-1)?.review?.status, 'fail');
+  assert.match(rejected.posts.at(-1)!.text, /Koder/);
+  const stopped = finish(partial, 'Rec', { ...partial.chats.Rec.job!, round: s.ROUNDS }, 'POPRAW');
+  assert.deepEqual(stopped.queue.map((order) => order.to), ['Szef']);
+  assert.match(stopped.posts.at(-1)!.text, /zatrzymuję/);
+  assert.equal(stopped.posts.at(-1)?.review?.status, 'fail');
+  const advice = progress(reviewing, 'OK\n[review quality warn] a.ts:3 uprość');
+  const accepted = finish(advice, 'Rec', advice.chats.Rec.job!, advice.chats.Rec.said!);
+  assert.equal(accepted.posts.at(-1)?.review?.status, 'warn');
+  assert.equal(accepted.queue[0].to, 'Szef');
+  assert.match(accepted.queue[0].text, /uprość/);
+  assert.equal(accepted.posts.at(-1)?.review?.checks[0].name, 'build');
+  assert.equal(finish(reviewing, 'Rec', review.job!, 'Sprawdzam').queue.length, 0);
   assert.deepEqual([review.to, review.job?.review], ['Rec', true]);
   const bad = finish(s.newProject(config), 'Rec', review.job!, 'POPRAW: a.ts:1');
   assert.deepEqual([bad.queue[0].to, bad.queue[0].job?.review], ['Koder', false]);
@@ -263,7 +376,8 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.ok(s.held({ ...s.newProject(config), queue: [review] }, next), 'recenzja w kolejce');
   assert.ok(s.held({ ...s.newProject(config), chats: { Rec: { run: 8, steps: [], started: 0, job: review.job } } }, next), 'recenzja trwa');
   assert.ok(!s.held(done, broken) && !s.held(done, { ...next, to: 'Szef' }));
-  assert.ok(!s.held(good, next), 'po recenzji rusza');
+  assert.ok(s.held(good, next), 'po recenzji czeka na scalenie');
+  assert.ok(!s.held({ ...good, merge: undefined }, next), 'po scaleniu rusza');
 
   // tryb „pytaj”: recenzja czeka na Twój wybór, a nowe zadanie razem z nią
   const asked = s.checked({ ...done, ask: true }, 7, result(true), 0);
@@ -271,13 +385,18 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.ok(s.held(asked, next));
   const quick = s.decide(asked, 'light', 0);
   assert.deepEqual([quick.asking, quick.queue[0].job?.light], [undefined, true]);
-  assert.ok(quick.queue[0].text.length > s.decide(asked, 'deep', 0).queue[0].text.length);
+  assert.match(quick.queue[0].text, /Lekka recenzja/);
+  assert.doesNotMatch(quick.queue[0].text, /performance =/);
+  assert.match(s.decide(asked, 'deep', 0).queue[0].text, /performance =/);
   const skipped = s.decide(asked, 'skip', 0);
   assert.deepEqual([skipped.queue[0].to, skipped.queue[0].report], ['Szef', true]);
   assert.match(skipped.posts.at(-1)!.text, /pominięta/);
-  // po poprawkach ta sama głębokość, bez drugiego pytania
+  // Po poprawkach ponownie pytamy, nawet jeśli wcześniej wybrano lekką recenzję.
   const again = finish({ ...s.newProject(config), ask: true }, 'Koder', { ...job, round: 1, light: true }, 'x');
-  assert.equal(s.checked(again, 7, result(true), 0).queue[0].job?.light, true);
+  const repeated = s.checked(again, 7, result(true), 0);
+  assert.deepEqual([repeated.queue.length, repeated.asking?.to], [0, 'Rec']);
+  assert.equal(s.decide(repeated, 'deep', 0).queue[0].job?.light, false);
+  assert.equal(s.checked({ ...again, ask: false }, 7, result(true), 0).queue[0].job?.light, true);
   assert.equal(s.stopAll(asked, 0).asking, undefined);
 
   const nothing = s.checked(done, 7, { files: [], checks: [] }, 0).queue[0];
@@ -516,7 +635,17 @@ test('closing the app keeps the queue and checks, and Resume continues the inter
   assert.equal(s.resumeOrder({ steps: [], started: 5, last: first }).text, first.text, 'the note is added once');
   const again = s.restore(s.newProject(config), JSON.parse(JSON.stringify(s.remember({}, [back])[config.folder])));
   assert.deepEqual([again.queue.length, again.posts.filter((p) => p.resume).length], [2, 1]);
+  assert.deepEqual(again.posts, back.posts, 'odświeżenie nie dopisuje kolejnego komunikatu');
+  const alert = { ...back.posts.at(-1)!, color: s.RED };
+  const copy = { ...alert, resume: undefined };
+  const error = { ...copy, text: 'OpenCode: błąd procesu' };
+  const old = { ...back, posts: [error, { ...copy, time: '22:36' }, copy, copy, copy, alert] };
+  const restored = s.restore(s.newProject(config), s.remember({}, [old])[config.folder]);
+  assert.deepEqual(restored.posts, [error, { ...alert, color: s.YELLOW, time: '22:36' }]);
+  assert.deepEqual(restored.queue, back.queue);
   const gone = s.unpause(again);
+  assert.equal(s.look(again).busy, false, 'wstrzymana kolejka nie blokuje aktualizacji');
+  assert.equal(s.look(gone).busy, true, 'wznowiona kolejka blokuje aktualizacje');
   assert.deepEqual([gone.paused, gone.queue.length, gone.posts.at(-1)?.resume], [undefined, 2, undefined]);
   assert.equal(s.stopAll(back, 0).posts.some((p) => p.resume), false);
 });
@@ -784,4 +913,24 @@ test('lista zmian w języku programu, a bez niej nic', () => {
   assert.equal(s.notesFor(body, 'en'), '## Changes\n- a');
   assert.equal(s.notesFor(body, 'es'), '## Changes\n- a');
   assert.equal(s.notesFor('Windows installer. It is not code-signed.', 'pl'), '');
+});
+
+test('OpenCode reports a tool only after it finished', () => {
+  assert.deepEqual(s.liveSteps('claude', ['a', 'b']), { done: ['a'], now: 'b' });
+  const late = s.liveSteps('opencode', ['a', 'b']);
+  assert.deepEqual(late.done, ['a', 'b']);
+  assert.notEqual(late.now, 'b');
+  assert.deepEqual(s.liveSteps('opencode', []).done, []);
+});
+
+test('live OpenCode status replaces the guess', () => {
+  assert.deepEqual(s.liveSteps('opencode', ['a'], 'Thinks: x'), { done: ['a'], now: 'Thinks: x' });
+  assert.deepEqual(s.liveSteps('opencode', ['a', 'b'], ''), { done: ['a'], now: 'b' });
+});
+
+test('a waiting merge holds the next programmer task', () => {
+  const p = { config: { agents: [{ name: 'Dev', role: 'Programmer' }] }, queue: [], chats: {}, merge: 'Add nav' } as unknown as s.Project;
+  const order = { from: 'Boss', to: 'Dev', text: 'x', left: 1 };
+  assert.equal(s.held(p, order), true);
+  assert.equal(s.held({ ...p, merge: undefined }, order), false);
 });

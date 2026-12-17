@@ -152,6 +152,9 @@ main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction:
 .body { flex: 1; min-width: 0; max-width: 900px; }
 .body header { display: flex; align-items: baseline; gap: 8px; }
 .body header strong { font-weight: 600; }
+.worktree-badge { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: min(45%, 320px); padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); font-size: 12px; line-height: 17px; }
+.worktree-badge svg { width: 13px; height: 13px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.5; }
+.worktree-badge span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 time { font-size: 12px; color: var(--muted); }
 
 .text { user-select: text; cursor: text; overflow-wrap: anywhere; }
@@ -187,6 +190,28 @@ time { font-size: 12px; color: var(--muted); }
 
 /* dwie klasy, żeby wygrać z regułą .card zapisaną niżej */
 .card.steps { display: block; margin-bottom: 8px; animation: none; }
+.card.review-steps { display: block; width: min(520px, 100%); margin-bottom: 8px; font-size: 13px; animation: none; }
+.review-steps summary { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.review-steps summary::-webkit-details-marker { display: none; }
+.review-steps > summary { color: var(--muted); }
+.review-steps > summary:hover { color: var(--text); }
+.review-steps > summary::before { content: '▸'; width: 24px; flex: none; text-align: center; }
+.review-steps[open] > summary::before { content: '▾'; }
+.review-steps > summary span { margin-left: auto; font-size: 12px; color: var(--muted); }
+.review-steps > summary span.pass { color: var(--green); }
+.review-steps > summary span.warn { color: var(--yellow); }
+.review-steps > summary span.fail { color: var(--red); }
+.review-steps > div { display: flex; flex-direction: column; margin-top: 4px; }
+.review-line { display: flex; align-items: center; gap: 10px; min-height: 26px; list-style: none; }
+.review-line.pass, .review-line.skip, .review-line.pending { color: var(--muted); }
+.review-line svg { width: 24px; height: 16px; flex: none; fill: none; stroke: var(--green); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.review-line b { display: grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; margin: 0 4px; flex: none; border-radius: 50%; font-size: 10px; line-height: 1; }
+.review-line.warn b { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 16%, transparent); }
+.review-line.fail b { color: var(--red); background: color-mix(in srgb, var(--red) 16%, transparent); }
+.review-line.pending b { width: 6px; height: 6px; margin: 0 9px; background: var(--off); }
+.review-finding p { margin: 0 0 8px 34px; color: var(--muted); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-passed > .review-line:not(summary), .review-passed > .review-finding { margin-left: 34px; }
+.review-passed svg + * { min-width: 0; }
 .steps summary { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .steps summary::before { content: '▸'; width: 24px; flex: none; text-align: center; }
 .steps[open] summary::before { content: '▾'; }
@@ -352,7 +377,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .mcp .run:hover { background: var(--active); }
 .mcp .run.stop { color: var(--red); }
 .mcp .run svg { width: 14px; height: 14px; fill: currentColor; }
-.card.steps.terminal { width: 100%; margin: 0; padding: 7px 14px; }
+.card.steps.terminal, .card.steps.terminal[open] { width: 100%; margin: 0; padding: 7px 14px; }
 .terminal pre { margin: 8px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; background: var(--bar); border-radius: 6px; user-select: text; }
 /* pasek tej samej szerokości co pole pisania */
 .console { position: relative; flex: none; margin: 0 10px 6px; }
@@ -377,7 +402,20 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .mcp .web { margin-left: auto; }
 .mcp .web + .run { margin-left: 0; }
 .console .tools .web { width: 26px; height: 24px; padding: 0; }
-.card.steps[open] { width: min(760px, 100%); }
+.card.steps[open], .card.active-steps, .pending .card.review-steps { width: min(760px, 100%); }
+.card.gitbar { width: 100%; margin: 0; padding: 6px 8px 6px 14px; flex-direction: row; align-items: center; gap: 10px; font-size: 13px; animation: none; }
+.gitbar span { flex: 1; min-width: 0; color: var(--muted); }
+.gitbar button:last-child { padding: 4px 8px; color: var(--muted); }
+.message.joined { margin-top: 0; padding-top: 0; }
+.message.joined .indent { width: 40px; flex: none; }
+/* recenzja i jej kroki to jedna praca, więc jedna karta */
+.contents { display: contents; }
+.card.work { width: min(520px, 100%); gap: 8px; }
+.pending .card.work, .card.work:has(> .steps[open]) { width: min(760px, 100%); }
+.message .card.work > .card.card { width: auto; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; animation: none; }
+.message .card.work > .card.card + .card { padding-top: 8px; border-top: 1px solid var(--line); }
+.silent-agent { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--yellow); }
+.silent-agent .retry { margin: 0 0 0 auto; }
 .steps.order > div { display: block; max-height: 360px; padding: 0 8px; }
 /* dane w zleceniu to cytat, nie wklejony log w drugiej ramce */
 .steps.order pre { margin: 8px 0; padding: 0 0 0 12px; background: none; border: 0; border-left: 4px solid var(--active); border-radius: 0; color: var(--muted); font: inherit; font-weight: 400; white-space: pre-wrap; }
@@ -408,7 +446,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 @keyframes notice-time { to { transform: scaleX(0); } }
 /* to samo w osobnym okienku w rogu ekranu: wypełnia je całe */
 #root > .notice { height: 100vh; border-radius: 0; animation: none; }
-.toasts { position: fixed; top: 18px; right: 18px; z-index: 30; width: 340px; overflow: hidden; background: var(--bar); border-radius: 12px; box-shadow: 0 2px 8px #0003, inset 0 0 0 1px var(--hairline); text-align: left; animation: appear 0.15s ease-out; }
+.toasts { position: fixed; top: 18px; right: 18px; z-index: 30; width: min(340px, calc(100vw - 36px)); max-height: calc(100vh - 60px); overflow-y: auto; background: var(--bar); border-radius: 12px; box-shadow: 0 2px 8px #0003, inset 0 0 0 1px var(--hairline); text-align: left; animation: appear 0.15s ease-out; }
 .toasts header { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 10px 0 14px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
 .toasts p { margin: 0; padding: 0 14px 8px; font-size: 12px; color: var(--muted); }
 .toasts .x { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }

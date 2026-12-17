@@ -5,6 +5,10 @@ import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
 import { Railway } from './Railway.tsx';
 import { Review } from './Review.tsx';
+import { ReviewSteps } from './ReviewSteps.tsx';
+import { GitBar } from './GitBar.tsx';
+import { isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
+import { web } from './web.ts';
 import { Resend } from './Resend.tsx';
 import { Sentry } from './Sentry.tsx';
 import { Vercel } from './Vercel.tsx';
@@ -140,7 +144,22 @@ function Quote({ reply, known }: { reply: Reply; known: Known }) {
 }
 
 // memo: gotowa wiadomość się nie zmienia, więc pisanie nie formatuje markdowna od nowa
-export const Message = memo(function Message({ post, known, again, reply }: { post: Post; known: Known; again?: boolean; reply?: boolean }) {
+function WorktreeBadge({ tree }: { tree?: Worktree }) {
+  // bez gita nie ma czego pokazać, a nazwę projektu widać już nad kanałami; folder worktree zostaje w podpowiedzi
+  if (!tree?.branch) return null;
+  const label = tree.branch;
+  return (
+    <span className="worktree-badge" title={`Git worktree · ${tree.name} · ${label}`}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="4" cy="3" r="1.7" /><circle cx="4" cy="13" r="1.7" /><circle cx="12" cy="4" r="1.7" />
+        <path d="M4 5v6m8-5c0 4-8 1-8 5" />
+      </svg>
+      <span>{label}</span>
+    </span>
+  );
+}
+
+export const Message = memo(function Message({ post, known, again, reply, after }: { post: Post; known: Known; again?: boolean; reply?: boolean; after?: string }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
@@ -176,17 +195,20 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
         </Markdown>
       </div>
   );
+  // zlecenie zaraz pod słowami tego samego agenta to dalszy ciąg tej samej pracy: bez drugiego awatara i nagłówka
+  const joined = !!to && after === post.author;
   return (
-    <article className="message">
-      <Avatar name={post.author} color={post.color} tool={post.tool} />
+    <article className={joined ? 'message joined' : 'message'}>
+      {joined ? <span className="indent" /> : <Avatar name={post.author} color={post.color} tool={post.tool} />}
       <div className="body">
-        <header>
+        {!joined && <header>
           <strong style={{ color: post.color === '#fff' ? 'var(--strong)' : post.color }}>{post.author === ME ? t('You', 'Ty', 'Tú') : post.author}</strong>
+          <WorktreeBadge tree={post.worktree} />
           <time>
             {post.time}
             {post.took !== undefined && ` · ${t('after', 'po', 'en')} ${duration(post.took)}`}
           </time>
-        </header>
+        </header>}
         {decision && (
           <div className="quoted" title={decision[2]}>
             {decision[1] && <Nick name={decision[1]} known={known} at />}
@@ -194,6 +216,8 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
           </div>
         )}
         {post.reply && <Quote reply={post.reply} known={known} />}
+        <div className={post.review && post.steps ? 'card work' : 'contents'}>
+        {post.review && <ReviewSteps report={post.review} />}
         {post.steps && (
           // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
           <details className="card steps">
@@ -210,6 +234,7 @@ export const Message = memo(function Message({ post, known, again, reply }: { po
             </div>
           </details>
         )}
+        </div>
         {to ? (
           // zlecenie bywa długie, a jego sens mówi już zdanie nad nim, więc czeka zwinięte
           <details className="card steps order">
@@ -245,7 +270,8 @@ function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
-  const done = chat.steps.slice(0, -1).slice(-4);
+  const live = liveSteps(tool, chat.steps, chat.live);
+  const done = live.done.slice(-4);
   return (
     <article className="message pending" style={{ '--role': color } as React.CSSProperties}>
       <span className="pulse">
@@ -254,16 +280,30 @@ function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool
       <div className="body">
         <header>
           <strong style={{ color }}>{name}</strong>
+          <WorktreeBadge tree={chat.worktree} />
           <time>
             {duration(Math.max(0, Math.floor((now - chat.started) / 1000)))}
             {queued > 0 && ` · ${t('queued messages', 'wiadomości w kolejce', 'mensajes en cola')}: ${queued}`}
           </time>
         </header>
-        <div className="card">
+        <div className={chat.job?.review ? 'card work' : 'contents'}>
+        {chat.job?.review && <ReviewSteps report={chat.job} />}
+        <div className="card active-steps">
           {done.map((step, i) => (
-            <Step key={chat.steps.length - done.length + i} step={step} done />
+            <Step key={live.done.length - done.length + i} step={step} done />
           ))}
-          <Step step={chat.steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…')} />
+          <Step step={live.now} />
+          {isSilent(chat, now) && (
+            <div className="silent-agent" role="status">
+              <span>{t('No agent updates for', 'Brak wiadomości i kroków od', 'Sin novedades desde hace')} {duration(Math.floor((now - (chat.lastProgressAt ?? chat.started)) / 1000))}</span>
+              {!web && chat.last && !chat.ordered && !chat.last.withoutBrowser && (
+                <button className="retry" onClick={() => window.dispatchEvent(new CustomEvent('retry-without-browser', { detail: chat.run }))}>
+                  {t('Stop and resume without browser', 'Zatrzymaj i wznów bez przeglądarki', 'Detener y reanudar sin navegador')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         </div>
       </div>
     </article>
@@ -458,17 +498,26 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
     const out = [...rows];
     // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
     const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
-    // od końca, żeby wstawienie jednej karty nie przesunęło miejsca następnej
-    for (const [kind, post] of [...places].reverse()) out.splice(at(post), 0, CARDS[kind]());
-    // po kartach, żeby w tym samym miejscu stanęło nad nimi
-    out.splice(at(notice.current.get(project.config.folder)!), 0, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />);
+    const inserts: [number, React.ReactNode][] = [
+      [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
+    ];
+    for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
+    for (const a of working) {
+      const chat = project.chats[a.name];
+      inserts.push([pendingIndex(project.posts, chat),
+        <Pending key={chat.run} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
+      ]);
+    }
+    // Od końca, żeby wstawienie jednej karty nie przesunęło miejsca następnej.
+    for (const [post, card] of inserts.sort(([a], [b]) => a - b).reverse()) out.splice(at(post), 0, card);
     return out;
   };
   // indeks ostatniej odpowiedzi każdego agenta
   const lastReply = new Map<string, number>();
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
   const busy = project.chats[to]?.run !== undefined;
-  const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined);
+  const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
+    .sort((a, b) => pendingSince(project.chats[a.name]) - pendingSince(project.chats[b.name]));
 
   // trzymamy się dołu, dopóki sam nie przewiniesz w górę
   useLayoutEffect(() => {
@@ -556,7 +605,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
         {withCards(project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
           <Fragment key={hidden + i}>
-            <Message post={post} known={known} again={lastReply.get(post.author) === hidden + i} reply />
+            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} reply />
             {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
             {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
               <div className="ask" key={note.id}>
@@ -604,15 +653,12 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
             </div>
           </article>
         )}
-        {
-          working.map((a) => (
-            <Pending key={a.name} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={project.chats[a.name]} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
-          ))}
         {project.ready && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
+      {!web && <GitBar key={project.config.folder} folder={project.config.folder} />}
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
         {(images.length > 0 || problem) && (

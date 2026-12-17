@@ -54,7 +54,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
   // wyłącza je checkbox na karcie recenzji, a tu można włączyć z powrotem
   const askItems = (role: string): Item[] =>
     s.isRole(role, 'reviewer')
-      ? [{ label: t('Ask before reviewing', 'Pytaj przed recenzją', 'Preguntar antes de revisar'), checked: !!project.ask, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !project.ask } })) }]
+      ? [{ label: t('Automatic review', 'Automatyczna recenzja', 'Revisión automática'), checked: !project.ask, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !project.ask } })) }]
       : [];
 
   const agentMenu = (agent: s.Agent) => (): Item[] => {
@@ -166,7 +166,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
     const about = working
-      ? (chat.steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…'))
+      ? s.liveSteps(agent.tool, chat.steps, chat.live).now
       : account && !account.loggedIn
         ? unavailable(agent.tool).replace(/^ \(|\)$/g, '')
         : !account
