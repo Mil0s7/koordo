@@ -3,6 +3,8 @@ import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import Markdown from 'react-markdown';
 import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
+import { Netlify } from './Netlify.tsx';
+import { Update } from './Update.tsx';
 import { Railway } from './Railway.tsx';
 import { Review } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
@@ -37,6 +39,20 @@ const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen
 /** Programy spoza czwórki narzędzi: nazwa w tekście i jej znak w kolorze marki. */
 const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' } };
 
+/** Wpisany tekst pocięty na zwykłe kawałki i oznaczenia agentów. */
+const marked = (config: { agents: { name: string }[] }, text: string): { text: string; name?: string }[] => {
+  const names = [...config.agents].sort((a, b) => b.name.length - a.name.length).map((a) => a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!names.length) return [{ text }];
+  const parts: { text: string; name?: string }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(new RegExp(`(?<=^|\\s)@(${names.join('|')})(?![\\p{L}\\p{N}])`, 'giu'))) {
+    if (m.index > last) parts.push({ text: text.slice(last, m.index) });
+    parts.push({ text: m[0], name: config.agents.find((a) => a.name.toLowerCase() === m[1].toLowerCase())!.name });
+    last = m.index + m[0].length;
+  }
+  return [...parts, { text: text.slice(last) }];
+};
+
 export function Avatar({ name, color, tool, size = 40 }: { name: string; color: string; tool?: Tool; size?: number }) {
   // wiadomości od samego programu mają jego logo
   if (name === 'koordo') return <img className="avatar" src={logo} alt="" style={{ width: size, height: size, background: 'none' }} />;
@@ -65,7 +81,7 @@ const PAGE = 100;
 /** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
   const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
-  const style = { '--color': color, color: kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined } as React.CSSProperties;
+  const style = { '--color': color ?? (kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined), color: kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined } as React.CSSProperties;
   const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', ollama: 'ollama', 'llama.cpp': 'llamacpp' } as Record<string, Tool>)[name];
   // „OpenCode” bez „@” to program, ale gdy ktoś z zespołu tak się nazywa, dostaje kolor jego roli
   const member = kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name) : undefined;
@@ -76,6 +92,7 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
       // kliknięcie nicku wybiera agenta; obsługuje je lista wiadomości
       {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do', 'Escribir a')}: ${name}` } : {})}
     >
+      {kind === 'agent' && color && <Avatar name={name} color="" tool={(known.agents.find((a) => a.name === name) as { tool?: Tool } | undefined)?.tool} size={17} />}
       {kind === 'project' && <i className="tile"><Face folder={name} /></i>}
       {kind === 'program' &&
         (tool || name === 'koordo' ? (
@@ -249,7 +266,7 @@ export const Message = memo(function Message({ post, known, again, reply, after 
         {post.images?.map((path) => <Shot key={path} path={path} />)}
         {(post.resume || post.retry || isFailure(post) || again) && (
           <button className={post.resume || post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
-            ↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}
+            {post.fix ? t('Fix', 'Napraw', 'Arreglar') : <>↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}</>}
           </button>
         )}
         {reply && (
@@ -351,7 +368,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
@@ -436,6 +453,12 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   };
   const choose = (name: string) => {
     if (!at) return;
+    // „@Nick” w środku tekstu zostaje w wiadomości i dopisuje agenta do adresatów
+    if (draft.slice(0, at.start).trim()) {
+      setDraft(`${draft.slice(0, at.start)}@${name} ${draft.slice(at.start + 1 + at.query.length)}`);
+      setAt(null);
+      return void input.current?.focus();
+    }
     // program sam dopisuje „@nick” do wiadomości, więc wpisany fragment znika
     setDraft(draft.slice(0, at.start) + draft.slice(at.start + 1 + at.query.length));
     select(name);
@@ -478,6 +501,8 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   const CARDS = {
     cloud: () => <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto === 'Cloudflare'} mcpEnabled={project.config.mcp.includes('cloudflare')} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />,
     vercel: () => <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />,
+    netlify: () => <Netlify key={`nl ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('netlify')} />,
+    update: () => <Update key={`up ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('update')} />,
     sentry: () => <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking || (!project.paused && project.queue.length > 0)} close={() => closeCard('sentry')} />,
     railway: () => <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />,
     resend: () => <Resend key={`re ${project.config.folder}`} folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!resend')} close={() => closeCard('resend')} />,
@@ -535,12 +560,17 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   useLayoutEffect(() => {
     if (bottom.current) scroll.current!.scrollTop = scroll.current!.scrollHeight;
   });
+  const chip = useRef<HTMLSpanElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = input.current!;
+    // adresat stoi w pierwszej linijce, a dalsze zawijają się pod nim
+    box.style.textIndent = mirror.current!.style.textIndent = `${(chip.current?.offsetWidth ?? 0) + 10}px`;
     box.style.height = 'auto';
     // schowany czat (telefon na liście kanałów) mierzy 0 i pole zostałoby bez wysokości
     if (box.scrollHeight) box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
-  }, [draft]);
+    mirror.current!.scrollTop = box.scrollTop;
+  }, [draft, to]);
   // na telefonie samo skupienie wysuwa klawiaturę
   useEffect(() => void (matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder]);
   const submit = () => {
@@ -694,7 +724,13 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
           </div>
         )}
         {/* adresat jest widoczny cały czas, także gdy piszesz; wpisane z ręki „@Imię ” go zmienia */}
-        <span className={busy ? 'to busy' : 'to'} style={{ '--color': agentColor(project.config, addressee(project.config.agents, draft).to ?? to) } as React.CSSProperties}>
+        <div className="field">
+          {/* tekst rysuje podkładka, żeby „@Nick” miał kolor i tło; pole nad nią jest przezroczyste */}
+          <div className="mirror" ref={mirror} aria-hidden>
+            {marked(project.config, draft).map((x, i) => (x.name ? <mark key={i} style={{ '--color': agentColor(project.config, x.name) } as React.CSSProperties}>{x.text}</mark> : x.text))}
+            {'\n'}
+          </div>
+        <span ref={chip} className={busy ? 'to busy' : 'to'} style={{ '--color': agentColor(project.config, addressee(project.config.agents, draft).to ?? to) } as React.CSSProperties}>
           <Nick name={addressee(project.config.agents, draft).to ?? to} known={known} at />
         </span>
         <textarea
@@ -708,6 +744,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
           }
           onChange={(e) => (setDraft(e.target.value), watch(e.target.value, e.target.selectionStart))}
           onBlur={() => setAt(null)}
+          onScroll={(e) => (mirror.current!.scrollTop = e.currentTarget.scrollTop)}
           onPaste={(e) => {
             // gdy w schowku jest też tekst (np. z arkusza), wkleja się tekst
             if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;
@@ -728,6 +765,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
             submit();
           }}
         />
+        </div>
         <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} onClick={submit}>➤</button>
         {(working.length > 0 || project.checking || project.paused) && (
           <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onClick={stopAll}>

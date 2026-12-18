@@ -16,9 +16,10 @@ const LOGOS: Record<s.Tool, string> = { claude, codex: openai, opencode, agy, qw
 
 const W = 120;
 const H = W;
-const ROW_GAP = H + 40;
+const ROW_GAP = H + 32;
 const ICON_SIZE = 36;
 const ICON_X = (W - ICON_SIZE) / 2;
+const MARGIN = 24;
 
 export function Workflow({ config, host }: { config: s.Config; host?: s.Host }) {
   const [sentry, setSentry] = useState(false);
@@ -27,10 +28,23 @@ export function Workflow({ config, host }: { config: s.Config; host?: s.Host }) 
   const [showReturns, setShowReturns] = useState(false);
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
   const from = useRef<{ x: number; y: number }>(undefined);
+  // proporcje pola rysunku: schemat dopasowuje się do okna, a nie do kwadratu
+  const canvas = useRef<SVGSVGElement>(null);
+  const [aspect, setAspect] = useState(1);
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const read = () => el.clientWidth && el.clientHeight && setAspect(el.clientWidth / el.clientHeight);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   const rows = [...new Set(nodes.map((n) => n.y))];
   const split = Math.ceil(rows.length / 2);
-  const rowExtent = Math.max(...nodes.map((n) => Math.abs(n.x)));
-  const columnGap = 2 * rowExtent + W + 220;
+  // odstęp zależy od szerokości obu kolumn osobno: w drugiej zwykle stoi po jednej karcie, więc nie ma sensu rozstawiać ich pod najszerszy rząd pierwszej
+  const extent = (column: number) => Math.max(...nodes.filter((n) => (rows.indexOf(n.y) < split ? 0 : 1) === column).map((n) => Math.abs(n.x)), 0);
+  const columnGap = extent(0) + extent(1) + W + 120;
   // Pierwsza kolumna biegnie w dół, druga wraca w górę.
   const placed = nodes.map((node) => {
     const row = rows.indexOf(node.y);
@@ -76,8 +90,10 @@ export function Workflow({ config, host }: { config: s.Config; host?: s.Host }) 
   const minX = left - (tracks.left ? 150 : 20);
   const maxX = right + (tracks.right ? 150 : 20);
   const height = Math.max(...placed.map((n) => n.y)) + H;
-  const size = Math.max(maxX - minX, height + 64);
-  const box = [(minX + maxX - size) / 2, (height - size) / 2, size, size];
+  // najmniejszy prostokąt o proporcjach pola rysunku, który mieści cały schemat z marginesem
+  const [contentW, contentH] = [maxX - minX + 2 * MARGIN, height + 2 * MARGIN];
+  const [boxW, boxH] = contentW / contentH > aspect ? [contentW, contentW / aspect] : [contentH * aspect, contentH];
+  const box = [(minX + maxX - boxW) / 2, (height - boxH) / 2, boxW, boxH];
   const visibleLines = showReturns ? lines : lines.filter((line) => !line.back);
 
   return (
@@ -89,6 +105,7 @@ export function Workflow({ config, host }: { config: s.Config; host?: s.Host }) 
         </label>
       )}
       <svg
+        ref={canvas}
         className="flow"
         viewBox={box.join(' ')}
         onPointerDown={(e) => ((from.current = { x: e.clientX, y: e.clientY }), e.currentTarget.setPointerCapture(e.pointerId))}

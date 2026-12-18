@@ -45,13 +45,54 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
     }, (e) => (setChoices([]), setError(String(e))));
   }, [status?.loggedIn, status?.project, changing, folder]);
 
-  const login = () => {
+  // klucz projektu w kodzie strony: gdy go brakuje, koordynator wpina go sam (raz na projekt), a karta czeka, aż się pojawi
+  const [wired, setWired] = useState<boolean>();
+  useEffect(() => {
+    if (!status?.loggedIn || !status.project || changing || status.project.includes('*')) return;
+    let stop = false;
+    const flag = `koordo-sentry-wired:${folder}:${status.project}`;
+    const look = () =>
+      invoke<{ dsn: string | null; wired: boolean }>('sentry_wired', { folder }).then((x) => {
+        if (stop) return;
+        setWired(x.wired);
+        if (x.dsn && !localStorage.getItem(flag)) {
+          localStorage.setItem(flag, '1');
+          window.dispatchEvent(new CustomEvent('sentry-created', { detail: { folder, dsn: x.dsn } }));
+        }
+      }, () => {});
+    // sprawdzamy przy otwarciu karty i za każdym razem, gdy zespół skończy pracę; bez odpytywania w tle
+    void look();
+    return () => void (stop = true);
+  }, [status?.loggedIn, status?.project, changing, folder, busy]);
+
+  const login = (create = false) => {
     setDoing('login');
     setError('');
-    invoke('sentry_login')
+    invoke('sentry_login', { create })
       .then(read)
+      // po zalogowaniu z prawem tworzenia od razu zakładamy projekt, o który chodziło
+      .then(() => create && makeProject())
       .catch((e) => setError(String(e)))
       .finally(() => setDoing(''));
+  };
+  // założenie projektu na koncie wymaga uprawnienia, którego zwykłe logowanie nie prosi
+  const [creating, setCreating] = useState(false);
+  const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? 'app';
+  const needWrite = error.includes('project:write');
+  const makeProject = () => {
+    const org = choices?.find((c) => pick.includes(key(c)))?.org ?? choices?.[0]?.org;
+    if (!org) return;
+    setCreating(true);
+    setError('');
+    invoke('sentry_create', { folder, org, name })
+      .then(() => {
+        setChanging(false);
+        setFound(undefined);
+        window.dispatchEvent(new Event('project-changed'));
+        void read();
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setCreating(false));
   };
   const label = (c: Choice) => `${c.name} (${c.org})`;
   // „wszystkie projekty” organizacji i pojedyncze jej projekty wykluczają się nawzajem
@@ -130,7 +171,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
                   <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
                 ) : (
                   <Row state="failed" text={t('This sign-in can only read, so errors cannot be closed', 'To logowanie tylko czyta, więc błędów nie da się zamknąć', 'Esta sesión solo lee, así que no se pueden cerrar errores')}>
-                    <button className="action" onClick={login}>
+                    <button className="action" onClick={() => login()}>
                       {t('Sign in again', 'Zaloguj ponownie', 'Volver a entrar')}
                     </button>
                   </Row>
@@ -145,7 +186,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
                   <Row state="now" text={t('Reading your Sentry projects…', 'Czytam Twoje projekty w Sentry…', 'Leyendo tus proyectos de Sentry…')} />
                 ) : choices.length > 0 ? (
                   <>
-                    <Row state={error ? 'failed' : 'wait'} text={t('Pick the Sentry projects of this app', 'Wybierz projekty tej aplikacji w Sentry', 'Elige los proyectos de Sentry de esta app')} />
+                    <Row state={error && !needWrite ? 'failed' : 'wait'} text={t('Pick the Sentry projects of this app', 'Wybierz projekty tej aplikacji w Sentry', 'Elige los proyectos de Sentry de esta app')} />
                     <div className="fields">
                       <button
                         className="pick"
@@ -162,11 +203,26 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
                         {t('Choose', 'Wybierz', 'Elegir')}
                       </button>
                     </div>
+                    <Row state="wait" text={t('Or create a new project here', 'Albo utwórz tu nowy projekt', 'O crea aquí un proyecto nuevo')}>
+                      <button className="action" disabled={creating} title={t(`Creates the Browser JavaScript project “${name}” in your Sentry organization`, `Zakłada w Twojej organizacji Sentry projekt „${name}” (Browser JavaScript)`, `Crea en tu organización de Sentry el proyecto «${name}» (Browser JavaScript)`)} onClick={makeProject}>
+                        {creating ? t('Creating…', 'Tworzę…', 'Creando…') : `+ ${name}`}
+                      </button>
+                    </Row>
+                    {needWrite && (
+                      <Row state="failed" text={t('Sign in again with permission to create projects', 'Zaloguj się ponownie z prawem tworzenia projektów', 'Inicia sesión de nuevo con permiso para crear proyectos')}>
+                        <button className="action" onClick={() => login(true)}>
+                          {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
+                        </button>
+                      </Row>
+                    )}
                   </>
                 ) : (
                   <Row state="failed" text={error ? t('Could not read the projects', 'Nie udało się odczytać projektów', 'No se pudieron leer los proyectos') : t('This account has no Sentry projects yet', 'To konto nie ma jeszcze projektów w Sentry', 'Esta cuenta aún no tiene proyectos en Sentry')} />
                 ))}
 
+              {status.project && !changing && !status.project.includes('*') && wired !== undefined && (
+                <Row state={wired ? 'done' : 'now'} text={wired ? t('The site code has the project key (deploy it to start sending errors)', 'Kod strony ma klucz projektu (wdróż go, żeby zaczął wysyłać błędy)', 'El código del sitio tiene la clave del proyecto (despliégalo para que envíe errores)') : t('The coordinator is adding the project key to the code…', 'Koordynator wpina klucz projektu w kod…', 'El coordinador está añadiendo la clave del proyecto al código…')} />
+              )}
               {status.project && !changing && (
                 <Row state={error || found?.length ? 'failed' : found === undefined ? 'wait' : 'done'} text={found === undefined ? t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver') : `${t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver')}: ${found.length}`}>
                   {/* w trakcie zamiast napisu kręci się kółko; napis zostaje niewidoczny, żeby przycisk nie zmieniał szerokości */}
@@ -181,7 +237,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
           ) : (
             <>
               <Row state={error || status.error ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
-                <button className="action" onClick={login}>
+                <button className="action" onClick={() => login()}>
                   {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
                 </button>
               </Row>
@@ -189,7 +245,7 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
             </>
           )}
 
-          {error && <pre>{error}</pre>}
+          {error && !needWrite && <pre>{error}</pre>}
         </IntegrationCard>
         {menu && <Menu menu={{ ...menu, items }} close={() => setMenu(undefined)} />}
       </div>

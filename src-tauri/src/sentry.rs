@@ -283,7 +283,7 @@ pub fn switch() -> Result<(), String> {
     if let Ok(mut cache) = CACHE.lock() {
         *cache = None;
     }
-    login()
+    login(false)
 }
 
 /// Token z logowania przez przeglądarkę (OAuth), który trzyma CLI Sentry.
@@ -306,9 +306,11 @@ fn token_line(output: &str) -> Option<String> {
 
 /// Logowanie przez przeglądarkę: CLI samo otwiera stronę z kodem i czeka na zgodę; hasła program nie widzi.
 /// Odczyt i `event:write`, żeby koordynator mógł oznaczyć błąd jako rozwiązany; projektów i zespołów nie ruszamy.
-pub fn login() -> Result<(), String> {
+/// `create`: dodatkowo `project:write`, tylko wtedy, gdy ktoś chce założyć projekt z karty (zwykłe logowanie go nie prosi).
+pub fn login(create: bool) -> Result<(), String> {
+    let scope = if create { "org:read,org:write,project:read,project:write,project:admin,team:read,member:read,event:read,event:write" } else { "org:read,project:read,team:read,member:read,event:read,event:write" };
     // `--force`: zastępuje dotychczasowe logowanie, więc stare uprawnienia nie zostają
-    let result = cli(&["auth", "login", "--force", "--scope", "org:read,project:read,team:read,member:read,event:read,event:write"], 300);
+    let result = cli(&["auth", "login", "--force", "--scope", scope], 300);
     if let Ok(mut cache) = CACHE.lock() {
         *cache = None;
     }
@@ -338,6 +340,81 @@ pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
         all.push(c);
         all
     }))
+}
+
+/// Zapytanie POST do API (tworzenie); token idzie przez stdin jak w `get`, a treść to JSON z samych bezpiecznych znaków.
+fn post(token: &str, path: &str, json: &str) -> Result<String, String> {
+    for base in ["https://sentry.io", "https://de.sentry.io"] {
+        let url = format!("{base}/api/0/{path}");
+        let mut child = hidden("curl").args(["-s", "--max-time", "30", "-A", "Koordo", "-w", "\n%{http_code}", "-K", "-", &url])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let config = format!("header = \"Authorization: Bearer {token}\"\nheader = \"Content-Type: application/json\"\ndata = \"{}\"\n", json.replace('\\', "\\\\").replace('"', "\\\""));
+        child.stdin.take().ok_or("curl")?.write_all(config.as_bytes()).map_err(|e| e.to_string())?;
+        let out = String::from_utf8_lossy(&child.wait_with_output().map_err(|e| e.to_string())?.stdout).into_owned();
+        let (body, status) = out.rsplit_once('\n').unwrap_or((&out, ""));
+        match status.trim() {
+            "200" | "201" => return Ok(body.to_string()),
+            "403" if body.contains("for members") => return Err(tr("Your organization lets only admins create projects. Sign in again with project:write and project:admin permissions, or create the project in Sentry.", "Organizacja pozwala zakładać projekty tylko administratorom. Zaloguj się ponownie z uprawnieniami project:write i project:admin albo załóż projekt w Sentry.", "Tu organización solo deja crear proyectos a los administradores. Inicia sesión de nuevo con permisos project:write y project:admin, o crea el proyecto en Sentry.").into()),
+            "403" => return Err(format!("Sentry (403): {}", body.trim().chars().take(300).collect::<String>())),
+            "401" => return Err(tr("This sign-in cannot create projects (it needs the project:write scope). Sign in again with permission to create.", "To logowanie nie może zakładać projektów (brakuje uprawnienia project:write). Zaloguj się ponownie z prawem tworzenia.", "Esta sesión no puede crear proyectos (falta el permiso project:write). Inicia sesión de nuevo con permiso para crear.").into()),
+            "409" => return Err(tr("A project with that name already exists.", "Projekt o takiej nazwie już istnieje.", "Ya existe un proyecto con ese nombre.").into()),
+            "404" => continue,
+            other => return Err(format!("Sentry: HTTP {other}")),
+        }
+    }
+    Err(tr("Sentry does not know this organization.", "Sentry nie zna tej organizacji.", "Sentry no conoce esta organización.").into())
+}
+
+/// Nowy projekt „Browser JavaScript” w organizacji; od razu zostaje wybrany dla tego folderu.
+/// Zwraca projekt razem z publicznym kluczem DSN (nie jest tajny), żeby koordynator mógł go od razu wpiąć w kod.
+pub fn create(folder: &Path, org: &str, name: &str) -> Result<Value, String> {
+    let org = slug(Some(org.into())).filter(|o| o != ALL).ok_or("org")?;
+    // nazwa trafia do JSON-a, więc zostają tylko bezpieczne znaki
+    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).take(50).collect();
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err(tr("That is not a valid project name.", "To nie jest poprawna nazwa projektu.", "Ese no es un nombre de proyecto válido.").into());
+    }
+    let token = token(folder).ok_or_else(|| tr("Not signed in to Sentry.", "Nie jesteś zalogowany do Sentry.", "No has iniciado sesión en Sentry.").to_string())?;
+    // endpoint organizacji: Sentry sam dokłada projekt do osobistego zespołu twórcy, więc nie wybieramy zespołu (ten z `teams/…` wymaga uprawnień zespołu)
+    let made: Value = serde_json::from_str(&post(&token, &format!("organizations/{org}/projects/"), &format!("{{\"name\":\"{name}\",\"platform\":\"javascript\"}}"))?).map_err(|e| e.to_string())?;
+    let project = slug(made["slug"].as_str().map(String::from)).ok_or("slug")?;
+    choose(folder, &[format!("{org}/{project}")])?;
+    let dsn = get(&token, &format!("projects/{org}/{project}/keys/")).ok().and_then(|k| serde_json::from_str::<Value>(&k).ok()).and_then(|k| k[0]["dsn"]["public"].as_str().map(String::from));
+    Ok(serde_json::json!({ "name": name, "org": org, "project": project, "dsn": dsn }))
+}
+
+/// Klucz DSN wybranego projektu i to, czy któryś plik w projekcie go już zawiera (kod, `.env`, konfiguracja).
+/// Klucz hostingu ustawiony tylko w panelu hostingu tu nie jest widoczny.
+pub fn wired(folder: &Path) -> Result<Value, String> {
+    let (org, project) = chosen(folder).into_iter().find(|(_, p)| p != ALL).ok_or("project")?;
+    let token = token(folder).ok_or("token")?;
+    let keys: Value = serde_json::from_str(&get(&token, &format!("projects/{org}/{project}/keys/"))?).map_err(|e| e.to_string())?;
+    let dsn = keys[0]["dsn"]["public"].as_str().map(String::from);
+    let Some(id) = dsn.as_deref().and_then(|d| d.strip_prefix("https://")).and_then(|d| d.split('@').next()).filter(|k| k.len() >= 16) else {
+        return Ok(serde_json::json!({ "dsn": dsn, "wired": false }));
+    };
+    let mut left = 3000;
+    let mut stack = vec![(place(folder), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if path.is_dir() {
+                if depth < 4 && !matches!(name.as_str(), "node_modules" | ".git" | ".next" | "dist" | "build" | "target" | ".vercel" | ".open-next" | ".wrangler") {
+                    stack.push((path, depth + 1));
+                }
+            } else if entry.metadata().is_ok_and(|m| m.len() < 300_000) {
+                left -= 1;
+                if left == 0 {
+                    return Ok(serde_json::json!({ "dsn": dsn, "wired": false }));
+                }
+                if std::fs::read_to_string(&path).is_ok_and(|text| text.contains(id)) {
+                    return Ok(serde_json::json!({ "dsn": dsn, "wired": true }));
+                }
+            }
+        }
+    }
+    Ok(serde_json::json!({ "dsn": dsn, "wired": false }))
 }
 
 pub fn choose(folder: &Path, projects: &[String]) -> Result<(), String> {

@@ -158,6 +158,23 @@ fn address(output: &str) -> Option<String> {
 }
 
 /// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
+/// Nazwy publicznych zmiennych z plików `.env` (`NEXT_PUBLIC_*`, `VITE_*`…), które mają wartość. Same nazwy, nigdy wartości.
+/// Pliki `.env*` nie trafiają do repozytorium, więc budowanie z GitHuba tych kluczy nie widzi; budowanie z Koordo tak.
+pub fn env_names(folder: &Path) -> Vec<String> {
+    let Some(dir) = config_dir(folder) else { return vec![] };
+    let mut names = std::collections::BTreeSet::new();
+    for file in [".env", ".env.local", ".env.production", ".env.production.local"] {
+        for line in std::fs::read_to_string(dir.join(file)).unwrap_or_default().lines() {
+            let Some((name, value)) = line.trim().trim_start_matches("export ").split_once('=') else { continue };
+            let name = name.trim();
+            if ["NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_", "NUXT_PUBLIC_"].iter().any(|p| name.starts_with(p)) && !value.trim().trim_matches(['"', '\'']).is_empty() {
+                names.insert(name.to_string());
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
 pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     let dir = config_dir(folder).ok_or_else(|| tr("The project has no wrangler config yet.", "Projekt nie ma jeszcze pliku wrangler.", "El proyecto aún no tiene configuración de wrangler.").to_string())?;
     if let Some(failed) = check::before_deploy(&dir).into_iter().find(|c| !c.ok) {
@@ -190,6 +207,16 @@ mod tests {
     fn reads_the_account_email() {
         assert_eq!(email("👋 You are logged in with an OAuth Token, associated with the email a@b.pl.").as_deref(), Some("a@b.pl"));
         assert_eq!(email("npm notice wrangler@4"), None);
+    }
+
+    #[test]
+    fn lists_only_public_names_with_values() {
+        let dir = std::env::temp_dir().join(format!("koordo-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("wrangler.toml"), "name = \"x\"").unwrap();
+        std::fs::write(dir.join(".env.local"), "NEXT_PUBLIC_A=1\nSECRET_B=2\nNEXT_PUBLIC_EMPTY=\nexport VITE_C=\"3\"").unwrap();
+        assert_eq!(env_names(&dir), ["NEXT_PUBLIC_A", "VITE_C"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

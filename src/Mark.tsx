@@ -2,6 +2,7 @@ import cloudflare from './logos/cloudflare.svg';
 import context7 from './logos/context7.svg';
 import figma from './logos/figma.svg';
 import github from './logos/github.svg';
+import netlify from './logos/netlify.svg';
 import railway from './logos/railway.svg';
 import resend from './logos/resend.svg';
 import sentry from './logos/sentry.svg';
@@ -9,11 +10,11 @@ import supabase from './logos/supabase.svg';
 import vercel from './logos/vercel.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, railway, resend, sentry, supabase, vercel };
+const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, netlify, railway, resend, sentry, supabase, vercel };
 
 /** Znak usługi w jej kolorze. */
-export const Mark = ({ service }: { service: Service }) => service === 'context7' ? (
+export const Mark = ({ service, white }: { service: Service; white?: boolean }) => service === 'context7' ? (
   <img className="mark" src={context7} alt="" title="Context7" />
 ) : (
-  <i className="mark" title={service} style={{ background: SERVICES[service].color, maskImage: `url("${ICONS[service]}")` }} />
+  <i className="mark" title={service} style={{ background: white ? '#fff' : SERVICES[service].color, maskImage: `url("${ICONS[service]}")` }} />
 );

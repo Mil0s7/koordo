@@ -6,12 +6,13 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-type Kind = 'github' | 'vercel' | 'cloud' | 'railway' | 'supabase' | 'sentry' | 'resend';
+type Kind = 'github' | 'vercel' | 'netlify' | 'cloud' | 'railway' | 'supabase' | 'sentry' | 'resend';
 
 /** Każde sprawdzenie: czy projekt tej usługi używa, a my nie mamy do niej dostępu. */
 const CHECKS: [Kind, string, (folder: string) => Promise<boolean>][] = [
   ['github', 'GitHub', async (folder) => !!(await invoke('github', { folder })) && !(await invoke<{ account: string | null }>('github_status', { folder })).account],
   ['vercel', 'Vercel', async (folder) => ((await invoke('vercel', { folder })) !== null || (await invoke('vercel_site', { folder })) !== null) && !(await invoke<boolean>('vercel_logged_in', { folder }))],
+  ['netlify', 'Netlify', async (folder) => (await invoke('netlify', { folder })) !== null && !(await invoke<{ loggedIn: boolean }>('netlify_status', { folder })).loggedIn],
   // sam Turnstile nie wymaga logowania, tylko hosting
   ['cloud', 'Cloudflare', async (folder) => (await invoke<{ config: boolean }>('cloudflare', { folder })).config && !(await invoke<{ loggedIn: boolean }>('cloud_status', { folder })).loggedIn],
   ['railway', 'Railway', async (folder) => (await invoke('railway', { folder })) !== null && !(await invoke<{ loggedIn: boolean }>('railway_status', { folder })).loggedIn],

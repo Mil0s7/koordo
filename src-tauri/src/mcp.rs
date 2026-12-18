@@ -93,6 +93,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     if (crate::railway::site(folder).is_some() || crate::railway::configured(folder)) && found.iter().all(|s| s.name != "railway") {
         found.push(Server { name: "railway".into(), url: None, command: [crate::railway::command(), vec!["mcp".into()]].concat(), headers: Map::new(), env: own_env(), auto: true });
     }
+    // Netlify: serwer korzysta z logowania CLI; bez niego po prostu nie wstanie
+    if (crate::netlify::site(folder).is_some() || crate::netlify::configured(folder)) && found.iter().all(|s| s.name != "netlify") {
+        found.push(npx("netlify", &["@netlify/mcp"]));
+    }
     // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
     if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
         // `--isolated`: agenci pracują naraz, więc każdy ma osobny profil; zrzuty poza projekt, żeby nie trafiły do zmian

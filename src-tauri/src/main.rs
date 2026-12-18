@@ -15,8 +15,10 @@ mod resend;
 mod remove;
 mod update;
 mod mcp;
+mod netlify;
 mod server;
 mod skills;
+mod stack;
 mod supabase;
 mod trace;
 mod vercel;
@@ -558,6 +560,57 @@ fn railway_deploy(held: State<Held>, folder: PathBuf) -> Result<railway::Deploy,
     railway::deploy(&folder)
 }
 
+/// Technologie projektu odczytane z jego plików.
+#[tauri::command]
+fn project_stack(folder: PathBuf) -> Vec<stack::Tech> {
+    stack::detect(&folder)
+}
+
+/// Technologie, dla których rejestr npm ma nowszą wersję; sieć, więc poza wątkiem okna.
+#[tauri::command(async)]
+fn project_updates(folder: PathBuf) -> Vec<stack::Update> {
+    stack::updates(&folder)
+}
+
+/// Sprawdzenia projektu po aktualizacji paczek (te same co przed wdrożeniem): ile ich było, a przy błędzie nazwa i wynik pierwszego, który nie przeszedł.
+#[tauri::command(async)]
+fn project_checks(folder: PathBuf) -> Result<usize, String> {
+    let checks = check::before_deploy(&folder);
+    match checks.iter().find(|c| !c.ok) {
+        Some(failed) => Err(format!("{}\n{}", failed.name, failed.output)),
+        None => Ok(checks.len()),
+    }
+}
+
+/// Podnosi technologię do najnowszej wersji; zmienia `package.json` i lockfile projektu, po Twoim kliknięciu.
+#[tauri::command(async)]
+fn project_update(held: State<Held>, folder: PathBuf, names: Vec<String>) -> Result<String, String> {
+    held.accept(&folder);
+    stack::update(&folder, &names)
+}
+
+/// Czy projekt jest podpięty pod Netlify albo był już z programu wdrażany; adres, gdy jest.
+#[tauri::command]
+fn netlify(folder: PathBuf) -> Option<String> {
+    netlify::site(&folder).or_else(|| netlify::configured(&folder).then(String::new))
+}
+
+#[tauri::command(async)]
+fn netlify_status(folder: PathBuf) -> netlify::Status {
+    netlify::status(&folder)
+}
+
+#[tauri::command(async)]
+fn netlify_login(folder: PathBuf) -> Result<(), String> {
+    netlify::login(&folder)
+}
+
+#[tauri::command(async)]
+fn netlify_deploy(held: State<Held>, folder: PathBuf) -> Result<netlify::Deploy, String> {
+    held.accept(&folder);
+    netlify::deploy(&folder)
+}
+
 /// Adres wdrożenia na Vercelu, jeśli program już tam wdrażał ten projekt.
 #[tauri::command]
 fn vercel_site(folder: PathBuf) -> Option<String> {
@@ -587,14 +640,29 @@ fn sentry_choose(folder: PathBuf, projects: Vec<String>) -> Result<(), String> {
 
 /// Logowanie przez przeglądarkę (OAuth) na Twoje kliknięcie.
 #[tauri::command(async)]
-fn sentry_login() -> Result<(), String> {
-    sentry::login()
+fn sentry_login(create: Option<bool>) -> Result<(), String> {
+    sentry::login(create.unwrap_or(false))
 }
 
 /// Nierozwiązane błędy projektu z Sentry; sieć, więc poza wątkiem okna.
 #[tauri::command(async)]
 fn sentry_trace(folder: PathBuf, id: String) -> Result<String, String> {
     sentry::trace(&folder, &id)
+}
+
+#[tauri::command(async)]
+fn cloud_env_names(folder: PathBuf) -> Vec<String> {
+    cloud::env_names(&folder)
+}
+
+#[tauri::command(async)]
+fn sentry_wired(folder: PathBuf) -> Result<serde_json::Value, String> {
+    sentry::wired(&folder)
+}
+
+#[tauri::command(async)]
+fn sentry_create(folder: PathBuf, org: String, name: String) -> Result<serde_json::Value, String> {
+    sentry::create(&folder, &org, &name)
 }
 
 #[tauri::command(async)]
@@ -645,6 +713,7 @@ fn account_name(folder: PathBuf, service: String) -> Option<String> {
         "vercel" => vercel::account(&folder),
         "cloudflare" => cloud::identity(&folder).1,
         "railway" => railway::account(&folder),
+        "netlify" => netlify::status(&folder).account,
         "sentry" => sentry::account(&folder),
         _ => None,
     }
@@ -657,6 +726,7 @@ fn account_switch(folder: PathBuf, service: String) -> Result<(), String> {
         "vercel" => vercel::login(&folder),
         "cloudflare" => cloud::login(&folder),
         "railway" => railway::switch(&folder),
+        "netlify" => netlify::switch(&folder),
         "sentry" => sentry::switch(),
         other => Err(other.to_string()),
     }
@@ -767,7 +837,7 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
 fn open_url(url: String) -> Result<(), String> {
     let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "api.resend.com" && host != "vercel.com" && host != "railway.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !cloud::deployed(&url) && !vercel::deployed(&url) {
+    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "api.resend.com" && host != "vercel.com" && host != "railway.com" && host != "netlify.com" && host != "app.netlify.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !host.ends_with(".netlify.app") && !cloud::deployed(&url) && !vercel::deployed(&url) && !netlify::deployed(&url) {
         return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.", "Solo abro direcciones locales y tu sitio desplegado.").into());
     }
     browse(url)
@@ -1045,7 +1115,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

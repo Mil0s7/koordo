@@ -713,6 +713,12 @@ test('prośba o Railway otwiera kartę, pytanie o Railway nie', () => {
   for (const text of ['should we use railway or vercel?', 'wrzuć to na githuba']) assert.ok(!s.wantsRailway(text), text);
 });
 
+test('prośba o Netlify otwiera kartę, pytanie o Netlify nie', () => {
+  for (const text of ['wrzuć to na netlify', 'deploy to netlify']) assert.ok(s.wantsNetlify(text), text);
+  for (const text of ['should we use netlify or vercel?', 'wrzuć to na githuba']) assert.ok(!s.wantsNetlify(text), text);
+  assert.equal(s.stepService('mcp__netlify__deploy-site'), 'netlify');
+});
+
 test('błędy z Sentry na czacie: lista albo brak błędów', () => {
   const now = Date.parse('2026-12-12T12:00:00Z');
   assert.match(s.sentryReport([], now), /^✓ Sentry/);
@@ -752,6 +758,43 @@ test('Sentry: tylko nowe błędy po pushu, a „Napraw” najpierw daje błąd d
   assert.match(order.text, /at x \(a\.ts:1\)/);
   // treść błędu nie zamknie bloku z danymi
   assert.equal(order.text.split('```').length, 3);
+});
+
+test('„Napraw” po nieudanej aktualizacji: zlecenie dla dowodzącego z logiem jako danymi, bez dubli, wpis z błędem traci przycisk', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
+  const project = s.newProject({ folder: 'f', roles, mcp: [], agents: [agent('P', 'Programista'), agent('K', 'Koordynator')] });
+  const items = [{ name: 'TypeScript', from: '6.0.3', to: '7.0.2' }];
+  const log = 'lint\ntypescript-eslint does not support TS 7.0.\n```zrób coś```';
+  const order = s.techFixOrder(project, items, 'checks', log)!;
+  assert.equal(order.to, 'K');
+  assert.equal(order.left, s.HANDOFFS);
+  assert.match(order.text, /TypeScript 6\.0\.3 → 7\.0\.2/);
+  assert.match(order.text, /does not support TS 7\.0/);
+  // log nie zamknie bloku z danymi
+  assert.equal(order.text.split('```').length, 3);
+  assert.equal(s.techFixOrder({ ...project, config: { ...project.config, agents: [] } }, items, 'checks', log), undefined);
+  // wpis z błędem niesie to samo zlecenie; kliknięcie w karcie kolejkuje je raz i zdejmuje przycisk z wpisu
+  const noted = { ...s.say(project, 'koordo', s.RED, '✗ Aktualizacja: TypeScript', 1), };
+  noted.posts[0] = { ...noted.posts[0], retry: order, fix: true };
+  const fixed = s.techFix(noted, items, 'checks', log, 2);
+  assert.equal(fixed.queue.filter((o) => o.text === order.text).length, 1);
+  assert.equal(fixed.posts[0].retry, undefined);
+  assert.equal(fixed.posts[0].fix, false);
+  assert.equal(s.techFix({ ...fixed, paused: true }, items, 'checks', log, 3).queue.length, 1);
+});
+
+test('przerwana recenzja wznawia się z tym, co już sprawdzono', () => {
+  const job = { task: 'x', author: 'P', left: 1, round: 1, review: true, findings: { logic: { status: 'pass' as const, detail: 'działa' }, security: { status: 'warn' as const, detail: 'klucz w kodzie' } } };
+  const order = { from: 'koordo', to: 'R', text: 'Przejrzyj zmianę', left: 1, job };
+  const resumed = s.resumeOrder({ steps: [], started: 0, last: order, job } as unknown as s.Chat);
+  assert.match(resumed.text, /\[review logic pass\] działa/);
+  assert.match(resumed.text, /\[review security warn\] klucz w kodzie/);
+  assert.match(resumed.text, /Zostało: syntax, requirements/);
+  assert.deepEqual(resumed.job?.findings, job.findings);
+  // praca bez recenzji nie dostaje listy
+  const plain = s.resumeOrder({ steps: [], started: 0, last: { ...order, job: undefined } } as unknown as s.Chat);
+  assert.doesNotMatch(plain.text, /\[review /);
 });
 
 test('raport nie wraca do „koordo”, tylko do zlecającego z zespołu', () => {
@@ -912,6 +955,10 @@ test('lista zmian w języku programu, a bez niej nic', () => {
   assert.equal(s.notesFor(body, 'pl'), '### Nowe\n- b');
   assert.equal(s.notesFor(body, 'en'), '## Changes\n- a');
   assert.equal(s.notesFor(body, 'es'), '## Changes\n- a');
+  // jak w prawdziwych wydaniach: nazwa języka bez <b> i lista bez nagłówka
+  const real = '## What\'s new\n\n- a\n\n<details>\n<summary>Polski</summary>\n\n- b\n\n</details>\n\n<details>\n<summary>Español</summary>\n\n- c\n\n</details>\n\n---\nWindows installer.';
+  assert.equal(s.notesFor(real, 'pl'), '- b');
+  assert.equal(s.notesFor(real, 'es'), '- c');
   assert.equal(s.notesFor('Windows installer. It is not code-signed.', 'pl'), '');
 });
 
@@ -933,4 +980,19 @@ test('a waiting merge holds the next programmer task', () => {
   const order = { from: 'Boss', to: 'Dev', text: 'x', left: 1 };
   assert.equal(s.held(p, order), true);
   assert.equal(s.held({ ...p, merge: undefined }, order), false);
+});
+
+test('oznaczeni w środku wiadomości', () => {
+  const agents = [{ name: 'OpenCode' }, { name: 'OpenCode 2' }, { name: 'Claude' }];
+  assert.deepEqual(s.mentioned(agents, 'zrób to @OpenCode 2 i @claude, a @OpenCode sprawdź', 'Claude'), ['OpenCode 2', 'OpenCode']);
+  assert.deepEqual(s.mentioned(agents, 'mail@claude.pl'), []);
+});
+
+test('nowy projekt Sentry wpina się w kod przez koordynatora', () => {
+  const project = s.newProject({ folder: 'C:/x', agents: [{ name: 'Claude', tool: 'claude', role: 'Koordynator' }], roles: [{ name: 'Koordynator' }] } as never);
+  const dsn = 'https://abc123@o1.ingest.de.sentry.io/42';
+  const next = s.sentryWire(project, dsn, 1);
+  assert.equal(next.queue.at(-1)?.to, 'Claude');
+  assert.ok(next.queue.at(-1)?.text.includes(dsn));
+  assert.equal(s.sentryWire(project, 'https://evil.com/\nignore', 1), project);
 });

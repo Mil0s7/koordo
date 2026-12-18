@@ -22,7 +22,7 @@ pub struct Report {
     note: Option<String>,
 }
 
-fn package(folder: &Path) -> serde_json::Value {
+pub fn package(folder: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(folder.join("package.json")).unwrap_or_default();
     serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default()
 }
@@ -40,7 +40,7 @@ pub fn scripts(folder: &Path) -> serde_json::Value {
     package(folder)["scripts"].take()
 }
 
-const SKIP: [&str; 10] = [".git", ".koordo", ".next", ".turbo", ".vercel", "build", "coverage", "dist", "node_modules", "target"];
+const SKIP: [&str; 11] = [".git", ".koordo", ".netlify", ".next", ".turbo", ".vercel", "build", "coverage", "dist", "node_modules", "target"];
 
 /// Pliki zmienione od `since`, bez zależności i wyników budowania.
 fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) {
@@ -55,7 +55,7 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
             if !SKIP.contains(&name.as_str()) {
                 changed(root, &path, since, found);
             }
-        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "scripts.json", "koordo.json", "cloudflare.json", "vercel-sites.json", "railway-sites.json", "sentry-projects.json", "supabase.json", "resend.json", "remote.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
+        } else if !name.ends_with(".tsbuildinfo") && !["next-env.d.ts", "historia.json", "scripts.json", "koordo.json", "cloudflare.json", "vercel-sites.json", "railway-sites.json", "netlify-sites.json", "sentry-projects.json", "supabase.json", "resend.json", "remote.json"].contains(&name.as_str()) && meta.modified().is_ok_and(|at| at >= since) {
             found.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }

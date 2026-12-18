@@ -18,7 +18,7 @@ import { act, watch, web } from './web.ts';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
 /** Zdarzenia z kart w czacie, które zmieniają stan; z przeglądarki idą do komputera. */
-const CARD_EVENTS = ['pushed', 'connected', 'deployed', 'sentry', 'sentry-fix', 'supabase-linked', 'resend-linked', 'cloud-signed-in', 'review', 'review-mode'];
+const CARD_EVENTS = ['pushed', 'connected', 'deployed', 'sentry', 'sentry-fix', 'sentry-created', 'supabase-linked', 'resend-linked', 'cloud-signed-in', 'tech-updated', 'tech-fix', 'review', 'review-mode'];
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
 
@@ -61,10 +61,10 @@ export function App() {
   // kto jest zalogowany na komputerze; do przeglądarki idzie sama nazwa, bez adresu e-mail
   const [host, setHost] = useState<string | null>(null);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
-  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'railway' | 'sentry' | 'resend', open: boolean) => {
+  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend', open: boolean) => {
     const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
     if (open && cardsNow.current[dir]?.[kind]) {
@@ -73,6 +73,12 @@ export function App() {
     } else set(open);
     if (open) setTimeout(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
   };
+  // panel „Technologie” zleca aktualizację; kroki pokazuje karta w czacie
+  useEffect(() => {
+    const open = (e: Event) => card((e as CustomEvent<{ folder: string }>).detail.folder, 'update', true);
+    window.addEventListener('tech-update', open);
+    return () => window.removeEventListener('tech-update', open);
+  });
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
   const broken = useRef(false);
   const saved = useRef('');
@@ -159,7 +165,8 @@ export function App() {
         historyBroken.current = true;
         problem = t(`Could not load the history (${e}). Fix or delete historia.json; I will not overwrite it.`, `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`, `No se pudo cargar el historial (${e}). Arregla o borra historia.json; no lo voy a sobrescribir.`);
       }
-      let first = projects.map((c) => s.restore(s.newProject(c), history.current[c.folder]));
+      // przerwana praca rusza sama od miejsca, w którym stanęła (sesje agentów, nie od zera); ślad zostaje w czacie jako wpis bez przycisku
+      let first = projects.map((c) => s.unpause(s.restore(s.newProject(c), history.current[c.folder])));
       if (problem && first.length) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
       if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.', 'Arregla el archivo y vuelve a empezar; no lo voy a sobrescribir.')}`, Date.now()), ...first.slice(1)];
       // wczytana historia nie jest nowa: po przeładowaniu w trybie deweloperskim trafiała do logu jeszcze raz
@@ -466,6 +473,20 @@ export function App() {
       update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto === 'Cloudflare' && kind === 'cloud')), ci: { sha, since: Date.now() } }));
     };
     window.addEventListener('pushed', pushed);
+    // klucze z .env są tylko u Ciebie: budowanie z GitHuba ich nie widzi, a wdrożenie z Koordo tak
+    const keys = (e: Event) => {
+      const { folder } = (e as CustomEvent<{ folder: string }>).detail;
+      void invoke<string[]>('cloud_env_names', { folder }).then((names) => {
+        if (!names.length) return;
+        update(folder, (p) => s.say(p, 'koordo', s.YELLOW, t(
+          `Cloudflare builds from GitHub, which does not have your keys from .env: ${names.join(', ')}. Deploy from the Cloudflare card (Deploy) so they reach the site.`,
+          `Cloudflare buduje z GitHuba, który nie ma Twoich kluczy z .env: ${names.join(', ')}. Wdróż z karty Cloudflare (Wdróż), żeby trafiły na stronę.`,
+          `Cloudflare compila desde GitHub, que no tiene tus claves de .env: ${names.join(', ')}. Despliega desde la tarjeta de Cloudflare (Desplegar) para que lleguen al sitio.`,
+        ), Date.now()));
+        card(folder, 'cloud', true);
+      }, () => {});
+    };
+    window.addEventListener('pushed', keys);
     // hosting podłączony do repozytorium; po panelu Cloudflare następny krok to wysyłka, więc od razu karta GitHub
     const connected = (event: Event) => {
       const { folder, host = 'Cloudflare', enabled = true } = (event as CustomEvent<{ folder: string; host?: s.Host; enabled?: boolean }>).detail;
@@ -479,6 +500,23 @@ export function App() {
       update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone', 'desplegado')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
     };
     window.addEventListener('deployed', deployed);
+    // wynik aktualizacji technologii zostaje w historii, jak wdrożenie
+    const techUpdated = (event: Event) => {
+      const { folder, ok, text, items, phase, log } = (event as CustomEvent<{ folder: string; ok: boolean; text: string; items: s.TechItem[]; phase: 'update' | 'checks'; log: string }>).detail;
+      update(folder, (p) => {
+        const said = s.say(p, 'koordo', ok ? s.YELLOW : s.RED, text, Date.now());
+        // błąd niesie zlecenie naprawy, więc ten wpis ma własny przycisk „Napraw”
+        const order = ok ? undefined : s.techFixOrder(p, items, phase, log);
+        return order ? { ...said, posts: said.posts.map((post, i) => (i === said.posts.length - 1 ? { ...post, retry: order, fix: true } : post)) } : said;
+      });
+    };
+    window.addEventListener('tech-updated', techUpdated);
+    // „Napraw” z karty aktualizacji
+    const techFix = (event: Event) => {
+      const { folder, items, phase, log } = (event as CustomEvent<{ folder: string; items: s.TechItem[]; phase: 'update' | 'checks'; log: string }>).detail;
+      update(folder, (p) => s.techFix(p, items, phase, log, Date.now()));
+    };
+    window.addEventListener('tech-fix', techFix);
     // wynik sprawdzenia błędów w Sentry z paska bocznego
     const sentry = (event: Event) => {
       const { folder, issues, error } = (event as CustomEvent<{ folder: string; issues?: s.SentryIssue[]; error?: string }>).detail;
@@ -493,6 +531,12 @@ export function App() {
         .then((traces) => update(folder, (p) => s.sentryFix(p, issues, traces, Date.now())));
     };
     window.addEventListener('sentry-fix', fix);
+    // nowy projekt Sentry: koordynator wpina jego klucz w kod
+    const created = (event: Event) => {
+      const { folder, dsn } = (event as CustomEvent<{ folder: string; dsn: string }>).detail;
+      update(folder, (p) => s.sentryWire(p, dsn, Date.now()));
+    };
+    window.addEventListener('sentry-created', created);
     // projekt Supabase wybrany albo założony na karcie
     const linked = (event: Event) => {
       const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
@@ -523,12 +567,16 @@ export function App() {
     return () => {
       window.removeEventListener('sentry', sentry);
       window.removeEventListener('sentry-fix', fix);
+      window.removeEventListener('sentry-created', created);
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('resend-linked', mail);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
+      window.removeEventListener('pushed', keys);
       window.removeEventListener('connected', connected);
       window.removeEventListener('deployed', deployed);
+      window.removeEventListener('tech-updated', techUpdated);
+      window.removeEventListener('tech-fix', techFix);
     };
   }, [update]);
   const pushes = JSON.stringify((web ? undefined : state)?.projects.flatMap((p) => (p.ci ? [[p.config.folder, p.ci.sha]] : [])) ?? []);
@@ -643,6 +691,7 @@ export function App() {
     if (!text && !images.length) return false;
     if (s.wantsCloud(text)) card(folder, 'cloud', true);
     if (s.wantsVercel(text)) card(folder, 'vercel', true);
+    if (s.wantsNetlify(text)) card(folder, 'netlify', true);
     if (s.wantsRailway(text)) card(folder, 'railway', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
     // połączonej usługi agent po prostu używa, więc karta nie wyskakuje przy każdej wzmiance
@@ -666,6 +715,12 @@ export function App() {
     if (!agent) {
       update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.', 'Elige a quién escribes a la derecha.'), Date.now()));
       return false;
+    }
+    // oznaczeni w środku dostają tę samą wiadomość po cichu (post jest już jeden)
+    for (const name of s.mentioned(project.config.agents, text, agent.name)) {
+      const other = project.config.agents.find((a) => a.name === name)!;
+      if (project.chats[name]?.run !== undefined) update(folder, (p) => s.queueMine(p, name, text, images, Date.now(), note, reply));
+      else launch(project, other, text, { left: s.HANDOFFS, note }, undefined, undefined, images, reply);
     }
     const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
     if (waits || owed || project.chats[agent.name]?.run !== undefined) {

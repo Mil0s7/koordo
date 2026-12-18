@@ -1,0 +1,217 @@
+//! Technologie projektu, jak w Wappalyzerze, ale z plików projektu: zależności i pliki w folderze. Bez sieci.
+
+use crate::engine::tr;
+use serde::Serialize;
+use std::path::Path;
+
+#[derive(Serialize)]
+pub struct Tech {
+    category: &'static str,
+    name: &'static str,
+    /// Zainstalowana wersja; tylko dla paczek npm.
+    version: Option<String>,
+    /// Paczka npm, z której wzięliśmy wersję; po niej pytamy rejestr o nowszą.
+    #[serde(skip)]
+    package: Option<&'static str>,
+}
+
+/// Paczka w `package.json` (dependencies lub devDependencies).
+const DEPS: [(&str, &str); 22] = [
+    ("react", "React"),
+    ("next", "Next.js"),
+    ("nuxt", "Nuxt"),
+    ("electron", "Electron"),
+    ("vue", "Vue"),
+    ("svelte", "Svelte"),
+    ("astro", "Astro"),
+    ("vite", "Vite"),
+    ("tailwindcss", "Tailwind CSS"),
+    ("express", "Express"),
+    ("prisma", "Prisma"),
+    ("vitest", "Vitest"),
+    ("jest", "Jest"),
+    ("@playwright/test", "Playwright"),
+    ("eslint", "ESLint"),
+    ("typescript", "TypeScript"),
+    ("@tauri-apps/api", "Tauri"),
+    // TanStack to wiele paczek; po jednej nazwie na produkt, z wersją dla Reacta i Vue tam, gdzie obie są popularne
+    ("@tanstack/react-query", "TanStack Query"),
+    ("@tanstack/vue-query", "TanStack Query"),
+    ("@tanstack/react-router", "TanStack Router"),
+    ("@tanstack/react-start", "TanStack Start"),
+    ("@tanstack/react-table", "TanStack Table"),
+];
+
+/// Plik albo folder w projekcie.
+const FILES: [(&str, &str); 11] = [
+    ("tsconfig.json", "TypeScript"),
+    ("Cargo.toml", "Rust"),
+    ("pyproject.toml", "Python"),
+    ("requirements.txt", "Python"),
+    ("go.mod", "Go"),
+    ("package-lock.json", "npm"),
+    ("pnpm-lock.yaml", "pnpm"),
+    ("yarn.lock", "Yarn"),
+    ("bun.lock", "Bun"),
+    ("Dockerfile", "Docker"),
+    (".github/workflows", "GitHub Actions"),
+];
+
+fn category(name: &str) -> &'static str {
+    match name {
+        "TypeScript" | "Rust" | "Python" | "Go" => tr("Language", "Język", "Lenguaje"),
+        "npm" | "pnpm" | "Yarn" | "Bun" => tr("Package manager", "Menedżer paczek", "Gestor de paquetes"),
+        "Vitest" | "Jest" | "Playwright" => tr("Testing", "Testy", "Pruebas"),
+        "ESLint" | "Vite" | "Prisma" => tr("Tooling", "Narzędzia", "Herramientas"),
+        "Docker" | "GitHub Actions" => tr("Infrastructure", "Infrastruktura", "Infraestructura"),
+        _ => tr("Framework", "Framework", "Framework"),
+    }
+}
+
+/// Wersja z `node_modules` (to, co naprawdę zainstalowano), a bez niej z zapisu w `package.json`, o ile to zwykły numer.
+fn version_of(folder: &Path, package: &serde_json::Value, dep: &str) -> Option<String> {
+    let installed = std::fs::read_to_string(folder.join("node_modules").join(dep).join("package.json")).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let installed = installed.and_then(|v| v["version"].as_str().map(String::from));
+    let declared = ["dependencies", "devDependencies"].iter().find_map(|key| package[*key][dep].as_str()).map(|v| v.trim_start_matches(['^', '~', '=', 'v', ' ']).to_string());
+    installed.or(declared).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+pub fn detect(folder: &Path) -> Vec<Tech> {
+    let package = crate::check::package(folder);
+    let has_dep = |dep: &str| ["dependencies", "devDependencies"].iter().any(|key| package[*key].get(dep).is_some());
+    let mut found: Vec<Tech> = Vec::new();
+    let mut add = |name: &'static str, package: Option<&'static str>, version: Option<String>| {
+        // jedna pozycja na technologię; pierwsza, która ma wersję, wygrywa
+        match found.iter_mut().find(|t| t.name == name) {
+            Some(old) if old.version.is_none() && version.is_some() => (old.version, old.package) = (version, package),
+            Some(_) => {}
+            None => found.push(Tech { category: category(name), name, version, package }),
+        }
+    };
+    for (dep, name) in DEPS.iter().filter(|(dep, _)| has_dep(dep)) {
+        add(name, Some(dep), version_of(folder, &package, dep));
+    }
+    for (_, name) in FILES.iter().filter(|(file, _)| folder.join(file).exists()) {
+        add(name, None, None);
+    }
+    // Tauri bywa tylko po stronie Rusta
+    if std::fs::read_to_string(folder.join("src-tauri/Cargo.toml")).is_ok_and(|text| text.contains("tauri")) {
+        add("Tauri", None, None);
+    }
+    found.sort_by_key(|t| t.category);
+    found
+}
+
+#[derive(Serialize)]
+pub struct Update {
+    name: &'static str,
+    latest: String,
+}
+
+/// Czy `latest` jest nowsze od `current`: porównanie liczb przed myślnikiem, tak jak w semver. Wersje próbne (`-beta`) nie liczą się jako nowsze.
+fn newer(latest: &str, current: &str) -> bool {
+    let nums = |v: &str| -> Vec<u64> { v.split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    !latest.contains('-') && nums(latest) > nums(current)
+}
+
+fn latest(package: &str) -> Option<String> {
+    let url = format!("https://registry.npmjs.org/{package}/latest");
+    let out = crate::engine::hidden("curl").args(["-sf", "-L", "--max-time", "10", "-A", "Koordo", &url]).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["version"].as_str().map(String::from)
+}
+
+/// Technologie z nowszą wersją w rejestrze npm. Pytamy tylko o paczki z naszej tablicy (publiczne nazwy), po jednej na technologię.
+pub fn updates(folder: &Path) -> Vec<Update> {
+    let techs = detect(folder);
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = techs
+            .iter()
+            .filter_map(|t| Some((t.name, t.package?, t.version.as_deref()?)))
+            .map(|(name, package, version)| scope.spawn(move || latest(package).filter(|l| newer(l, version)).map(|latest| Update { name, latest })))
+            .collect();
+        jobs.into_iter().filter_map(|job| job.join().ok().flatten()).collect()
+    })
+}
+
+/// Menedżer paczek projektu po pliku lockfile; bez niego npm. Inny menedżer niż ten, którego używa projekt, rozjechałby lockfile.
+fn manager(folder: &Path) -> &'static str {
+    let has = |file: &str| folder.join(file).is_file();
+    if has("pnpm-lock.yaml") { "pnpm" } else if has("yarn.lock") { "yarn" } else if has("bun.lock") || has("bun.lockb") { "bun" } else { "npm" }
+}
+
+/// Polecenie podnoszące paczki do najnowszych wersji, każdą w tej sekcji `package.json`, w której już jest.
+fn upgrade_args(manager: &str, packages: &[&str]) -> Vec<String> {
+    let all = packages.iter().map(|p| p.to_string());
+    match manager {
+        "pnpm" => ["update", "--latest"].map(String::from).into_iter().chain(all).collect(),
+        // ponytail: składnia Yarna 1; Yarn 2+ ma `yarn up`, dodać, gdy ktoś o to poprosi
+        "yarn" => ["upgrade", "--latest"].map(String::from).into_iter().chain(all).collect(),
+        "bun" => ["update", "--latest"].map(String::from).into_iter().chain(all).collect(),
+        _ => ["install".to_string()].into_iter().chain(packages.iter().map(|p| format!("{p}@latest"))).collect(),
+    }
+}
+
+/// Aktualizuje technologie po Twoim kliknięciu, jednym poleceniem (jeden zapis lockfile). Paczki bierzemy z własnej tablicy, nie z tego, co przyszło z okna.
+pub fn update(folder: &Path, names: &[String]) -> Result<String, String> {
+    let techs = detect(folder);
+    let mut packages: Vec<&str> = techs.iter().filter(|t| names.iter().any(|n| n == t.name)).filter_map(|t| t.package).collect();
+    packages.dedup();
+    if packages.is_empty() {
+        return Err(tr("This technology cannot be updated here.", "Tej technologii nie da się tu zaktualizować.", "Esta tecnología no se puede actualizar aquí.").to_string());
+    }
+    let manager = manager(folder);
+    let program = if cfg!(windows) && manager != "bun" { format!("{manager}.cmd") } else { manager.to_string() };
+    let args = upgrade_args(manager, &packages);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = crate::check::run(folder, &program, &args, true, std::time::Duration::from_secs(900));
+    result.ok.then_some(result.output.clone()).ok_or(result.output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_technologies_from_files() {
+        let dir = std::env::temp_dir().join(format!("koordo-stack-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/react")).unwrap();
+        std::fs::write(dir.join("node_modules/react/package.json"), r#"{"version":"18.3.1"}"#).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"react":"^17.0.0","nuxt":"workspace:*","electron":"1","@tanstack/react-query":"1"},"devDependencies":{"vite":"1","vitest":"1"}}"#).unwrap();
+        std::fs::write(dir.join("tsconfig.json"), "{}").unwrap();
+        std::fs::write(dir.join("pnpm-lock.yaml"), "").unwrap();
+        std::fs::write(dir.join("requirements.txt"), "").unwrap();
+        std::fs::write(dir.join("pyproject.toml"), "").unwrap();
+        let found = detect(&dir);
+        let names: Vec<&str> = found.iter().map(|t| t.name).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        for want in ["React", "Nuxt", "Electron", "TanStack Query", "Vite", "Vitest", "TypeScript", "pnpm", "GitHub Actions", "Python"] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+        assert_eq!(names.iter().filter(|n| **n == "Python").count(), 1);
+        assert!(!names.contains(&"Vue"));
+        let versions: Vec<(&str, Option<&str>)> = found.iter().map(|t| (t.name, t.version.as_deref())).collect();
+        // zainstalowana wersja wygrywa z zapisem w package.json; zapis inny niż numer to brak wersji
+        assert!(versions.contains(&("React", Some("18.3.1"))) && versions.contains(&("Nuxt", None)) && versions.contains(&("Electron", Some("1"))));
+    }
+
+    #[test]
+    fn upgrades_with_the_projects_own_manager() {
+        assert_eq!(upgrade_args("npm", &["react", "vite"]), ["install", "react@latest", "vite@latest"]);
+        assert_eq!(upgrade_args("pnpm", &["@tanstack/react-query"]), ["update", "--latest", "@tanstack/react-query"]);
+        let dir = std::env::temp_dir().join(format!("koordo-manager-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(manager(&dir), "npm");
+        std::fs::write(dir.join("yarn.lock"), "").unwrap();
+        assert_eq!(manager(&dir), "yarn");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(update(Path::new("."), &["Nie ma takiej".to_string()]).is_err());
+    }
+
+    #[test]
+    fn compares_versions() {
+        assert!(newer("19.0.0", "18.3.1") && newer("1.10.0", "1.9.9") && newer("2.0", "1.9.9"));
+        assert!(!newer("18.3.1", "18.3.1") && !newer("18.3.0", "18.3.1") && !newer("19.0.0-beta.1", "18.3.1"));
+    }
+}

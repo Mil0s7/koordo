@@ -33,7 +33,7 @@ export function AccountRow({ name, chosen, use, other, failed }: { name?: string
 const names = new Map<string, string | null>();
 
 /** Usługi logowane przez ich CLI: nazwę konta i przełączenie załatwia program. `changed`: karta czyta stan od nowa. */
-export function CliAccount({ service, folder, chosen, use, changed, children }: { service: 'vercel' | 'railway' | 'sentry'; folder: string; chosen: boolean; use: () => void; changed?: () => void; children?: React.ReactNode }) {
+export function CliAccount({ service, folder, chosen, use, changed, children }: { service: 'vercel' | 'netlify' | 'railway' | 'sentry'; folder: string; chosen: boolean; use: () => void; changed?: () => void; children?: React.ReactNode }) {
   // `undefined`: jeszcze pytamy (CLI potrzebuje kilku sekund), `null`: nazwy nie da się ustalić
   const key = `${service} ${folder}`;
   const [name, setName] = useState(() => names.get(key));
