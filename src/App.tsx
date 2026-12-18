@@ -476,14 +476,22 @@ export function App() {
     // klucze z .env są tylko u Ciebie: budowanie z GitHuba ich nie widzi, a wdrożenie z Koordo tak
     const keys = (e: Event) => {
       const { folder } = (e as CustomEvent<{ folder: string }>).detail;
-      void invoke<string[]>('cloud_env_names', { folder }).then((names) => {
+      void invoke<string[]>('cloud_env_names', { folder }).then(async (names) => {
         if (!names.length) return;
+        // tylko gdy użytkownik włączył „Wdrażaj po pushu”; inaczej deploy jest jego decyzją i dostaje podpowiedź w karcie
+        if (latest.current?.projects.find((p) => p.config.folder === folder)?.auto !== 'Cloudflare') {
+          card(folder, 'cloud', true);
+          return;
+        }
         update(folder, (p) => s.say(p, 'koordo', s.YELLOW, t(
-          `Cloudflare builds from GitHub, which does not have your keys from .env: ${names.join(', ')}. Deploy from the Cloudflare card (Deploy) so they reach the site.`,
-          `Cloudflare buduje z GitHuba, który nie ma Twoich kluczy z .env: ${names.join(', ')}. Wdróż z karty Cloudflare (Wdróż), żeby trafiły na stronę.`,
-          `Cloudflare compila desde GitHub, que no tiene tus claves de .env: ${names.join(', ')}. Despliega desde la tarjeta de Cloudflare (Desplegar) para que lleguen al sitio.`,
+          `Cloudflare builds from GitHub without your keys from .env (${names.join(', ')}). When it finishes I deploy again from here so they reach the site.`,
+          `Cloudflare buduje z GitHuba bez Twoich kluczy z .env (${names.join(', ')}). Gdy skończy, wdrożę jeszcze raz stąd, żeby trafiły na stronę.`,
+          `Cloudflare compila desde GitHub sin tus claves de .env (${names.join(', ')}). Cuando termine, despliego de nuevo desde aquí para que lleguen al sitio.`,
         ), Date.now()));
-        card(folder, 'cloud', true);
+        await invoke('cloud_wait_build', { folder });
+        const result = await invoke<{ ok: boolean; log: string }>('cloud_deploy', { folder });
+        if (result.ok) window.dispatchEvent(new CustomEvent('deployed', { detail: { folder } }));
+        else update(folder, (p) => s.say(p, 'koordo', s.RED, `${t('Cloudflare: the deployment with your keys failed', 'Cloudflare: wdrożenie z Twoimi kluczami nie wyszło', 'Cloudflare: el despliegue con tus claves falló')}\n${result.log.slice(-400)}`, Date.now()));
       }, () => {});
     };
     window.addEventListener('pushed', keys);

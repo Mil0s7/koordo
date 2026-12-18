@@ -55,10 +55,11 @@ pub fn settings_page(folder: &Path) -> Option<String> {
     Some(format!("https://dash.cloudflare.com/?to=/:account/workers/services/view/{name}/production/settings"))
 }
 
-fn wrangler(dir: &Path, command: &str) -> check::Check {
+fn wrangler(dir: &Path, command: &[&str]) -> check::Check {
     let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
     // npx pobiera wranglera przy pierwszym użyciu, jeśli projekt go nie ma
-    check::run(dir, npx, &["--yes", "wrangler", command], false, Duration::from_secs(300))
+    let args: Vec<&str> = ["--yes", "wrangler"].into_iter().chain(command.iter().copied()).collect();
+    check::run(dir, npx, &args, false, Duration::from_secs(300))
 }
 
 pub fn identity(folder: &Path) -> (bool, Option<String>, Option<&'static str>) {
@@ -81,7 +82,7 @@ pub fn identity(folder: &Path) -> (bool, Option<String>, Option<&'static str>) {
             return (true, address, method);
         }
     }
-    let who = wrangler(folder, "whoami");
+    let who = wrangler(folder, &["whoami"]);
     let logged_in = who.ok && !who.output.contains("not authenticated");
     (logged_in, email(&who.output).filter(|_| logged_in), None)
 }
@@ -94,7 +95,7 @@ fn email(output: &str) -> Option<String> {
 
 /// Wrangler sam otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
 pub fn login(folder: &Path) -> Result<(), String> {
-    let result = wrangler(folder, "login");
+    let result = wrangler(folder, &["login"]);
     result.ok.then_some(()).ok_or(result.output)
 }
 
@@ -157,22 +158,108 @@ fn address(output: &str) -> Option<String> {
     Some(start.to_string())
 }
 
-/// Najpierw sprawdzenia projektu; niesprawdzone nie trafia do sieci.
+/// Zmienne z plików `.env*` projektu (późniejszy plik wygrywa), tylko z niepustą wartością.
+fn local_env(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut vars = std::collections::BTreeMap::new();
+    for file in [".env", ".env.local", ".env.production", ".env.production.local"] {
+        for line in std::fs::read_to_string(dir.join(file)).unwrap_or_default().lines() {
+            let Some((name, value)) = line.trim().trim_start_matches("export ").split_once('=') else { continue };
+            let value = value.trim().trim_matches(['"', '\'']);
+            if !value.is_empty() {
+                vars.insert(name.trim().to_string(), value.to_string());
+            }
+        }
+    }
+    vars
+}
+
+fn is_public(name: &str) -> bool {
+    ["NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_", "NUXT_PUBLIC_"].iter().any(|p| name.starts_with(p))
+}
+
 /// Nazwy publicznych zmiennych z plików `.env` (`NEXT_PUBLIC_*`, `VITE_*`…), które mają wartość. Same nazwy, nigdy wartości.
 /// Pliki `.env*` nie trafiają do repozytorium, więc budowanie z GitHuba tych kluczy nie widzi; budowanie z Koordo tak.
 pub fn env_names(folder: &Path) -> Vec<String> {
     let Some(dir) = config_dir(folder) else { return vec![] };
-    let mut names = std::collections::BTreeSet::new();
-    for file in [".env", ".env.local", ".env.production", ".env.production.local"] {
-        for line in std::fs::read_to_string(dir.join(file)).unwrap_or_default().lines() {
-            let Some((name, value)) = line.trim().trim_start_matches("export ").split_once('=') else { continue };
-            let name = name.trim();
-            if ["NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_", "NUXT_PUBLIC_"].iter().any(|p| name.starts_with(p)) && !value.trim().trim_matches(['"', '\'']).is_empty() {
-                names.insert(name.to_string());
-            }
+    local_env(&dir).into_keys().filter(|name| is_public(name)).collect()
+}
+
+/// Odpowiedź wranglera jako JSON (sam stdout; pełny, bo lista wdrożeń jest długa).
+fn wrangler_json(dir: &Path, command: &[&str]) -> Option<Vec<serde_json::Value>> {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    let args: Vec<&str> = ["--yes", "wrangler"].into_iter().chain(command.iter().copied()).collect();
+    check::run_json(dir, npx, &args, Duration::from_secs(120))?.as_array().cloned()
+}
+
+/// Sekrety Workera, które już są w Cloudflare (`wrangler secret list`).
+fn worker_secrets(dir: &Path) -> Option<Vec<String>> {
+    Some(wrangler_json(dir, &["secret", "list"])?.iter().filter_map(|s| s["name"].as_str().map(String::from)).collect())
+}
+
+/// Nazwy prywatnych zmiennych z `.env`, których Worker jeszcze nie ma jako sekretów. Same nazwy.
+/// Pomijamy publiczne (idą w kod przy budowaniu), zmienne narzędzi i te, które projekt ma jawnie w configu wranglera.
+/// ponytail: lista przedrostków na oko; dopisać, gdy jakiś projekt wyśle coś, co nie jest sekretem
+pub fn secret_names(folder: &Path) -> Vec<String> {
+    let Some(dir) = config_dir(folder) else { return vec![] };
+    let config = CONFIGS.iter().find_map(|file| std::fs::read_to_string(dir.join(file)).ok()).unwrap_or_default();
+    let local: Vec<String> = local_env(&dir)
+        .into_keys()
+        .filter(|n| !is_public(n) && !["NEXT_", "CLOUDFLARE_", "WRANGLER_", "NODE_", "VERCEL", "SENTRY_"].iter().any(|p| n.starts_with(p)) && !["PORT", "CI", "HOST"].contains(&n.as_str()) && !config.contains(&format!("\"{n}\"")))
+        .collect();
+    if local.is_empty() {
+        return local;
+    }
+    // bez odpowiedzi z Cloudflare nie zgadujemy, co już tam jest
+    let Some(existing) = worker_secrets(&dir) else { return vec![] };
+    local.into_iter().filter(|n| !existing.contains(n)).collect()
+}
+
+/// Ile wdrożeń ma Worker (`wrangler deployments list`).
+fn deployments(dir: &Path) -> Option<usize> {
+    Some(wrangler_json(dir, &["deployments", "list", "--json"])?.len())
+}
+
+/// Czeka (do ok. 6 minut), aż Cloudflare zbuduje i wdroży stronę z GitHuba po pushu; wtedy wdrożenie z Koordo ma ostatnie słowo
+/// i strona zostaje z Twoimi kluczami. Zwraca, czy wdrożenie z GitHuba się pojawiło.
+/// ponytail: liczymy wdrożenia, bo `wrangler` nie mówi, skąd przyszło; wystarczy, dopóki nikt inny nie wdraża w tym samym czasie
+pub fn wait_for_build(folder: &Path) -> bool {
+    let Some(dir) = config_dir(folder) else { return false };
+    let Some(before) = deployments(&dir) else { return false };
+    for _ in 0..18 {
+        std::thread::sleep(Duration::from_secs(20));
+        if deployments(&dir).is_some_and(|now| now > before) {
+            return true;
         }
     }
-    names.into_iter().collect()
+    false
+}
+
+/// Wysyła wskazane zmienne jako sekrety Workera (`wrangler secret bulk`). Wartości idą przez stdin, nie trafiają do repozytorium ani do logu.
+/// Wysyłamy tylko to, co nadal jest na liście brakujących, więc istniejących sekretów nie nadpisujemy.
+pub fn send_secrets(folder: &Path, names: &[String]) -> Result<usize, String> {
+    let dir = config_dir(folder).ok_or("no wrangler config")?;
+    let missing = secret_names(folder);
+    let env = local_env(&dir);
+    let body: serde_json::Map<String, serde_json::Value> = names.iter().filter(|n| missing.contains(n)).filter_map(|n| Some((n.clone(), env.get(n)?.clone().into()))).collect();
+    if body.is_empty() {
+        return Ok(0);
+    }
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    let mut child = crate::engine::hidden(npx)
+        .args(["--yes", "wrangler", "secret", "bulk"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("no stdin")?.write_all(serde_json::Value::Object(body.clone()).to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(body.len())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).chars().take(400).collect())
+    }
 }
 
 pub fn deploy(folder: &Path) -> Result<Deploy, String> {
@@ -181,7 +268,7 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
         let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie", "No desplegado, una comprobación falla");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }
-    let result = wrangler(&dir, "deploy");
+    let result = wrangler(&dir, &["deploy"]);
     let url = address(&result.output).filter(|_| result.ok);
     if result.ok {
         let mut all = sites();
@@ -201,6 +288,16 @@ mod tests {
     #[ignore]
     fn live_mcp_answers() {
         assert!(mcp_answers(Path::new(&std::env::var("KOORDO_FOLDER").unwrap())));
+    }
+
+    /// Prawdziwe konto, tylko odczyt: `KOORDO_FOLDER=… cargo test -- --ignored live_secret_names --nocapture`
+    #[test]
+    #[ignore]
+    fn live_secret_names() {
+        let folder = PathBuf::from(std::env::var("KOORDO_FOLDER").unwrap());
+        let dir = config_dir(&folder).unwrap();
+        println!("w Cloudflare: {:?}, wdrożeń: {:?}", worker_secrets(&dir), deployments(&dir));
+        println!("brakujące sekrety: {:?}, publiczne: {:?}", secret_names(&folder), env_names(&folder));
     }
 
     #[test]

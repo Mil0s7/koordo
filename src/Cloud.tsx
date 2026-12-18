@@ -47,6 +47,16 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
   // klucze z .env są tylko u Ciebie; budowanie z GitHuba ich nie ma, wdrożenie stąd tak (krok znika po wdrożeniu)
   const [keys, setKeys] = useState<string[]>([]);
   useEffect(() => void invoke<string[]>('cloud_env_names', { folder }).then(setKeys, () => {}), [folder]);
+  // prywatne zmienne z .env, których Worker nie ma jako sekretów; idą do ustawień Cloudflare, nie do repozytorium
+  const [secrets, setSecrets] = useState<string[]>([]);
+  useEffect(() => void invoke<string[]>('cloud_secret_names', { folder }).then(setSecrets, () => {}), [folder]);
+  const [sending, setSending] = useState(false);
+  const sendSecrets = () => {
+    setSending(true);
+    invoke('cloud_send_secrets', { folder, names: secrets })
+      .then(() => setSecrets([]), (error) => setFailed({ step: 'deploy', log: String(error) }))
+      .finally(() => setSending(false));
+  };
   const [accountSelected, use] = useAccount('cloudflare', folder);
   const chosen = accountSelected || !!auto || mcpEnabled || !!status?.config || !!status?.turnstile;
 
@@ -208,6 +218,14 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
                 }}>{t('Confirm change', 'Potwierdź zmianę', 'Confirmar cambio')}</button>
               </div>
             </div>
+          )}
+
+          {secrets.length > 0 && doing !== 'deploy' && status?.config && status.loggedIn && (
+            <Row state="wait" text={t(`Secrets from .env missing in Cloudflare: ${secrets.join(', ')}`, `Sekrety z .env, których brakuje w Cloudflare: ${secrets.join(', ')}`, `Secretos de .env que faltan en Cloudflare: ${secrets.join(', ')}`)}>
+              <button className="action" disabled={busy || sending} onClick={sendSecrets}>
+                {t('Send as secrets', 'Wyślij jako sekrety', 'Enviar como secretos')}
+              </button>
+            </Row>
           )}
 
           {keys.length > 0 && doing !== 'deploy' && status?.config && (
