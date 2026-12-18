@@ -716,12 +716,6 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.', 'Elige a quién escribes a la derecha.'), Date.now()));
       return false;
     }
-    // oznaczeni w środku dostają tę samą wiadomość po cichu (post jest już jeden)
-    for (const name of s.mentioned(project.config.agents, text, agent.name)) {
-      const other = project.config.agents.find((a) => a.name === name)!;
-      if (project.chats[name]?.run !== undefined) update(folder, (p) => s.queueMine(p, name, text, images, Date.now(), note, reply));
-      else launch(project, other, text, { left: s.HANDOFFS, note }, undefined, undefined, images, reply);
-    }
     const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
     if (waits || owed || project.chats[agent.name]?.run !== undefined) {
       update(folder, (p) => {

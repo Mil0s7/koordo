@@ -982,10 +982,9 @@ test('a waiting merge holds the next programmer task', () => {
   assert.equal(s.held({ ...p, merge: undefined }, order), false);
 });
 
-test('oznaczeni w środku wiadomości', () => {
-  const agents = [{ name: 'OpenCode' }, { name: 'OpenCode 2' }, { name: 'Claude' }];
-  assert.deepEqual(s.mentioned(agents, 'zrób to @OpenCode 2 i @claude, a @OpenCode sprawdź', 'Claude'), ['OpenCode 2', 'OpenCode']);
-  assert.deepEqual(s.mentioned(agents, 'mail@claude.pl'), []);
+test('koordynator dostaje regułę o oznaczonych agentach', () => {
+  const config = { agents: [{ name: 'Claude', tool: 'claude', role: 'Koordynator' }, { name: 'Dev', tool: 'codex', role: 'Programista' }], roles: [{ name: 'Koordynator' }, { name: 'Programista' }] } as never;
+  assert.match(s.briefing(config, 'Claude'), /@/);
 });
 
 test('nowy projekt Sentry wpina się w kod przez koordynatora', () => {

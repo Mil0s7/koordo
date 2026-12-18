@@ -679,19 +679,6 @@ export function addressee(agents: { name: string }[], text: string): { to?: stri
   return lead ? { to: lead.name, text: text.slice(lead.name.length + 2).trim() } : { text };
 }
 
-/** Agenci oznaczeni „@Nick” gdziekolwiek w tekście (poza `skip`), każdy raz. */
-export function mentioned(agents: { name: string }[], text: string, skip?: string): string[] {
-  const found: string[] = [];
-  let rest = text;
-  for (const { name } of [...agents].sort((a, b) => b.name.length - a.name.length)) {
-    const at = new RegExp(`(^|\\s)@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu');
-    if (!at.test(rest)) continue;
-    rest = rest.replace(new RegExp(at.source, 'giu'), ' ');
-    if (name !== skip) found.push(name);
-  }
-  return found;
-}
-
 const plain = (text: string) => text.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, '');
 
 /**
@@ -845,6 +832,13 @@ const together = () =>
   );
 
 /** Wartości publiczne (klucze `NEXT_PUBLIC_*`, `VITE_*`, DSN) idą do `.env.local`, nie na stałe do kodu; program sam ostrzega po pushu, których kluczy brakuje buildowi z GitHuba. */
+const atAgent = () =>
+  t(
+    'If the user names a team member with @ inside the message, they want that agent used for this task: hand it over with a block to that agent (when it is a task, not a question about the agent). Do not start an agent that was only mentioned in a question.',
+    'Gdy użytkownik oznaczy w środku wiadomości kogoś z zespołu przez @, chce użyć właśnie tego agenta do tego zadania: zleć mu je blokiem (gdy to zadanie, a nie pytanie o tego agenta). Nie uruchamiaj agenta, którego wspomniano tylko w pytaniu.',
+    'Si el usuario nombra con @ a alguien del equipo dentro del mensaje, quiere usar a ese agente para esta tarea: encárgasela con un bloque (cuando es una tarea, no una pregunta sobre el agente). No arranques a un agente mencionado solo en una pregunta.',
+  );
+
 const publicValues = () =>
   t(
     'A public config value (a key such as NEXT_PUBLIC_*, VITE_*, a Sentry DSN) goes in .env.local and only its name in .env.example, never hardcoded in the code. Secrets (service_role, secret keys) never go in the repository. The app itself warns the user after a push which .env keys the GitHub build lacks.',
@@ -875,7 +869,7 @@ export function briefing(config: Config, name: string): string {
   const after = t('The report comes back to you by itself. After the last one, tell the user what was built.', 'Raport wróci do Ciebie sam. Po ostatnim powiedz użytkownikowi, co powstało.', 'El informe te llega solo. Después del último, cuenta al usuario lo que se ha construido.');
   const many = coders(config, name);
   const hand = many.length > 1 ? `${together()}\n${manyBlock(many)}` : `${how}\n${orderBlock(t('a name from the list', 'nazwa z listy', 'un nombre de la lista'))}`;
-  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}\n${publicValues()}`;
+  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}\n${atAgent()}\n${publicValues()}`;
 }
 
 /**
