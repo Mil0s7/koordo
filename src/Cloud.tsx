@@ -211,7 +211,13 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
           )}
 
           {keys.length > 0 && doing !== 'deploy' && status?.config && (
-            <Row state="wait" text={t(`Keys from .env only you have: ${keys.join(', ')}. Deploy from here so they reach the site`, `Klucze z .env, które ma tylko Twój komputer: ${keys.join(', ')}. Wdróż stąd, żeby trafiły na stronę`, `Claves de .env que solo tiene tu equipo: ${keys.join(', ')}. Despliega desde aquí para que lleguen al sitio`)} />
+            <Row state="wait" text={t(`Keys only on your computer (.env): ${keys.join(', ')}`, `Klucze tylko na Twoim komputerze (.env): ${keys.join(', ')}`, `Claves solo en tu equipo (.env): ${keys.join(', ')}`)}>
+              {status.loggedIn && (
+                <button className="action" disabled={busy} onClick={deploy}>
+                  {t('Deploy with keys', 'Wdróż z kluczami', 'Desplegar con claves')}
+                </button>
+              )}
+            </Row>
           )}
 
           {doing === 'deploy' ? (

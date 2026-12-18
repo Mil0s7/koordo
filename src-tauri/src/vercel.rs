@@ -86,7 +86,8 @@ pub fn login(folder: &Path) -> Result<(), String> {
 /// Podpina repozytorium z GitHuba, żeby każdy push wdrażał stronę (wymaga wdrożonego już projektu).
 pub fn connect_git(folder: &Path) -> Result<(), String> {
     let result = cli(folder, &["git", "connect", "--yes"], 120);
-    result.ok.then_some(()).ok_or(result.output)
+    // repozytorium już podpięte do projektu: CLI kończy się błędem, choć to właśnie to, o co prosimy
+    (result.ok || result.output.contains("is already connected")).then_some(()).ok_or(result.output)
 }
 
 #[derive(Serialize)]
