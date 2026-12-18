@@ -248,6 +248,16 @@ impl Drop for AgyDir {
 /// więc dostaje przez `--add-dir` własny folder tymczasowy, a pliki projektu zostają nietknięte.
 /// ponytail: po ubiciu programu w trakcie pracy folder zostaje w katalogu tymczasowym; sprzątać przy starcie, gdyby to przeszkadzało
 pub fn agy_dir(on: &[Server]) -> std::io::Result<Option<AgyDir>> {
+    config_dir(on, ".agents/mcp_config.json", "serverUrl")
+}
+
+/// Cursor czyta `.cursor/mcp.json` z folderu roboczego (`--workspace`), a `--add-dir` tego pliku nie ładuje.
+/// Serwery z Twojego `~/.cursor/mcp.json` ładują się zawsze, tego nie da się wyłączyć.
+pub fn cursor_dir(on: &[Server]) -> std::io::Result<Option<AgyDir>> {
+    config_dir(on, ".cursor/mcp.json", "url")
+}
+
+fn config_dir(on: &[Server], file: &str, url_key: &str) -> std::io::Result<Option<AgyDir>> {
     if on.is_empty() {
         return Ok(None);
     }
@@ -255,7 +265,7 @@ pub fn agy_dir(on: &[Server]) -> std::io::Result<Option<AgyDir>> {
         .iter()
         .map(|s| {
             let v = match &s.url {
-                Some(url) => json!({ "serverUrl": url, "headers": s.headers }),
+                Some(url) => json!({ url_key: url, "headers": s.headers }),
                 None => json!({ "command": s.command[0], "args": s.command[1..], "env": s.env }),
             };
             // własny przedrostek, jak u Codex: globalny config użytkownika może mieć serwer o tej samej nazwie
@@ -263,15 +273,16 @@ pub fn agy_dir(on: &[Server]) -> std::io::Result<Option<AgyDir>> {
         })
         .collect();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let dir = std::env::temp_dir().join(format!("koordo-agy-{}-{now}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("koordo-mcp-{}-{now}", std::process::id()));
     let mut builder = std::fs::DirBuilder::new();
     // na Linuksie katalog tymczasowy jest wspólny dla wszystkich kont
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&dir)?;
     let dir = AgyDir(dir);
-    std::fs::create_dir(dir.0.join(".agents"))?;
-    std::fs::write(dir.0.join(".agents/mcp_config.json"), json!({ "mcpServers": list }).to_string())?;
+    let path = dir.0.join(file);
+    std::fs::create_dir_all(path.parent().expect("plik w podfolderze"))?;
+    std::fs::write(path, json!({ "mcpServers": list }).to_string())?;
     Ok(Some(dir))
 }
 
@@ -413,5 +424,19 @@ mod integrations {
         let all = vec![npx("sentry", &["sentry", "mcp"])];
         assert_eq!(enabled(&all, &[]), ["sentry"]);
         assert!(!enabled(&all, &["!sentry".to_string()]).contains(&"sentry".to_string()));
+    }
+
+    #[test]
+    fn cursor_gets_its_own_workspace_with_the_servers() {
+        let remote = Server::from_value("sentry", &json!({ "url": "https://x/mcp", "headers": { "Authorization": "Bearer t" } })).unwrap();
+        let local = Server::from_value("docs", &json!({ "command": "npx", "args": ["-y", "pkg"] })).unwrap();
+        let dir = cursor_dir(&[remote, local]).unwrap().unwrap();
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(dir.0.join(".cursor/mcp.json")).unwrap()).unwrap();
+        assert_eq!(file["mcpServers"]["koordo_sentry"]["url"], "https://x/mcp");
+        assert_eq!(file["mcpServers"]["koordo_docs"]["args"], json!(["-y", "pkg"]));
+        let path = dir.0.clone();
+        drop(dir);
+        assert!(!path.exists(), "folder znika razem z kluczami");
+        assert!(cursor_dir(&[]).unwrap().is_none());
     }
 }

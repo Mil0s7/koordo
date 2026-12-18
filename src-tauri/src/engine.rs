@@ -1657,14 +1657,25 @@ pub fn start(
         Tool::Claude | Tool::Qwen => prompt.to_string(),
         _ => format!("{system}\n\n{}:\n{prompt}", tr("The user's message", "Wiadomość użytkownika", "Mensaje del usuario")),
     };
-    let agy = if tool == Tool::Agy {
-        mcp::agy_dir(&on).map_err(|e| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP", "No se pudieron preparar los servidores MCP")))?
-    } else {
-        None
+    let prepared = match tool {
+        Tool::Agy => mcp::agy_dir(&on),
+        Tool::Cursor => mcp::cursor_dir(&on),
+        _ => Ok(None),
     };
-    let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().map(|d| d.0.clone())).collect();
+    let agy = prepared.map_err(|e| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP", "No se pudieron preparar los servidores MCP")))?;
+    // Cursor ładuje serwery tylko z folderu roboczego, więc ten jest roboczym, a projekt dochodzi przez `--add-dir`
+    let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().filter(|_| tool == Tool::Agy).map(|d| d.0.clone())).collect();
     let mut process = command(tool);
     let mut arguments = args(folder, agent, &system, session, &on, &dirs);
+    // folder roboczy Cursora to tymczasowy z serwerami, więc bez podpowiedzi szuka plików nie tam, gdzie trzeba
+    let prompt = if tool == Tool::Cursor && agy.is_some() {
+        format!("{}: {}\n\n{prompt}", tr("The project folder (your current directory) is", "Folder projektu (Twój bieżący katalog) to", "La carpeta del proyecto (tu directorio actual) es"), folder.display())
+    } else {
+        prompt
+    };
+    if let (Tool::Cursor, Some(mcp)) = (tool, &agy) {
+        arguments.extend(["--workspace".into(), mcp.0.to_string_lossy().into_owned(), "--approve-mcps".into(), "--add-dir".into(), folder.to_string_lossy().into_owned()]);
+    }
     let mut watcher = None;
     if tool == Tool::OpenCode {
         let config = mcp::opencode_config(&all, enabled, hands_off(&system));
@@ -2161,13 +2172,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&project);
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(project.join("slowo.txt"), "pelikan").unwrap();
+        // serwer MCP z projektu ma dojść do Cursora przez jego folder roboczy
+        std::fs::write(project.join(".mcp.json"), r#"{"mcpServers":{"memory":{"command":"npx.cmd","args":["-y","@modelcontextprotocol/server-memory"]}}}"#).unwrap();
         let agent = Agent { name: "Test".into(), tool: Tool::Cursor, model: String::new(), effort: String::new(), role: String::new() };
         let (tx, events) = std::sync::mpsc::channel();
-        let _run = start(&project, &agent, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest. Wymień też nazwy swoich serwerów MCP.", None, &["memory".to_string()], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("{log:?}");
         assert!(log.iter().any(|e| matches!(e, Event::Session(_))), "{log:?}");
         assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan"))), "{log:?}");
+        assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("koordo_memory"))), "{log:?}");
         let _ = std::fs::remove_dir_all(&project);
     }
 
