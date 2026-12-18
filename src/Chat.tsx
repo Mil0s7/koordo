@@ -442,11 +442,13 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   useEffect(() => {
     if (web) return;
     const unlisten = listen<string>('path-dropped', (e) => {
+      dropped.current = true;
       const path = /\s/.test(e.payload) ? `"${e.payload}"` : e.payload;
       setDrafts((d) => ({ ...d, [project.config.folder]: `${d[project.config.folder] ?? ''}${d[project.config.folder]?.trim() ? ' ' : ''}${path} ` }));
     });
     return () => void unlisten.then((stop) => stop());
   }, [project.config.folder]);
+  const dropped = useRef(false);
   const setDraft = (text: string) => setDrafts((d) => ({ ...d, [project.config.folder]: text }));
   const [attached, setAttached] = useState<Record<string, string[]>>({});
   const images = attached[project.config.folder] ?? [];
@@ -601,11 +603,17 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
-        // folder z Eksploratora: ścieżkę odczytuje Rust (drop.rs) i wpisuje do wiadomości, agent dostaje go do odczytu
-        if (Array.from(e.dataTransfer.items).some((item) => item.webkitGetAsEntry()?.isDirectory)) {
-          (window as any).chrome?.webview?.postMessageWithAdditionalObjects({ koordoDrop: 'chat' }, e.dataTransfer.files);
+        // folder (i każdy plik niebędący obrazkiem) z Eksploratora: ścieżkę odczytuje Rust (drop.rs) i wpisuje do wiadomości
+        const others = Array.from(e.dataTransfer.files).filter((file) => !isImage(file));
+        if (others.length) {
+          const post = (window as any).chrome?.webview?.postMessageWithAdditionalObjects;
+          if (!post) setProblem(t('Dropping a folder works only on Windows. Paste its path instead.', 'Upuszczenie folderu działa tylko na Windowsie. Wklej jego ścieżkę.', 'Soltar una carpeta solo funciona en Windows. Pega su ruta.'));
+          else {
+            dropped.current = false;
+            post.call((window as any).chrome.webview, { koordoDrop: 'chat' }, e.dataTransfer.files);
+            setTimeout(() => dropped.current || setProblem(t('Could not read the path of the dropped item.', 'Nie udało się odczytać ścieżki upuszczonego elementu.', 'No se pudo leer la ruta del elemento soltado.')), 1500);
+          }
           input.current?.focus();
-          return;
         }
         attach(e.dataTransfer.files);
       }}
