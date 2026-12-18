@@ -191,7 +191,7 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
                     setFailed({ step: 'deploy', log: String(error) });
                   });
                 }} />
-                <span>{t('Deploy after a GitHub push', 'Wdrażaj po pushu na GitHuba', 'Desplegar tras un push a GitHub')}</span>
+                <span>{t('Deploy after a push to', 'Wdrażaj po pushu na', 'Desplegar tras un push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</span>
               </label>
             </div>
           )}
