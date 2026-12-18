@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Answer } from './Answer.tsx';
@@ -437,6 +438,15 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   const known = useMemo(() => JSON.parse(key) as Known, [key]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[project.config.folder] ?? '';
+  // ścieżka folderu upuszczonego na czat (ze spacjami w cudzysłowie, jak rozpoznaje je `mentionedFolders`)
+  useEffect(() => {
+    if (web) return;
+    const unlisten = listen<string>('path-dropped', (e) => {
+      const path = /\s/.test(e.payload) ? `"${e.payload}"` : e.payload;
+      setDrafts((d) => ({ ...d, [project.config.folder]: `${d[project.config.folder] ?? ''}${d[project.config.folder]?.trim() ? ' ' : ''}${path} ` }));
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [project.config.folder]);
   const setDraft = (text: string) => setDrafts((d) => ({ ...d, [project.config.folder]: text }));
   const [attached, setAttached] = useState<Record<string, string[]>>({});
   const images = attached[project.config.folder] ?? [];
@@ -591,6 +601,12 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
+        // folder z Eksploratora: ścieżkę odczytuje Rust (drop.rs) i wpisuje do wiadomości, agent dostaje go do odczytu
+        if (Array.from(e.dataTransfer.items).some((item) => item.webkitGetAsEntry()?.isDirectory)) {
+          (window as any).chrome?.webview?.postMessageWithAdditionalObjects({ koordoDrop: 'chat' }, e.dataTransfer.files);
+          input.current?.focus();
+          return;
+        }
         attach(e.dataTransfer.files);
       }}
     >
