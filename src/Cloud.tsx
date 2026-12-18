@@ -44,6 +44,9 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
   const [refresh, setRefresh] = useState(0);
   const [statusError, setStatusError] = useState('');
   const [retryMcp, setRetryMcp] = useState(0);
+  // klucze z .env są tylko u Ciebie; budowanie z GitHuba ich nie ma, wdrożenie stąd tak (krok znika po wdrożeniu)
+  const [keys, setKeys] = useState<string[]>([]);
+  useEffect(() => void invoke<string[]>('cloud_env_names', { folder }).then(setKeys, () => {}), [folder]);
   const [accountSelected, use] = useAccount('cloudflare', folder);
   const chosen = accountSelected || !!auto || mcpEnabled || !!status?.config || !!status?.turnstile;
 
@@ -109,6 +112,7 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
       if (!result.ok) return setFailed({ step: 'deploy', log: result.log });
       setStatus((old) => old && { ...old, url: result.url ?? '' });
       window.dispatchEvent(new Event('project-changed'));
+      setKeys([]);
       window.dispatchEvent(new CustomEvent('deployed', { detail: { folder } }));
       // chwila na zobaczenie ptaszka; potem stan i link i tak są po prawej
       setTimeout(close, 4000);
@@ -204,6 +208,10 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
                 }}>{t('Confirm change', 'Potwierdź zmianę', 'Confirmar cambio')}</button>
               </div>
             </div>
+          )}
+
+          {keys.length > 0 && doing !== 'deploy' && status?.config && (
+            <Row state="wait" text={t(`Keys from .env only you have: ${keys.join(', ')}. Deploy from here so they reach the site`, `Klucze z .env, które ma tylko Twój komputer: ${keys.join(', ')}. Wdróż stąd, żeby trafiły na stronę`, `Claves de .env que solo tiene tu equipo: ${keys.join(', ')}. Despliega desde aquí para que lleguen al sitio`)} />
           )}
 
           {doing === 'deploy' ? (
