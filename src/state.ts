@@ -3,7 +3,7 @@
 import { t } from './i18n.ts';
 import { instructions, readProgress, topics, type Findings, type ReviewReport } from './reviewReport.ts';
 
-export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'ollama' | 'llamacpp';
+export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'cursor' | 'ollama' | 'llamacpp';
 /** Zainstalowany program agenta; `newer` to wersja do pobrania. */
 export type Cli = { tool: Tool; current: string; newer: string | null };
 export type CliUpdate = { tool: Tool; finished: Promise<void> };
@@ -20,8 +20,8 @@ export async function startAfterUpdate(update: CliUpdate | undefined, tool: Tool
 export function visibleUpdates<T extends { key: string; done: boolean }>(rows: T[], closed: string[]) {
   return rows.some((row) => row.done || !closed.includes(row.key)) ? rows : [];
 }
-export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'ollama', 'llamacpp'];
-export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', ollama: 'Ollama', llamacpp: 'llama.cpp' };
+export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'cursor', 'ollama', 'llamacpp'];
+export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp' };
 
 export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string };
@@ -1486,7 +1486,7 @@ export function effortsFor(accounts: Accounts, tool: Tool, model: string): strin
   const known = findModel(accounts, tool, model);
   if (known) return known.efforts;
   // w OpenCode wysiłek dokleja się do nazwy modelu, więc bez modelu go nie ma; w Antigravity jest częścią nazwy modelu, a Qwen go nie przyjmuje
-  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen' || tool === 'ollama' || tool === 'llamacpp') return [];
+  if (tool === 'opencode' || tool === 'agy' || tool === 'qwen' || tool === 'cursor' || tool === 'ollama' || tool === 'llamacpp') return [];
   return tool === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high', 'xhigh'];
 }
 

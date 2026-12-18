@@ -4,7 +4,7 @@ export type Known = { agents: { name: string; color: string }[]; projects: { fol
 export type Hit = { kind: 'agent' | 'project' | 'program'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
-const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'figma', 'sentry', 'resend', 'koordo'];
+const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'figma', 'sentry', 'resend', 'koordo'];
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const plain = (text: string) => text.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();

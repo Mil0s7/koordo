@@ -35,6 +35,8 @@ pub enum Tool {
     Agy,
     /// Qwen Code (`qwen`)
     Qwen,
+    /// Cursor CLI (`cursor-agent`)
+    Cursor,
     /// modele z lokalnej Ollamy; agentem, który czyta i pisze pliki, jest OpenCode
     Ollama,
     /// modele z llama-server (llama.cpp), też przez OpenCode
@@ -42,7 +44,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 7] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Ollama, Tool::LlamaCpp];
+    pub const ALL: [Tool; 8] = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor, Tool::Ollama, Tool::LlamaCpp];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -51,6 +53,7 @@ impl Tool {
             Tool::OpenCode => "opencode",
             Tool::Agy => "agy",
             Tool::Qwen => "qwen",
+            Tool::Cursor => "cursor",
             Tool::Ollama => "ollama",
             Tool::LlamaCpp => "llamacpp",
         }
@@ -64,6 +67,7 @@ impl Tool {
             Tool::OpenCode => "OpenCode",
             Tool::Agy => "Antigravity",
             Tool::Qwen => "Qwen Code",
+            Tool::Cursor => "Cursor",
             Tool::Ollama => "Ollama",
             Tool::LlamaCpp => "llama.cpp",
         }
@@ -148,7 +152,7 @@ fn default_config() -> Config {
 
 /// Programy agentów, które da się tu uruchomić.
 pub fn installed() -> Vec<Tool> {
-    let all = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen];
+    let all = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor];
     let found = all.map(|tool| std::thread::spawn(move || version(&output_within(command(tool).arg("--version"), 20)?).map(|_| tool)));
     found.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
 }
@@ -437,7 +441,7 @@ fn step(tool: &str, input: &Value) -> Event {
         "skill" => return Event::Activity(format!("{}: {}", tr("Uses skill", "Używa skilla", "Usa la skill"), input["skill"].as_str().unwrap_or("?"))),
         _ => return Event::Activity(format!("{}: {tool}", tr("Uses", "Używa", "Usa"))),
     };
-    let path = ["file_path", "filePath", "Path"].iter().find_map(|key| input[*key].as_str());
+    let path = ["file_path", "filePath", "Path", "path"].iter().find_map(|key| input[*key].as_str());
     // ze ścieżki wystarczy nazwa pliku
     let target = path.and_then(|p| p.rsplit(['/', '\\']).next());
     let target = target.or_else(|| ["pattern", "command", "CommandLine", "path"].iter().find_map(|key| input[*key].as_str()));
@@ -484,6 +488,9 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
     if tool == Tool::Agy {
         return parse_agy(&v);
     }
+    if tool == Tool::Cursor {
+        return parse_cursor(&v);
+    }
     let kind = v["type"].as_str().unwrap_or_default();
     match (tool, kind) {
         (Tool::Claude | Tool::Qwen, "system") if v["subtype"] == "init" => vec![Event::Session(text(&v["session_id"]))],
@@ -513,6 +520,29 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
         (Tool::OpenCode, "text") => vec![Event::Text(text(&v["part"]["text"]))],
         (Tool::OpenCode, "tool_use") => vec![step(&text(&v["part"]["tool"]), &v["part"]["state"]["input"])],
         (Tool::OpenCode, "error") => error(&v["error"]["message"]),
+        _ => vec![],
+    }
+}
+
+/// Strumień `cursor-agent -p --output-format stream-json`: `system/init` daje numer rozmowy, odpowiedź przychodzi w `assistant`,
+/// a narzędzia jako `tool_call` (start) z jednym polem w rodzaju `shellToolCall` albo `editToolCall`. Rozumowanie (`thinking`) pomijamy.
+fn parse_cursor(v: &Value) -> Vec<Event> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    match v["type"].as_str().unwrap_or_default() {
+        "system" if v["subtype"] == "init" => vec![Event::Session(text(&v["session_id"]))],
+        "assistant" => v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|block| block["type"] == "text" && !text(&block["text"]).trim().is_empty())
+            .map(|block| Event::Text(text(&block["text"])))
+            .collect(),
+        "tool_call" if v["subtype"] == "started" => v["tool_call"]
+            .as_object()
+            .and_then(|call| call.iter().find(|(key, _)| key.ends_with("ToolCall")))
+            .map(|(key, call)| vec![step(key.trim_end_matches("ToolCall"), &call["args"])])
+            .unwrap_or_default(),
+        "result" if v["is_error"] == true => vec![Event::Error(if v["result"].is_string() { text(&v["result"]) } else { text(&v["subtype"]) })],
         _ => vec![],
     }
 }
@@ -609,7 +639,20 @@ fn newer(latest: &str, current: &str) -> bool {
     numbers(latest) > numbers(current)
 }
 
+/// Cursor nie jest w npm; wersję podaje skrypt instalacyjny w adresie pobierania (`lab/2026.11.22-abc123/`).
+fn cursor_latest() -> Option<String> {
+    let page = hidden("curl").args(["-s", "--max-time", "8", "-A", "Koordo", "https://cursor.com/install"]).output().ok()?;
+    let page = String::from_utf8_lossy(&page.stdout).into_owned();
+    page.split("lab/").skip(1).find_map(|rest| {
+        let found: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        (found.matches('.').count() == 2 && rest[found.len()..].starts_with('-')).then_some(found)
+    })
+}
+
 fn latest_version(tool: Tool) -> Option<String> {
+    if tool == Tool::Cursor {
+        return cursor_latest();
+    }
     let url = match tool {
         Tool::Claude => "https://registry.npmjs.org/@anthropic-ai/claude-code/latest",
         Tool::Codex => "https://registry.npmjs.org/@openai/codex/latest",
@@ -617,7 +660,7 @@ fn latest_version(tool: Tool) -> Option<String> {
         Tool::Qwen => "https://registry.npmjs.org/@qwen-code/qwen-code/latest",
         Tool::Agy => "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
         // Ollama i llama.cpp nie mają polecenia aktualizacji, więc nie proponujemy nowszej
-        Tool::Ollama | Tool::LlamaCpp => return None,
+        Tool::Ollama | Tool::LlamaCpp | Tool::Cursor => return None,
     };
     let output = hidden("curl").args(["-s", "--max-time", "8", "-A", "Koordo", url]).output().ok()?;
     let v: Value = serde_json::from_slice(&output.stdout).ok()?;
@@ -651,12 +694,13 @@ pub fn cli_update(tool: Tool) -> Result<Cli, String> {
 /// Pełna ścieżka do .exe. OpenCode z npm to skrypt .cmd, więc sięgamy do jego .exe,
 /// żeby argumenty nie przechodziły przez cmd.exe.
 fn program(tool: Tool) -> PathBuf {
-    let exe = format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
+    let name = if tool == Tool::Cursor { "cursor-agent" } else { tool.name() };
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .flat_map(|dir| [dir.join(&exe), dir.join("node_modules/@opencode/cli/bin").join(&exe)])
         .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| tool.name().into())
+        .unwrap_or_else(|| name.into())
 }
 
 /// Qwen to skrypt Node (`.cmd`), którego Windows nie uruchomi bez cmd.exe. Szukamy `cli-entry.js`
@@ -684,8 +728,21 @@ fn qwen_launcher() -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+/// Cursor na Windowsie to skrypt `cursor-agent.ps1` (obok `.cmd`), który sam wybiera najnowszą pobraną wersję; uruchamiamy go bez `cmd.exe`.
+fn cursor_script() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let beside = std::env::split_paths(&path).map(|dir| dir.join("cursor-agent.ps1"));
+    let home = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("cursor-agent/cursor-agent.ps1"));
+    beside.chain(home).find(|script| script.is_file())
+}
+
 fn command(tool: Tool) -> Command {
     let mut command = match (tool, qwen_launcher()) {
+        (Tool::Cursor, _) if cfg!(windows) && cursor_script().is_some() => {
+            let mut command = Command::new("powershell.exe");
+            command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(cursor_script().expect("sprawdzone wyżej"));
+            command
+        }
         (Tool::Qwen, Some((node, script))) => {
             let mut command = Command::new(node);
             command.arg(script);
@@ -822,6 +879,10 @@ pub fn account(tool: Tool) -> Account {
         }
         // Qwen nie ma polecenia z listą modeli; modele są w ustawieniach dostawców.
         Tool::Qwen => qwen_models(&home_file(".qwen/settings.json")),
+        Tool::Cursor => {
+            let output = command(tool).arg("models").stdin(Stdio::null()).output();
+            cursor_models(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
+        }
         Tool::Ollama => ollama_installed(),
         Tool::LlamaCpp => llama_server().map(|s| s.1).unwrap_or_default(),
     };
@@ -831,6 +892,7 @@ pub fn account(tool: Tool) -> Account {
             serde_json::from_slice::<Value>(&o.stdout).is_ok_and(|v| v["loggedIn"] == true)
         }),
         Tool::Codex => status(&["login", "status"]).is_some_and(|o| o.status.success()),
+        Tool::Cursor => status(&["status"]).is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Logged in")),
         // OpenCode i Antigravity wymieniają modele tylko po zalogowaniu
         Tool::OpenCode | Tool::Agy => !models.is_empty(),
         // serwer działa i ma model, a jest czym go uruchomić
@@ -839,6 +901,16 @@ pub fn account(tool: Tool) -> Account {
         Tool::Qwen => !models.is_empty() && status(&["--version"]).is_some_and(|o| o.status.success()),
     };
     Account { logged_in, models }
+}
+
+/// `cursor-agent models`: wiersze „id - Nazwa”; poziom wysiłku jest częścią id, więc `efforts` zostaje puste.
+fn cursor_models(list: &str) -> Vec<Model> {
+    list.lines()
+        .filter_map(|line| {
+            let (id, label) = line.trim().split_once(" - ")?;
+            (!id.is_empty() && !id.contains(' ')).then(|| Model { id: id.into(), label: label.replace(" (current, default)", "").replace(" (current)", "").replace(" (default)", ""), efforts: vec![] })
+        })
+        .collect()
 }
 
 /// Pyta Claude Code o jego listę modeli (zapytanie sterujące, nie zużywa limitu).
@@ -1377,6 +1449,22 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             }
             args.extend(mcp::qwen_args(on));
         }
+        Tool::Cursor => {
+            // prompt idzie przez stdin; `--trust`, bo bez okna nie ma kogo pytać o zaufanie do folderu
+            add(&["-p", "--output-format", "stream-json", "--trust"]);
+            // ponytail: bez okna nie ma kogo pytać o zgody, więc `--force` (jak przy Antigravity); zawęzić, gdy Cursor pozwoli nadać listę zgód na jedno uruchomienie
+            // tryb planowania jest tylko do czytania, więc służy rolom bez pisania
+            add(if hands_off(system) { &["--mode", "plan"] } else { &["--force"] });
+            for dir in dirs.iter().filter(|d| d.is_absolute() && d.parent().is_some() && d.is_dir()) {
+                add(&["--add-dir", &dir.to_string_lossy()]);
+            }
+            if !model.is_empty() {
+                add(&["--model", model]);
+            }
+            if let Some(id) = session {
+                add(&["--resume", id]);
+            }
+        }
         Tool::OpenCode | Tool::Ollama | Tool::LlamaCpp => {
             add(&["run", "--standalone", "--format", "json", "--agent", "build"]);
             // wysiłek w OpenCode to wariant modelu, więc wymaga wybranego modelu
@@ -1764,6 +1852,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_cursor_stream() {
+        let one = |line: &str| parse(Tool::Cursor, line);
+        assert_eq!(one(r#"{"type":"system","subtype":"init","session_id":"c1","model":"Auto"}"#), [Event::Session("c1".into())]);
+        assert_eq!(one(r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"pong"}]}}"#), [Event::Text("pong".into())]);
+        assert!(one(r#"{"type":"thinking","subtype":"delta","text":"hm"}"#).is_empty());
+        let shell = r#"{"type":"tool_call","subtype":"started","tool_call":{"shellToolCall":{"args":{"command":"npm test"}},"hookAdditionalContexts":[]}}"#;
+        assert_eq!(one(shell), [Event::Activity("Runs: npm test".into())]);
+        let edit = r#"{"type":"tool_call","subtype":"started","tool_call":{"editToolCall":{"args":{"path":"C:/a/hello.txt"}}}}"#;
+        assert_eq!(one(edit), [Event::Activity("Edits: hello.txt".into())]);
+        assert!(one(r#"{"type":"tool_call","subtype":"completed","tool_call":{"shellToolCall":{"args":{}}}}"#).is_empty());
+        assert_eq!(one(r#"{"type":"result","subtype":"error","is_error":true,"result":"brak modelu"}"#), [Event::Error("brak modelu".into())]);
+        assert!(one(r#"{"type":"result","subtype":"success","is_error":false,"result":"pong"}"#).is_empty());
+    }
+
+    #[test]
+    fn reads_the_cursor_models() {
+        let list = "Available models\n\nauto - Auto (current, default)\ngpt-5.3-codex-high - Codex 5.3 High\n\nTip: use --model <id>\n";
+        let models = cursor_models(list);
+        assert_eq!(models.iter().map(|m| (m.id.as_str(), m.label.as_str())).collect::<Vec<_>>(), [("auto", "Auto"), ("gpt-5.3-codex-high", "Codex 5.3 High")]);
+    }
+
+    #[test]
     fn ollama_models_reach_opencode_under_our_provider() {
         let models = super::ollama_models(r#"{"models":[{"name":"koordo-qwen3:8b"},{"name":"qwen3:8b"}]}"#);
         assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("koordo-ollama/qwen3:8b", "qwen3:8b"));
@@ -2043,6 +2153,24 @@ mod tests {
     }
 
     /// Czy model z Ollamy czyta i pisze pliki projektu: `cargo test -- --ignored ollama`
+    /// Prawdziwy Cursor CLI: `cargo test -- --ignored live_cursor`
+    #[test]
+    #[ignore]
+    fn live_cursor_reads() {
+        let project = home(".koordo-live-cursor");
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("slowo.txt"), "pelikan").unwrap();
+        let agent = Agent { name: "Test".into(), tool: Tool::Cursor, model: String::new(), effort: String::new(), role: String::new() };
+        let (tx, events) = std::sync::mpsc::channel();
+        let _run = start(&project, &agent, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
+        println!("{log:?}");
+        assert!(log.iter().any(|e| matches!(e, Event::Session(_))), "{log:?}");
+        assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan"))), "{log:?}");
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
     #[test]
     #[ignore]
     fn live_ollama_reads_and_writes() {

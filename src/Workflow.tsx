@@ -9,10 +9,11 @@ import openai from './logos/openai.svg';
 import opencode from './logos/opencode.svg';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
+import cursor from './logos/cursor.svg';
 import ollama from './logos/ollama.png';
 import llamacpp from './logos/llamacpp.png';
 
-const LOGOS: Record<s.Tool, string> = { claude, codex: openai, opencode, agy, qwen, ollama, llamacpp };
+const LOGOS: Record<s.Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
 
 const W = 120;
 const H = W;
