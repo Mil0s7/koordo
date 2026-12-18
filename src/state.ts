@@ -621,9 +621,9 @@ export function sentryWire(project: Project, dsn: string, now: number): Project 
   if (!lead || !/^https:\/\/[\w.-]+@[\w.-]+\/\d+$/.test(dsn)) return project;
   const hands = agents.some((a) => a !== lead && isRole(a.role, 'programmer'));
   const text = t(
-    `A new Sentry project was just created for this site. Its public DSN (not secret) is ${dsn}. Turn on the error reporting that is already prepared in the code (or add it if it is missing) using this DSN, the way this project keeps its settings (for example an environment variable such as NEXT_PUBLIC_SENTRY_DSN plus a note for the hosting). ${hands ? 'Hand the change to the Programmer. ' : ''}Do not commit, push or deploy; the user does that. When you finish, say what the user must still set on the hosting.`,
-    `Dla tej strony powstał właśnie nowy projekt Sentry. Jego publiczny klucz DSN (nie jest tajny) to ${dsn}. Włącz raportowanie błędów, które jest już przygotowane w kodzie (albo dodaj je, jeśli go brakuje), używając tego klucza, w sposób, w jaki ten projekt trzyma ustawienia (np. zmienna środowiskowa w rodzaju NEXT_PUBLIC_SENTRY_DSN i uwaga dla hostingu). ${hands ? 'Zleć zmianę Programiście. ' : ''}Nie commituj, nie wypychaj i nie wdrażaj; robi to użytkownik. Na koniec napisz, co użytkownik musi jeszcze ustawić na hostingu.`,
-    `Se acaba de crear un proyecto de Sentry para este sitio. Su DSN público (no es secreto) es ${dsn}. Activa el informe de errores que ya está preparado en el código (o añádelo si falta) con este DSN, como este proyecto guarda sus ajustes (por ejemplo una variable de entorno como NEXT_PUBLIC_SENTRY_DSN y una nota para el hosting). ${hands ? 'Encarga el cambio al Programador. ' : ''}No hagas commit, push ni despliegue; lo hace el usuario. Al terminar, di qué debe configurar aún el usuario en el hosting.`,
+    `A new Sentry project was just created for this site. Its public DSN (not secret) is ${dsn}. Turn on the error reporting that is already prepared in the code (or add it if it is missing) using this DSN. Put it in .env.local as NEXT_PUBLIC_SENTRY_DSN (or the name the code already reads) and only the name in .env.example; do not hardcode it. ${hands ? 'Hand the change to the Programmer. ' : ''}Do not commit, push or deploy; the user does that. When you finish, say what the user must still set on the hosting.`,
+    `Dla tej strony powstał właśnie nowy projekt Sentry. Jego publiczny klucz DSN (nie jest tajny) to ${dsn}. Włącz raportowanie błędów, które jest już przygotowane w kodzie (albo dodaj je, jeśli go brakuje), używając tego klucza. Wpisz go do .env.local jako NEXT_PUBLIC_SENTRY_DSN (albo pod nazwą, którą kod już czyta), a w .env.example tylko nazwę; nie wpisuj go na stałe w kod. ${hands ? 'Zleć zmianę Programiście. ' : ''}Nie commituj, nie wypychaj i nie wdrażaj; robi to użytkownik. Na koniec napisz, co użytkownik musi jeszcze ustawić na hostingu.`,
+    `Se acaba de crear un proyecto de Sentry para este sitio. Su DSN público (no es secreto) es ${dsn}. Activa el informe de errores que ya está preparado en el código (o añádelo si falta) con este DSN. Ponlo en .env.local como NEXT_PUBLIC_SENTRY_DSN (o el nombre que el código ya lee) y en .env.example solo el nombre; no lo fijes en el código. ${hands ? 'Encarga el cambio al Programador. ' : ''}No hagas commit, push ni despliegue; lo hace el usuario. Al terminar, di qué debe configurar aún el usuario en el hosting.`,
   );
   const said = say(project, 'koordo', YELLOW, `${lead.name}: ${t('turns on error reporting with the new Sentry project', 'włącza raportowanie błędów z nowym projektem Sentry', 'activa el informe de errores con el nuevo proyecto de Sentry')}`, now);
   return unpause({ ...said, queue: [...said.queue, { from: 'koordo', to: lead.name, text, left: HANDOFFS }] });
@@ -844,6 +844,14 @@ const together = () =>
     'Tienes varios programadores. Cuando el trabajo se divida en partes que cambian archivos distintos, repártelas todas a la vez, una por programador; si dos partes tocan el mismo archivo, dáselas a la misma persona. Escribe una frase sobre quién recibe qué y termina con el bloque',
   );
 
+/** Wartości publiczne (klucze `NEXT_PUBLIC_*`, `VITE_*`, DSN) idą do `.env.local`, nie na stałe do kodu; program sam ostrzega po pushu, których kluczy brakuje buildowi z GitHuba. */
+const publicValues = () =>
+  t(
+    'A public config value (a key such as NEXT_PUBLIC_*, VITE_*, a Sentry DSN) goes in .env.local and only its name in .env.example, never hardcoded in the code. Secrets (service_role, secret keys) never go in the repository. The app itself warns the user after a push which .env keys the GitHub build lacks.',
+    'Wartość publiczną (klucz typu NEXT_PUBLIC_*, VITE_*, DSN Sentry) wpisuj do .env.local, a w .env.example tylko jej nazwę; nigdy na stałe w kodzie. Sekrety (service_role, klucze tajne) nie trafiają do repozytorium. Program sam ostrzega użytkownika po pushu, których kluczy z .env nie ma build z GitHuba.',
+    'Un valor público de configuración (una clave como NEXT_PUBLIC_*, VITE_*, un DSN de Sentry) va en .env.local y en .env.example solo su nombre, nunca fijo en el código. Los secretos (service_role, claves secretas) nunca van al repositorio. La app avisa al usuario tras un push de qué claves de .env le faltan a la compilación de GitHub.',
+  );
+
 /** Dopisek do instrukcji dowodzącego: kogo ma i jak mu zlecać. */
 export function briefing(config: Config, name: string): string {
   const team = config.agents.filter((a) => a.name !== name);
@@ -867,7 +875,7 @@ export function briefing(config: Config, name: string): string {
   const after = t('The report comes back to you by itself. After the last one, tell the user what was built.', 'Raport wróci do Ciebie sam. Po ostatnim powiedz użytkownikowi, co powstało.', 'El informe te llega solo. Después del último, cuenta al usuario lo que se ha construido.');
   const many = coders(config, name);
   const hand = many.length > 1 ? `${together()}\n${manyBlock(many)}` : `${how}\n${orderBlock(t('a name from the list', 'nazwa z listy', 'un nombre de la lista'))}`;
-  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}`;
+  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}\n${publicValues()}`;
 }
 
 /**
