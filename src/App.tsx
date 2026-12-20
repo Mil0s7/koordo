@@ -535,6 +535,11 @@ export function App() {
       }));
     };
     window.addEventListener('supabase-linked', linked);
+    const actions = (event: Event) => {
+      const { folder, text } = (event as CustomEvent<{ folder: string; text: string }>).detail;
+      update(folder, (p) => s.say(p, 'koordo', s.YELLOW, text, Date.now()));
+    };
+    window.addEventListener('actions-done', actions);
     const mail = (event: Event) => {
       const { folder } = (event as CustomEvent<{ folder: string }>).detail;
       update(folder, (p) => ({
@@ -557,6 +562,7 @@ export function App() {
       window.removeEventListener('sentry-fix', fix);
       window.removeEventListener('sentry-created', created);
       window.removeEventListener('supabase-linked', linked);
+      window.removeEventListener('actions-done', actions);
       window.removeEventListener('resend-linked', mail);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);

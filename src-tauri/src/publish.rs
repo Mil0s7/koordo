@@ -366,14 +366,55 @@ fn judge(runs: &[serde_json::Value], workflows: bool) -> (Ci, Option<u64>) {
     }
 }
 
+fn gh_text(folder: &Path, args: &[&str]) -> Result<String, String> {
+    let out = gh(folder, args).output().map_err(|e| format!("gh: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Stan przebiegu, zadania albo kroku dla karty (`Phase` w actions.ts).
+fn phase(v: &serde_json::Value) -> &'static str {
+    match (v["status"].as_str().unwrap_or_default(), v["conclusion"].as_str().unwrap_or_default()) {
+        ("in_progress", _) => "now",
+        ("completed", "success" | "neutral") => "done",
+        ("completed", "skipped" | "cancelled" | "stale") => "skipped",
+        ("completed", _) => "failed",
+        _ => "wait",
+    }
+}
+
+/// Przebieg Actions z zadaniami i krokami w kształcie `Run` z actions.ts.
+fn run_card(run: &serde_json::Value, details: &serde_json::Value) -> serde_json::Value {
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    let jobs: Vec<_> = list(&details["jobs"]).iter().map(|job| {
+        let steps: Vec<_> = list(&job["steps"]).iter().map(|step| serde_json::json!({ "name": step["name"], "state": phase(step) })).collect();
+        serde_json::json!({ "name": job["name"], "state": phase(job), "steps": steps })
+    }).collect();
+    serde_json::json!({
+        "id": run["databaseId"], "name": run["name"], "title": run["displayTitle"], "branch": run["headBranch"], "sha": run["headSha"],
+        "url": run["url"], "started": run["startedAt"], "updated": run["updatedAt"], "state": phase(run), "jobs": jobs,
+    })
+}
+
+/// Trwające przebiegi Actions w repozytorium, skądkolwiek ruszyły, oraz te z `follow`, żeby karta poznała ich wynik.
+// ponytail: 20 ostatnich i najwyżej 5 kart naraz; więcej, gdy ktoś ma tyle równoległych przebiegów
+pub fn runs(folder: &Path, follow: &[u64]) -> Result<Vec<serde_json::Value>, String> {
+    if !has_workflows(folder) {
+        return Ok(Vec::new());
+    }
+    let list = gh_text(folder, &["run", "list", "--limit", "20", "--json", "databaseId,name,displayTitle,headBranch,headSha,status,conclusion,startedAt,updatedAt,url"])?;
+    let list: Vec<serde_json::Value> = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+    let wanted = list.iter().filter(|run| run["status"] != "completed" || run["databaseId"].as_u64().is_some_and(|id| follow.contains(&id)));
+    wanted.take(5).map(|run| {
+        let details = gh_text(folder, &["run", "view", &run["databaseId"].to_string(), "--json", "jobs"])?;
+        Ok(run_card(run, &serde_json::from_str(&details).map_err(|e| e.to_string())?))
+    }).collect()
+}
+
 pub fn ci(folder: &Path, sha: &str) -> Result<Ci, String> {
-    let run = |args: &[&str]| {
-        let out = gh(folder, args).output().map_err(|e| format!("gh: {e}"))?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
+    let run = |args: &[&str]| gh_text(folder, args);
     let list = run(&["run", "list", "--commit", sha, "--json", "databaseId,status,conclusion,name,url"])?;
     let mut runs: Vec<serde_json::Value> = serde_json::from_str(&list).map_err(|e| e.to_string())?;
     let (deployments, host) = hosting(folder, sha);
@@ -453,6 +494,32 @@ mod tests {
         git(&project, &["add", "-f", ".env"]).unwrap();
         assert!(publish(&project, "", true, "Second", false).err().unwrap().contains(".env"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn run_card_shows_jobs_and_steps() {
+        let step = |name: &str, status: &str, conclusion: &str| serde_json::json!({ "name": name, "status": status, "conclusion": conclusion });
+        let run = serde_json::json!({ "databaseId": 50568286818u64, "name": "test", "displayTitle": "Add x", "headBranch": "main", "headSha": "a", "status": "in_progress", "conclusion": "", "startedAt": "s", "updatedAt": "u", "url": "l" });
+        let mut job = step("windows", "in_progress", "");
+        job["steps"] = serde_json::json!([step("a", "completed", "success"), step("b", "completed", "failure"), step("c", "completed", "skipped"), step("d", "in_progress", ""), step("e", "pending", ""), step("f", "completed", "timed_out")]);
+        let card = run_card(&run, &serde_json::json!({ "jobs": [job] }));
+        assert_eq!((card["id"].as_u64(), &card["state"], &card["jobs"][0]["state"]), (Some(50568286818), &"now".into(), &"now".into()));
+        let states: Vec<_> = card["jobs"][0]["steps"].as_array().unwrap().iter().map(|s| s["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["done", "failed", "skipped", "now", "wait", "failed"]);
+        assert_eq!(phase(&step("q", "queued", "")), "wait");
+        assert_eq!(run_card(&run, &serde_json::Value::Null)["jobs"], serde_json::json!([]));
+    }
+
+    /// Wymaga sieci i `gh`: `cargo test -- --ignored live_runs`
+    #[test]
+    #[ignore]
+    fn live_runs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let list = gh_text(root, &["run", "list", "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]).unwrap();
+        let id: u64 = list.trim().parse().unwrap();
+        let found = runs(root, &[id]).unwrap();
+        println!("{}", serde_json::to_string(&found).unwrap());
+        assert!(found.iter().any(|run| run["id"] == id && !run["jobs"].as_array().unwrap().is_empty()));
     }
 
     #[test]

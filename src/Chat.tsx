@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
+import { Actions, useActions } from './Actions.tsx';
+import { live } from './actions.ts';
 import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
 import { Netlify } from './Netlify.tsx';
@@ -555,6 +557,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   const lastReply = new Map<string, number>();
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
   const busy = project.chats[to]?.run !== undefined;
+  const actions = useActions(project.config.folder, project.ci?.sha);
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
     .sort((a, b) => pendingSince(project.chats[a.name]) - pendingSince(project.chats[b.name]));
 
@@ -670,7 +673,9 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
             ))}
           </Fragment>
         )))}
-        {project.ci && (
+        {actions.runs.map((run) => <Actions key={run.id} run={run} close={() => actions.close(run.id)} />)}
+        {/* karta Actions mówi to samo dokładniej, ale o wdrożeniu na hosting nie wie nic */}
+        {project.ci && (project.auto || !actions.runs.some(live)) && (
           <article className="message">
             <Avatar name="koordo" color="" />
             <div className="body">
