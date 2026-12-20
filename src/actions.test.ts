@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, dismiss, FRESH, rows, summary, type Job, type Phase, type Run } from './actions.ts';
+import { advance, dismiss, FRESH, placeOf, rows, summary, system, type Job, type Phase, type Run } from './actions.ts';
 
 const run = (id: number, state: Phase, more: Partial<Run> = {}): Run => ({
   id, state, name: 'test', title: 'Add x', branch: 'main', sha: `sha${id}`, url: 'u', started: '2026-12-20T02:00:00Z', updated: '2026-12-20T02:03:40Z', jobs: [], ...more,
@@ -55,4 +55,21 @@ test('kroki: jedno zadanie wprost, przy kilku rozwija się trwające i nieudane'
   assert.deepEqual(names([]), ['Waiting for a machine…']);
   const post: Job = { name: 'test', state: 'failed', steps: [{ name: 'Post Run cache', state: 'failed' }] };
   assert.deepEqual(names([post]), ['Post Run cache'], 'nieudany krok techniczny widać');
+});
+
+test('zadanie dostaje logo systemu po nazwie', () => {
+  assert.deepEqual(['windows', 'macos (aarch64-apple-darwin)', 'linux', 'test (ubuntu-latest, 24)', 'build (x86_64-pc-windows-msvc)', 'test / test', 'window tests'].map(system),
+    ['Windows', 'macOS', 'Linux', 'Linux', 'Windows', undefined, undefined]);
+});
+
+test('karta stoi tam, gdzie przebieg się zaczął, także po ponownym otwarciu', () => {
+  const start = Date.parse(run(1, 'done').started);
+  const posts = [{}, { created: start - 1 }, { created: start + 1 }, { created: start + 2 }];
+  assert.equal(placeOf(posts, run(1, 'done')), 2);
+  assert.equal(placeOf(posts.slice(0, 2), run(1, 'now')), 2);
+  assert.equal(placeOf([], run(1, 'now')), 0);
+  // zapis przeżywa JSON, a przebieg zakończony przy zamkniętym programie dostaje kartę i linię
+  const saved = JSON.parse(JSON.stringify(advance(FRESH, [run(1, 'now')]).watch));
+  const back = advance(saved, [run(1, 'done')]);
+  assert.deepEqual([ids(back.shown), ids(back.finished)], [[1], [1]]);
 });

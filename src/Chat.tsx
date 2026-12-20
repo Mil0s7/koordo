@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Actions, useActions } from './Actions.tsx';
-import { live } from './actions.ts';
+import { live, placeOf } from './actions.ts';
 import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
 import { Netlify } from './Netlify.tsx';
@@ -536,8 +536,6 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   }
   // „Trzeba się zalogować” stoi tam, gdzie pojawiło się pierwszy raz, więc nie przeskakuje, gdy zamykasz karty
   const notice = useRef(new Map<string, number>());
-  // tak samo karta przebiegu Actions: miejsce, w którym go zobaczono (numery przebiegów są niepowtarzalne)
-  const runPlaces = useRef(new Map<number, number>());
   notice.current.set(project.config.folder, Math.min(notice.current.get(project.config.folder) ?? Infinity, project.posts.length));
   const withCards = (rows: React.ReactNode[]) => {
     const out = [...rows];
@@ -547,10 +545,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
       [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
     for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
-    for (const run of actions.runs) {
-      if (!runPlaces.current.has(run.id)) runPlaces.current.set(run.id, project.posts.length);
-      inserts.push([runPlaces.current.get(run.id)!, <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
-    }
+    for (const run of actions.runs) inserts.push([placeOf(project.posts, run), <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
     for (const a of working) {
       const chat = project.chats[a.name];
       inserts.push([pendingIndex(project.posts, chat),

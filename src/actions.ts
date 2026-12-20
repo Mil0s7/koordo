@@ -25,7 +25,8 @@ export function advance(watch: Watch, found: Run[], sha?: string): { watch: Watc
   const fresh = open.filter((run) => !live(run) && run.id in watch.mine);
   const mine = Object.fromEntries(active.map((run) => [run.id, watch.mine[run.id] || run.sha === sha]));
   const ended = [...watch.ended, ...fresh]
-    .filter((old) => !active.some((run) => run.name === old.name && (old.state !== 'failed' || run.branch === old.branch)));
+    .filter((old) => !active.some((run) => run.name === old.name && (old.state !== 'failed' || run.branch === old.branch)))
+    .slice(-10);
   return {
     watch: { ...watch, mine, ended },
     shown: [...ended, ...active],
@@ -35,17 +36,27 @@ export function advance(watch: Watch, found: Run[], sha?: string): { watch: Watc
 
 export const dismiss = (watch: Watch, id: number): Watch => {
   const { [id]: _, ...mine } = watch.mine;
-  return { mine, ended: watch.ended.filter((run) => run.id !== id), closed: [...watch.closed, id] };
+  return { mine, ended: watch.ended.filter((run) => run.id !== id), closed: [...watch.closed, id].slice(-50) };
 };
 
+/** Miejsce karty między wiadomościami: przed pierwszą napisaną po starcie przebiegu. Wpisy bez daty są starsze niż daty. */
+export const placeOf = (posts: { created?: number }[], run: Run) => {
+  const next = posts.findIndex((post) => (post.created ?? 0) > Date.parse(run.started));
+  return next < 0 ? posts.length : next;
+};
+
+/** System, dla którego jest zadanie, po jego nazwie: „windows”, „macos (aarch64-apple-darwin)”, „test (ubuntu-latest)”. */
+export const system = (job: string) =>
+  /\bwindows\b/i.test(job) ? 'Windows' : /\b(macos|darwin)\b/i.test(job) ? 'macOS' : /\b(linux|ubuntu|debian)\b/i.test(job) ? 'Linux' : undefined;
+
 /** Wiersze karty: jedno zadanie to same kroki, kilka zadań to ich lista z krokami tego, które trwa albo padło. */
-export function rows(run: Run): (Step & { inner?: boolean })[] {
+export function rows(run: Run): (Step & { inner?: boolean; os?: string })[] {
   const steps = (job: Job) => job.steps.filter((step) => !/^(Post |Complete job$)/.test(step.name) || step.state === 'failed');
   const [only] = run.jobs;
   if (!only) return [{ name: t('Waiting for a machine…', 'Czeka na maszynę…', 'Esperando una máquina…'), state: run.state }];
   if (run.jobs.length === 1 && only.steps.length) return steps(only);
   return run.jobs.flatMap((job) => [
-    { name: job.name, state: job.state },
+    { name: job.name, state: job.state, os: system(job.name) },
     ...(job.state === 'now' || job.state === 'failed' ? steps(job).map((step) => ({ ...step, inner: true })) : []),
   ]);
 }
