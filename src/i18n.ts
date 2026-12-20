@@ -2,8 +2,9 @@
 export const LANGS = ['en', 'pl', 'es'] as const;
 export type Lang = (typeof LANGS)[number];
 
-// node (tests) has no localStorage
-const saved = globalThis.localStorage?.getItem('lang');
+// node (tests) has no window
+// until you pick a language, the app speaks the one of the system
+const saved = typeof window === 'undefined' ? undefined : localStorage.getItem('lang') ?? navigator.language.slice(0, 2);
 export let lang: Lang = LANGS.find((id) => id === saved) ?? 'en';
 
 export const t = (en: string, pl: string, es: string) => (lang === 'pl' ? pl : lang === 'es' ? es : en);
