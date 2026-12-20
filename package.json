@@ -9,7 +9,7 @@
     "build": "tsc && vite build",
     "build:site": "tsc && vite build --mode site --base=/remote/ --outDir dist-site",
     "tauri": "tauri",
-    "test": "node --test src/state.test.ts src/remotePolicy.test.ts && cargo test --manifest-path src-tauri/Cargo.toml"
+    "test": "node --test \"src/*.test.ts\" && cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
