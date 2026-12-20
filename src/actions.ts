@@ -24,12 +24,14 @@ export function advance(watch: Watch, found: Run[], sha?: string): { watch: Watc
   const active = open.filter(live);
   const fresh = open.filter((run) => !live(run) && run.id in watch.mine);
   const mine = Object.fromEntries(active.map((run) => [run.id, watch.mine[run.id] || run.sha === sha]));
-  const ended = [...watch.ended, ...fresh]
-    .filter((old) => !active.some((run) => run.name === old.name && (old.state !== 'failed' || run.branch === old.branch)))
+  const all = [...watch.ended, ...fresh];
+  // numery przebiegów rosną, a ponowiony zachowuje swój
+  const ended = all
+    .filter((old) => ![...all, ...active].some((run) => run !== old && run.id >= old.id && run.name === old.name && (old.state !== 'failed' || run.branch === old.branch)))
     .slice(-10);
   return {
     watch: { ...watch, mine, ended },
-    shown: [...ended, ...active],
+    shown: [...ended, ...active].sort((a, b) => Date.parse(a.started) - Date.parse(b.started)),
     finished: fresh.filter((run) => run.state !== 'failed' && !watch.mine[run.id]),
   };
 }
@@ -49,15 +51,20 @@ export const placeOf = (posts: { created?: number }[], run: Run) => {
 export const system = (job: string) =>
   /\bwindows\b/i.test(job) ? 'Windows' : /\b(macos|darwin)\b/i.test(job) ? 'macOS' : /\b(linux|ubuntu|debian)\b/i.test(job) ? 'Linux' : undefined;
 
-/** Wiersze karty: jedno zadanie to same kroki, kilka zadań to ich lista z krokami tego, które trwa albo padło. */
+/**
+ * Wiersze karty: jedno zadanie to same kroki, kilka zadań to ich lista z krokami tego, które trwa albo padło.
+ * Gdy trwa kilka naraz, każde ma jeden wiersz z bieżącym krokiem, bo pełne listy nie mieszczą się na karcie.
+ */
 export function rows(run: Run): (Step & { inner?: boolean; os?: string })[] {
   const steps = (job: Job) => job.steps.filter((step) => !/^(Post |Complete job$)/.test(step.name) || step.state === 'failed');
   const [only] = run.jobs;
   if (!only) return [{ name: t('Waiting for a machine…', 'Czeka na maszynę…', 'Esperando una máquina…'), state: run.state }];
   if (run.jobs.length === 1 && only.steps.length) return steps(only);
+  const several = run.jobs.filter((job) => job.state === 'now').length > 1;
+  const current = (job: Job) => (several && job.state === 'now' && job.steps.find((step) => step.state === 'now')?.name) || '';
   return run.jobs.flatMap((job) => [
-    { name: job.name, state: job.state, os: system(job.name) },
-    ...(job.state === 'now' || job.state === 'failed' ? steps(job).map((step) => ({ ...step, inner: true })) : []),
+    { name: [job.name, current(job)].filter(Boolean).join(' · '), state: job.state, os: system(job.name) },
+    ...((job.state === 'now' && !several) || job.state === 'failed' ? steps(job).map((step) => ({ ...step, inner: true })) : []),
   ]);
 }
 

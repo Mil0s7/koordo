@@ -73,3 +73,25 @@ test('karta stoi tam, gdzie przebieg się zaczął, także po ponownym otwarciu'
   const back = advance(saved, [run(1, 'done')]);
   assert.deepEqual([ids(back.shown), ids(back.finished)], [[1], [1]]);
 });
+
+test('dwa przebiegi tego samego workflow naraz: zostaje karta nowszego, a starsze stoją wyżej', () => {
+  const old = (state: Phase) => run(1, state, { started: '2026-12-20T02:00:00Z' });
+  const recent = (state: Phase) => run(2, state, { started: '2026-12-20T02:01:00Z' });
+  // GitHub podaje najnowsze najpierw
+  const both = advance(FRESH, [recent('now'), old('now')]);
+  assert.deepEqual(ids(both.shown), [1, 2]);
+  const first = advance(both.watch, [recent('done'), old('now')]);
+  assert.deepEqual([ids(first.shown), ids(first.finished)], [[1, 2], [2]], 'nowszy skończył pierwszy i zostaje');
+  const last = advance(first.watch, [recent('done'), old('done')]);
+  assert.deepEqual([ids(last.shown), ids(last.finished)], [[2], [1]], 'starszy zostawia samą linię');
+  assert.deepEqual(ids(advance(both.watch, [recent('now'), old('done')]).shown), [2]);
+});
+
+test('kilka trwających zadań: jeden wiersz na zadanie z bieżącym krokiem', () => {
+  const job = (name: string, state: Phase, step = 'Build'): Job => ({ name, state, steps: [{ name: 'Set up job', state: 'done' }, { name: step, state }] });
+  const jobs = [job('windows', 'done'), job('macos (x64)', 'now', 'Build DMG'), job('linux', 'now', 'Build deb'), job('docs', 'failed'), { name: 'deploy', state: 'now' as const, steps: [] }];
+  assert.deepEqual(rows(run(1, 'now', { jobs })).map((r) => [r.name, r.os, !!r.inner]), [
+    ['windows', 'Windows', false], ['macos (x64) · Build DMG', 'macOS', false], ['linux · Build deb', 'Linux', false],
+    ['docs', undefined, false], ['Set up job', undefined, true], ['Build', undefined, true], ['deploy', undefined, false],
+  ]);
+});
