@@ -1,6 +1,6 @@
 // Karta w czacie: kroki aktualizacji technologii (paczki, potem sprawdzenia projektu). Zleca ją panel „Technologie”.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IntegrationCard } from './IntegrationCard.tsx';
 import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -8,20 +8,36 @@ import { isMajor, reportRun, takePending, TechMark, type UpdateItem } from './Te
 import { t } from './i18n.ts';
 
 type Phase = 'update' | 'checks' | 'done';
+/** `asked`: „Napraw” zleca sprawę dowodzącemu; po kliknięciu przycisk zostaje wyszarzony. */
+type View = { items: UpdateItem[]; phase: Phase; failed?: { phase: Phase; log: string }; checks: number; asked: boolean; started: boolean };
+const fresh = (items: UpdateItem[]): View => ({ items, phase: 'update', checks: 0, asked: false, started: false });
+// przeżywa zmianę projektu: aktualizacja trwa dalej, a karta po powrocie pokazuje, dokąd doszła
+const views = new Map<string, View>();
 
 export function Update({ folder, close }: { folder: string; close: () => void }) {
   // zlecenie czytamy raz, przy otwarciu karty
-  const [items] = useState<UpdateItem[]>(() => takePending(folder) ?? []);
-  const [phase, setPhase] = useState<Phase>('update');
-  const [failed, setFailed] = useState<{ phase: Phase; log: string }>();
-  const [checks, setChecks] = useState(0);
-  // „Napraw” zleca sprawę dowodzącemu; po kliknięciu przycisk zostaje wyszarzony
-  const [asked, setAsked] = useState(false);
+  const [{ items, phase, failed, checks, asked }, show] = useState<View>(() => {
+    const items = takePending(folder);
+    if (items) views.set(folder, fresh(items));
+    return views.get(folder) ?? fresh([]);
+  });
   const names = items.map((x) => x.name);
-  const started = useRef(false);
+  const put = (change: Partial<View>) => {
+    const now = views.get(folder);
+    // nowsza aktualizacja zajęła już kartę tego projektu
+    if (now?.items !== items) return;
+    views.set(folder, { ...now, ...change });
+    window.dispatchEvent(new Event('tech-view'));
+  };
+  useEffect(() => {
+    const read = () => show((old) => views.get(folder) ?? old);
+    read();
+    window.addEventListener('tech-view', read);
+    return () => window.removeEventListener('tech-view', read);
+  }, [folder]);
 
   const run = async (from: Phase) => {
-    setFailed(undefined);
+    put({ failed: undefined });
     reportRun(folder, 'start', names);
     let at = from;
     // wynik zostaje w historii czatu, bo następna aktualizacja zastępuje tę kartę
@@ -29,18 +45,17 @@ export function Update({ folder, close }: { folder: string; close: () => void })
     const note = (ok: boolean, text: string, phase = at, log = '') => window.dispatchEvent(new CustomEvent('tech-updated', { detail: { folder, ok, items, phase, log, text: `${ok ? '✓' : '✗'} ${t('Update', 'Aktualizacja', 'Actualización')}: ${list}${text}` } }));
     try {
       if (from === 'update') {
-        setPhase('update');
+        put({ phase: 'update' });
         await invoke('project_update', { folder, names });
       }
       at = 'checks';
-      setPhase('checks');
-      setChecks(await invoke<number>('project_checks', { folder }));
-      setPhase('done');
+      put({ phase: 'checks' });
+      put({ checks: await invoke<number>('project_checks', { folder }), phase: 'done' });
       reportRun(folder, 'end', names, true);
       note(true, '');
     } catch (error) {
       const log = String(error);
-      setFailed({ phase: at, log });
+      put({ failed: { phase: at, log } });
       // pierwsza linia błędu sprawdzeń to nazwa kroku (lint, build…)
       const step = log.split('\n', 1)[0];
       note(false, at === 'update' ? ` — ${t('installing the packages failed', 'instalacja paczek nie wyszła', 'falló la instalación de paquetes')}` : ` — ${t('checks failed', 'sprawdzenia nie przeszły', 'las comprobaciones fallaron')}${step.length < 30 ? `: ${step}` : ''}`, at, log);
@@ -51,8 +66,8 @@ export function Update({ folder, close }: { folder: string; close: () => void })
     window.dispatchEvent(new Event('project-changed'));
   };
   useEffect(() => {
-    if (started.current || !items.length) return;
-    started.current = true;
+    if (!items.length || views.get(folder)?.started) return;
+    put({ started: true });
     void run('update');
   }, []);
 
@@ -62,7 +77,7 @@ export function Update({ folder, close }: { folder: string; close: () => void })
   const checksState = step('checks', ['update', 'checks', 'done']);
   // ponawiamy od kroku, który zawiódł, więc przycisk stoi w jego wierszu
   const retry = failed && (
-    <button className="action" onClick={() => (setAsked(false), void run(failed.phase))}>
+    <button className="action" onClick={() => (put({ asked: false }), void run(failed.phase))}>
       {t('Try again', 'Spróbuj ponownie', 'Reintentar')}
     </button>
   );
@@ -71,7 +86,7 @@ export function Update({ folder, close }: { folder: string; close: () => void })
       className="action primary-action"
       disabled={asked}
       title={t('The coordinator works out what broke and fixes it or goes back to the previous version', 'Koordynator ustali, co się zepsuło, i naprawi albo wróci do poprzedniej wersji', 'El coordinador averigua qué se rompió y lo arregla o vuelve a la versión anterior')}
-      onClick={() => (setAsked(true), window.dispatchEvent(new CustomEvent('tech-fix', { detail: { folder, items, phase: failed.phase, log: failed.log } })))}
+      onClick={() => (put({ asked: true }), window.dispatchEvent(new CustomEvent('tech-fix', { detail: { folder, items, phase: failed.phase, log: failed.log } })))}
     >
       {asked ? t('Handed over', 'Zlecone', 'Encargado') : t('Fix', 'Napraw', 'Arreglar')}
     </button>
@@ -98,7 +113,7 @@ export function Update({ folder, close }: { folder: string; close: () => void })
             <Row
               key={x.name}
               state={updateState}
-              text={<>{x.name} {x.from ?? '?'} → {x.to}{isMajor(x.from, x.to) && <small className="warn"> ⚠ {t('major change', 'duża zmiana', 'cambio grande')}</small>}</>}
+              text={<><TechMark name={x.name} />{x.name} {x.from ?? '?'} → {x.to}{isMajor(x.from, x.to) && <small className="warn"> ⚠ {t('major change', 'duża zmiana', 'cambio grande')}</small>}</>}
             >
               {i === 0 && failed?.phase === 'update' && <>{fix}{retry}</>}
             </Row>

@@ -7,6 +7,7 @@ import { live } from './actions.ts';
 import { Answer } from './Answer.tsx';
 import { Cloud, Row } from './Cloud.tsx';
 import { Netlify } from './Netlify.tsx';
+import { TechMark } from './Tech.tsx';
 import { Update } from './Update.tsx';
 import { Railway } from './Railway.tsx';
 import { Review } from './Review.tsx';
@@ -97,6 +98,7 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
       {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do', 'Escribir a')}: ${name}` } : {})}
     >
       {kind === 'agent' && color && <Avatar name={name} color="" tool={(known.agents.find((a) => a.name === name) as { tool?: Tool } | undefined)?.tool} size={17} />}
+      {kind === 'tech' && <TechMark name={name} />}
       {kind === 'project' && <i className="tile"><Face folder={name} /></i>}
       {kind === 'program' &&
         (tool || name === 'koordo' ? (
@@ -534,6 +536,8 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
   }
   // „Trzeba się zalogować” stoi tam, gdzie pojawiło się pierwszy raz, więc nie przeskakuje, gdy zamykasz karty
   const notice = useRef(new Map<string, number>());
+  // tak samo karta przebiegu Actions: miejsce, w którym go zobaczono (numery przebiegów są niepowtarzalne)
+  const runPlaces = useRef(new Map<number, number>());
   notice.current.set(project.config.folder, Math.min(notice.current.get(project.config.folder) ?? Infinity, project.posts.length));
   const withCards = (rows: React.ReactNode[]) => {
     const out = [...rows];
@@ -543,6 +547,10 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
       [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
     for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
+    for (const run of actions.runs) {
+      if (!runPlaces.current.has(run.id)) runPlaces.current.set(run.id, project.posts.length);
+      inserts.push([runPlaces.current.get(run.id)!, <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
+    }
     for (const a of working) {
       const chat = project.chats[a.name];
       inserts.push([pendingIndex(project.posts, chat),
@@ -673,9 +681,8 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
             ))}
           </Fragment>
         )))}
-        {actions.runs.map((run) => <Actions key={run.id} run={run} close={() => actions.close(run.id)} />)}
         {/* karta Actions mówi to samo dokładniej, ale o wdrożeniu na hosting nie wie nic */}
-        {project.ci && (project.auto || !actions.runs.some(live)) && (
+        {project.ci && (project.auto || !actions.runs.some((run) => live(run) || run.sha === project.ci?.sha)) && (
           <article className="message">
             <Avatar name="koordo" color="" />
             <div className="body">

@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { finder } from './mentions.ts';
+
+test('technologia dostaje logo tylko przy zmianie wersji', () => {
+  const { split } = finder({ agents: [], projects: [] });
+  const tech = (text: string) => split(text).filter((p) => p.hit?.kind === 'tech').map((p) => p.hit!.key);
+  assert.deepEqual(tech('✓ Aktualizacja: TypeScript 7.0.2 → 7.1.2, Tailwind CSS ? → 4.2.0, Next.js 16.0.0 → 17.0.0'), ['TypeScript', 'Tailwind CSS', 'Next.js']);
+  assert.deepEqual(tech('Plan: Go i React, potem Vite 8'), []);
+  assert.equal(split('Wersja: Claude 4 → 5')[1].hit?.kind, 'program');
+});

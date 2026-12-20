@@ -7,13 +7,18 @@ const run = (id: number, state: Phase, more: Partial<Run> = {}): Run => ({
 });
 const ids = (list: Run[]) => list.map((r) => r.id);
 
-test('przebieg jest na karcie, gdy trwa, a po sukcesie zostaje jedna linia', () => {
+test('karta zostaje po sukcesie, a linia na czacie pojawia się raz', () => {
   const first = advance(FRESH, [run(1, 'now'), run(9, 'done')]);
   assert.deepEqual(ids(first.shown), [1], 'zakończone wcześniej nie wracają');
   assert.deepEqual(first.finished, []);
   const end = advance(first.watch, [run(1, 'done')]);
-  assert.deepEqual([ids(end.shown), end.finished.map(summary)], [[], ['✓ GitHub Actions: test · 3 min 40 s']]);
-  assert.deepEqual(advance(end.watch, [run(1, 'done')]).finished, [], 'ogłoszone raz');
+  assert.deepEqual([ids(end.shown), end.finished.map(summary)], [[1], ['✓ GitHub Actions: test · 3 min 40 s']]);
+  const later = advance(end.watch, [run(1, 'done')]);
+  assert.deepEqual([ids(later.shown), later.finished], [[1], []], 'jedna karta, ogłoszone raz');
+  assert.deepEqual(ids(advance(end.watch, [run(2, 'now', { name: 'installer' })]).shown), [1, 2], 'inny workflow jej nie zastępuje');
+  assert.deepEqual(ids(advance(end.watch, [run(2, 'now', { branch: 'inna' })]).shown), [2], 'nowszy tego samego zastępuje');
+  assert.deepEqual(ids(advance(end.watch, [run(1, 'now')]).shown), [1], 'ponowiony ma nadal jedną kartę');
+  assert.deepEqual(advance(dismiss(end.watch, 1), [run(1, 'done')]).shown, []);
   assert.equal(summary(run(1, 'skipped')), 'GitHub Actions: test · cancelled');
 });
 

@@ -1,10 +1,13 @@
 // Co w tekście wiadomości dostaje kolor lub ikonę: @agent, ścieżka projektu, nazwa programu.
 
 export type Known = { agents: { name: string; color: string }[]; projects: { folder: string; color: string }[] };
-export type Hit = { kind: 'agent' | 'project' | 'program'; key: string };
+export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
 const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'figma', 'sentry', 'resend', 'koordo'];
+
+// „Vite 8.4.2 → 8.4.4” w linii o aktualizacji; samo „Go” albo „React” w rozmowie to zwykłe słowo
+const TECH = '(?<=[:,] )[^\\s:,@→]+(?: [^\\s:,@→]+){0,2}?(?= \\S+ → \\S)';
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const plain = (text: string) => text.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -29,14 +32,14 @@ export function finder(known: Known) {
   // najdłuższe najpierw, żeby „@Claude 2” nie skończyło się na „@Claude”
   const any = [...hits.keys()].sort((a, b) => b.length - a.length).map((k) => k.split('/').map(escape).join('[\\\\/]'));
   // nie w środku słowa, nazwy pliku ani adresu
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_@.\\\\/-])(?:${any.join('|')})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'giu');
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_@.\\\\/-])(?:${any.join('|')}|${TECH})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'giu');
 
   const split = (text: string): { text: string; hit?: Hit }[] => {
     const out: { text: string; hit?: Hit }[] = [];
     let end = 0;
     for (const m of text.matchAll(pattern)) {
       if (m.index > end) out.push({ text: text.slice(end, m.index) });
-      out.push({ text: m[0], hit: hits.get(plain(m[0])) });
+      out.push({ text: m[0], hit: hits.get(plain(m[0])) ?? { kind: 'tech', key: m[0] } });
       end = m.index + m[0].length;
     }
     if (end < text.length) out.push({ text: text.slice(end) });
