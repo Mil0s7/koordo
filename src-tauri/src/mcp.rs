@@ -274,8 +274,10 @@ fn config_dir(on: &[Server], file: &str, url_key: &str) -> std::io::Result<Optio
         .collect();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let dir = std::env::temp_dir().join(format!("koordo-mcp-{}-{now}", std::process::id()));
-    let mut builder = std::fs::DirBuilder::new();
+    let builder = std::fs::DirBuilder::new();
     // na Linuksie katalog tymczasowy jest wspólny dla wszystkich kont
+    #[cfg(unix)]
+    let mut builder = builder;
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&dir)?;

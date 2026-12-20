@@ -240,7 +240,24 @@ pub fn send_secrets(folder: &Path, names: &[String]) -> Result<usize, String> {
     let dir = config_dir(folder).ok_or("no wrangler config")?;
     let missing = secret_names(folder);
     let env = local_env(&dir);
-    let body: serde_json::Map<String, serde_json::Value> = names.iter().filter(|n| missing.contains(n)).filter_map(|n| Some((n.clone(), env.get(n)?.clone().into()))).collect();
+    let body = selected_secrets(names, &missing, &env);
+    send_selected(&dir, body)
+}
+
+fn selected_secrets(names: &[String], missing: &[String], env: &std::collections::BTreeMap<String, String>) -> serde_json::Map<String, serde_json::Value> {
+    names.iter().filter(|n| missing.contains(n))
+        .filter_map(|n| Some((n.clone(), env.get(n).filter(|v| !v.is_empty())?.clone().into())))
+        .collect()
+}
+
+#[test]
+fn selects_only_requested_missing_secrets() {
+    let env = [("A".into(),"demo".into()),("B".into(),"other".into()),("C".into(),"existing".into()),("D".into(),String::new())].into();
+    let got = selected_secrets(&["A".into(),"C".into(),"D".into(),"E".into()], &["A".into(),"B".into(),"D".into(),"E".into()], &env);
+    assert_eq!(serde_json::Value::Object(got), serde_json::json!({"A":"demo"}));
+}
+
+fn send_selected(dir: &Path, body: serde_json::Map<String, serde_json::Value>) -> Result<usize, String> {
     if body.is_empty() {
         return Ok(0);
     }

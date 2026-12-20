@@ -5,7 +5,6 @@ import { Board, BOARDS, channelName } from './Board.tsx';
 import { WhatsNew } from './WhatsNew.tsx';
 import { Avatar, Chat } from './Chat.tsx';
 import { Face } from './Face.tsx';
-import { FolderPick } from './FolderPick.tsx';
 import { LANGS, lang, switchLang, t } from './i18n.ts';
 import * as remote from './remote.ts';
 import { Settings, UpdateToasts } from './Settings.tsx';
@@ -18,7 +17,7 @@ import { act, watch, web } from './web.ts';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
 /** Zdarzenia z kart w czacie, które zmieniają stan; z przeglądarki idą do komputera. */
-const CARD_EVENTS = ['pushed', 'connected', 'deployed', 'sentry', 'sentry-fix', 'sentry-created', 'supabase-linked', 'resend-linked', 'cloud-signed-in', 'tech-updated', 'tech-fix', 'review', 'review-mode'];
+
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
 
@@ -50,11 +49,10 @@ export function App() {
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
   const [phone, setPhone] = useState<number>();
   // dostęp z telefonu w tej samej sieci: adres i kod QR, gdy włączony
-  const [lan, setLan] = useState<{ url: string; qr: string }>();
+  const [lan, setLan] = useState<{ url: string; qr: string; fingerprint: string }>();
   const [lanError, setLanError] = useState('');
   const onCall = useRef<(name: string, args: unknown[]) => void>(() => {});
   // w przeglądarce folder nowego projektu wybiera się z listy z komputera
-  const [picking, setPicking] = useState(false);
   // w przeglądarce na telefonie widać jeden ekran naraz: listę, czat albo zespół
   const [screen, setScreen] = useState<'list' | 'chat' | 'team'>('list');
   const [offline, setOffline] = useState('');
@@ -65,6 +63,7 @@ export function App() {
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
   const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend', open: boolean) => {
+    if (web) return;
     const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
     if (open && cardsNow.current[dir]?.[kind]) {
@@ -102,9 +101,10 @@ export function App() {
   // praca zdalna: raz przy starcie, a potem przeglądarka dostaje świeży stan po każdej zmianie
   useEffect(() => {
     if (web) return;
-    void remote.init((name, args) => onCall.current(name, args));
+    void remote.init((name, args) => onCall.current(name, args),
+      folder => !!latest.current?.projects.some(p => p.config.folder === folder));
     // po przeładowaniu okna serwer lokalny dalej działa, więc dalej dostaje stan
-    void invoke<{ url: string; qr: string } | null>('lan_current').then((link) => link && setLan(link));
+    void invoke<{ url: string; qr: string; fingerprint: string } | null>('lan_current').then((link) => link && setLan(link));
   }, []);
   useEffect(() => {
     if (!state || web) return;
@@ -116,7 +116,7 @@ export function App() {
   const toggleLan = () => {
     setLanError('');
     if (lan) return void invoke('lan_stop').then(() => setLan(undefined));
-    invoke<{ url: string; qr: string }>('lan_start').then(setLan, (error) => setLanError(String(error)));
+    invoke<{ url: string; qr: string; fingerprint: string }>('lan_start').then(setLan, (error) => setLanError(String(error)));
   };
 
   useEffect(() => {
@@ -145,7 +145,7 @@ export function App() {
   useEffect(() => {
     if (web) return;
     const unlisten = listen<s.AgentEvent>('agent', (e) => {
-      // what the app made of the reply: the raw text itself is logged by the backend
+      // Only operational metadata is retained by the trace writer.
       if (e.payload.kind === 'text') {
         const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === e.payload.run));
         const parsed = s.sortOut(e.payload.data, '', 0);
@@ -158,6 +158,11 @@ export function App() {
       broken.current = !!error;
       saved.current = JSON.stringify(projects);
       let problem = '';
+      try {
+        await invoke('resend_migrate');
+      } catch (e) {
+        alert(t('Cannot secure Resend credentials. Check Windows Credential Manager.', 'Nie można zabezpieczyć danych Resend. Sprawdź Menedżera poświadczeń Windows.', 'No se pudieron proteger las credenciales de Resend. Revisa el Administrador de credenciales de Windows.') + ' ' + String(e));
+      }
       try {
         const text = await invoke<string | null>('load_history');
         history.current = text ? JSON.parse(text) : {};
@@ -239,7 +244,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, p.asking, p.queue, p.checking, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -314,7 +319,7 @@ export function App() {
         if (reply) next.posts[next.posts.length - 1].reply = reply;
       }
       const orderPost = post && order && post[0] !== s.ME ? next.posts.length - 1 : undefined;
-      return { ...next, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
+      return { ...next, ready: work ? undefined : next.ready, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
     });
     // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
     const mine = !order || !!order.mine;
@@ -400,14 +405,17 @@ export function App() {
   useEffect(() => {
     for (const p of web ? [] : (state?.projects ?? [])) {
       const folder = p.config.folder;
-      if (!p.merge || p.paused || merging.current.has(folder)) continue;
+      if (p.merge === undefined || p.paused || merging.current.has(folder)) continue;
       if (Object.values(p.chats).some((c) => c.run !== undefined && c.job && !c.job.review)) continue;
       merging.current.add(folder);
       invoke<string | null>('task_finish', { folder, message: p.merge })
         .then((said) => [s.MUTED, said] as const, (error) => [s.RED, String(error)] as const)
         .then(([color, said]) => {
           merging.current.delete(folder);
-          update(folder, (now) => ({ ...(said ? s.say(now, 'koordo', color, said, Date.now()) : now), merge: undefined }));
+          update(folder, (now) => now.merge !== p.merge ? now : ({
+            ...(said ? s.say(now, 'koordo', color, said, Date.now()) : now),
+            merge: undefined, ready: color === s.RED ? undefined : now.ready,
+          }));
         });
     }
   }, [state, update]);
@@ -443,27 +451,6 @@ export function App() {
   }, [state]);
 
   // po pushu z karty śledzimy testy GitHuba, także gdy karta już zniknęła
-  // w przeglądarce te same zdarzenia i „Ponów” wysyłamy do komputera
-  useEffect(() => {
-    if (!web) return;
-    const forward = (e: Event) => {
-      const detail = (e as CustomEvent<{ folder: string; enabled?: boolean }>).detail;
-      if (e.type === 'connected' && detail.enabled !== false) card(detail.folder, 'github', true);
-      void act('event', e.type, detail);
-    };
-    const again = (e: Event) => {
-      const post = (e as CustomEvent<s.Post>).detail;
-      const folder = latest.current?.projects.find((p) => p.posts.includes(post))?.config.folder;
-      if (folder) void act('retry', folder, { author: post.author, time: post.time, text: post.text.slice(0, 200) });
-    };
-    CARD_EVENTS.forEach((name) => window.addEventListener(name, forward));
-    window.addEventListener('retry', again);
-    return () => {
-      CARD_EVENTS.forEach((name) => window.removeEventListener(name, forward));
-      window.removeEventListener('retry', again);
-    };
-  }, []);
-
   useEffect(() => {
     if (web) return;
     const pushed = (e: Event) => {
@@ -624,6 +611,13 @@ export function App() {
 
   const verifying = useRef(new Set<number>());
   useEffect(() => {
+    if (web || !state) return;
+    for (const run of verifying.current) {
+      if (!state.projects.some(p => p.checking?.run === run)) {
+        verifying.current.delete(run);
+        void invoke('stop_verification', { run });
+      }
+    }
     for (const p of web ? [] : (state?.projects ?? [])) {
       const { folder } = p.config;
       const check = p.checking;
@@ -631,7 +625,10 @@ export function App() {
       verifying.current.add(check.run);
       invoke<s.Verified>('verify', { folder, run: check.run, since: check.since })
         .catch((error) => ({ files: ['?'], checks: [], note: String(error) }))
-        .then((result) => update(folder, (now) => s.checked(now, check.run, result, Date.now())));
+        .then((result) => {
+          verifying.current.delete(check.run);
+          update(folder, (now) => s.checked(now, check.run, result, Date.now()));
+        });
     }
   }, [state]);
 
@@ -676,15 +673,10 @@ export function App() {
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
-  /** W przeglądarce pokazujemy zmianę od razu; prawdziwą i tak przysyła komputer. */
-  const preview = (target: string, apply: (p: s.Project) => s.Project) =>
-    setState((st) => st && { ...st, projects: st.projects.map((p) => (p.config.folder === target ? apply(p) : p)) });
+  const desktopOnly = () => alert(t('This works only on the computer.', 'To działa tylko na komputerze.', 'Esto solo funciona en el equipo.'));
 
   const change = (target: string) => (config: s.Config) => {
-    if (web) {
-      if (!s.checkConfig(config)) preview(target, (p) => s.changeConfig(p, config));
-      return void act('config', target, config);
-    }
+    if (web) return desktopOnly();
     update(target, (p) => {
       const problem = s.checkConfig(config);
       return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
@@ -706,7 +698,14 @@ export function App() {
     if (s.wantsSupabase(text)) void invoke<{ linked: unknown }>('supabase_linked', { folder }).then((x) => (!x.linked || s.aboutConnection(text)) && card(folder, 'supabase', true));
     if (s.wantsResend(text)) void invoke<{ connected: boolean }>('resend_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'resend', true));
     // z przeglądarki wiadomość idzie do komputera; karty otwierają się też tutaj
-    if (web) return void act('send', folder, typed, images, chosen, note, reply), true;
+    if (web) {
+      if (images.length) {
+        alert(t('Send attachments on the computer.', 'Załączniki wyślij na komputerze.', 'Envía los adjuntos desde el equipo.'));
+        return false;
+      }
+      void act('send', folder, typed, images, chosen, note, reply);
+      return true;
+    }
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })
@@ -753,13 +752,13 @@ export function App() {
   const stopAll = () => (web ? void act('stop', folder) : update(folder, (p) => s.stopAll(p, Date.now())));
   const applyNotes = (target: string, change: s.NoteChange) => {
     const apply = (p: s.Project) => ({ ...p, notes: s.changeNotes(p.notes, change) });
-    if (web) return preview(target, apply), void act('notes', target, change);
+    if (web) return desktopOnly();
     update(target, apply);
   };
   const setNotes = (target: string, notes: s.Note[]) => applyNotes(target, s.noteChange(state.projects.find((p) => p.config.folder === target)?.notes ?? [], notes));
   const dismiss = (target: string) => (web ? void act('dismiss', target) : update(target, (p) => ({ ...p, ready: undefined })));
-  const remove = (index: number) => (web ? void act('remove', state.projects[index].config.folder) : setState((st) => st && s.removeProject(st, index)));
-  const move = (from: number, to: number) => (web ? void act('move', from, to) : setState((st) => st && s.moveProject(st, from, to)));
+  const remove = (index: number) => (web ? desktopOnly() : setState((st) => st && s.removeProject(st, index)));
+  const move = (from: number, to: number) => (web ? desktopOnly() : setState((st) => st && s.moveProject(st, from, to)));
 
   // „Uruchom” przy pomyśle lub zadaniu: zadanie idzie prosto do programisty (wtedy zostaje tym samym wpisem), pomysł do koordynatora
   const runNote = (note: s.Note) => {
@@ -808,7 +807,7 @@ export function App() {
   };
 
   const addProject = async () => {
-    if (web) return setPicking(true);
+    if (web) return;
     const picked = await invoke<string | null>('pick_folder');
     if (picked) await addFolder(picked);
   };
@@ -816,10 +815,8 @@ export function App() {
   // kliknięcia z przeglądarki idą tymi samymi drogami co kliknięcia w oknie (JSON zamienia „brak” na null)
   onCall.current = (name, raw) => {
     const [first, ...rest] = raw.map((x) => x ?? undefined) as any[];
-    if (name === 'event') return void (CARD_EVENTS.includes(first) && window.dispatchEvent(new CustomEvent(first, { detail: rest[0] })));
     if (name === 'lang') return switchLang(LANGS.find((id) => id === first) ?? 'en');
     if (name === 'add') return void addFolder(first);
-    if (name === 'move') return move(first, rest[0]);
     const index = state?.projects.findIndex((p) => p.config.folder === first) ?? -1;
     const target = state?.projects[index];
     if (!target) return;
@@ -827,15 +824,8 @@ export function App() {
     else if (name === 'answer') {
       const note = target.notes.find((n) => n.id === rest[0]);
       if (note) answerIn(target, note, rest[1]);
-    } else if (name === 'retry') {
-      const post = [...target.posts].reverse().find((p) => p.author === rest[0].author && p.time === rest[0].time && p.text.startsWith(rest[0].text));
-      if (post) window.dispatchEvent(new CustomEvent('retry', { detail: post }));
-    } else if (name === 'config') change(first)(rest[0]);
-    // starsza strona w przeglądarce przysyła jeszcze całą listę
-    else if (name === 'notes') Array.isArray(rest[0]) ? setNotes(first, rest[0]) : applyNotes(first, rest[0]);
-    else if (name === 'dismiss') dismiss(first);
+    } else if (name === 'dismiss') dismiss(first);
     else if (name === 'stop') update(first, (p) => s.stopAll(p, Date.now()));
-    else if (name === 'remove' && state!.projects.length > 1) remove(index);
   };
 
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -866,12 +856,12 @@ export function App() {
             setTip({ i, x: box.right + 14, y: box.top });
           }}
           onMouseLeave={() => setTip(undefined)}
-          draggable
+          draggable={!web}
           onDragStart={() => { dragged.current = i; setTip(undefined); }}
           onDragOver={(e) => dragged.current !== undefined && e.preventDefault()}
           onDrop={() => { const from = dragged.current; dragged.current = undefined; if (from !== undefined) move(from, i); }}
           onClick={() => setState({ ...state, current: i })}
-          onContextMenu={(e) => openMenu(e, projectMenu(i))}
+          onContextMenu={(e) => !web && openMenu(e, projectMenu(i))}
         >
           <span><Face folder={p.config.folder} /></span>
           {s.look(p).waiting > 0 && <i className="dot ask" />}
@@ -882,9 +872,9 @@ export function App() {
           )}
         </button>
       ))}
-      <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={addProject}>
+      {!web && <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={addProject}>
         <span>+</span>
-      </button>
+      </button>}
       {tipped && (
         <div className="tip" style={{ left: tip.x, top: tip.y }}>
           <b>{s.folderName(tipped.config.folder)}</b>
@@ -897,7 +887,7 @@ export function App() {
           ))}
         </div>
       )}
-      <Usage running={s.runningIds(state).length} />
+      {!web && <Usage running={s.runningIds(state).length} />}
       {!web && <button
         className={lan ? 'gear phone on' : 'gear phone'}
         title={t('Phone', 'Telefon', 'Teléfono')}
@@ -935,7 +925,8 @@ export function App() {
               <>
                 <img className="qr" src={`data:image/svg+xml,${encodeURIComponent(lan.qr)}`} alt={t('QR code with the address for your phone', 'Kod QR z adresem dla telefonu', 'Código QR con la dirección para tu teléfono')} />
                 <button className="address" title={t('Open in the browser', 'Otwórz w przeglądarce', 'Abrir en el navegador')} onClick={() => invoke('lan_open')}>{lan.url}</button>
-                <p>{t('Scan it with a phone on the same Wi-Fi. Whoever has this link has full control of Koordo on this computer, and the connection is not encrypted: use it only on a network you trust.', 'Zeskanuj telefonem w tej samej sieci Wi-Fi. Kto ma ten link, ma pełną władzę nad Koordo na tym komputerze, a połączenie nie jest szyfrowane: używaj tylko w zaufanej sieci.', 'Escanéalo con un teléfono en la misma Wi-Fi. Quien tenga este enlace controla Koordo en este equipo por completo, y la conexión no está cifrada: úsalo solo en una red de confianza.')}</p>
+                <p>{t('HTTPS uses a new self-signed certificate each session. Compare the entire SHA-256 fingerprint on your phone before connecting. If you cannot verify it, stop. Keep the link private. It allows chat and agent tasks.', 'HTTPS używa nowego certyfikatu własnego w każdej sesji. Przed połączeniem porównaj na telefonie cały odcisk SHA-256. Jeśli nie możesz go sprawdzić, przerwij. Chroń link. Daje dostęp do czatu i zlecania zadań.', 'HTTPS usa un certificado autofirmado por sesión. Compara toda la huella SHA-256 en el teléfono antes de conectarte. Si no puedes verificarla, detente. Protege el enlace. Permite chatear y encargar tareas.')}</p>
+                <code className="address">{lan.fingerprint}</code>
               </>
             ) : (
               <p>{lanError || t('From a phone on the same Wi-Fi', 'Z telefonu w tej samej sieci Wi-Fi', 'Desde un teléfono en la misma Wi-Fi')}</p>
@@ -995,10 +986,9 @@ export function App() {
         <main className="pick">
           <h2>{t('Choose your project', 'Wybierz swój projekt', 'Elige tu proyecto')}</h2>
           <p>{t('Pick a folder with your code. The team, channels and skills appear after that.', 'Wskaż folder z kodem. Zespół, kanały i skille pojawią się dopiero potem.', 'Elige una carpeta con tu código. El equipo, los canales y las skills aparecen después.')}</p>
-          <button onClick={addProject}>{t('Add project', 'Dodaj projekt', 'Añadir proyecto')}</button>
+          {!web && <button onClick={addProject}>{t('Add project', 'Dodaj projekt', 'Añadir proyecto')}</button>}
         </main>
         <aside className="team" />
-        {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
         {menu && <Menu menu={menu} close={closeMenu} />}
         {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
@@ -1082,6 +1072,7 @@ export function App() {
       )}
       <Team
         openCard={(kind) => {
+          if (web) return desktopOnly();
           card(folder, kind, true);
           // karta mieszka w #ogólny
           update(folder, (p) => ({ ...p, channel: 'general' }));
@@ -1109,7 +1100,6 @@ export function App() {
       )}
       {!web && <WhatsNew returning={state.projects.some((p) => p.posts.length > 0)} />}
       {menu && <Menu menu={menu} close={closeMenu} />}
-      {picking && <FolderPick pick={(path) => (setPicking(false), void act('add', path))} close={() => setPicking(false)} />}
       {settings && (
         <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />
       )}

@@ -266,7 +266,7 @@ export const Message = memo(function Message({ post, known, again, reply, after 
           text
         )}
         {post.images?.map((path) => <Shot key={path} path={path} />)}
-        {(post.resume || post.retry || isFailure(post) || again) && (
+        {!web && (post.resume || post.retry || isFailure(post) || again) && (
           <button className={post.resume || post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
             {post.fix ? t('Fix', 'Napraw', 'Arreglar') : <>↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}</>}
           </button>
@@ -479,6 +479,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
     input.current?.focus();
   };
   const attach = (files: FileList) => {
+    if (web) return setProblem(t('Send attachments on the computer.', 'Załączniki wyślij na komputerze.', 'Envía los adjuntos desde el equipo.'));
     const folder = project.config.folder;
     setProblem('');
     for (const file of Array.from(files).filter(isImage)) {
@@ -708,10 +709,11 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
             </div>
           </article>
         )}
-        {project.ready && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
+        {!web && project.ready && project.merge === undefined && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
-        {project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
+        {web && project.asking && <p>{t('Choose the review on the computer.', 'Wybierz recenzję na komputerze.', 'Elige la revisión en el equipo.')}</p>}
+        {!web && project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} />}
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}

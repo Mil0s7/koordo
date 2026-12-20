@@ -147,6 +147,9 @@ pub fn task_finish(folder: &Path, message: &str) -> Result<Option<String>, Strin
     }
     let Ok(base) = git(folder, &["config", &format!("branch.{branch}.koordo-base")]) else { return Ok(None) };
     let files = crate::publish::safe_changes(folder)?;
+    if message.is_empty() && (!files.is_empty() || git(folder, &["rev-list", "--count", &format!("{base}..{branch}")])? != "0") {
+        return Err(tr("Unverified changes. Kept the task branch.", "Niesprawdzone zmiany. Zachowano gałąź zadania.", "Cambios sin verificar. Se conserva la rama.").into());
+    }
     let message = match message.lines().next().unwrap_or_default().trim() {
         "" => branch.clone(),
         line => line.chars().take(120).collect(),
@@ -204,6 +207,8 @@ mod tests {
         assert_eq!(task_start(&dir, "Popraw to"), Ok(None));
         assert_eq!(head(), "koordo/zrob-zolta-nawigacje");
         write("index.html", "v2");
+        assert!(task_finish(&dir, "").is_err(), "empty task cleanup must not merge unverified files");
+        assert_eq!(head(), "koordo/zrob-zolta-nawigacje");
         assert!(task_finish(&dir, "Add yellow nav").unwrap().unwrap().contains("main"));
         assert_eq!(head(), "main");
         assert_eq!(git(&dir, &["show", "main:index.html"]).unwrap(), "v2");

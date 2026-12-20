@@ -22,6 +22,8 @@ mod stack;
 mod supabase;
 mod trace;
 mod vercel;
+#[cfg(windows)]
+mod vault;
 mod worktree;
 
 use engine::{Account, Agent, Config, Event, Tool};
@@ -84,15 +86,27 @@ impl Held {
         self.change(|all| all.remove(folder));
     }
 }
+#[derive(Default)]
+struct Verifications(Mutex<HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>>);
+
+#[tauri::command]
+fn stop_verification(active: State<Verifications>, run: u64) {
+    if let Ok(mut entries) = active.0.lock() {
+        entries.entry(run).or_default().store(true, Ordering::Relaxed);
+    }
+}
+
 /// Sprawdzenia po pracy programisty: co zmienił od `since` (ms) i czy projekt nadal przechodzi.
 #[tauri::command(async)]
-fn verify(before: State<Before>, held: State<Held>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+fn verify(active: State<Verifications>, before: State<Before>, held: State<Held>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+    let cancelled = active.0.lock().unwrap().entry(run).or_default().clone();
     // po restarcie programu zostaje tylko kopia z pliku
     let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run)).or_else(|| held.get(&folder));
     if let Some(old) = scripts.as_ref().filter(|old| **old != check::scripts(&folder)) {
         held.keep(&folder, old);
     }
-    let report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts);
+    let report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, &cancelled);
+    active.0.lock().unwrap().remove(&run);
     trace::write(&folder, "verify", serde_json::json!({ "run": run, "report": report }));
     report
 }
@@ -122,7 +136,7 @@ fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
         if !cfg!(windows) {
             return open_url("https://github.com/Mil0s7/koordo/releases/latest".into());
         }
-        update::install()?;
+        update::install(&app.package_info().version.to_string())?;
         app.exit(0);
         return Ok(());
     }
@@ -385,7 +399,21 @@ fn supabase_linked(folder: PathBuf) -> SupabaseSide {
 fn remote_config() -> Option<Value> {
     let config: Value = serde_json::from_str(&std::fs::read_to_string("remote.json").ok()?).ok()?;
     let url = config["url"].as_str().filter(|u| u.starts_with("https://") && u.ends_with(".supabase.co"))?;
-    Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()? }))
+    Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()?, "vault": cfg!(windows) }))
+}
+
+#[tauri::command]
+fn remote_session(text: String, seal: bool) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        const TARGET: &str = "Koordo/Remote";
+        if seal { vault::seal(TARGET, &text) } else { vault::open(TARGET, &text) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (text, seal);
+        Err("Windows only".into())
+    }
 }
 
 /// Polecenia z przeglądarki, które czekają na odpowiedź okna.
@@ -486,6 +514,11 @@ struct ResendStatus {
     connected: bool,
     logged_in: bool,
     sender: Option<String>,
+}
+
+#[tauri::command]
+fn resend_migrate() -> Result<(), String> {
+    resend::migrate()
 }
 
 #[tauri::command]
@@ -967,7 +1000,7 @@ fn send(
         if matches!(&event, Event::Text(text) if wants_server(text)) {
             // brak skryptu widać w sekcji „Projekt” (nie ma tam wiersza), więc błąd można pominąć
             // agent nie uruchomi w ten sposób skryptów, które sam podmienił
-            let swapped = accepted.is_object() && accepted != check::scripts(&project);
+            let swapped = accepted != check::scripts(&project);
             if !swapped {
                 let _ = handle.state::<Servers>().start(&project);
             }
@@ -1126,11 +1159,12 @@ fn main() {
     tauri::Builder::default()
         .manage(Runs::default())
         .manage(Before::default())
+        .manage(Verifications::default())
         .manage(Held::default())
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_migrate, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

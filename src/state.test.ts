@@ -326,6 +326,23 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.deepEqual([done.queue.length, done.checking?.since], [0, 5]);
   assert.equal(s.checked(s.stopAll(done, 0), 7, result(true), 0).queue.length, 0, 'po stopie nic nie rusza');
 
+  const restoredMerge = s.restore(s.newProject(config), s.remember({}, [{ ...done, checking: undefined, merge: 'pending' }]).p);
+  assert.ok(restoredMerge.paused);
+  assert.equal(s.stopAll(restoredMerge, 0).merge, undefined);
+  const solo = { ...done, config: { ...config, agents: config.agents.slice(0, 2) } };
+  const unchecked = s.checked(solo, 7, { files: ['a.ts'], checks: [] }, 0);
+  assert.equal(unchecked.ready, undefined);
+  assert.equal(unchecked.merge, undefined);
+  assert.equal(unchecked.posts.at(-1)?.review?.status, 'skip');
+  assert.match(unchecked.queue[0].text, /zweryfikowano/i);
+  assert.deepEqual(s.checked(solo, 7, result(true), 0).ready, ['github', 'cloud']);
+  const missing = s.checked(done, 7, { files: ['?'], checks: [], note: 'verification offline' }, 0);
+  assert.ok(!missing.ready && !missing.merge && !missing.queue.some(o => o.job?.review));
+  assert.equal(s.checked({ ...done, ready: ['github'] }, 7, { files: [], checks: [] }, 0).ready, undefined);
+  const optional = s.checked({ ...done, ask: true }, 7, { files: ['a.ts'], checks: [] }, 0);
+  assert.equal(s.decide(optional, 'skip', 0).ready, undefined);
+  assert.equal(s.stopAll({ ...done, ready: ['github'] }, 0).ready, undefined);
+
   const broken = s.checked(done, 7, result(false), 0).queue[0];
   assert.equal(s.checked(done, 7, result(false), 0).posts.at(-1)?.review?.checks[0].output, 'TS2304');
   assert.deepEqual([broken.to, broken.job?.round], ['Koder', 1]);
@@ -583,7 +600,9 @@ test('zadanie programisty trafia do #budowa i samo oznacza się jako zrobione', 
   assert.equal(s.track(project, 'Dodaj stopkę', 'Lead', 2).project.notes.length, 1);
   // bez recenzenta praca przechodzi od razu po sprawdzeniach
   const work = { task: 'Dodaj stopkę', author: 'Dev', left: 0, round: 0, note: id };
-  const done = s.checked({ ...project, checking: { run: 1, since: 0, job: work } }, 1, { files: ['a.ts'], checks: [] }, 0);
+  const checking = { ...project, checking: { run: 1, since: 0, job: work } };
+  assert.ok(!s.checked(checking, 1, { files: ['a.ts'], checks: [] }, 0).notes[0].done);
+  const done = s.checked(checking, 1, { files: ['a.ts'], checks: [{ name: 'test', ok: true, output: '' }] }, 0);
   assert.equal(done.notes[0].done, true);
 });
 
@@ -910,6 +929,13 @@ test('kilku programistów pracuje naraz, a sprawdzenia idą raz po wszystkich', 
   assert.ok(s.held(oneRunning, { from: s.ME, to: 'Ola', text: 'inne', left: 1 }), 'reszta czeka');
 
   const both = { ...handed, queue: [], chats: { Ala: chat(2, 10, first), Ola: chat(3, 20, second) } };
+  for (const failedRun of [2, 3]) {
+    const failure = s.applyEvent({ current: 0, projects: [both] }, { run: failedRun, kind: 'error', data: 'offline' }, 28);
+    const partial = s.applyEvent(failure, { run: 3, kind: 'done' }, 30);
+    const incomplete = s.applyEvent(partial, { run: 2, kind: 'done' }, 40).projects[0];
+    assert.ok(!incomplete.ready && !incomplete.merge && !incomplete.checking && !incomplete.batch);
+    assert.match(incomplete.posts.at(-1)!.text, /niepełn/i);
+  }
   const half = s.applyEvent({ current: 0, projects: [both] }, { run: 3, kind: 'done' }, 30);
   assert.equal(half.projects[0].checking, undefined, 'czekamy na wszystkich');
   const all = s.applyEvent(half, { run: 2, kind: 'done' }, 40).projects[0];

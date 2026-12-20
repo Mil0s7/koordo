@@ -118,7 +118,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .limit:hover .limit-card, .limit:focus .limit-card { display: flex; }
 .limit-card div { display: flex; flex-direction: column; gap: 4px; }
 .limit-card span { display: flex; justify-content: space-between; }
-.pop { position: fixed; z-index: 5; left: 76px; bottom: max(8px, calc(var(--below, 8px) - 4px)); width: 300px; display: flex; flex-direction: column; gap: 16px; padding: 16px; background: var(--input); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px #0006; color: var(--text); animation: appear 0.1s ease-out; }
+.pop { max-height: calc(100dvh - var(--below, 8px) - 16px); overflow-y: auto; position: fixed; z-index: 5; left: 76px; bottom: max(8px, calc(var(--below, 8px) - 4px)); width: 300px; display: flex; flex-direction: column; gap: 16px; padding: 16px; background: var(--input); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px #0006; color: var(--text); animation: appear 0.1s ease-out; }
 .pop strong { margin-bottom: 2px; font-size: 15px; line-height: 1.3; color: var(--strong); }
 .pop section { display: flex; flex-direction: column; gap: 6px; }
 .pop p { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }

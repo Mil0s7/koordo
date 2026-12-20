@@ -1,5 +1,7 @@
-//! Praca zdalna w tej samej sieci: mały serwer HTTP, który podaje przeglądarce tę samą aplikację. Wyłączony, dopóki go nie włączysz.
-//! ponytail: zwykły HTTP, więc ktoś w tej samej sieci może podsłuchać klucz; HTTPS wymagałby certyfikatu, któremu telefon zaufa.
+//! Dostęp LAN przez HTTPS. Klucz i certyfikat żyją tylko do wyłączenia sesji.
+
+use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
+use sha2::{Digest, Sha256};
 
 use crate::engine::tr;
 use serde::Serialize;
@@ -18,6 +20,10 @@ const MAX_OPEN: usize = 64;
 pub struct Link {
     url: String,
     qr: String,
+    fingerprint: String,
+    #[cfg(test)]
+    #[serde(skip)]
+    cert: rustls::pki_types::CertificateDer<'static>,
 }
 
 /// To, o co serwer prosi resztę programu.
@@ -78,10 +84,18 @@ impl Lan {
         let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let listener = TcpListener::bind((ip, 0)).map_err(|e| e.to_string())?;
         let address = listener.local_addr().map_err(|e| e.to_string())?;
-        // klucz po „#” nie trafia do żadnego zapytania ani logu
-        let url = format!("http://{address}/#{key}");
+        let identity = rcgen::generate_simple_self_signed(vec![ip.to_string()]).map_err(|e| e.to_string())?;
+        let cert = identity.cert.der().clone();
+        let fingerprint = Sha256::digest(cert.as_ref()).iter()
+            .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
+        let private = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let tls = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().map_err(|e| e.to_string())?.with_no_client_auth()
+            .with_single_cert(vec![cert.clone()], private.into()).map_err(|e| e.to_string())?;
+        let tls = Arc::new(tls);
+        let url = format!("https://{address}/#{key}");
         let qr = qrcode::QrCode::new(&url).map_err(|e| e.to_string())?.render::<qrcode::render::svg::Color>().min_dimensions(220, 220).build();
-        let link = Link { url, qr };
+        let link = Link { url, qr, fingerprint, #[cfg(test)] cert };
         let shared = Arc::new(Shared { key, state: Mutex::new("{}".into()), open: AtomicUsize::new(0), stopped: AtomicBool::new(false) });
         let server = shared.clone();
         std::thread::spawn(move || {
@@ -94,9 +108,9 @@ impl Lan {
                     server.open.fetch_sub(1, Ordering::SeqCst);
                     continue;
                 }
-                let (server, host) = (server.clone(), host.clone());
+                let (server, host, tls) = (server.clone(), host.clone(), tls.clone());
                 std::thread::spawn(move || {
-                    let _ = serve(stream, &server, &host);
+                    let _ = serve(stream, &server, &host, tls);
                     server.open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -136,10 +150,12 @@ fn plain(path: &str) -> bool {
     path.starts_with('/') && !path.contains("..") && !path.contains("//") && path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
 }
 
-fn serve(mut stream: TcpStream, shared: &Shared, host: &Host) -> std::io::Result<()> {
+fn serve(stream: TcpStream, shared: &Shared, host: &Host, tls: Arc<ServerConfig>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mut reader = BufReader::new((&stream).take(MAX_HEAD));
+    let connection = ServerConnection::new(tls).map_err(std::io::Error::other)?;
+    let mut stream = StreamOwned::new(connection, stream);
+    let mut reader = BufReader::new((&mut stream).take(MAX_HEAD));
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let mut words = line.split_whitespace().map(str::to_string);
@@ -157,6 +173,7 @@ fn serve(mut stream: TcpStream, shared: &Shared, host: &Host) -> std::io::Result
             _ => {}
         }
     }
+    if shared.stopped.load(Ordering::SeqCst) { return Ok(()); }
     let allowed = key == shared.key;
     let text = |status: &'static str| (status, "text/plain".to_string(), Vec::new());
     let json = |body: String| ("200 OK", "application/json".to_string(), body.into_bytes());
@@ -169,7 +186,8 @@ fn serve(mut stream: TcpStream, shared: &Shared, host: &Host) -> std::io::Result
             let mut body = Vec::with_capacity(length);
             let missing = length.saturating_sub(reader.buffer().len()) as u64;
             reader.get_mut().set_limit(missing);
-            reader.read_to_end(&mut body)?;
+            reader.by_ref().take(length as u64).read_to_end(&mut body)?;
+            if body.len() != length || shared.stopped.load(Ordering::SeqCst) { return Ok(()); }
             match serde_json::from_slice::<Value>(&body) {
                 Ok(value) => (host.call)(value).map_or_else(|| text("504 Gateway Timeout"), json),
                 Err(_) => text("400 Bad Request"),
@@ -181,16 +199,19 @@ fn serve(mut stream: TcpStream, shared: &Shared, host: &Host) -> std::io::Result
         _ => text("404 Not Found"),
     };
     write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'\r\n\r\n", body.len())?;
-    stream.write_all(&body)
+    stream.write_all(&body)?;
+    stream.conn.send_close_notify();
+    stream.flush()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn ask(address: &str, head: &str, body: &str) -> String {
-        let mut stream = TcpStream::connect(address).unwrap();
-        write!(stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    fn request(tls: Arc<rustls::ClientConfig>, address: &str, head: &str, body: &str, length: usize) -> String {
+        let connection = rustls::ClientConnection::new(tls, "127.0.0.1".parse::<IpAddr>().unwrap().into()).unwrap();
+        let mut stream = StreamOwned::new(connection, TcpStream::connect(address).unwrap());
+        write!(stream, "{head}Content-Length: {}\r\n\r\n{body}", length).unwrap();
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
         answer
@@ -209,7 +230,23 @@ mod tests {
             asset: Box::new(|_| Some(("text/html".into(), b"<!doctype html>".to_vec()))),
         };
         let link = lan.listen("127.0.0.1".parse().unwrap(), Arc::new(host)).unwrap();
-        let (address, key) = link.url.trim_start_matches("http://").split_once("/#").unwrap();
+        assert!(link.url.starts_with("https://"));
+        let (address, key) = link.url.trim_start_matches("https://").split_once("/#").unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(link.cert.clone()).unwrap();
+        let tls = Arc::new(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap()
+            .with_root_certificates(roots).with_no_client_auth());
+        let ask = |addr: &str, head: &str, body: &str| request(tls.clone(), addr, head, body, body.len());
+        let digest: String = Sha256::digest(link.cert.as_ref()).iter().map(|b| format!("{b:02X}")).collect();
+        assert_eq!(link.fingerprint.replace(':', ""), digest);
+        let header = format!("POST /call HTTP/1.1\r\nX-Key: {key}\r\n");
+        assert!(request(tls.clone(), address, &header, "", MAX_BODY + 1).starts_with("HTTP/1.1 413"));
+        let mut plain = TcpStream::connect(address).unwrap();
+        plain.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let mut bytes = Vec::new();
+        let _ = plain.read_to_end(&mut bytes);
+        assert!(!bytes.starts_with(b"HTTP/"));
         lan.publish(r#"{"projects":[1]}"#.into());
 
         assert!(ask(address, "GET / HTTP/1.1\r\n", "").contains("<!doctype html>"));

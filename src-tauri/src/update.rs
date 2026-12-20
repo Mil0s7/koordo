@@ -29,15 +29,26 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// Wersja i adres instalatora z najnowszego wydania na GitHubie. Adres musi wskazywać wydanie tego repozytorium, bo pobrany plik zostanie uruchomiony.
-fn pick(release: &str) -> Option<(String, String)> {
+fn pick(release: &str) -> Option<(String, String, String)> {
     let v: Value = serde_json::from_str(release).ok()?;
     let tag = v["tag_name"].as_str()?.trim_start_matches('v').to_string();
-    let url = v["assets"].as_array()?.iter().filter_map(|a| a["browser_download_url"].as_str()).find(|u| u.ends_with("-setup.exe") && u.starts_with("https://github.com/Mil0s7/koordo/releases/download/"))?;
-    Some((tag, url.to_string()))
+    if tag.split('.').count() != 3 || !tag.split('.').all(|n| n.parse::<u32>().is_ok()) {
+        return None;
+    }
+    let base = format!("https://github.com/Mil0s7/koordo/releases/download/v{tag}/");
+    let asset = v["assets"].as_array()?.iter().find(|a| {
+        a["browser_download_url"].as_str().and_then(|u| u.strip_prefix(&base))
+            .is_some_and(|name| name.ends_with("-setup.exe") && !name.contains(['/', '\\', '?', '#']))
+    })?;
+    let hash = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((tag, asset["browser_download_url"].as_str()?.into(), hash.to_ascii_lowercase()))
 }
 
-fn latest() -> Result<(String, String), String> {
-    let out = hidden("curl").args(["-sL", "--max-time", "15", "-A", "Koordo", "https://api.github.com/repos/Mil0s7/koordo/releases/latest"]).output().map_err(|e| e.to_string())?;
+fn latest() -> Result<(String, String, String), String> {
+    let out = hidden("curl").args(["-q", "-sfL", "--proto", "=https", "--max-time", "15", "-A", "Koordo", "https://api.github.com/repos/Mil0s7/koordo/releases/latest"]).output().map_err(|e| e.to_string())?;
     pick(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| tr("Could not read the latest release from GitHub.", "Nie udało się odczytać najnowszego wydania z GitHuba.", "No se pudo leer la última versión desde GitHub.").to_string())
 }
 
@@ -61,7 +72,7 @@ fn newer(latest: &str, current: &str) -> bool {
 /// Zainstalowany program nie ma `.git`, więc patrzymy na wydania; z kodu (`git clone`) na nowe commity.
 pub fn check(root: &Path, version: &str) -> Result<Update, String> {
     if !installed_from_git(root) {
-        let (tag, _) = latest()?;
+        let (tag, _, _) = latest()?;
         return Ok(Update { current: version.into(), news: if newer(&tag, version) { vec![format!("Koordo {tag}")] } else { vec![] } });
     }
     git(root, &["fetch", "--quiet"])?;
@@ -73,14 +84,37 @@ pub fn installed_from_git(root: &Path) -> bool {
     root.join(".git").exists()
 }
 
+fn matches_digest(file: &Path, expected: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let Ok(mut input) = std::fs::File::open(file) else { return false };
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 16384];
+    loop {
+        match std::io::Read::read(&mut input, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() == expected
+}
+
 /// Pobiera instalator najnowszego wydania i go uruchamia; program zamyka się zaraz potem, bo instalator podmienia jego plik.
-pub fn install() -> Result<(), String> {
-    let (_, url) = latest()?;
-    let file = std::env::temp_dir().join("koordo-setup.exe");
-    let _ = std::fs::remove_file(&file);
-    let done = hidden("curl").args(["-sfL", "--max-time", "300", "-o"]).arg(&file).arg(&url).status().map_err(|e| e.to_string())?;
-    if !done.success() || std::fs::metadata(&file).map_or(true, |m| m.len() < 1_000_000) {
-        return Err(tr("Could not download the installer.", "Nie udało się pobrać instalatora.", "No se pudo descargar el instalador.").into());
+pub fn install(current: &str) -> Result<(), String> {
+    let (version, url, expected) = latest()?;
+    if !newer(&version, current) {
+        return Err(tr("No newer version.", "Brak nowszej wersji.", "No hay una versión más reciente.").into());
+    }
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    let dir = std::env::temp_dir().join(format!("koordo-{:032x}", u128::from_le_bytes(bytes)));
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join("setup.exe");
+    let done = hidden("curl").args(["-q", "-sfL", "--proto", "=https", "--max-time", "300", "-o"]).arg(&file).arg(&url).status().map_err(|e| e.to_string())?;
+    if !done.success() || !matches_digest(&file, &expected) {
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir(&dir);
+        return Err(tr("Could not download the installer.", "Nie udało się pobrać lub zweryfikować instalatora.", "No se pudo descargar el instalador.").into());
     }
     // bez kreatora: sam pasek postępu, a po instalacji program uruchamia się ponownie
     Command::new(&file).args(["/P", "/UPDATE", "/R"]).spawn().map(drop).map_err(|e| e.to_string())
@@ -128,16 +162,31 @@ mod tests {
     #[test]
     fn reads_the_release_and_compares_versions() {
         let ok = r#"{"tag_name":"v0.0.34","assets":[{"browser_download_url":"https://github.com/Mil0s7/koordo/releases/download/v0.0.34/koordo_0.0.34_x64-setup.exe"}]}"#;
-        assert_eq!(pick(ok).map(|r| r.0).as_deref(), Some("0.0.34"));
+        assert!(pick(ok).is_none(), "missing digest");
+        let valid = ok.replace("\"browser_download_url\"", &format!(r#""digest":"sha256:{}","browser_download_url""#, "a".repeat(64)));
+        assert_eq!(pick(&valid).map(|r| r.0).as_deref(), Some("0.0.34"));
+        assert!(pick(&valid.replace("sha256:", "md5:")).is_none());
+        assert!(pick(&valid.replace("/v0.0.34/", "/v0.0.31/")).is_none());
         // plik spoza tego repozytorium nie zostanie uruchomiony
         assert!(pick(r#"{"tag_name":"v1","assets":[{"browser_download_url":"https://example.com/x-setup.exe"}]}"#).is_none());
         assert!(newer("0.0.34", "0.0.33") && newer("0.1.0", "0.0.99") && !newer("0.0.33", "0.0.33") && !newer("0.0.9", "0.0.10"));
+    }
+
+    #[test]
+    fn checks_installer_bytes() {
+        let file = std::env::temp_dir().join(format!("koordo-digest-{}", std::process::id()));
+        std::fs::write(&file, "abc").unwrap();
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(matches_digest(&file, digest));
+        std::fs::write(&file, "abd").unwrap();
+        assert!(!matches_digest(&file, digest));
+        std::fs::remove_file(file).unwrap();
     }
 
     /// Wymaga sieci: `cargo test -- --ignored reads_the_live_release`
     #[test]
     #[ignore]
     fn reads_the_live_release() {
-        assert!(latest().is_ok_and(|(tag, url)| !tag.is_empty() && url.ends_with("-setup.exe")));
+        assert!(latest().is_ok_and(|(tag, url, _)| !tag.is_empty() && url.ends_with("-setup.exe")));
     }
 }

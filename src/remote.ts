@@ -1,5 +1,6 @@
 // Praca zdalna online: ten komputer łączy się z Supabase i przez prywatny kanał pokazuje przeglądarce czat oraz przyjmuje
 // z niej polecenia. Agenci dalej chodzą tutaj. Druga strona kanału jest w `relay.ts`.
+import { allowed, channelSpec, protectedStorage } from './remotePolicy.ts';
 import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -22,19 +23,19 @@ let channel: RealtimeChannel | undefined;
 let source: (() => string) | undefined;
 /** Kliknięcia z przeglądarki, które zmieniają stan okna. */
 let act: (name: string, args: unknown[]) => void = () => {};
-// te zostają tylko przy komputerze: same włączają i wyłączają dostęp zdalny albo otwierają tu okno
-const HOST_ONLY = new Set(['load', 'lan_start', 'lan_stop', 'lan_open', 'lan_publish', 'lan_current', 'lan_reply', 'remote_config', 'pick_folder', 'card_show', 'card_open', 'card_close', 'set_theme']);
-const join = collector();
+let isOpen: (folder: string) => boolean = () => false;
+let generation = 0;
 
 /** Polecenie z przeglądarki (sieć lokalna albo Supabase): akcja okna albo to samo polecenie, co kliknięcie przy komputerze. */
 async function serve(body: unknown): Promise<string> {
   try {
+    if (!allowed(body, isOpen)) throw t('This works only on the computer.', 'To działa tylko na komputerze.', 'Esto solo funciona en el equipo.');
     const { cmd, args, act: name } = body as { cmd?: string; args?: Record<string, unknown>; act?: string };
     if (typeof name === 'string') {
       act(name, Array.isArray(args) ? args : []);
       return '{"value":null}';
     }
-    if (typeof cmd !== 'string' || HOST_ONLY.has(cmd)) throw t('This works only on the computer.', 'To działa tylko na komputerze.', 'Esto solo funciona en el equipo.');
+    if (typeof cmd !== 'string') throw t('This works only on the computer.', 'To działa tylko na komputerze.', 'Esto solo funciona en el equipo.');
     return JSON.stringify({ value: (await invoke(cmd, args)) ?? null });
   } catch (error) {
     return JSON.stringify({ error: String(error) });
@@ -71,28 +72,41 @@ export function changed() {
 }
 
 async function sync(session: Session | null) {
-  if (channel) await client?.removeChannel(channel);
+  const id = ++generation;
+  const previous = channel;
   channel = undefined;
+  viewer = 0;
+  if (previous) await client?.removeChannel(previous);
+  if (id !== generation) return;
   if (!client || !session || !status.share) return set({ state: 'off', error: '' });
   set({ state: 'connecting', error: '' });
   await client.realtime.setAuth(session.access_token);
   // prywatny kanał tylko dla tego konta; reguły w bazie wpuszczają wyłącznie właściciela
-  channel = client.channel(`user:${session.user.id}`, { config: { private: true } });
+  if (id !== generation || !status.share) return;
+  const current = client.channel(...channelSpec(session.user.id));
+  channel = current;
+  const join = collector();
+  const active = () => channel === current && status.share && generation === id;
   channel.on('broadcast', { event: 'hello' }, () => {
+    if (!active()) return;
     viewer = Date.now();
     publish();
   });
   channel.on('broadcast', { event: 'req' }, ({ payload }) => {
+    if (!active() || !payload) return;
     const part = payload as Part & { ts: number };
     if (!fresh({ id: `${part.id}:${part.i}`, ts: part.ts })) return;
     const whole = join(part);
     if (whole === undefined) return;
-    void serve(JSON.parse(whole)).then(async (answer) => {
+    let request: unknown;
+    try { request = JSON.parse(whole); } catch { return; }
+    void serve(request).then(async (answer) => {
       const parts = split(answer);
-      for (const [i, text] of parts.entries()) await channel?.send({ type: 'broadcast', event: 'ret', payload: { id: part.id, i, n: parts.length, part: text } });
+      for (const [i, text] of parts.entries()) if (active()) await current.send({ type: 'broadcast', event: 'ret', payload: { id: part.id, i, n: parts.length, part: text } });
     });
   });
   channel.subscribe((state, error) => {
+    if (!active()) return;
     if (state === 'SUBSCRIBED') set({ state: 'online', error: '' });
     else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') set({ state: 'error', error: error?.message ?? state });
   });
@@ -100,15 +114,24 @@ async function sync(session: Session | null) {
 
 /** Raz przy starcie: bez `remote.json` praca zdalna po prostu nie jest dostępna. */
 let started = false;
-export async function init(onAct: (name: string, args: unknown[]) => void) {
+export async function init(onAct: (name: string, args: unknown[]) => void, open: (folder: string) => boolean) {
   act = onAct;
+  isOpen = open;
   if (started) return;
   started = true;
   // sieć lokalna: serwer w Rust pyta okno i czeka na odpowiedź
   await listen<{ id: number; body: unknown }>('remote-request', (e) => void serve(e.payload.body).then((body) => invoke('lan_reply', { id: e.payload.id, body })));
-  const config = await invoke<{ url: string; anonKey: string } | null>('remote_config');
+  const config = await invoke<{ url: string; anonKey: string; vault: boolean } | null>('remote_config');
   if (!config) return;
-  client = createClient(config.url, config.anonKey);
+  const storage = config.vault ? protectedStorage(localStorage, async (text, seal) => {
+    try {
+      return await invoke<string>('remote_session', { text, seal });
+    } catch (e) {
+      set({ state: 'error', error: String(e) });
+      throw e;
+    }
+  }) : undefined;
+  client = createClient(config.url, config.anonKey, { auth: { storage } });
   set({ config: true });
   client.auth.onAuthStateChange((_event, session) => {
     set({ email: session?.user.email ?? null });
@@ -133,5 +156,6 @@ export const signOut = () => client?.auth.signOut();
 export function setShare(on: boolean) {
   localStorage.setItem('remote', on ? '1' : '0');
   set({ share: on });
+  if (!on) return void sync(null);
   void client?.auth.getSession().then(({ data }) => sync(data.session));
 }

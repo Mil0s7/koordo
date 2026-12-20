@@ -65,11 +65,14 @@
 
 ## Work from your phone or another computer
 
-Click the phone icon, choose **Locally** and scan the QR code with a device on the same Wi-Fi. The browser shows the same app: chat, projects, team, ready-to-ship cards and settings. On a narrow screen it shows one screen at a time. The agents keep running on your computer, so it has to stay on with Koordo open.
+Click the phone icon, choose **Locally** and scan the QR code on the same trusted Wi-Fi. Koordo generates a self-signed HTTPS certificate for each session. Before proceeding, compare the full SHA-256 certificate fingerprint shown by your browser with the one in Koordo. If your device cannot display it or it differs, do not connect. Never install a root certificate for this feature. The computer must stay on with Koordo open.
 
 - It is off until you switch it on, and again after a restart.
-- **Whoever has the link has full control of Koordo on that computer.** The connection is plain HTTP, so use it only on a network you trust.
+- **Keep the link private.** Its holder can see shared state and send tasks to agents with their existing permissions. Turn off local access to revoke the link. Turning it back on creates a new key and certificate.
+- The LAN and online interfaces accept text chat, decision replies, stopping work, language selection, dismissing suggestions and selected status queries for open projects. Manage attachments, project configuration, reviews and deployments on the computer.
 - Signing in to GitHub, Cloudflare and other services opens a browser window on the computer, so do that there.
+
+**Windows credential storage.** Koordo protects Resend data and the desktop Supabase remote session with [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Windows Credential Manager holds separate protection secrets for Koordo/Resend and Koordo/Remote. The encrypted data remains in `resend.json` and WebView storage. Migration runs on startup for Resend and on session access for Supabase. Keep the Windows profile and credential entries intact. Older versions cannot read migrated data. The browser site's login, project environment files, chat history and third-party CLI credentials are separate.
 
 **From anywhere (experimental, not in the installers).** The same can run through your own Supabase project: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
 

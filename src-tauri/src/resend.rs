@@ -21,7 +21,7 @@ const API: &str = "https://api.resend.com/oauth";
 const PATH: &str = "/oauth/callback";
 
 /// Logowanie i projekty, które z niego korzystają; obok koordo.json (poza projektem, więc nie trafi na GitHuba).
-// ponytail: zwykły tekst, jak w plikach logowania innych CLI; magazyn kluczy systemu, gdyby to nie wystarczało
+const TARGET: &str = "Koordo/Resend";
 const FILE: &str = "resend.json";
 
 #[derive(Serialize, Deserialize, Default)]
@@ -37,15 +37,52 @@ struct Store {
 // token odświeżania działa raz, więc dwóch agentów nie może go użyć naraz
 static STORE: Mutex<()> = Mutex::new(());
 
-fn load() -> Store {
-    std::fs::read_to_string(FILE).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+// Caller holds STORE across a read/modify/write, including the first migration.
+fn load() -> Result<Store, String> {
+    read_store(Path::new(FILE), TARGET)
+}
+
+fn read_store(path: &Path, _target: &str) -> Result<Store, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
+        Err(e) => return Err(e.to_string()),
+    };
+    #[cfg(windows)]
+    if text.starts_with(crate::vault::PREFIX) {
+        let plain = crate::vault::open(_target, &text)?;
+        return serde_json::from_str(&plain).map_err(|e| e.to_string());
+    }
+    let data: Store = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    write_store(path, _target, &data)?;
+    Ok(data)
+}
+
+fn write_store(path: &Path, _target: &str, data: &Store) -> Result<(), String> {
+    let text = serde_json::to_string(data).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let text = crate::vault::seal(_target, &text)?;
+    let tmp = path.with_extension(format!("json.{}.tmp", getrandom::u64().map_err(|e| e.to_string())?));
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    result.and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        e.to_string()
+    })
 }
 
 fn store(all: &Store) -> Result<(), String> {
-    std::fs::write(FILE, serde_json::to_string_pretty(all).unwrap_or_default()).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    let _ = std::fs::set_permissions(FILE, std::os::unix::fs::PermissionsExt::from_mode(0o600));
-    Ok(())
+    write_store(Path::new(FILE), TARGET, all)
+}
+
+pub fn migrate() -> Result<(), String> {
+    let _held = STORE.lock().map_err(|e| e.to_string())?;
+    load().map(drop)
 }
 
 fn now() -> u64 {
@@ -53,12 +90,14 @@ fn now() -> u64 {
 }
 
 pub fn logged_in() -> bool {
-    load().refresh.is_some()
+    let Ok(_held) = STORE.lock() else { return false };
+    load().is_ok_and(|s| s.refresh.is_some())
 }
 
 /// Klucz lokalnej etykiety, niezależny od odświeżania tokenu. Nie służy do autoryzacji.
 pub fn account_key() -> Option<String> {
-    let access = load().access?;
+    let _held = STORE.lock().ok()?;
+    let access = load().ok()?.access?;
     let payload = URL_SAFE_NO_PAD.decode(access.split('.').nth(1)?).ok()?;
     let claims: Value = serde_json::from_slice(&payload).ok()?;
     let user = claims["sub"].as_str().filter(|s| !s.is_empty())?;
@@ -67,14 +106,15 @@ pub fn account_key() -> Option<String> {
 }
 
 pub fn connected(folder: &Path) -> bool {
-    let all = load();
+    let Ok(_held) = STORE.lock() else { return false };
+    let Ok(all) = load() else { return false };
     all.refresh.is_some() && all.folders.contains(folder.to_string_lossy().as_ref())
 }
 
 /// Ten projekt korzysta z zalogowanego konta.
 pub fn connect(folder: &Path) -> Result<(), String> {
     let _held = STORE.lock().map_err(|e| e.to_string())?;
-    let mut all = load();
+    let mut all = load()?;
     if all.refresh.is_none() {
         return Err(failed(""));
     }
@@ -85,7 +125,7 @@ pub fn connect(folder: &Path) -> Result<(), String> {
 /// Logowanie zostaje dla innych projektów.
 pub fn disconnect(folder: &Path) -> Result<(), String> {
     let _held = STORE.lock().map_err(|e| e.to_string())?;
-    let mut all = load();
+    let mut all = load()?;
     all.folders.remove(folder.to_string_lossy().as_ref());
     store(&all)
 }
@@ -131,7 +171,7 @@ fn keep(all: &mut Store, reply: &Value) -> bool {
 /// Token dla agenta tego projektu; odświeżany, gdy zostało mu mniej niż 10 minut.
 pub fn token(folder: &Path) -> Option<String> {
     let _held = STORE.lock().ok()?;
-    let mut all = load();
+    let mut all = load().ok()?;
     if !all.folders.contains(folder.to_string_lossy().as_ref()) {
         return None;
     }
@@ -154,7 +194,7 @@ pub fn token(folder: &Path) -> Option<String> {
 /// Identyfikator programu w Resend; zakładany raz, przy pierwszym logowaniu.
 fn client_id() -> Result<String, String> {
     let _held = STORE.lock().map_err(|e| e.to_string())?;
-    let mut all = load();
+    let mut all = load()?;
     if let Some(id) = &all.client_id {
         return Ok(id.clone());
     }
@@ -254,7 +294,7 @@ fn finish_login(folder: &Path, pending: &Pending, code: &str) -> Result<(), Stri
     let body = form(&[("grant_type", "authorization_code"), ("client_id", &pending.client), ("code", code), ("redirect_uri", &pending.redirect), ("code_verifier", &pending.verifier)]);
     let reply = post("token", "application/x-www-form-urlencoded", &body)?;
     let _held = STORE.lock().map_err(|e| e.to_string())?;
-    let mut all = load();
+    let mut all = load()?;
     if !keep(&mut all, &reply) {
         return Err(failed(reply["error_description"].as_str().unwrap_or_default()));
     }
@@ -303,6 +343,31 @@ pub fn prepared(folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires an interactive Windows Credential Manager session"]
+    fn migrates_local_tokens() {
+        let target = format!("Koordo/test-{}-{}", std::process::id(), now());
+        let path = std::env::temp_dir().join(format!("koordo-test-{}-{}.json", std::process::id(), now()));
+        std::fs::write(&path, br#"{"refresh":"private-test-token","access":"private-test-access","folders":["demo"],"expires":10}"#).unwrap();
+        let data = read_store(&path, &target).unwrap();
+        assert_eq!(data.refresh.as_deref(), Some("private-test-token"));
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("private-test"));
+        let again = read_store(&path, &target).unwrap();
+        assert!(again.folders.contains("demo"));
+        assert_eq!(again.access.as_deref(), Some("private-test-access"));
+        let large = Store { access: Some("example".repeat(2000)), ..Store::default() };
+        write_store(&path, &target, &large).unwrap();
+        assert_eq!(read_store(&path, &target).unwrap().access.unwrap().len(), 14000);
+        let broken = format!("{}invalid", crate::vault::PREFIX);
+        std::fs::write(&path, &broken).unwrap();
+        assert!(read_store(&path, &target).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        crate::vault::remove_test_key(&target);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn builds_the_challenge_and_reads_the_answer() {

@@ -533,7 +533,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
 function Skills({ folder }: { folder: string }) {
   const [skills, setSkills] = useState<s.Skill[]>([]);
   useEffect(() => {
-    const read = () => invoke<s.Skill[]>('project_skills', { folder }).then(setSkills);
+    const read = () => invoke<s.Skill[]>('project_skills', { folder }).then(setSkills, () => setSkills([]));
     setSkills([]);
     read();
     window.addEventListener('focus', read);

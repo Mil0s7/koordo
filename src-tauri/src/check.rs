@@ -3,6 +3,7 @@
 use crate::engine;
 use serde::Serialize;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -63,22 +64,26 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
 
 /// `ci` wyłącza pytania w terminalu; logowanie musi działać bez tego.
 pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration) -> Check {
-    run_command(folder, program, args, ci, limit, false)
+    run_command(folder, program, args, ci, limit, false, &AtomicBool::new(false))
 }
 
 /// Pełne stdout dla odpowiedzi JSON. Diagnostyka ze stderr pozostaje osobno.
 pub fn run_json(folder: &Path, program: &str, args: &[&str], limit: Duration) -> Option<serde_json::Value> {
-    let result = run_command(folder, program, args, false, limit, true);
+    let result = run_command(folder, program, args, false, limit, true, &AtomicBool::new(false));
     if !result.ok {
         return None;
     }
     serde_json::from_str(result.output.trim()).ok()
 }
 
-fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration, stdout_only: bool) -> Check {
+fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration, stdout_only: bool, cancelled: &AtomicBool) -> Check {
     let name = args.last().map(|a| a.to_string()).unwrap_or_default();
     let name = if program == "cargo" { format!("cargo {name}") } else { name };
     let fail = |output: String| Check { name: name.clone(), ok: false, output };
+    let stopped = || fail(engine::tr("Stopped.", "Zatrzymano.", "Detenido.").into());
+    if cancelled.load(Ordering::Relaxed) {
+        return stopped();
+    }
     let mut command = Command::new(program);
     if ci {
         command.env("CI", "1");
@@ -94,15 +99,29 @@ fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Dur
         Err(error) => return fail(error.to_string()),
     };
     // oba potoki czytamy od razu, inaczej proces stanie na pełnym buforze
-    let read = |mut pipe: Box<dyn Read + Send>| std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
+    // JSON wymaga całego stdout. Z logów zachowujemy tylko końcówkę.
+    const LIMIT: usize = 64 * 1024;
+    let read = |mut pipe: Box<dyn Read + Send>, full: bool| std::thread::spawn(move || {
+        let mut bytes = std::collections::VecDeque::new();
+        let mut buf = [0; 8192];
+        while let Ok(n) = pipe.read(&mut buf) {
+            if n == 0 { break; }
+            bytes.extend(&buf[..n]);
+            if !full && bytes.len() > LIMIT {
+                bytes.drain(..bytes.len() - LIMIT);
+            }
+        }
+        String::from_utf8_lossy(bytes.make_contiguous()).into_owned()
     });
-    let out = read(Box::new(child.stdout.take().expect("stdout jest potokiem")));
-    let err = read(Box::new(child.stderr.take().expect("stderr jest potokiem")));
+    let out = read(Box::new(child.stdout.take().expect("stdout jest potokiem")), stdout_only);
+    let err = read(Box::new(child.stderr.take().expect("stderr jest potokiem")), false);
     let started = Instant::now();
     let status = loop {
+        if cancelled.load(Ordering::Relaxed) {
+            engine::kill_tree(&mut child);
+            let _ = child.wait();
+            return stopped();
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(100)),
@@ -113,6 +132,14 @@ fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Dur
         engine::kill_tree(&mut child);
         return fail(engine::tr("Did not finish in time.", "Nie skończyło się na czas.", "No terminó a tiempo.").into());
     };
+    // Proces potomny może trzymać potoki otwarte po zakończeniu polecenia.
+    while !out.is_finished() || !err.is_finished() {
+        if cancelled.load(Ordering::Relaxed) { return stopped(); }
+        if started.elapsed() >= limit {
+            return fail(engine::tr("Output timed out.", "Przekroczono czas odczytu.", "Tiempo de lectura agotado.").into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let stdout = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
     if stdout_only {
@@ -121,7 +148,8 @@ fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Dur
     let all = stdout + &stderr;
     let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
     let output = lines[lines.len().saturating_sub(40)..].join("\n");
-    Check { name, ok: status.success(), output }
+    let start = output.ceil_char_boundary(output.len().saturating_sub(LIMIT));
+    Check { name, ok: status.success(), output: output[start..].to_string() }
 }
 
 /// Sprawdzenia przed wdrożeniem lub wysyłką, które Ty uruchomiłeś: brakujące paczki instalujemy,
@@ -139,6 +167,10 @@ pub fn before_deploy(folder: &Path) -> Vec<Check> {
 
 /// Wszystkie sprawdzenia projektu, do pierwszego błędu.
 pub fn all(folder: &Path) -> Vec<Check> {
+    run_checks(folder, &AtomicBool::new(false))
+}
+
+fn run_checks(folder: &Path, cancelled: &AtomicBool) -> Vec<Check> {
     let now = scripts(folder);
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
     let mut commands: Vec<(&str, Vec<&str>)> = ["typecheck", "lint", "test", "build"]
@@ -151,7 +183,7 @@ pub fn all(folder: &Path) -> Vec<Check> {
     }
     let mut checks = Vec::new();
     for (program, args) in commands {
-        let check = run(folder, program, &args, true, Duration::from_secs(300));
+        let check = run_command(folder, program, &args, true, Duration::from_secs(300), false, cancelled);
         let ok = check.ok;
         checks.push(check);
         // po pierwszym błędzie reszta tylko wydłuża czekanie
@@ -163,7 +195,7 @@ pub fn all(folder: &Path) -> Vec<Check> {
 }
 
 /// `before` to skrypty sprzed pracy agenta: gdy je zmienił, koordo ich sam nie uruchamia.
-pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value>) -> Report {
+pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value>, cancelled: &AtomicBool) -> Report {
     let mut files = Vec::new();
     // czas pliku bywa o kilkanaście ms w tyle za zegarem
     changed(folder, folder, since - Duration::from_millis(100), &mut files);
@@ -174,6 +206,14 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
         return report;
     }
     let now = scripts(folder);
+    if before.is_none() && now.is_object() {
+        report.note = Some(engine::tr(
+            "Missing script snapshot. Check package.json and run the project manually.",
+            "Brakuje kopii skryptów. Sprawdź package.json i uruchom projekt ręcznie.",
+            "Falta la copia de los scripts. Revisa package.json y ejecuta el proyecto manualmente.",
+        ).into());
+        return report;
+    }
     if before.is_some_and(|before| before != now) {
         let note = engine::tr(
             "The agent changed the scripts in package.json, so I will not run them myself. Look them over; checks come back once you run the project.",
@@ -191,7 +231,7 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
         report.note = Some(note.into());
         return report;
     }
-    report.checks = all(folder);
+    report.checks = run_checks(folder, cancelled);
     report
 }
 
@@ -200,16 +240,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_checks_stop_at_failure_and_recover_after_fix() {
+        let dir = std::env::temp_dir().join(format!("koordo-ci-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"test":"node test.cjs","build":"node build.cjs"}}"#).unwrap();
+        std::fs::write(dir.join("build.cjs"), "require('fs').writeFileSync('built', 'ok')").unwrap();
+        let check = || verify(&dir, SystemTime::UNIX_EPOCH + Duration::from_secs(1), Some(scripts(&dir)), &AtomicBool::new(false));
+        std::fs::write(dir.join("test.cjs"), "process.exit(1)").unwrap();
+        let failed = check();
+        assert_eq!(failed.checks.len(), 1);
+        assert!(!failed.checks[0].ok && !dir.join("built").exists());
+        std::fs::write(dir.join("test.cjs"), "process.exit(0)").unwrap();
+        let fixed = check();
+        assert_eq!(fixed.checks.len(), 2);
+        assert!(fixed.checks.iter().all(|c| c.ok) && dir.join("built").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn limits_large_check_logs() {
+        let result = run(Path::new("."), "node", &["-e", "console.log('x'.repeat(200000)+'END')"], true, Duration::from_secs(10));
+        assert!(result.ok && result.output.ends_with("END"));
+        assert!(result.output.len() <= 65536);
+    }
+
+    #[test]
+    fn cancelled_checks_do_not_start() {
+        let cancelled = AtomicBool::new(true);
+        let result = run_command(Path::new("."), "node", &["-e", "process.exit(0)"], true, Duration::from_secs(5), false, &cancelled);
+        assert!(!result.ok);
+    }
+
+    #[test]
+    fn stops_running_check() {
+        let cancelled = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                cancelled.store(true, Ordering::Relaxed);
+            });
+            let start = Instant::now();
+            let result = run_command(Path::new("."), "node", &["-e", "setTimeout(()=>{},10000)"], true, Duration::from_secs(7), false, &cancelled);
+            assert!(!result.ok && start.elapsed() < Duration::from_secs(6));
+            assert_eq!(result.output, engine::tr("Stopped.", "Zatrzymano.", "Detenido."));
+        });
+    }
+
+    #[test]
     fn finds_changes_and_refuses_new_scripts() {
         let dir = std::env::temp_dir().join(format!("koordo-check-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("node_modules")).unwrap();
         std::fs::write(dir.join("stary.js"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let since = SystemTime::now();
-        assert!(verify(&dir, since, None).files.is_empty());
+        assert!(verify(&dir, since, None, &AtomicBool::new(false)).files.is_empty());
         std::fs::write(dir.join("node_modules/paczka.js"), "x").unwrap();
         std::fs::write(dir.join("package.json"), r#"{"scripts":{"build":"node zle.js"}}"#).unwrap();
-        let report = verify(&dir, since, Some(serde_json::Value::Null));
+        let restored = verify(&dir, since, None, &AtomicBool::new(false));
+        assert!(restored.checks.is_empty() && restored.note.is_some());
+        let report = verify(&dir, since, Some(serde_json::Value::Null), &AtomicBool::new(false));
         assert_eq!(report.files, ["package.json"]);
         assert!(report.checks.is_empty() && report.note.is_some());
         let _ = std::fs::remove_dir_all(&dir);

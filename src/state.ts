@@ -116,6 +116,7 @@ export type Chat = { live?: string;
   left?: number;
   /** ostatnia odpowiedź, czyli treść raportu */
   said?: string;
+  failed?: boolean;
   ordered?: boolean;
   /** praca programisty, którą po zakończeniu sprawdza koordo i recenzent */
   job?: Job;
@@ -146,7 +147,7 @@ export type Project = { config: Config; channel: string; posts: Post[]; notes: N
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job };
   /** praca równoległa w toku: od kiedy liczyć zmiany i co już skończone */
-  batch?: { id: number; since: number; run: number; jobs: Job[] };
+  batch?: { id: number; since: number; run: number; failed?: boolean; jobs: Job[] };
   /** recenzja czekająca, aż wybierzesz jej głębokość (tryb „pytaj”) */
   asking?: Order;
   /** przed recenzją koordo pyta, zamiast puszczać ją samo */
@@ -295,8 +296,9 @@ export function restore(project: Project, saved: Saved | undefined): Project {
   const queue = [...cut, ...(saved.queue ?? [])];
   const ci = saved.ci && { ...saved.ci, restored: true };
   const kept: Project = { ...back, queue, checking: saved.checking, merge: saved.merge, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
-  if (!queue.length && !saved.checking && !saved.batch) return kept;
+  if (!queue.length && !saved.checking && !saved.batch && saved.merge === undefined) return kept;
   const waiting = [...new Set(queue.map((o) => o.to))];
+  if (saved.merge !== undefined) waiting.push(t('task branch', 'gałąź zadania', 'rama de tarea'));
   if (saved.checking) waiting.push(t('checks', 'sprawdzenia', 'comprobaciones'));
   return pause(kept, waiting, Date.now());
 }
@@ -369,7 +371,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -981,13 +983,13 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       case 'done': {
         let next = update({ run: undefined, steps: [], live: undefined, job: undefined, worktree: undefined, orderPost: undefined });
         const { job } = chat;
-        const good = !chat.said?.startsWith(errorSaid(''));
+        const good = !chat.failed;
         const began = job?.since ?? chat.started;
         if (job?.batch && !job.review) {
           // zmiany liczymy od pierwszego z nich, także gdy skończył błędem i nie ma czego zgłaszać
           const pool = next.batch;
           const first = !pool || began < pool.since;
-          next = { ...next, batch: { id: job.batch, since: first ? began : pool.since, run: first ? event.run : pool.run, jobs: [...(pool?.jobs ?? []), ...(good ? [{ ...job, said: chat.said }] : [])] } };
+          next = { ...next, batch: { id: job.batch, since: first ? began : pool.since, run: first ? event.run : pool.run, failed: pool?.failed || !good, jobs: [...(pool?.jobs ?? []), ...(good ? [{ ...job, said: chat.said }] : [])] } };
           if (good) return settle(next);
         }
         if (job && good) {
@@ -1052,7 +1054,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       }
       case 'error':
 {
-        const failed = say(update({ said: errorSaid(event.data), ...(LOST_SESSION.test(event.data) && { session: undefined }) }), 'koordo', RED, `${name}: ${event.data}`, now);
+        const failed = say(update({ failed: true, said: errorSaid(event.data), ...(LOST_SESSION.test(event.data) && { session: undefined }) }), 'koordo', RED, `${name}: ${event.data}`, now);
         if (chat.last) failed.posts[failed.posts.length - 1].retry = resumeOrder(chat);
         return failed;
       }
@@ -1070,7 +1072,7 @@ export function held(project: Project, order: Order): boolean {
   if (order.job || order.report || !role || !isRole(role, 'programmer')) return false;
   // zlecenia z tej samej paczki nie czekają na siebie; wszystko inne czeka, aż paczka przejdzie
   const other = (job?: Job) => !!job && (!order.batch || job.batch !== order.batch);
-  if (project.merge) return true;
+  if (project.merge !== undefined) return true;
   if (project.batch && project.batch.id !== order.batch) return true;
   if (!order.batch && project.queue.some((o) => o !== order && !!o.batch && !o.job)) return true;
   return !!project.checking || !!project.asking || Object.values(project.chats).some((c) => c.run !== undefined && other(c.job)) || project.queue.some((o) => other(o.job));
@@ -1084,6 +1086,11 @@ export function settle(project: Project): Project {
   if (busy) return project;
   const { jobs } = pool;
   const next = { ...project, batch: undefined };
+  if (pool.failed) return say({ ...next, ready: undefined, merge: undefined }, 'koordo', RED, t(
+    'Incomplete task. An agent failed. Review the changes before retrying.',
+    'Niepełne zadanie. Jeden z agentów zgłosił błąd. Sprawdź zmiany przed ponowieniem.',
+    'Tarea incompleta. Falló un agente. Revisa los cambios antes de volver a intentarlo.',
+  ), Date.now());
   if (!jobs.length) return next;
   const last = jobs.at(-1)!;
   const all = (pick: (job: Job) => string) => (jobs.length > 1 ? jobs.map((job) => `${job.author}: ${pick(job)}`).join('\n\n') : pick(last));
@@ -1127,6 +1134,13 @@ const finish = (project: Project, job: Job): Project => {
   return job.note ? { ...project, notes: project.notes.map((n) => (ids.includes(n.id) ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n)) } : project;
 };
 
+function unverified(project: Project, job: Job, now: number, reason: string): Project {
+  const text = t('Unverified', 'Nie zweryfikowano', 'Sin verificar') + ' — ' + reason;
+  const next = say({ ...project, ready: undefined, merge: undefined }, 'koordo', YELLOW, text, now);
+  if (job.boss) next.queue = [...next.queue, { from: job.author, to: job.boss, text: report(job.author, text), left: job.left, report: true }];
+  return attachReport(next, { status: 'skip', automatedOnly: true, task: job.task.slice(0, 140), round: job.round, findings: {}, checks: [] });
+}
+
 /** Praca przeszła: podsumowanie dla Ciebie i raport do tego, kto zlecał. */
 const passed = (project: Project, job: Job, marks: string, now: number, remarks = ''): Project => {
   const head = remarks ? `${marks}\n\n${t('Reviewer notes (not blocking):', 'Uwagi recenzenta (nie blokują):', 'Notas del revisor (no bloquean):')}\n${remarks}` : marks;
@@ -1145,11 +1159,12 @@ function attachReport(project: Project, review: ReviewReport, worktree?: Worktre
 export function checked(project: Project, run: number, result: Verified, now: number): Project {
   if (project.checking?.run !== run) return project;
   const { job } = project.checking;
-  const next = { ...project, checking: undefined };
+  const next: Project = { ...project, checking: undefined, ready: undefined };
+  if (result.note && !result.checks.length) return unverified(next, job, now, result.note);
   // bez zmian w plikach nie ma czego sprawdzać
   if (!result.files.length) {
     // pusty branch zadania też trzeba sprzątnąć
-    next.merge = job.task.split('\n')[0];
+    next.merge = '';
     if (!job.boss) return next;
     return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text: report(job.author, job.said || t('Finished without changing any files.', 'Koniec pracy bez zmian w plikach.', 'Terminó sin cambiar ningún archivo.')), left: job.left, report: true }] };
   }
@@ -1165,7 +1180,8 @@ export function checked(project: Project, run: number, result: Verified, now: nu
     });
   }
   const reviewer = project.config.agents.find((a) => isRole(a.role, 'reviewer') && a.name !== job.author);
-  if (!reviewer) return passed(noted, job, marks || t('The project has no checks and the team has no reviewer.', 'Brak sprawdzeń w projekcie i brak recenzenta.', 'El proyecto no tiene comprobaciones y el equipo no tiene revisor.'), now);
+  if (!reviewer) return marks ? passed(noted, job, marks, now) : unverified(noted, job, now,
+    t('No checks or reviewer.', 'Brak sprawdzeń i recenzenta.', 'Sin comprobaciones ni revisor.'));
   const list = result.files.map((f) => `- ${f}`).join('\n');
   const unsent = (project.commits ?? []).map((c) => `- ${c.text}`).join('\n');
   const text = t(
@@ -1194,6 +1210,8 @@ export function decide(project: Project, choice: ReviewChoice, now: number): Pro
   if (!order?.job) return project;
   const next = { ...project, asking: undefined };
   const job = order.job;
+  if (choice === 'skip' && !job.checks?.length) return unverified(next, job, now,
+    t('No checks, review skipped.', 'Brak sprawdzeń, recenzja pominięta.', 'Sin comprobaciones, revisión omitida.'));
   if (choice === 'skip') return passed(next, job, [job.marks, t('review skipped', 'recenzja pominięta', 'revisión omitida')].filter(Boolean).join(' '), now);
   const light = choice === 'light';
   return { ...next, queue: [...next.queue, sized({ ...order, job: { ...job, light } }, light)] };
@@ -1261,7 +1279,7 @@ export function stopAll(project: Project, now: number): Project {
   );
   const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0) + (project.paused ? project.queue.length : 0);
   const posts = project.paused ? project.posts.map((p) => (p.resume ? { ...p, resume: undefined } : p)) : project.posts;
-  const next = { ...project, posts, chats, queue: [], paused: undefined, checking: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
+  const next = { ...project, posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki', 'Mensajes en cola cancelados')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano', 'Parado')}: ${stopped}.${note}`, now) : next;
