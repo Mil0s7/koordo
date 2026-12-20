@@ -63,6 +63,23 @@
 - Tells you when a new version is out. On Windows one click installs it and restarts the app; on macOS and Linux it opens the release page.
 - Tells you when an agent CLI has an update and runs it for you.
 
+## Shared project memory
+
+In the desktop sidebar, expand **Memory Keeper** below the channels and choose **Enable here**. This setting starts off for each project. Review the project folder first. Koordo reads and updates Markdown files there and sends short excerpts to the configured agents. This adds prompt tokens without a separate AI call.
+
+| Channel | File | What is shared |
+| --- | --- | --- |
+| General | STATUS.md | Latest verified task titles after the Git step succeeds, plus a preview of existing status when no summary exists. The conversation stays in Koordo. |
+| Ideas | IDEAS.md | Markdown checklists. |
+| Build | PROGRESS.md | Tasks as checkboxes and verified work in a progress table. |
+| Decisions | DECISIONS.md | Open questions as checklist items and answers in a decision table. Only answered decisions enter agent context. |
+
+Koordo also reads AGENTS.md and creates a short index if it is missing. Existing instructions stay untouched. Coordinators receive recent ideas too. Reviewers receive a shorter task list.
+
+Memory Keeper checks files when the app regains focus and every ten seconds while the project is idle. After a conflict, review the files and channels before retrying or discarding conflicting channel edits. Each file is saved separately. Use regular UTF-8 files up to 1 MiB each.
+
+Disabling sync leaves files and imported notes in place. Koordo skips new files marked `<!-- koordo:memory -->` during automatic Git staging. Existing project files remain subject to normal Git and deployment rules. Review them before sharing.
+
 ## Work from your phone or another computer
 
 Click the phone icon, choose **Locally** and scan the QR code on the same trusted Wi-Fi. Koordo generates a self-signed HTTPS certificate for each session. Before proceeding, compare the full SHA-256 certificate fingerprint shown by your browser with the one in Koordo. If your device cannot display it or it differs, do not connect. Never install a root certificate for this feature. The computer must stay on with Koordo open.

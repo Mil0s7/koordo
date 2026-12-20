@@ -1,6 +1,7 @@
 // Cała logika okna bez Reacta, żeby dała się testować: `node --test src/state.test.ts`.
 
 import { t } from './i18n.ts';
+import { mergedMemory, type Memory } from './memory.ts';
 import { instructions, readProgress, topics, type Findings, type ReviewReport } from './reviewReport.ts';
 
 export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'cursor' | 'ollama' | 'llamacpp';
@@ -96,7 +97,7 @@ export type Post = { asked?: string[]; author: string; color: string; text: stri
 export type Reply = { author: string; text: string };
 /** Rzecz odłożona na kanał: pomysł, zadanie albo pytanie do Ciebie. */
 export type Kind = 'idea' | 'task' | 'decision';
-export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean };
+export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean; verified?: boolean; fileAnswer?: boolean };
 export type Chat = { live?: string;
   lastProgressAt?: number;
   lastCommentAt?: number;
@@ -139,7 +140,7 @@ export type Order = { from: string; to: string; text: string; left: number; repo
   role?: string; batch?: number;
   /** wznowiona po przerwaniu: ma już dopisek „kontynuuj” i jest na czacie */
   resumed?: boolean };
-export type Project = { config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
+export type Project = { memory?: Memory; config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** po ponownym uruchomieniu nic nie rusza samo, dopóki nie klikniesz „Wznów” */
   paused?: boolean;
   /** zadanie się skończyło i jego branch czeka na scalenie; wartość to opis commita */
@@ -170,7 +171,7 @@ export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, st
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order>;
   /** karta recenzji czekająca na Twój wybór */
-  asking?: Order } & Partial<Pick<Project, 'merge' | 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
+  asking?: Order } & Partial<Pick<Project, 'memory' | 'merge' | 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
 export type History = Record<string, Saved>;
 export type AgentEvent =
   | { run: number; kind: 'worktree'; data: Worktree }
@@ -183,7 +184,7 @@ export type Usage = { tool: Tool; limits: Limit[] };
 
 /** To, co przeglądarka potrzebuje, żeby narysować to samo okno co na komputerze. */
 // ponytail: cały stan co zmianę; wysyłać różnice, gdyby telefon zaczął zwalniać
-export const mirror = (state: State, posts = 100, chars = Infinity): State => ({ ...state, projects: state.projects.map((p) => ({ ...p, posts: p.posts.slice(-posts).map((x) => (x.text.length > chars ? { ...x, text: x.text.slice(0, chars), steps: undefined } : x)) })) });
+export const mirror = (state: State, posts = 100, chars = Infinity): State => ({ ...state, projects: state.projects.map((p) => ({ ...p, memory: undefined, posts: p.posts.slice(-posts).map((x) => (x.text.length > chars ? { ...x, text: x.text.slice(0, chars), steps: undefined } : x)) })) });
 
 /** Migawka dla kanału Supabase: jedna wiadomość ma limit, więc w razie potrzeby ubywa historii. */
 // ponytail: bardzo duża liczba projektów i tak się nie zmieści; dzielić na części, gdy ktoś to zgłosi
@@ -295,7 +296,7 @@ export function restore(project: Project, saved: Saved | undefined): Project {
   const cut = Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).map(([, order]) => order);
   const queue = [...cut, ...(saved.queue ?? [])];
   const ci = saved.ci && { ...saved.ci, restored: true };
-  const kept: Project = { ...back, queue, checking: saved.checking, merge: saved.merge, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
+  const kept: Project = { ...back, memory: saved.memory, queue, checking: saved.checking, merge: saved.merge, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
   if (!queue.length && !saved.checking && !saved.batch && saved.merge === undefined) return kept;
   const waiting = [...new Set(queue.map((o) => o.to))];
   if (saved.merge !== undefined) waiting.push(t('task branch', 'gałąź zadania', 'rama de tarea'));
@@ -371,7 +372,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -774,7 +775,7 @@ const leads = (config: Config, name: string) => {
   return !!role && role === config.roles[0]?.name;
 };
 
-/** Po tym zdaniu engine.rs poznaje, że agent ma nie dostać narzędzi do pisania. */
+/** Zdanie dla modelu. O samych uprawnieniach decyduje `readOnly`. */
 export const handsOff = () => t('You do not write files', 'Nie piszesz plików', 'Tú no escribes archivos');
 
 const ROLES = { coordinator: /^(coordinator|koordynator|coordinador)$/i, programmer: /^(programmer|programista|programador)$/i, reviewer: /^(reviewer|recenzent|revisor)$/i };
@@ -848,16 +849,26 @@ const publicValues = () =>
     'Un valor público de configuración (una clave como NEXT_PUBLIC_*, VITE_*, un DSN de Sentry) va en .env.local y en .env.example solo su nombre, nunca fijo en el código. Los secretos (service_role, claves secretas) nunca van al repositorio. La app avisa al usuario tras un push de qué claves de .env le faltan a la compilación de GitHub.',
   );
 
+/**
+ * Przy Programiście w zespole dowodzący i recenzent nie dostają narzędzi do pisania.
+ * Sama recenzja jest bez pisania zawsze, także gdy Programista zniknął w międzyczasie z zespołu.
+ */
+export function readOnly(config: Config, name: string, job?: Job): boolean {
+  if (job?.review) return true;
+  const role = config.agents.find((a) => a.name === name)?.role ?? '';
+  return (isRole(role, 'reviewer') || leads(config, name)) && config.agents.some((a) => a.name !== name && isRole(a.role, 'programmer'));
+}
+
 /** Dopisek do instrukcji dowodzącego: kogo ma i jak mu zlecać. */
 export function briefing(config: Config, name: string): string {
   const team = config.agents.filter((a) => a.name !== name);
   const role = config.agents.find((a) => a.name === name)?.role ?? '';
-  const programmer = team.some((a) => isRole(a.role, 'programmer'));
-  if (isRole(role, 'reviewer') && programmer) return `\n\n${handsOff()}${t(': you only read and judge.', ': tylko czytasz i oceniasz.', ': tú solo lees y valoras.')}`;
+  const noWrites = readOnly(config, name);
+  if (isRole(role, 'reviewer') && noWrites) return `\n\n${handsOff()}${t(': you only read and judge.', ': tylko czytasz i oceniasz.', ': tú solo lees y valoras.')}`;
   if (!leads(config, name) || !team.length) return '';
   const list = team.map((a) => `- ${a.name} (${a.role || t('no role', 'bez roli', 'sin rol')}, ${a.tool}${['opencode', 'ollama', 'llamacpp'].includes(a.tool) ? t(', cannot run commands', ', nie uruchamia poleceń', ', no puede ejecutar comandos') : ''})`).join('\n');
   // z Programistą w zespole dowodzący traci narzędzia do pisania (engine.rs), bo sama prośba nie wystarczała
-  const work = programmer
+  const work = noWrites
     ? handsOff() +
       t(
         ', not even through commands: hand every code change, however small, to the Programmer, even if you wrote code yourself earlier in this conversation. After the Programmer finishes, the app runs the checks and the review itself, so do not order them. Answer questions yourself.',
@@ -873,6 +884,41 @@ export function briefing(config: Config, name: string): string {
   const hand = many.length > 1 ? `${together()}\n${manyBlock(many)}` : `${how}\n${orderBlock(t('a name from the list', 'nazwa z listy', 'un nombre de la lista'))}`;
   return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}\n${atAgent()}\n${publicValues()}`;
 }
+
+/** Wszystko, co polecenie `send` w main.rs dostaje o jednym uruchomieniu agenta. */
+export function sendArgs(p: Project, agent: Agent, text: string, { run, session, job, order, images = [], reply }: { run: number; session?: string; job?: Job; order?: Order; images?: string[]; reply?: Reply }) {
+  const { config } = p;
+  // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
+  const mine = !order || !!order.mine;
+  const withoutBrowser = order?.withoutBrowser;
+  const recovery = withoutBrowser ? t(
+    ' Continue without a browser. Do not retry the blocked operation. Check files statically and report any unverified behavior.',
+    ' Kontynuuj bez przeglądarki. Nie ponawiaj zablokowanej operacji. Sprawdź pliki statycznie i zgłoś, czego nie udało się potwierdzić.',
+    ' Continúa sin navegador. No repitas la operación bloqueada. Revisa los archivos estáticamente e indica qué quedó sin verificar.',
+  ) : '';
+  return {
+    run, folder: config.folder, agent, session,
+    readOnly: readOnly(config, agent.name, job),
+    instructions: (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + briefing(config, agent.name) + recovery,
+    prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + remind(config, agent.name),
+    mcp: withoutBrowser ? [...config.mcp, '!browser'] : config.mcp,
+    dirs: mentionedFolders(p.posts, mine ? text : ''),
+  };
+}
+
+/** Koniec scalania gałęzi zadania. Wynik innego scalenia niż oczekiwane niczego nie zmienia. */
+export function merged(project: Project, merge: string, { said, error }: { said?: string | null; error?: string }, now: number): Project {
+  if (project.merge !== merge) return project;
+  const failed = error !== undefined;
+  const text = failed ? error : said;
+  const next = text ? say(project, 'koordo', failed ? RED : MUTED, text, now) : project;
+  return mergedMemory({ ...next, merge: undefined, ready: failed ? undefined : next.ready }, !failed);
+}
+
+/** Ręczna zmiana wpisu na tablicy: przestaje być potwierdzony przez sprawdzenia. */
+const edited = (notes: Note[], id: string, change: (n: Note) => Partial<Note>) => notes.map((n) => (n.id === id ? { ...n, ...change(n), verified: undefined } : n));
+export const ticked = (notes: Note[], id: string) => edited(notes, id, (n) => ({ done: !n.done }));
+export const movedTo = (notes: Note[], id: string, kind: Kind) => edited(notes, id, () => ({ kind }));
 
 /**
  * Przypomnienie przy samej wiadomości. W długiej rozmowie dowodzący po utracie pisania odmawiał,
@@ -1131,7 +1177,12 @@ export function track(project: Project, text: string, by: string, now: number): 
 // zrobiony pomysł przechodzi do #budowa dopiero teraz, razem z oznaczeniem „zrobione”
 const finish = (project: Project, job: Job): Project => {
   const ids = [job.note, ...(job.notes ?? [])];
-  return job.note ? { ...project, notes: project.notes.map((n) => (ids.includes(n.id) ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n)) } : project;
+  if (!job.note) return project;
+  const pending = [...new Set(ids.filter((id): id is string => !!id))];
+  return { ...project,
+    memory: project.memory?.enabled ? { ...project.memory, pending } : project.memory,
+    notes: project.notes.map(n => pending.includes(n.id) ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n),
+  };
 };
 
 function unverified(project: Project, job: Job, now: number, reason: string): Project {
@@ -1279,7 +1330,7 @@ export function stopAll(project: Project, now: number): Project {
   );
   const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0) + (project.paused ? project.queue.length : 0);
   const posts = project.paused ? project.posts.map((p) => (p.resume ? { ...p, resume: undefined } : p)) : project.posts;
-  const next = { ...project, posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
+  const next = { ...mergedMemory(project, false), posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki', 'Mensajes en cola cancelados')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano', 'Parado')}: ${stopped}.${note}`, now) : next;

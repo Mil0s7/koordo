@@ -8,6 +8,7 @@ mod cloud;
 mod drop;
 mod engine;
 mod lan;
+mod memory;
 mod publish;
 mod railway;
 mod sentry;
@@ -836,6 +837,35 @@ mod tests {
     }
 
     #[test]
+    fn limits_of_an_agent() {
+        use crate::engine::Tool;
+        assert_eq!(super::limits(Tool::OpenCode, false, "pisz"), (false, true));
+        for tool in [Tool::OpenCode, Tool::Ollama, Tool::LlamaCpp, Tool::Claude] {
+            assert_eq!(super::limits(tool, true, "pisz"), (true, false));
+            assert_eq!(super::limits(tool, false, "Nie piszesz plików."), (true, false));
+        }
+        assert_eq!(super::limits(Tool::Claude, false, "pisz"), (false, false));
+    }
+
+    #[test]
+    fn swapped_scripts_do_not_start_the_server() {
+        let dir = std::env::temp_dir().join(format!("koordo-serve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |script: &str| std::fs::write(dir.join("package.json"), format!(r#"{{"scripts":{{"dev":"{script}"}}}}"#)).unwrap();
+        write("vite");
+        let accepted = crate::check::scripts(&dir);
+        let started = || {
+            let mut ran = false;
+            super::serve_unchanged(&accepted, &dir, |_| ran = true);
+            ran
+        };
+        assert!(started());
+        write("node zle.js");
+        assert!(!started());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn images() {
         let dir = std::env::temp_dir().join("koordo-obrazy");
         std::fs::create_dir_all(&dir).unwrap();
@@ -943,6 +973,22 @@ fn wants_server(text: &str) -> bool {
     engine::blocks(text).iter().any(|v| v["uruchom"] == true)
 }
 
+/// Czy agent jest bez prawa zapisu i czy program usuwa pliki na jego prośbę.
+/// Zdanie w instrukcji własnej roli może tylko odebrać pisanie, nigdy go nie przywraca.
+fn limits(tool: engine::Tool, read_only: bool, instructions: &str) -> (bool, bool) {
+    let read_only = read_only || engine::hands_off(instructions);
+    // tylko OpenCode nie umie sam usuwać; rola bez pisania plików nie usuwa wcale
+    let removes = matches!(tool, engine::Tool::OpenCode | engine::Tool::Ollama | engine::Tool::LlamaCpp) && !read_only;
+    (read_only, removes)
+}
+
+/// Agent nie uruchomi w ten sposób skryptów, które sam podmienił.
+fn serve_unchanged(accepted: &serde_json::Value, folder: &Path, start: impl FnOnce(&Path)) {
+    if *accepted == check::scripts(folder) {
+        start(folder);
+    }
+}
+
 #[tauri::command(async)]
 fn send(
     app: tauri::AppHandle,
@@ -953,6 +999,7 @@ fn send(
     run: u64,
     folder: PathBuf,
     agent: Agent,
+    read_only: bool,
     instructions: String,
     prompt: String,
     session: Option<String>,
@@ -978,8 +1025,7 @@ fn send(
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
     let project = folder.clone();
-    // tylko OpenCode nie umie sam usuwać; rola bez pisania plików nie usuwa wcale
-    let removes = matches!(agent.tool, engine::Tool::OpenCode | engine::Tool::Ollama | engine::Tool::LlamaCpp) && !engine::hands_off(&instructions);
+    let (read_only, removes) = limits(agent.tool, read_only, &instructions);
     let baseline = held.get(&folder).unwrap_or_else(|| check::scripts(&folder));
     let accepted = baseline.clone();
     held.keep(&folder, &baseline);
@@ -999,11 +1045,7 @@ fn send(
         }
         if matches!(&event, Event::Text(text) if wants_server(text)) {
             // brak skryptu widać w sekcji „Projekt” (nie ma tam wiersza), więc błąd można pominąć
-            // agent nie uruchomi w ten sposób skryptów, które sam podmienił
-            let swapped = accepted != check::scripts(&project);
-            if !swapped {
-                let _ = handle.state::<Servers>().start(&project);
-            }
+            serve_unchanged(&accepted, &project, |folder| drop(handle.state::<Servers>().start(folder)));
         }
         if event == Event::Done {
             if let Ok(mut running) = handle.state::<Runs>().0.lock() {
@@ -1018,8 +1060,8 @@ fn send(
     if let Ok(mut all) = before.0.lock() {
         all.insert(run, baseline);
     }
-    trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
-    let process = engine::start(&folder, &agent, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
+    trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
+    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
     running.insert(run, process);
     Ok(())
 }
@@ -1164,7 +1206,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_migrate, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![memory::project_memory, load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_migrate, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

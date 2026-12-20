@@ -308,8 +308,59 @@ test('dowodzący z programistą nie pisze sam', () => {
   assert.equal(s.briefing(config, 'Koder'), '');
   assert.match(s.remind(config, 'Szef'), /"komu":"Koder"/);
   assert.equal(s.remind(config, 'Koder'), '');
+  assert.deepEqual(['Szef', 'Koder'].map((name) => s.readOnly(config, name)), [true, false]);
   const alone = { ...config, agents: [config.agents[0], agent('Rec', 'Recenzent')] };
   assert.ok(!s.briefing(alone, 'Szef').includes(s.handsOff()));
+  assert.ok(!s.readOnly(alone, 'Szef'));
+});
+
+test('uruchomienie agenta: prawo zapisu, foldery i przeglądarka', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const [szef, koder, rec] = [agent('Szef', 'Koordynator'), agent('Koder', 'Programista'), agent('Rec', 'Recenzent')];
+  const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: `rola ${name}` }));
+  const team = (...agents: s.Agent[]) => s.newProject({ folder: 'p', mcp: ['x'], roles, agents });
+  const all = team(szef, koder, rec);
+  assert.deepEqual([szef, koder, rec].map((a) => s.sendArgs(all, a, 'zrób', { run: 1 }).readOnly), [true, false, true]);
+  const review = { task: 'x', author: 'Koder', left: 0, round: 0, review: true };
+  assert.equal(s.sendArgs(team(szef, rec), rec, 'oceń', { run: 1 }).readOnly, false);
+  assert.equal(s.sendArgs(team(szef, rec), rec, 'oceń', { run: 1, job: review }).readOnly, true, 'recenzja bez programisty w zespole');
+
+  const order = { from: 'Szef', to: 'Koder', text: '', left: 0 };
+  const path = 'zobacz "C:/inny folder"';
+  const mine = s.sendArgs(all, koder, path, { run: 4, session: 'sesja' });
+  assert.deepEqual([mine.run, mine.folder, mine.session, mine.agent, mine.mcp], [4, 'p', 'sesja', koder, ['x']]);
+  assert.match(mine.instructions, /^rola Programista/);
+  assert.deepEqual(mine.dirs, ['C:/inny folder']);
+  const ordered = s.sendArgs(all, koder, path, { run: 4, order: { ...order, withoutBrowser: true } });
+  assert.deepEqual(ordered.dirs, [], 'zlecenie agenta nie otwiera folderów');
+  assert.deepEqual(ordered.mcp, ['x', '!browser']);
+  assert.match(ordered.instructions, /bez przeglądarki/);
+});
+
+test('nieudane scalenie nie zapisuje pracy jako gotowej', () => {
+  const config = { folder: 'p', agents: [], roles: [], mcp: [] };
+  const project: s.Project = { ...s.newProject(config), merge: 'Add x', ready: ['github'], memory: { enabled: true, links: [], pending: ['a'] },
+    notes: [{ id: 'a', kind: 'task', text: 'Zadanie', by: 'Szef', done: true }] };
+  const failed = s.merged(project, 'Add x', { error: 'konflikt' }, 0);
+  assert.deepEqual([failed.merge, failed.ready, failed.notes[0].done, failed.notes[0].verified, failed.memory?.summary], [undefined, undefined, false, false, undefined]);
+  assert.deepEqual([failed.posts.at(-1)?.text, failed.posts.at(-1)?.color], ['konflikt', s.RED]);
+  const good = s.merged(project, 'Add x', { said: null }, 0);
+  assert.deepEqual([good.merge, good.ready, good.notes[0].done, good.notes[0].verified, good.memory?.summary], [undefined, ['github'], true, true, 'Zadanie']);
+  assert.equal(good.posts.length, project.posts.length);
+  assert.equal(s.merged(project, 'inne', { said: 'ok' }, 0), project, 'wynik innego scalenia');
+});
+
+test('ręczna zmiana wpisu zdejmuje potwierdzenie, reszta zostaje', () => {
+  const notes: s.Note[] = ['a', 'b'].map((id) => ({ id, kind: 'task', text: id, by: 'x', done: true, verified: true }));
+  const back = s.ticked(notes, 'a');
+  assert.deepEqual([back[0].done, back[0].verified, back[1]], [false, undefined, notes[1]]);
+  const idea = s.movedTo(notes, 'a', 'idea');
+  assert.deepEqual([idea[0].kind, idea[0].verified, idea[1]], ['idea', undefined, notes[1]]);
+});
+
+test('pamięć projektu nie trafia na telefon', () => {
+  const project = { ...s.newProject({ folder: 'p', agents: [], roles: [], mcp: [] }), memory: { enabled: true, links: [], summary: 'prywatne' } };
+  assert.ok(!JSON.stringify(s.mirror({ projects: [project], current: 0 })).includes('prywatne'));
 });
 
 test('praca programisty przechodzi sprawdzenia i recenzję', () => {
@@ -317,6 +368,7 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: '' }));
   const config = { folder: 'p', mcp: [], roles, agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista'), agent('Rec', 'Recenzent')] };
   assert.ok(s.briefing(config, 'Rec').includes(s.handsOff()));
+  assert.ok(s.readOnly(config, 'Rec'));
   const job = { task: 'zbuduj', author: 'Koder', boss: 'Szef', left: 2, round: 0 };
   const finish = (project: s.Project, name: string, work: s.Job, said: string) =>
     s.applyEvent({ current: 0, projects: [{ ...project, chats: { [name]: { run: 7, steps: [], started: 5, job: work, said } } }] }, { run: 7, kind: 'done' }, 0).projects[0];
@@ -325,6 +377,7 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   const done = finish(s.newProject(config), 'Koder', job, 'Gotowe.');
   assert.deepEqual([done.queue.length, done.checking?.since], [0, 5]);
   assert.equal(s.checked(s.stopAll(done, 0), 7, result(true), 0).queue.length, 0, 'po stopie nic nie rusza');
+  assert.equal(s.checked(done, 6, result(true), 0), done, 'wynik starszego sprawdzenia nie kończy nowego');
 
   const restoredMerge = s.restore(s.newProject(config), s.remember({}, [{ ...done, checking: undefined, merge: 'pending' }]).p);
   assert.ok(restoredMerge.paused);

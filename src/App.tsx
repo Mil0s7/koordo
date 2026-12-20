@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ProjectMemory } from './ProjectMemory.tsx';
+import { contextFor, readMemory } from './memory.ts';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { WhatsNew } from './WhatsNew.tsx';
 import { Avatar, Chat } from './Chat.tsx';
@@ -244,7 +246,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -301,7 +303,6 @@ export function App() {
     // lekka recenzja: niski wysiłek, o ile model go zna
     if (job?.review && job.light && s.effortsFor(accounts, agent.tool, agent.model).includes('low')) agent = { ...agent, effort: 'low' };
     trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, review: !!job?.review, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
-    const instructions = (p.config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + s.briefing(p.config, agent.name);
     update(folder, (now) => {
       let next = { ...now, queue: now.queue.filter((o) => o !== order) };
       let work = job;
@@ -321,20 +322,15 @@ export function App() {
       const orderPost = post && order && post[0] !== s.ME ? next.posts.length - 1 : undefined;
       return { ...next, ready: work ? undefined : next.ready, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
     });
-    // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
-    const mine = !order || !!order.mine;
-    const dirs = s.mentionedFolders(p.posts, mine ? text : '');
-    const withoutBrowser = order?.withoutBrowser;
-    const mcp = withoutBrowser ? [...p.config.mcp, '!browser'] : p.config.mcp;
-    const recovery = withoutBrowser ? t(
-      ' Continue without a browser. Do not retry the blocked operation. Check files statically and report any unverified behavior.',
-      ' Kontynuuj bez przeglądarki. Nie ponawiaj zablokowanej operacji. Sprawdź pliki statycznie i zgłoś, czego nie udało się potwierdzić.',
-      ' Continúa sin navegador. No repitas la operación bloqueada. Revisa los archivos estáticamente e indica qué quedó sin verificar.',
-    ) : '';
-    const args = { run, folder, agent, instructions: instructions + recovery, prompt: s.withReply(s.withImages(mine ? s.forAgent(text) : text, images), reply) + s.remind(p.config, agent.name), session, mcp, dirs };
+    const args = s.sendArgs(p, agent, text, { run, session, job, order, images, reply });
     if (installing.current?.tool === agent.tool) pendingStarts.current.add(run);
     // zadanie programisty dostaje własny branch, zanim agent dotknie plików; poprawki i recenzja zostają na nim
     const branch = async () => {
+      if (p.memory?.enabled) {
+        const data = await readMemory(invoke, p).catch(() => undefined);
+        if (data) args.prompt += contextFor(data.docs, data.notes,
+          s.isRole(agent.role, 'reviewer') ? 'reviewer' : s.isRole(agent.role, 'programmer') ? 'programmer' : 'coordinator');
+      }
       if (!job || job.review) return;
       const note = await invoke<string | null>('task_start', { folder, task: text }).catch((error) => String(error));
       if (note) update(folder, (now) => s.say(now, 'koordo', s.YELLOW, note, Date.now()));
@@ -409,13 +405,10 @@ export function App() {
       if (Object.values(p.chats).some((c) => c.run !== undefined && c.job && !c.job.review)) continue;
       merging.current.add(folder);
       invoke<string | null>('task_finish', { folder, message: p.merge })
-        .then((said) => [s.MUTED, said] as const, (error) => [s.RED, String(error)] as const)
-        .then(([color, said]) => {
+        .then((said) => ({ said }), (error) => ({ error: String(error) }))
+        .then((result) => {
           merging.current.delete(folder);
-          update(folder, (now) => now.merge !== p.merge ? now : ({
-            ...(said ? s.say(now, 'koordo', color, said, Date.now()) : now),
-            merge: undefined, ready: color === s.RED ? undefined : now.ready,
-          }));
+          update(folder, (now) => s.merged(now, p.merge!, result, Date.now()));
         });
     }
   }, [state, update]);
@@ -1047,6 +1040,7 @@ export function App() {
             )}
           </div>
         ))}
+        {!web && state.projects.map(p => <ProjectMemory key={p.config.folder} project={p} visible={p===project} update={update} />)}
         {web && (
           <div className="me">
             <span className="account online">{(host ?? t('Guest', 'Gość', 'Invitado'))[0].toUpperCase()}</span>

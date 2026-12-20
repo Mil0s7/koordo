@@ -105,6 +105,13 @@ button:disabled { opacity: 0.45; cursor: default; }
 .wipe:hover { background: var(--hover); color: var(--text); }
 .hash { color: var(--muted); font-size: 22px; }
 .channels { z-index: 2; }
+.project-memory { margin: 12px 10px; padding: 10px 6px; border-top: 1px solid var(--line); font-size: 13px; overflow: auto; overflow-wrap: anywhere; color: var(--muted); }
+.project-memory summary { cursor: pointer; color: var(--text); }
+.project-memory summary b { float: right; }
+.project-memory strong { display: block; margin-top: 12px; }
+.project-memory p { line-height: 1.45; white-space: pre-wrap; }
+.project-memory button { margin: 6px 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--input); color: var(--strong); }
+.project-memory button:hover { background: var(--line); }
 .resize { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 1; }
 
 /* limity na dole paska projektów: pierścień i procent, reszta po najechaniu */

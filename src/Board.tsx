@@ -5,7 +5,7 @@ import type { Item, MenuState } from './Menu.tsx';
 import { Answer } from './Answer.tsx';
 import { Message } from './Chat.tsx';
 import type { Known } from './mentions.ts';
-import { agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project } from './state.ts';
+import { agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project, movedTo, ticked } from './state.ts';
 
 export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
   ideas: { kind: 'idea', empty: t('Ideas from the #general chat land here.', 'Tu trafią pomysły z rozmowy na #ogólny.', 'Aquí llegan las ideas del chat #general.') },
@@ -40,7 +40,7 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
     !!project.checking?.job.notes?.includes(note.id) ||
     !!project.batch?.jobs.some((j) => j.note === note.id) ||
     project.queue.some((o) => o.note === note.id || o.job?.note === note.id);
-  const mark = (note: Note) => change(project.notes.map((n) => (n.id === note.id ? { ...n, done: !n.done } : n)));
+  const mark = (note: Note) => change(ticked(project.notes, note.id));
   const key = JSON.stringify({
     agents: project.config.agents.map((a) => ({ name: a.name, color: agentColor(project.config, a.name) })),
     projects: [{ folder: project.config.folder, color: ROLE_COLORS[0] }],
@@ -56,7 +56,7 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
   const menu = (note: Note) => (): Item[] => {
     const move = (label: string, kind: Kind): Item => ({
       label,
-      onClick: () => change(project.notes.map((n) => (n.id === note.id ? { ...n, kind } : n))),
+      onClick: () => change(movedTo(project.notes, note.id, kind)),
     });
     return [
       ...(note.kind === 'idea' ? [move(t('Move to #build', 'Przenieś do #budowa', 'Mover a #desarrollo'), 'task')] : []),
@@ -110,7 +110,7 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
                       <b style={{ color: post.color }}>@{note.by}</b>
                       <span>{note.text}</span>
                     </div>
-                    <Message post={{ author: ME, color: '#fff', time, text: note.answer }} known={known} />
+                    <Message post={{ author: note.fileAnswer ? 'DECISIONS.md' : ME, color: '#fff', time, text: note.answer }} known={known} />
                   </>
                 ) : (
                   <Answer note={note} answer={answer} />

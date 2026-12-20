@@ -132,7 +132,7 @@ fn changes(folder: &Path) -> Result<Changes, String> {
     let mut changes = Changes::default();
     for path in out.split('\0').filter_map(|entry| entry.get(3..)).filter(|path| !path.is_empty()) {
         let file = folder.join(path);
-        if forbidden(path) {
+        if forbidden(path) || crate::memory::local_document(folder, path) {
             changes.skipped += 1;
         } else if file.metadata().is_ok_and(|m| m.len() < 1_000_000) && std::fs::read_to_string(file).is_ok_and(|text| secret_in(&text)) {
             changes.blocked.push(path.to_string());
@@ -277,7 +277,7 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     }
     let staged = git(folder, &["-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=d"])?;
     let history = unsent(folder, &["--format=", "--name-only", "--diff-filter=d"]);
-    if let Some(bad) = staged.lines().chain(history.lines()).find(|path| forbidden(path)) {
+    if let Some(bad) = staged.lines().chain(history.lines()).find(|path| forbidden(path) || crate::memory::local_document(folder, path)) {
         return Err(format!("{}: {bad}", tr("A private file is already staged or committed", "Prywatny plik jest już dodany albo w historii", "Ya hay un archivo privado preparado o con commit")));
     }
     if !staged.is_empty() {

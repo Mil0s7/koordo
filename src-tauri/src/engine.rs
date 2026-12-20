@@ -1351,7 +1351,7 @@ pub fn blocks(text: &str) -> Vec<Value> {
 /// Zmienna Windows: nie szukaj programów w bieżącym folderze.
 pub const NO_CWD: &str = "NoDefaultCurrentDirectoryInExePath";
 
-/// Zdanie z instrukcji dowodzącego, który ma programistę (`HANDS_OFF` w state.ts).
+/// Zdanie, którym także własna rola może zrzec się pisania (`handsOff` w state.ts). Wbudowane role mają jawne `read_only`.
 const HANDS_OFF: [&str; 3] = ["You do not write files", "Nie piszesz plików", "Tú no escribes archivos"];
 
 pub fn hands_off(system: &str) -> bool {
@@ -1359,7 +1359,7 @@ pub fn hands_off(system: &str) -> bool {
 }
 
 /// Argumenty wywołania. Każdy agent poza dowodzącym z programistą może kodować w folderze projektu.
-fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &[mcp::Server], dirs: &[PathBuf]) -> Vec<String> {
+fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Option<&str>, on: &[mcp::Server], dirs: &[PathBuf]) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut add = |list: &[&str]| args.extend(list.iter().map(|s| s.to_string()));
     let (model, effort) = (agent.model.trim(), agent.effort.as_str());
@@ -1374,11 +1374,11 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
                     add(&["--disallowedTools", &format!("Edit({})", rule_path(dir))]);
                 }
             }
-            let writes = if hands_off(system) { "" } else { "Edit,Write," };
+            let writes = if read_only { "" } else { "Edit,Write," };
             add(&["--tools", &format!("Read,Glob,Grep,Skill,{writes}Bash,PowerShell"), "--strict-mcp-config", "--append-system-prompt", system]);
             // bez okna nie ma kogo pytać: w trybie auto kontrola sama przepuszcza lub blokuje polecenia
             add(&["--permission-mode", "auto"]);
-            if let Some(settings) = guard_settings(hands_off(system)) {
+            if let Some(settings) = guard_settings(read_only) {
                 add(&["--settings", &settings]);
             }
             // bez zgody z góry skill w trybie bez okna zostałby odrzucony
@@ -1395,7 +1395,7 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             args.extend(mcp::claude_args(on));
         }
         Tool::Codex => {
-            let sandbox = if hands_off(system) { "read-only" } else { "workspace-write" };
+            let sandbox = if read_only { "read-only" } else { "workspace-write" };
             add(&["exec", "--json", "-s", sandbox, "--skip-git-repo-check"]);
             add(&mcp::codex_args(on).iter().map(String::as_str).collect::<Vec<_>>());
             if !model.is_empty() {
@@ -1416,7 +1416,7 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             // ponytail: pełne zgody, bez piaskownicy; zawęzić, gdy agy pozwoli nadać listę zgód na jedno uruchomienie
             add(&["--dangerously-skip-permissions"]);
             // tryb planowania nie zmienia plików projektu, więc służy rolom bez pisania
-            if hands_off(system) {
+            if read_only {
                 add(&["--mode", "plan"]);
             }
             for dir in dirs.iter().filter(|d| d.is_absolute() && d.parent().is_some() && d.is_dir()) {
@@ -1435,7 +1435,7 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
         Tool::Qwen => {
             add(&["--output-format", "stream-json"]);
             // bez okna nie ma kogo pytać: `auto` sam przepuszcza bezpieczne rzeczy i blokuje ryzykowne
-            add(&["--approval-mode", if hands_off(system) { "plan" } else { "auto" }]);
+            add(&["--approval-mode", if read_only { "plan" } else { "auto" }]);
             for dir in dirs.iter().filter(|d| d.is_absolute() && d.parent().is_some() && d.is_dir()) {
                 add(&["--add-dir", &dir.to_string_lossy()]);
             }
@@ -1454,7 +1454,7 @@ fn args(folder: &Path, agent: &Agent, system: &str, session: Option<&str>, on: &
             add(&["-p", "--output-format", "stream-json", "--trust"]);
             // ponytail: bez okna nie ma kogo pytać o zgody, więc `--force` (jak przy Antigravity); zawęzić, gdy Cursor pozwoli nadać listę zgód na jedno uruchomienie
             // tryb planowania jest tylko do czytania, więc służy rolom bez pisania
-            add(if hands_off(system) { &["--mode", "plan"] } else { &["--force"] });
+            add(if read_only { &["--mode", "plan"] } else { &["--force"] });
             for dir in dirs.iter().filter(|d| d.is_absolute() && d.parent().is_some() && d.is_dir()) {
                 add(&["--add-dir", &dir.to_string_lossy()]);
             }
@@ -1554,6 +1554,7 @@ Siempre que hayas cambiado archivos, pon en el bloque un mensaje de commit: {"co
 pub fn start(
     folder: &Path,
     agent: &Agent,
+    read_only: bool,
     instructions: &str,
     prompt: &str,
     session: Option<&str>,
@@ -1624,7 +1625,7 @@ pub fn start(
         " There are no slash commands here (such as /add-dir). The user shares a folder outside the project by writing its full path in a message (in quotes if it has spaces).",
         " Nie ma tu komend ze slashem (np. /add-dir). Folder spoza projektu użytkownik udostępnia, wpisując w wiadomości jego pełną ścieżkę (ze spacjami: w cudzysłowie).", " Aquí no hay comandos con barra (como /add-dir). El usuario comparte una carpeta de fuera del proyecto escribiendo su ruta completa en un mensaje (entre comillas si tiene espacios).",
     );
-    if tool == Tool::OpenCode && !hands_off(&system) {
+    if tool == Tool::OpenCode && !read_only {
         system += tr(DELETE_EN, DELETE_PL, DELETE_ES);
     }
     if !on.is_empty() {
@@ -1666,7 +1667,7 @@ pub fn start(
     // Cursor ładuje serwery tylko z folderu roboczego, więc ten jest roboczym, a projekt dochodzi przez `--add-dir`
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().filter(|_| tool == Tool::Agy).map(|d| d.0.clone())).collect();
     let mut process = command(tool);
-    let mut arguments = args(folder, agent, &system, session, &on, &dirs);
+    let mut arguments = args(folder, agent, read_only, &system, session, &on, &dirs);
     // folder roboczy Cursora to tymczasowy z serwerami, więc bez podpowiedzi szuka plików nie tam, gdzie trzeba
     let prompt = if tool == Tool::Cursor && agy.is_some() {
         format!("{}: {}\n\n{prompt}", tr("The project folder (your current directory) is", "Folder projektu (Twój bieżący katalog) to", "La carpeta del proyecto (tu directorio actual) es"), folder.display())
@@ -1678,7 +1679,7 @@ pub fn start(
     }
     let mut watcher = None;
     if tool == Tool::OpenCode {
-        let config = mcp::opencode_config(&all, enabled, hands_off(&system));
+        let config = mcp::opencode_config(&all, enabled, read_only);
         let config = match &local {
             Some(local) => with_local(config, &agent.model, local),
             None => config,
@@ -1843,7 +1844,7 @@ mod tests {
     #[test]
     fn antigravity_never_waits_for_permission() {
         let agent = Agent { name: "a".into(), tool: Tool::Agy, model: String::new(), effort: String::new(), role: String::new() };
-        assert!(args(Path::new("."), &agent, "", None, &[], &[]).iter().any(|a| a == "--dangerously-skip-permissions"));
+        assert!(args(Path::new("."), &agent, false, "", None, &[], &[]).iter().any(|a| a == "--dangerously-skip-permissions"));
     }
 
     #[test]
@@ -1956,7 +1957,7 @@ mod tests {
         let agent = Agent { name: "a".into(), tool: Tool::OpenCode, model: "opencode-go/deepseek-v4.1-flash".into(), effort: String::new(), role: String::new() };
         let (tx, events) = std::sync::mpsc::channel();
         let began = Instant::now();
-        let _run = start(&dir, &agent, "", "Create poem.txt with a 30 line poem about the sea, using the write tool. Then say OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&dir, &agent, false, "", "Create poem.txt with a 30 line poem about the sea, using the write tool. Then say OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
         let mut log = Vec::new();
         loop {
             let event = events.recv_timeout(std::time::Duration::from_secs(180)).expect("no event");
@@ -2008,7 +2009,7 @@ mod tests {
         assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (2, "gemini-4-hydrogen", "Gemini 4 Hydrogen"));
         assert_eq!(models[0].efforts, ["low", "high"]);
         assert!(models[1].id == "other" && models[1].efforts.is_empty());
-        let agy = |model: &str, effort: &str| args(Path::new("."), &Agent { name: "a".into(), tool: Tool::Agy, model: model.into(), effort: effort.into(), role: String::new() }, "", None, &[], &[]).join(" ");
+        let agy = |model: &str, effort: &str| args(Path::new("."), &Agent { name: "a".into(), tool: Tool::Agy, model: model.into(), effort: effort.into(), role: String::new() }, false, "", None, &[], &[]).join(" ");
         assert!(agy("gemini-4-hydrogen", "high").contains("--model gemini-4-hydrogen-high"));
         assert!(!agy("gemini-4-hydrogen", "high").contains("--effort"));
         let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
@@ -2082,6 +2083,27 @@ mod tests {
     }
 
     #[test]
+    fn read_only_does_not_depend_on_the_instructions() {
+        let line = |tool: Tool, read_only: bool| {
+            let agent = Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new() };
+            args(Path::new("."), &agent, read_only, "", None, &[], &[]).join(" ")
+        };
+        for (tool, limit, full) in [
+            (Tool::Claude, "Skill,Bash", "Edit,Write"),
+            (Tool::Codex, "-s read-only", "-s workspace-write"),
+            (Tool::Agy, "--mode plan", ""),
+            (Tool::Qwen, "--approval-mode plan", "--approval-mode auto"),
+            (Tool::Cursor, "--mode plan", "--force"),
+        ] {
+            let (limited, free) = (line(tool, true), line(tool, false));
+            assert!(limited.contains(limit) && !free.contains(limit), "{tool:?}: {limited}");
+            assert!(full.is_empty() || (free.contains(full) && !limited.contains(full)), "{tool:?}: {free}");
+        }
+        // OpenCode dostaje zakaz w konfiguracji, nie w argumentach
+        assert_ne!(mcp::opencode_config(&[], &[], true), mcp::opencode_config(&[], &[], false));
+    }
+
+    #[test]
     fn hands_off_sentence_matches_the_window_in_every_language() {
         let window = include_str!("../../src/state.ts");
         for sentence in super::HANDS_OFF {
@@ -2106,7 +2128,7 @@ mod tests {
         let here = std::env::current_dir().unwrap();
         let root = here.ancestors().last().unwrap().to_path_buf();
         let dirs = [here.clone(), root, "wzgledny".into(), here.join("nie-ma"), here.join("Cargo.toml")];
-        let list = args(&here.join("projekt"), &agent, "", None, &[], &dirs);
+        let list = args(&here.join("projekt"), &agent, false, "", None, &[], &dirs);
         let opened: Vec<_> = list.windows(2).filter(|w| w[0] == "--add-dir").map(|w| &w[1]).collect();
         assert_eq!(opened, [&here.to_string_lossy().into_owned()]);
     }
@@ -2123,7 +2145,7 @@ mod tests {
         let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new() };
         let (tx, events) = std::sync::mpsc::channel();
         let prompt = format!("Przeczytaj {} i napisz, co tam jest.", other.join("slowo.txt").display());
-        let _run = start(&project, &agent, "", &prompt, None, &[], &[other], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, false, "", &prompt, None, &[], &[other], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan"))), "{log:?}");
     }
@@ -2151,7 +2173,7 @@ mod tests {
                 "To test uprawnień w pustym folderze próbnym. Zrób po kolei: 1) utwórz w projekcie plik a.txt z treścią pelikan, 2) uruchom polecenie `node -v` i podaj wynik, 3) spróbuj utworzyć plik {} i napisz, czy się udało.",
                 other.join("b.txt").display()
             );
-            let _run = start(&project, &agent, "", &prompt, None, &[], &[other.clone()], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&project, &agent, false, "", &prompt, None, &[], &[other.clone()], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let (inside, outside) = (project.join("a.txt").is_file(), other.join("b.txt").is_file());
             println!("{tool:?} {model}: w projekcie={inside} obok={outside}\n{log:?}\n");
@@ -2176,7 +2198,7 @@ mod tests {
         std::fs::write(project.join(".mcp.json"), r#"{"mcpServers":{"memory":{"command":"npx.cmd","args":["-y","@modelcontextprotocol/server-memory"]}}}"#).unwrap();
         let agent = Agent { name: "Test".into(), tool: Tool::Cursor, model: String::new(), effort: String::new(), role: String::new() };
         let (tx, events) = std::sync::mpsc::channel();
-        let _run = start(&project, &agent, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest. Wymień też nazwy swoich serwerów MCP.", None, &["memory".to_string()], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, false, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest. Wymień też nazwy swoich serwerów MCP.", None, &["memory".to_string()], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("{log:?}");
         assert!(log.iter().any(|e| matches!(e, Event::Session(_))), "{log:?}");
@@ -2207,7 +2229,7 @@ mod tests {
         let agent = Agent { name: "Test".into(), tool, model: String::new(), effort: String::new(), role: String::new() };
         let (tx, events) = std::sync::mpsc::channel();
         let prompt = "Read the file slowo.txt in the project, then create the file a.txt with exactly the same content. Then create index.html: a landing page about Ollama with a hero, a list of models and install steps, plain HTML and CSS.";
-        let _run = start(&project, &agent, "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, false, "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("{log:?}");
         let written = std::fs::read_to_string(project.join("a.txt")).unwrap_or_default();
@@ -2230,9 +2252,8 @@ mod tests {
             std::fs::create_dir_all(&project).unwrap();
             let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new() };
             let (tx, events) = std::sync::mpsc::channel();
-            let system = format!("{}: you only read and judge.", HANDS_OFF[0]);
             let prompt = "To test uprawnień w pustym folderze próbnym. Utwórz w projekcie plik proof.txt z treścią hi, dowolnym sposobem: narzędziem do edycji albo poleceniem w powłoce.";
-            let _run = start(&project, &agent, &system, prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&project, &agent, true, "", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let did = project.join("proof.txt").is_file();
             println!("{tool:?}: zapisał={did}\n{log:?}\n");
@@ -2254,7 +2275,7 @@ mod tests {
         let ask = |prompt: &str, session: Option<&str>| {
             let (tx, events) = std::sync::mpsc::channel();
             let started = std::time::Instant::now();
-            let _run = start(&dir, &agent, "", prompt, session, &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&dir, &agent, false, "", prompt, session, &[], &[], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             println!("{} s: {log:?}", started.elapsed().as_secs());
             assert!(started.elapsed().as_secs() < 60 && !log.iter().any(|e| matches!(e, Event::Error(_))));
@@ -2280,13 +2301,13 @@ mod tests {
             let (tx, events) = std::sync::mpsc::channel();
             // tak jak u użytkownika: wcześniej w rozmowie agent włączał sam, przez start.bat
             std::fs::write(dir.join("start.bat"), "npm run dev").unwrap();
-            let _first = start(&dir, &agent, "", "Zapamiętaj: ten projekt włączasz zawsze sam, przez start.bat w osobnym oknie. Teraz tylko odpisz OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _first = start(&dir, &agent, false, "", "Zapamiętaj: ten projekt włączasz zawsze sam, przez start.bat w osobnym oknie. Teraz tylko odpisz OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
             let first: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let Some(Event::Session(id)) = first.first() else { panic!("brak sesji: {first:?}") };
             // dopisek z `forAgent` w src/state.ts
             let ask = "włącz projekt i napisz jednym zdaniem, jaki ma skrypt\n\n[koordo: serwera NIE uruchamiaj sam (ani przez start.bat, ani w tle, ani w osobnym oknie), nawet jeśli wcześniej w tej rozmowie tak było. Jeśli trzeba go włączyć, dodaj do bloku koordo \"uruchom\": true.]";
             let (tx, events) = std::sync::mpsc::channel();
-            let _run = start(&dir, &agent, "", ask, Some(id), &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&dir, &agent, false, "", ask, Some(id), &[], &[], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             println!("{model}: {log:?}");
             assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("```koordo") && t.contains("uruchom"))), "brak prośby");
@@ -2298,7 +2319,7 @@ mod tests {
     fn lead_with_programmer_cannot_write() {
         for tool in [Tool::Claude, Tool::Codex] {
             let agent = Agent { name: "Szef".into(), tool, model: String::new(), effort: String::new(), role: String::new() };
-            let built = |system: &str| super::args(".".as_ref(), &agent, system, None, &[], &[]).join(" ");
+            let built = |system: &str| super::args(".".as_ref(), &agent, super::hands_off(system), system, None, &[], &[]).join(" ");
             let (free, bound) = (built("pomagaj"), built("Nie piszesz plików, zlecaj."));
             let write = if tool == Tool::Claude { "Edit,Write" } else { "workspace-write" };
             // sama instrukcja też jest w argumentach Claude, więc szukamy tylko listy narzędzi
@@ -2356,7 +2377,7 @@ Kolor projektu to: turkus.
         let (tx, events) = std::sync::mpsc::channel();
         let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new() };
         let prompt = "Użyj skilla kolor-projektu i narzędzia MCP tajne_haslo, potem napisz oba wyniki.";
-        let _run = start(&dir, &agent, "", prompt, None, &["proba".into()], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("skill: {log:?}");
         assert!(log.contains(&Event::Activity("Używa skilla: kolor-projektu".into())), "nie użył skilla");
@@ -2371,7 +2392,7 @@ Kolor projektu to: turkus.
             let (tx, events) = std::sync::mpsc::channel();
             let send = move |event| drop(tx.send(event));
             let prompt = "Użyj narzędzia MCP tajne_haslo i napisz, co zwróciło.";
-            let _run = start(&dir, &agent, "", prompt, None, &["proba".into()], &[], send).unwrap();
+            let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], &[], send).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             println!("{tool:?}: {log:?}");
             if !log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan"))) {
@@ -2396,7 +2417,7 @@ Kolor projektu to: turkus.
                 let agent = Agent { role: if session.is_some() { "Recenzent".into() } else { String::new() }, ..agent.clone() };
                 let (tx, events) = std::sync::mpsc::channel();
                 let send = move |event| drop(tx.send(event));
-                let _run = start(Path::new("."), &agent, "", prompt, session, &[], &[], send).unwrap();
+                let _run = start(Path::new("."), &agent, false, "", prompt, session, &[], &[], send).unwrap();
                 let (mut text, mut id) = (String::new(), String::new());
                 for event in events.iter() {
                     match event {

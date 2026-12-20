@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { reconcile, contextFor, mergedMemory, syncMemory } from './memory.ts';
+import { newProject, restore, remember, checked, type Note } from './state.ts';
+
+const note = (kind: Note['kind'], text: string, id = text): Note => ({ kind, text, id, by: 'A' });
+const docs = { ideas: '# Pomysły\r\n\r\n- [ ] Offline\r\n', progress: '# Progress\n\n| Data | Osiągnięcie | Dowód |\n|---|---|---|\n| 2026-01-03 | Build | CI |\n\n## Ręcznie\n', decisions: '| Data | Decyzja | Dlaczego |\n|---|---|---|\n| 2026-01-01 | SQLite | lokalnie |\n', status: '# Stan\nOpis własny\n', agents: 'Reguły użytkownika' };
+const initial = { enabled: true, links: [] };
+const date = '2026-12-20';
+test('import, deduplikacja, bez nadpisywania tekstu i bez pętli', () => {
+  const local = [note('idea', 'Offline'), note('idea','nowy'), note('decision','Baza?'), note('task','W toku')];
+  const a = reconcile(docs, local, initial, date);
+  assert.equal(a.notes.find(n=>n.text==='SQLite')?.fileAnswer,true);
+  assert.equal(a.notes.length, 6);
+  assert.equal(a.notes.find(n => n.text === 'Build')?.done, true);
+  assert.ok(a.notes.find(n => n.text === 'SQLite')?.answer);
+  assert.equal(a.docs.ideas, docs.ideas + '- [ ] nowy\r\n');
+  assert.match(a.docs.progress,/## Ręcznie/);
+  assert.equal(a.docs.agents, docs.agents);
+  assert.equal(a.docs.status, docs.status);
+  assert.doesNotMatch(a.docs.decisions,/\| Baza\? \|/);
+  assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
+});
+test('nowy projekt dostaje pliki po angielsku, a projekt z polskimi plikami zostaje przy polskich',()=>{
+  const none = {ideas:null,progress:null,decisions:null,status:null,agents:null};
+  const local = [note('idea','Offline'), {...note('task','Build'),done:true,verified:true}, {...note('decision','DB?'),answer:'SQLite'}];
+  const a = reconcile(none,local,initial,date);
+  assert.match(a.docs.progress,/# Project progress[\s\S]*\| Date \| Achievement \| Evidence \|[\s\S]*\| Build \|/);
+  assert.match(a.docs.decisions,/\| Date \| Decision \| Answer \|[\s\S]*\| DB\? \| SQLite \|/);
+  assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
+  const imported = reconcile(a.docs,[],initial,date);
+  assert.deepEqual(imported.notes.map(n=>[n.by,n.text,n.answer]),[['IDEAS.md','Offline',undefined],['PROGRESS.md','Build',undefined],['DECISIONS.md','DB?','SQLite']]);
+  const b = reconcile({...none,ideas:docs.ideas},local,initial,date);
+  assert.match(b.docs.progress,/# Postęp projektu[\s\S]*\| Data \| Osiągnięcie \| Dowód \|/);
+});
+test('pomysły: zmiana checkboxa w obu kierunkach, przeniesienie i usunięcie', () => {
+  const a = reconcile(docs, [note('idea','Test')], initial,date);
+  const b = reconcile({...a.docs,ideas:a.docs.ideas.replace('[ ] Offline','[x] Offline')}, a.notes.map(n=>n.text==='Test'?{...n,done:true}:n),a.memory,date);
+  assert.equal(b.notes.find(n=>n.text==='Offline')?.done,true);
+  assert.equal(b.notes.find(n=>n.text==='Offline')?.id,a.notes.find(n=>n.text==='Offline')?.id);
+  assert.match(b.docs.ideas,/\[x\] Test/);
+  const c = reconcile(b.docs,b.notes.map(n=>n.text==='Test'?{...n,kind:'task',done:false}:n),b.memory,date);
+  assert.doesNotMatch(c.docs.ideas,/Test/);
+  assert.match(c.docs.progress,/\[ \] Test/);
+  const d = reconcile(c.docs,c.notes.filter(n=>n.text!=='Test'),c.memory,date);
+  assert.doesNotMatch(d.docs.progress,/Test/);
+});
+test('zmiana na dysku i w kanale nie gubi danych',()=>{
+  const a = reconcile(docs,[note('idea','Test')],initial,date);
+  const remote = {...a.docs,ideas:a.docs.ideas.replace('Test','Edited')};
+  assert.throws(()=>reconcile(remote,a.notes.map(n=>n.text==='Test'?{...n,done:true}:n),a.memory,date),/conflict/);
+  const resolved = reconcile(remote,a.notes.map(n=>n.text==='Test'?{...n,done:true}:n),a.memory,date,true);
+  assert.ok(resolved.notes.some(n=>n.text==='Edited'));
+  const b = reconcile(remote,a.notes,a.memory,date);
+  assert.ok(b.notes.some(n=>n.text==='Edited'));
+  assert.ok(!b.notes.some(n=>n.text==='Test'));
+});
+test('decyzja po odpowiedzi, zwykłe odhaczenie nie aktualizuje STATUS',()=>{
+  const a = reconcile(docs,[{...note('decision','Co | dalej?'),answer:'A | B'}, {...note('task','Ręcznie'),done:true}],initial,date);
+  assert.equal(a.docs.status,docs.status);
+  assert.match(a.docs.decisions,/A \\\| B/);
+  assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
+});
+test('dopiero po weryfikacji i udanym zakończeniu gałęzi powstaje status',()=>{
+  const config = {folder:'p',agents:[],roles:[],mcp:[]};
+  const p = {...newProject(config),memory:initial,notes:[note('task','Zmiana')],checking:{run:7,since:1,job:{task:'Zmiana',author:'A',left:0,round:0,note:'Zmiana'}}};
+  const finished = checked(p,7,{files:['a'],checks:[{name:'test',ok:true,output:''}]},1);
+  const back = restore(newProject(config),remember({},[finished]).p);
+  const failed = mergedMemory(back,false);
+  assert.equal(reconcile(docs,failed.notes,failed.memory!,date).docs.status,docs.status);
+  const good = mergedMemory(back,true);
+  const a = reconcile(docs,good.notes,good.memory!,date);
+  assert.match(a.docs.status,/Opis własny[\s\S]*Zmiana/);
+  assert.match(a.docs.progress,/\| Zmiana \|/);
+  assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
+});
+test('brak pliku nie usuwa całego kanału, a przeniesienie odhacza pomysł w pliku',()=>{
+  const a = reconcile(docs, [note('task','Realizacja')],initial,date);
+  const b = reconcile({...a.docs,progress:null},a.notes,a.memory,date);
+  assert.match(b.docs.progress,/Realizacja/);
+  const moved = reconcile(a.docs,a.notes.map(n=>n.text==='Offline'?{...n,kind:'task'}:n),a.memory,date);
+  assert.match(moved.docs.ideas,/\[x\] Offline/);
+  assert.match(moved.docs.progress,/\[ \] Offline/);
+  assert.deepEqual(reconcile(moved.docs,moved.notes,moved.memory,date),moved);
+});
+test('synchronizacja czeka na koniec pracy i zapisuje tylko zmienione pliki',async()=>{
+  const p = {...newProject({folder:'p',agents:[],roles:[],mcp:[]}),memory:initial,notes:[note('idea','Offline'),note('idea','nowy')]};
+  const calls: any[] = [];
+  const call = async (_: string, args: any) => { calls.push(args); return docs as any; };
+  const job = {task:'x',author:'A',left:0,round:0}, order = {from:'A',to:'B',text:'',left:0};
+  const busy = [{merge:''},{checking:{run:1,since:1,job}},{paused:true},{asking:order},{queue:[order]},{chats:{A:{run:1,steps:[],started:0}}},{memory:{...initial,enabled:false}}];
+  for (const state of busy) assert.equal(await syncMemory(call,{...p,...state}),undefined,JSON.stringify(state));
+  assert.equal(calls.length,0);
+  assert.equal(await syncMemory(call,p,false,()=>false),undefined);
+  assert.deepEqual(calls,[{folder:'p',edit:null}]);
+  await syncMemory(call,p);
+  assert.deepEqual(Object.keys(calls.at(-1).edit.after),['ideas']);
+  assert.equal(calls.at(-1).edit.before,docs);
+});
+test('kontekst ma limit, rozdziela role i wyłączony nic nie wysyła',()=>{
+  const a = reconcile(docs,[note('decision','Nierozstrzygnięte')],initial,date);
+  const input = {...a.docs, status:'x'.repeat(10000)};
+  const prompt = contextFor(input,a.notes,'coordinator');
+  assert.ok(prompt.length <= 5000 && prompt.includes('Offline') && prompt.includes('SQLite'));
+  assert.ok(!contextFor(input,a.notes,'programmer').includes('Offline'));
+  assert.ok(!contextFor(input,a.notes,'reviewer').includes('Nierozstrzygnięte'));
+  const huge = Array.from({length:10},(_,i)=>({...note('decision','x'.repeat(200)+i),answer:'"'.repeat(200)}));
+  const bounded = contextFor({...input,agents:'\u0001'.repeat(800)},[...huge,...Array.from({length:6},()=>note('task','y'.repeat(200)))],'coordinator');
+  assert.ok(bounded.length<=5000);
+  assert.doesNotThrow(()=>JSON.parse(bounded.slice(bounded.indexOf('{'))));
+  assert.equal(contextFor(undefined,a.notes,'reviewer'),'');
+});
