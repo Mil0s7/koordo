@@ -26,7 +26,6 @@ files, push notifications.
 
 ## Online, built second
 
-- The existing private Supabase channel also receives calls; stale and repeated ones are dropped,
-  as in Bocian's `remoteBridge.ts`.
+- The existing private Supabase channel also receives calls; stale and repeated ones are dropped.
 - The same app is published at `koordo.dev/remote` behind the account login.
 - Publishing it is confirmed with the owner separately.
