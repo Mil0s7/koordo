@@ -452,6 +452,17 @@ export const isFailure = (post: Post) => post.author === 'koordo' && post.color 
  * Zlecenie do ponowienia po błędzie. Nowsze błędy niosą je ze sobą; w starszych wpisach bierzemy ostatnią
  * wiadomość skierowaną do tego agenta („@Nazwa treść”), bez kontekstu sprawdzeń.
  */
+// wyczerpany limit konta: „Ponów” u tego samego nic nie da do resetu
+const LIMIT = /usage limit|rate limit|limit reached|hit your limit|quota|out of credits|credit balance|too many requests|try again at|resets? at/i;
+
+/** Kto może przejąć zadanie po wyczerpanym limicie: każdy z zespołu w innym programie (ten sam program to to samo konto), także w innej roli. */
+export function standIns(project: Project, post: Post): Agent[] {
+  if (!isFailure(post) || !LIMIT.test(post.text)) return [];
+  const name = retryOrder(project, post)?.to;
+  const tool = project.config.agents.find((a) => a.name === name)?.tool;
+  return name ? project.config.agents.filter((a) => a.name !== name && a.tool !== tool) : [];
+}
+
 export function retryOrder(project: Project, post: Post): Order | undefined {
   if (post.retry) return post.retry;
   // błąd zaczyna się od „Nazwa: ”; zwykła odpowiedź agenta ma go w polu autora

@@ -1,4 +1,5 @@
-// Karta w czacie: programy, których Koordo potrzebuje, a nie ma ich na tym komputerze. Niczego nie instaluje, otwiera oficjalną stronę.
+// Karta w czacie: programy, których Koordo potrzebuje, a nie ma ich na tym komputerze. Git, CLI i Node/Python instaluje
+// menedżerem pakietów systemu (install.rs); agentów i to, czego system nie zainstaluje, otwiera na oficjalnej stronie.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
@@ -51,6 +52,9 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   const [missing, setMissing] = useState<Program[]>([]);
   const [gitlab, setGitlab] = useState(false);
   const [closed, setClosed] = useState(closedOnes);
+  // polecenie instalacji (null: tylko strona) i stan: 'now' w toku, 'done' gotowe, 'restart' gotowe po ponownym uruchomieniu, inny napis to błąd
+  const [plans, setPlans] = useState<Partial<Record<Program, string | null>>>({});
+  const [work, setWork] = useState<Partial<Record<Program, string>>>({});
   useEffect(() => {
     const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder })]).then(([found, lab]) => (setMissing(found), setGitlab(!!lab)), () => {});
     read();
@@ -58,7 +62,30 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
     return () => window.removeEventListener('focus', read);
   }, [folder]);
 
-  const rows = needed(missing, tools, gitlab).filter((program) => !closed.includes(program));
+  const wanted = needed(missing, tools, gitlab).filter((program) => !closed.includes(program));
+  // zainstalowane zostają na karcie z ptaszkiem, żeby było widać, że się udało
+  const rows = [...wanted, ...(Object.keys(work) as Program[]).filter((p) => !wanted.includes(p) && (work[p] === 'done' || work[p] === 'restart'))];
+  useEffect(() => {
+    for (const program of wanted) if (!(program in plans)) void invoke<string | null>('install_plan', { program }).then((plan) => setPlans((x) => ({ ...x, [program]: plan })), () => {});
+  }, [wanted.join()]);
+  const busy = Object.values(work).includes('now');
+  const install = (program: Program) => {
+    setWork((w) => ({ ...w, [program]: 'now' }));
+    void invoke('install_program', { program })
+      .then(() => null, (e) => String(e))
+      .then(async (error) => {
+        const found = await missingPrograms(folder).catch(() => missing);
+        setMissing(found);
+        setWork((w) => ({ ...w, [program]: !found.includes(program) ? 'done' : error ?? 'restart' }));
+      });
+  };
+  // co zobaczysz w trakcie: winget pyta o zgodę administratora, pkexec o hasło, Homebrew o nic
+  const during = (plan?: string | null) =>
+    plan?.startsWith('winget')
+      ? t('installing… Windows may ask for administrator permission: click Yes', 'instaluję… Windows może poprosić o zgodę administratora: kliknij Tak', 'instalando… Windows puede pedir permiso de administrador: pulsa Sí')
+      : plan?.startsWith('pkexec')
+        ? t('installing… enter your password in the system window', 'instaluję… podaj hasło w okienku systemu', 'instalando… escribe tu contraseña en la ventana del sistema')
+        : t('installing with Homebrew…', 'instaluję przez Homebrew…', 'instalando con Homebrew…');
   if (!rows.length) return null;
   const close = () => {
     const all = [...new Set([...closed, ...rows])];
@@ -74,27 +101,49 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
         </header>
         <div className="card cloud">
           <div className="title">
-            {t('Programs to install', 'Programy do zainstalowania', 'Programas por instalar')}: {rows.length}
+            {t('Programs to install', 'Programy do zainstalowania', 'Programas por instalar')}: {wanted.length}
             <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
-          {rows.map((program) => (
+          {rows.map((program) => {
+            const state = work[program];
+            const failed = state !== undefined && !['now', 'done', 'restart'].includes(state);
+            return (
             <Row
               key={program}
-              state="wait"
+              state={state === 'now' ? 'now' : state === 'done' || state === 'restart' ? 'done' : failed ? 'failed' : 'wait'}
               text={
                 <>
-                  {program === 'git' || program === 'python' ? <TechMark name={program === 'git' ? 'Git' : 'Python'} /> : program === 'node' ? <TechMark name="npm" /> : program === 'gh' || program === 'glab' ? <Mark service={program === 'gh' ? 'github' : 'gitlab'} /> : <Avatar name={program} color="" tool={program} size={17} />}
+                  {program === 'git' || program === 'python' ? <TechMark name={program === 'git' ? 'Git' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' ? <Mark service={program === 'gh' ? 'github' : 'gitlab'} /> : <Avatar name={program} color="" tool={program} size={17} />}
                   {PROGRAMS[program].name}
-                  <small>{why(program)}</small>
+                  <small title={plans[program] ?? undefined}>
+                    {state === 'now'
+                      ? during(plans[program])
+                      : state === 'done'
+                        ? t('installed', 'zainstalowany', 'instalado')
+                        : state === 'restart'
+                          ? t('installed, restart Koordo so it sees it', 'zainstalowany, uruchom Koordo ponownie, żeby go widziało', 'instalado, reinicia Koordo para que lo vea')
+                          : failed
+                            ? state
+                            : why(program)}
+                  </small>
                 </>
               }
             >
-              <Download program={program} />
+              {state === undefined && plans[program] ? (
+                <button className="action" title={plans[program]!} disabled={busy} onClick={() => install(program)}>
+                  {t('Install', 'Zainstaluj', 'Instalar')}
+                </button>
+              ) : (state === undefined || failed) && <Download program={program} />}
             </Row>
-          ))}
-          <small>{t('I did not find them on this computer. Restart Koordo after installing.', 'Nie znalazłem ich na tym komputerze. Po instalacji uruchom Koordo ponownie.', 'No los encontré en este equipo. Reinicia Koordo después de instalarlos.')}</small>
+            );
+          })}
+          <small>
+            {rows.some((p) => !plans[p])
+              ? t('I did not find them on this computer. After installing from the page, restart Koordo.', 'Nie znalazłem ich na tym komputerze. Po instalacji ze strony uruchom Koordo ponownie.', 'No los encontré en este equipo. Tras instalar desde la página, reinicia Koordo.')
+              : t('I did not find them on this computer.', 'Nie znalazłem ich na tym komputerze.', 'No los encontré en este equipo.')}
+          </small>
         </div>
       </div>
     </article>

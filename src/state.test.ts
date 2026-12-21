@@ -733,6 +733,17 @@ test('starszy błąd agenta też da się ponowić, z ostatniej wiadomości do ni
   assert.ok(!s.isFailure(project.posts[0]));
 });
 
+test('po wyczerpanym limicie zadanie może przejąć ktoś w innym programie, także z innej roli', () => {
+  const agent = (name: string, tool: s.Tool, role: string) => ({ name, tool, model: '', effort: '', role });
+  const config = { folder: 'p', mcp: [], roles: [], agents: [agent('Claude', 'claude', 'Koordynator'), agent('ChatGPT 2', 'codex', 'Programista'), agent('ChatGPT', 'codex', 'Recenzent'), agent('OpenCode 3', 'opencode', 'Programista')] };
+  let project = s.say(s.newProject(config), 'koordo', s.MUTED, '@ChatGPT 2 Dodaj 21st.dev', 1);
+  project = s.say(project, 'koordo', s.RED, "ChatGPT 2: You've hit your usage limit. Upgrade to Pro or try again at Dec 22nd, 2026 12:26 AM.", 2);
+  assert.deepEqual(s.standIns(project, project.posts.at(-1)!).map((a) => a.name), ['Claude', 'OpenCode 3']);
+  // zwykły błąd ponawia się u tego samego
+  project = s.say(project, 'koordo', s.RED, 'ChatGPT 2: codex ended with an error', 3);
+  assert.deepEqual(s.standIns(project, project.posts.at(-1)!), []);
+});
+
 test('closing the app keeps the queue and checks, and Resume continues the interrupted work', () => {
   const last = { from: s.ME, to: 'Claude', text: 'write the page', left: 6, mine: true };
   const job = { task: 'write the page', author: 'Claude', left: 6, round: 0 };

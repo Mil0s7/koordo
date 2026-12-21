@@ -37,7 +37,7 @@ import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import cursor from './logos/cursor.svg';
-import { addressee, agentColor, duration, isFailure, ME, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, isFailure, ME, standIns, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -182,7 +182,8 @@ function WorktreeBadge({ tree }: { tree?: Worktree }) {
   );
 }
 
-export const Message = memo(function Message({ post, known, again, reply, after }: { post: Post; known: Known; again?: boolean; reply?: boolean; after?: string }) {
+/** `swap`: imiona tych, którzy mogą przejąć zadanie po wyczerpanym limicie, po jednym w linii (napis, żeby memo działało). */
+export const Message = memo(function Message({ post, known, again, reply, after, swap }: { post: Post; known: Known; again?: boolean; reply?: boolean; after?: string; swap?: string }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
@@ -274,6 +275,16 @@ export const Message = memo(function Message({ post, known, again, reply, after 
           <button className={post.resume || post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
             {post.fix ? t('Fix', 'Napraw', 'Arreglar') : <>↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}</>}
           </button>
+        )}
+        {!web && swap && (
+          <div className="swap">
+            <small>{t('The limit is used up. Hand the task to:', 'Limit wyczerpany. Przekaż zadanie:', 'Límite agotado. Pasa la tarea a:')}</small>
+            {swap.split('\n').map((name) => (
+              <button key={name} className="retry" onClick={() => window.dispatchEvent(new CustomEvent('handover', { detail: { post, to: name } }))}>
+                → <Nick name={name} known={known} />
+              </button>
+            ))}
+          </div>
         )}
         {reply && (
           <button className="reply" title={t('Reply', 'Odpowiedz', 'Responder')} aria-label={t('Reply', 'Odpowiedz', 'Responder')} onClick={() => window.dispatchEvent(new CustomEvent('reply', { detail: post }))}>
@@ -674,7 +685,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
         {withCards(project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
           <Fragment key={hidden + i}>
-            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} reply />
+            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} reply />
             {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
             {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
               <div className="ask" key={note.id}>

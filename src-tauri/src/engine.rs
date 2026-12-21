@@ -761,12 +761,15 @@ fn runs_on(folder: &Path) -> Vec<&'static str> {
 }
 
 /// Windows ma w WindowsApps zaślepkę `python.exe`, która tylko otwiera Sklep. Prawdziwy Python ze Sklepu
-/// zostawia tam też `python3.X.exe`, a instalator z python.org daje `py` albo `python` gdzie indziej.
+/// zostawia tam też `python3.X.exe`, Python Install Manager `py.exe`, a instalator z python.org daje `py` albo `python` gdzie indziej.
 fn python(dirs: &[PathBuf]) -> bool {
     let exe = |dir: &Path, name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file();
     dirs.iter().any(|dir| {
         if dir.ends_with("WindowsApps") {
-            return std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("python3."));
+            return std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                name.starts_with("python3.") || name == "py.exe" || name == "pymanager.exe"
+            });
         }
         ["py", "python", "python3"].iter().any(|name| exe(dir, name))
     })

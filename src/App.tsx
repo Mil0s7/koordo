@@ -373,10 +373,24 @@ export function App() {
       const run = (e as CustomEvent<number>).detail;
       setState((st) => st && { ...st, projects: st.projects.map((p) => s.retryWithoutBrowser(p, run, Date.now())) });
     };
+    // po wyczerpanym limicie to samo zadanie idzie do wybranego z zespołu
+    const handover = (e: Event) => {
+      const { post, to } = (e as CustomEvent<{ post: s.Post; to: string }>).detail;
+      setState((st) => st && { ...st, projects: st.projects.map((p) => {
+        const order = p.posts.includes(post) ? s.retryOrder(p, post) : undefined;
+        const agent = p.config.agents.find((a) => a.name === to);
+        if (!order || !agent) return p;
+        const cleared = { ...p, posts: p.posts.map((x) => (x === post ? { ...x, retry: undefined, color: s.MUTED } : x)) };
+        const said = s.say(cleared, 'koordo', s.YELLOW, t(`Handing the task to @${to}.`, `Przekazuję zadanie @${to}.`, `Paso la tarea a @${to}.`), Date.now());
+        return s.unpause({ ...said, queue: [...said.queue, s.transfer(order, agent)] });
+      }) });
+    };
     window.addEventListener('retry', again);
+    window.addEventListener('handover', handover);
     window.addEventListener('retry-without-browser', recover);
     return () => {
       window.removeEventListener('retry', again);
+      window.removeEventListener('handover', handover);
       window.removeEventListener('retry-without-browser', recover);
     };
   }, []);
