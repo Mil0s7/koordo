@@ -3,7 +3,6 @@
 
 use crate::engine::{hidden, tr};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 /// Program z PATH. Aliasy z WindowsApps (np. winget) nie dają się otworzyć, więc wystarczy, że istnieją.
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -79,7 +78,7 @@ fn command(program: &str, os: &str, tool: Option<&Path>, linux: Option<&str>) ->
 /// Instaluje i od razu dopisuje nowe foldery do PATH, żeby Koordo i agenci widzieli program bez ponownego uruchomienia.
 pub fn run(program: &str) -> Result<(), String> {
     let plan = plan(program).ok_or_else(|| tr("There is no installer on this computer. Download the program from its page.", "Na tym komputerze nie ma czym zainstalować. Pobierz program ze strony.", "No hay con qué instalar en este equipo. Descarga el programa desde su página.").to_string())?;
-    let output = hidden(&plan[0]).args(&plan[1..]).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let output = crate::check::output(hidden(&plan[0]).args(&plan[1..]), 1800).map_err(|e| e.to_string())?;
     refresh_path();
     if output.status.success() {
         return Ok(());
@@ -96,7 +95,7 @@ fn refresh_path() {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&old).collect();
     let fresh: Vec<PathBuf> = if cfg!(windows) {
         let ask = "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
-        let text = hidden("powershell").args(["-NoProfile", "-Command", ask]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        let text = crate::check::output(hidden("powershell").args(["-NoProfile", "-Command", ask]), 30).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         std::env::split_paths(&text).collect()
     } else {
         brew().and_then(|b| b.parent().map(Path::to_path_buf)).into_iter().collect()

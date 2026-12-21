@@ -458,10 +458,11 @@ fn step(tool: &str, input: &Value) -> Event {
 
 /// Czy po tej linii strumienia Claude tura jest skończona: `result` tak, początek lub treść kolejnej nie.
 fn turn_over(line: &str) -> Option<bool> {
-    match serde_json::from_str::<Value>(line).ok()?["type"].as_str()? {
+    let v = serde_json::from_str::<Value>(line).ok()?;
+    match v["type"].as_str()? {
         "result" => Some(true),
         "assistant" | "user" => Some(false),
-        "system" if line.contains(r#""subtype":"init""#) => Some(false),
+        "system" if v["subtype"] == "init" => Some(false),
         _ => None,
     }
 }
@@ -682,10 +683,9 @@ pub fn cli(tool: Tool) -> Option<Cli> {
 }
 
 /// Aktualizuje program jego własnym poleceniem.
-// ponytail: bez limitu czasu; dodać, gdyby któryś aktualizator wisiał
 pub fn cli_update(tool: Tool) -> Result<Cli, String> {
     let verb = if tool == Tool::OpenCode { "upgrade" } else { "update" };
-    let output = command(tool).arg(verb).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let output = crate::check::output(command(tool).arg(verb), 900).map_err(|e| e.to_string())?;
     let after = cli(tool);
     match after {
         Some(after) if output.status.success() && after.newer.is_none() => Ok(after),
@@ -943,24 +943,24 @@ pub fn account(tool: Tool) -> Account {
         Tool::Claude => claude_models(&ask_claude().unwrap_or_default()),
         Tool::Codex => codex_models(&home_file(".codex/models_cache.json")),
         Tool::OpenCode => {
-            let output = command(tool).args(["models", "--standalone"]).stdin(Stdio::null()).output();
+            let output = crate::check::output(command(tool).args(["models", "--standalone"]), 60);
             let list = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
             opencode_models(&list, &home_file(".cache/opencode/models.json"))
         }
         Tool::Agy => {
-            let output = command(tool).arg("models").stdin(Stdio::null()).output();
+            let output = crate::check::output(command(tool).arg("models"), 60);
             agy_models(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
         }
         // Qwen nie ma polecenia z listą modeli; modele są w ustawieniach dostawców.
         Tool::Qwen => qwen_models(&home_file(".qwen/settings.json")),
         Tool::Cursor => {
-            let output = command(tool).arg("models").stdin(Stdio::null()).output();
+            let output = crate::check::output(command(tool).arg("models"), 60);
             cursor_models(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
         }
         Tool::Ollama => ollama_installed(),
         Tool::LlamaCpp => llama_server().map(|s| s.1).unwrap_or_default(),
     };
-    let status = |args: &[&str]| command(tool).args(args).stdin(Stdio::null()).output().ok();
+    let status = |args: &[&str]| crate::check::output(command(tool).args(args), 30).ok();
     let logged_in = match tool {
         Tool::Claude => status(&["auth", "status"]).is_some_and(|o| {
             serde_json::from_slice::<Value>(&o.stdout).is_ok_and(|v| v["loggedIn"] == true)
@@ -1103,7 +1103,7 @@ pub fn hidden(program: &str) -> Command {
 
 /// Pyta opencode.ai o zużycie planu Go. Klucz idzie przez stdin, żeby nie było go widać na liście procesów.
 fn opencode_usage() -> Option<String> {
-    let db = hidden("node").args(["--no-warnings", "-e", OPENCODE_CREDENTIAL]).arg(home(".local/share/opencode/opencode.db")).output().ok();
+    let db = crate::check::output(hidden("node").args(["--no-warnings", "-e", OPENCODE_CREDENTIAL]).arg(home(".local/share/opencode/opencode.db")), 15).ok();
     let row = db.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let key = opencode_key(row.as_deref(), &home_file(".local/share/opencode/auth.json"))?;
     let mut child = hidden("curl")

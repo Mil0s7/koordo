@@ -45,8 +45,7 @@ fn project_id(folder: &Path) -> Option<String> {
 }
 
 fn has_deployment(api: &str) -> bool {
-    let v = api.lines().find(|l| l.trim_start().starts_with('{')).and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok());
-    v.is_some_and(|v| v["deployments"].as_array().is_some_and(|list| !list.is_empty()))
+    check::json_in(api).is_some_and(|v| v["deployments"].as_array().is_some_and(|list| !list.is_empty()))
 }
 
 fn live(folder: &Path) -> bool {
@@ -66,8 +65,12 @@ pub fn logged_in(folder: &Path) -> bool {
     cli(folder, &["whoami"], 60).ok
 }
 
-/// Ostatnia linia z samym słowem; `npx` i CLI dopisują własne komunikaty.
+/// Nazwa konta z `whoami --json`; starsze CLI bez `--json` dają ostatnią linię z samym słowem.
 pub fn account(folder: &Path) -> Option<String> {
+    let json = cli(folder, &["whoami", "--json"], 60);
+    if let Some(name) = json.ok.then(|| check::json_in(&json.output)).flatten().and_then(|v| v["username"].as_str().map(String::from)) {
+        return Some(name);
+    }
     let who = cli(folder, &["whoami"], 60);
     who.ok.then(|| who.output.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.contains(' ')).map(String::from)).flatten()
 }
@@ -81,8 +84,13 @@ pub fn login(folder: &Path, open: impl Fn(String)) -> Result<(), String> {
 /// Podpina repozytorium z GitHuba, żeby każdy push wdrażał stronę (wymaga wdrożonego już projektu).
 pub fn connect_git(folder: &Path) -> Result<(), String> {
     let result = cli(folder, &["git", "connect", "--yes"], 120);
-    // repozytorium już podpięte do projektu: CLI kończy się błędem, choć to właśnie to, o co prosimy
-    (result.ok || result.output.contains("is already connected")).then_some(()).ok_or(result.output)
+    // repozytorium już podpięte do projektu: CLI kończy się błędem, choć to właśnie to, o co prosimy; sprawdzamy w API, nie po treści błędu
+    (result.ok || git_linked(folder)).then_some(()).ok_or(result.output)
+}
+
+/// Czy projekt na Vercelu ma już podpięte repozytorium.
+fn git_linked(folder: &Path) -> bool {
+    project_id(folder).and_then(|id| check::json_in(&cli(folder, &["api", &format!("/v9/projects/{id}")], 60).output)).is_some_and(|v| v["link"]["type"].is_string())
 }
 
 #[derive(Serialize)]

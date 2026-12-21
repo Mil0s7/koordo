@@ -9,6 +9,8 @@ mod cloud;
 mod drop;
 mod engine;
 mod lan;
+#[cfg(test)]
+mod live;
 mod memory;
 mod publish;
 mod railway;
@@ -822,7 +824,7 @@ fn account_name(folder: PathBuf, service: String) -> Option<String> {
 fn account_switch(folder: PathBuf, service: String) -> Result<(), String> {
     match service.as_str() {
         "vercel" => vercel::login(&folder, |url| drop(browse(url))),
-        "cloudflare" => cloud::login(&folder),
+        "cloudflare" => cloud::login(&folder, |url| drop(browse(url))),
         "railway" => railway::switch(&folder, |url| drop(browse(url))),
         "netlify" => netlify::switch(&folder),
         "sentry" => sentry::switch(),
@@ -852,7 +854,7 @@ fn vercel_logged_in(folder: PathBuf) -> bool {
 
 #[tauri::command(async)]
 fn cloud_login(folder: PathBuf) -> Result<(), String> {
-    cloud::login(&folder)
+    cloud::login(&folder, |url| drop(browse(url)))
 }
 
 #[tauri::command(async)]

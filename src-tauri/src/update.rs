@@ -21,7 +21,9 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     command.args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    let out = command.output().map_err(|e| format!("git: {e}"))?;
+    // sieć dostaje więcej czasu; zawieszony push albo pytanie o hasło nie blokują programu na zawsze
+    let limit = if matches!(args.first(), Some(&("push" | "fetch" | "pull" | "clone" | "ls-remote"))) { 300 } else { 120 };
+    let out = crate::check::output(&mut command, limit).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
         return Err(format!("git: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }

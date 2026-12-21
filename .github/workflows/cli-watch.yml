@@ -1,0 +1,50 @@
+name: cli-watch
+
+# Every day the newest gh, glab, Vercel, Railway, Wrangler, Netlify, Sentry and Supabase CLIs sign in on an empty account,
+# and their real output goes through the same code Koordo uses. A failure means a CLI changed how it signs in.
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Build the interface (the app embeds it)
+        run: npm run build
+      - name: Install the newest gh, glab and Railway CLI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'clis'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          function Get-Exe($zip, $name) {
+            $out = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileNameWithoutExtension($zip))
+            Expand-Archive $zip -DestinationPath $out -Force
+            Copy-Item (Get-ChildItem -Recurse $out -Filter $name | Select-Object -First 1).FullName $bin
+          }
+          gh release download -R cli/cli -p '*_windows_amd64.zip' -D $env:RUNNER_TEMP --clobber
+          Get-Exe (Get-ChildItem $env:RUNNER_TEMP -Filter 'gh_*_windows_amd64.zip').FullName 'gh.exe'
+          gh release download -R railwayapp/cli -p '*x86_64-pc-windows-msvc.zip' -D $env:RUNNER_TEMP --clobber
+          Get-Exe (Get-ChildItem $env:RUNNER_TEMP -Filter '*x86_64-pc-windows-msvc.zip').FullName 'railway.exe'
+          $glab = (Invoke-RestMethod 'https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/releases?per_page=1')[0]
+          $link = $glab.assets.links | Where-Object name -like '*_windows_amd64.zip' | Select-Object -First 1
+          Invoke-WebRequest $link.direct_asset_url -OutFile (Join-Path $env:RUNNER_TEMP 'glab.zip')
+          Get-Exe (Join-Path $env:RUNNER_TEMP 'glab.zip') 'glab.exe'
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\gh.exe" --version; & "$bin\glab.exe" --version; & "$bin\railway.exe" --version
+      - name: Sign in with each CLI and read its output like Koordo does
+        env:
+          KOORDO_LIVE: '1'
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=4 live:: live_login_link

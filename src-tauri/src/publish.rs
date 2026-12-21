@@ -36,7 +36,7 @@ impl Site {
     /// Czy na koncie jest już repozytorium o tej nazwie: `Some(true)` puste, `Some(false)` z plikami, `None` brak (albo nie da się sprawdzić).
     fn existing(self, folder: &Path, login: &str, name: &str) -> Option<bool> {
         let json = |args: &[&str]| -> Option<serde_json::Value> {
-            let out = self.cli(folder, args).output().ok()?;
+            let out = crate::check::output(&mut self.cli(folder, args), 60).ok()?;
             out.status.success().then(|| serde_json::from_slice(&out.stdout).ok()).flatten()
         };
         match self {
@@ -61,13 +61,12 @@ impl Site {
             None => {}
         }
         let visibility = if private { "private" } else { "public" };
-        let out = match self {
+        let mut command = match self {
             Site::Github => gh(folder, &["repo", "create", name, &format!("--{visibility}")]),
             // `glab repo create` zakłada też katalog i pyta, więc samo API
             Site::Gitlab => self.cli(folder, &["api", "projects", "--hostname", self.domain(), "-X", "POST", "-f", &format!("name={name}"), "-f", &format!("path={name}"), "-f", &format!("visibility={visibility}")]),
-        }
-        .output()
-        .map_err(|e| format!("{}: {e}", self.title()))?;
+        };
+        let out = crate::check::output(&mut command, 120).map_err(|e| format!("{}: {e}", self.title()))?;
         if !out.status.success() {
             let text = if out.stderr.is_empty() { &out.stdout } else { &out.stderr };
             return Err(String::from_utf8_lossy(text).trim().to_string());
@@ -103,7 +102,7 @@ pub struct Status {
 
 /// Odpowiedź API GitHuba o commicie; przy błędzie pusta.
 fn commit_api(folder: &Path, sha: &str, what: &str) -> serde_json::Value {
-    let out = gh(folder, &["api", &format!("repos/{{owner}}/{{repo}}/commits/{sha}/{what}")]).output().ok().filter(|out| out.status.success());
+    let out = crate::check::output(&mut gh(folder, &["api", &format!("repos/{{owner}}/{{repo}}/commits/{sha}/{what}")]), 60).ok().filter(|out| out.status.success());
     out.and_then(|out| serde_json::from_slice(&out.stdout).ok()).unwrap_or_default()
 }
 
@@ -136,15 +135,16 @@ pub fn has_repo(folder: &Path) -> bool {
 
 /// Token zalogowanego `gh`, tylko dla oficjalnego serwera MCP GitHuba.
 pub fn token(folder: &Path) -> Option<String> {
-    let out = gh(folder, &["auth", "token"]).output().ok()?;
+    let out = crate::check::output(&mut gh(folder, &["auth", "token"]), 30).ok()?;
     let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !token.is_empty()).then_some(token)
 }
 
 /// Numer i login aktywnego konta; `None` w środku oznacza brak logowania.
 fn account(site: Site, folder: &Path) -> (bool, Option<(String, String)>) {
-    match site.cli(folder, &["api", "user", "--hostname", site.domain()]).output() {
-        Err(_) => (false, None),
+    match crate::check::output(&mut site.cli(folder, &["api", "user", "--hostname", site.domain()]), 60) {
+        // tylko brak programu znaczy „zainstaluj”; przekroczony czas to program, który jest, ale nie odpowiedział
+        Err(e) => (e.kind() != std::io::ErrorKind::NotFound, None),
         Ok(out) => (true, if out.status.success() { user_in(&out.stdout) } else { None }),
     }
 }
@@ -316,7 +316,7 @@ pub fn login(site: Site, folder: &Path) -> Result<String, String> {
 
 /// Kod z wiersza, w którym jest słowo „code”, niezależnie od zdania wokół: gh pisało „First copy your one-time code: AB12-CD34”,
 /// od 2.108 pisze „One-time code (AB12-CD34) copied to clipboard”; GitLab daje „0A44L90H”.
-fn code_in(line: &str) -> Option<String> {
+pub(crate) fn code_in(line: &str) -> Option<String> {
     if !line.to_lowercase().contains("code") {
         return None;
     }
@@ -458,7 +458,7 @@ fn judge(runs: &[serde_json::Value], workflows: bool) -> (Ci, Option<u64>) {
 }
 
 fn gh_text(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let out = gh(folder, args).output().map_err(|e| format!("gh: {e}"))?;
+    let out = crate::check::output(&mut gh(folder, args), 120).map_err(|e| format!("gh: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }

@@ -89,9 +89,10 @@ fn email(output: &str) -> Option<String> {
 }
 
 /// Wrangler sam otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
-pub fn login(folder: &Path) -> Result<(), String> {
-    let result = wrangler(folder, &["login"]);
-    result.ok.then_some(()).ok_or(result.output)
+/// Wrangler tylko wypisuje adres (`--browser=false`), a otwiera go Koordo: logowanie nie zależy od tego, czy nowa wersja sama otworzy przeglądarkę.
+pub fn login(folder: &Path, open: impl Fn(String)) -> Result<(), String> {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    check::sign_in(folder, npx, &["--yes", "wrangler", "login", "--browser=false"], false, "https://dash.cloudflare.com/", open)
 }
 
 /// Oficjalny serwer MCP całego API Cloudflare; przyjmuje token z logowania wranglera.

@@ -24,7 +24,7 @@ pub struct Project {
 
 /// Wywołanie `supabase` (a bez niego `npx supabase`).
 fn cli(args: &[&str]) -> Result<String, String> {
-    let installed = hidden("supabase").arg("--version").output().is_ok();
+    let installed = crate::check::output(hidden("supabase").arg("--version"), 30).is_ok();
     let mut command = if installed {
         hidden("supabase")
     } else {
@@ -33,7 +33,7 @@ fn cli(args: &[&str]) -> Result<String, String> {
         npx
     };
     // z folderu tymczasowego: CLI zostawia po sobie `supabase/.temp`, a to nie ma trafić do folderów projektów
-    let out = command.current_dir(std::env::temp_dir()).args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let out = crate::check::output(command.current_dir(std::env::temp_dir()).args(args), 180).map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -85,7 +85,7 @@ pub fn login_start() -> Result<String, String> {
     login_cancel();
     // szeroki, żeby długi adres się nie łamał
     let pair = native_pty_system().openpty(PtySize { rows: 50, cols: 1000, pixel_width: 0, pixel_height: 0 }).map_err(|e| e.to_string())?;
-    let installed = hidden("supabase").arg("--version").output().is_ok();
+    let installed = crate::check::output(hidden("supabase").arg("--version"), 30).is_ok();
     let mut command = if cfg!(windows) {
         let mut shell = CommandBuilder::new("cmd");
         shell.arg("/C");
@@ -228,7 +228,7 @@ public class Cred {
 "#;
     let file = std::env::temp_dir().join("koordo-cred.ps1");
     std::fs::write(&file, SCRIPT).ok()?;
-    let out = hidden("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).output().ok()?;
+    let out = crate::check::output(hidden("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file), 30).ok()?;
     let _ = std::fs::remove_file(&file);
     let hex = String::from_utf8_lossy(&out.stdout);
     let bytes: Vec<u8> = (0..hex.trim().len() / 2).filter_map(|i| u8::from_str_radix(&hex.trim()[i * 2..i * 2 + 2], 16).ok()).collect();

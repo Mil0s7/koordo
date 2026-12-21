@@ -84,7 +84,7 @@ pub fn install() -> Result<(), String> {
         return fail(tr("Could not download the Railway CLI.", "Nie udało się pobrać CLI Railway.", "No se pudo descargar Railway CLI.").into());
     }
     // tar jest w Windows 10 i nowszych oraz w macOS
-    let unpacked = crate::engine::hidden("tar").arg("-xzf").arg(&archive).arg("-C").arg(&dir).output().map_err(|e| e.to_string())?;
+    let unpacked = crate::check::output(crate::engine::hidden("tar").arg("-xzf").arg(&archive).arg("-C").arg(&dir), 120).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&archive);
     if !unpacked.status.success() || bundled().is_none() {
         return fail(format!("{}\n{}", tr("Could not unpack the Railway CLI.", "Nie udało się rozpakować CLI Railway.", "No se pudo descomprimir Railway CLI."), String::from_utf8_lossy(&unpacked.stderr)));
@@ -101,6 +101,15 @@ pub fn logged_in(folder: &Path) -> bool {
 }
 
 pub fn account(folder: &Path) -> Option<String> {
+    // `--json` nie zależy od zdań; starsze CLI bez niego czytamy po napisie „Logged in as”
+    let json = cli(folder, &["whoami", "--json"], 60);
+    if let Some(v) = json.ok.then(|| check::json_in(&json.output)).flatten() {
+        let email = v["email"].as_str()?;
+        return Some(match v["name"].as_str().filter(|n| !n.is_empty()) {
+            Some(name) => format!("{name} ({email})"),
+            None => email.to_string(),
+        });
+    }
     let who = cli(folder, &["whoami"], 60);
     let name = who.output.split_once("Logged in as ")?.1.lines().next()?;
     Some(name.trim_matches(|c: char| !c.is_alphanumeric() && c != ')').to_string()).filter(|n| who.ok && !n.is_empty())

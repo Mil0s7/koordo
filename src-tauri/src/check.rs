@@ -62,7 +62,7 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
     }
 }
 
-/// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają,
+/// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają (a Wranglerowi wyłączamy to sami),
 /// więc pierwszy adres zaczynający się od `site` otwiera `open`. Po 5 minutach bez zgody kończymy i pokazujemy, co wypisało CLI.
 pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str, open: impl Fn(String)) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
@@ -107,8 +107,53 @@ pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str
 }
 
 /// Pierwszy adres zaczynający się od `site`, bez interpunkcji na końcu.
-fn url_in(line: &str, site: &str) -> Option<String> {
+pub(crate) fn url_in(line: &str, site: &str) -> Option<String> {
     line.split_whitespace().find(|w| w.starts_with(site)).map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']).to_string())
+}
+
+/// Jak `Command::output`, tylko z limitem: po `secs` sekundach program (z potomkami) jest zatrzymywany, więc nic nie czeka bez końca.
+pub fn output(command: &mut Command, secs: u64) -> std::io::Result<std::process::Output> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+    for (i, pipe) in pipes.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            let _ = tx.send((i, bytes));
+        });
+    }
+    let until = Instant::now() + Duration::from_secs(secs);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= until {
+            engine::kill_tree(&mut child);
+            let _ = child.wait();
+            let text = format!("{} {secs} s", engine::tr("No answer within", "Brak odpowiedzi w ciągu", "Sin respuesta en"));
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, text));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // proces potomny, który przeżył program, może trzymać potok otwarty; wtedy bierzemy to, co już przyszło
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok((0, bytes)) => stdout = bytes,
+            Ok((_, bytes)) => stderr = bytes,
+            Err(_) => break,
+        }
+    }
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
+/// Pierwszy obiekt JSON w wyniku programu, w jednej linii albo w wielu; `npx` i CLI dopisują przed nim i po nim własne komunikaty.
+pub fn json_in(text: &str) -> Option<serde_json::Value> {
+    text.char_indices().filter(|&(_, c)| c == '{').find_map(|(i, _)| serde_json::Deserializer::from_str(&text[i..]).into_iter::<serde_json::Value>().next()?.ok())
 }
 
 /// `ci` wyłącza pytania w terminalu; logowanie musi działać bez tego.
@@ -287,6 +332,27 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_stops_a_program_that_hangs() {
+        let quick = output(Command::new("node").args(["-e", "console.log('ok'); console.error('err')"]), 30).unwrap();
+        assert!(quick.status.success());
+        assert_eq!((String::from_utf8_lossy(&quick.stdout).trim(), String::from_utf8_lossy(&quick.stderr).trim()), ("ok", "err"));
+        let start = Instant::now();
+        let hung = output(Command::new("node").args(["-e", "setTimeout(() => {}, 60000)"]), 1);
+        assert_eq!(hung.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(output(&mut Command::new("koordo-no-such-program"), 5).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn finds_json_among_other_lines() {
+        let one = "npm notice run vercel\n{\"username\":\"ana\"}\nnpm notice done";
+        assert_eq!(json_in(one).unwrap()["username"], "ana");
+        let many = "Retrieving…\n{\n  \"name\": null,\n  \"email\": \"a@b.c\"\n}\n";
+        assert_eq!(json_in(many).unwrap()["email"], "a@b.c");
+        assert!(json_in("> {not json} only text").is_none());
+    }
 
     #[test]
     fn finds_the_sign_in_address() {
