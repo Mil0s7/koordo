@@ -13,6 +13,7 @@ mod publish;
 mod railway;
 mod sentry;
 mod resend;
+mod oauth;
 mod remove;
 mod update;
 mod mcp;
@@ -240,6 +241,11 @@ fn cli_versions() -> Vec<engine::Cli> {
 }
 
 #[tauri::command(async)]
+fn missing_programs() -> Vec<Value> {
+    engine::missing()
+}
+
+#[tauri::command(async)]
 fn cli_update(tool: Tool) -> Result<engine::Cli, String> {
     engine::cli_update(tool)
 }
@@ -341,17 +347,17 @@ fn cloud_mcp(folder: PathBuf) -> bool {
 }
 
 #[tauri::command(async)]
-fn github_status(folder: PathBuf) -> Result<publish::Status, String> {
-    publish::status(&folder)
+fn repo_status(site: publish::Site, folder: PathBuf) -> Result<publish::Status, String> {
+    publish::status(site, &folder)
 }
 
 #[tauri::command(async)]
-fn github_login(folder: PathBuf) -> Result<String, String> {
-    publish::login(&folder)
+fn repo_login(site: publish::Site, folder: PathBuf) -> Result<String, String> {
+    publish::login(site, &folder)
 }
 
 #[tauri::command(async)]
-fn github_publish(held: State<Held>, folder: PathBuf, name: String, private: bool, message: String, hold: bool) -> Result<publish::Published, String> {
+fn repo_publish(held: State<Held>, site: publish::Site, folder: PathBuf, name: String, private: bool, message: String, hold: bool) -> Result<publish::Published, String> {
     held.accept(&folder);
     // push może od razu zmienić stronę (Workers Builds), więc najpierw sprawdzenia
     if let Some(dir) = cloud::config_dir(&folder) {
@@ -360,7 +366,7 @@ fn github_publish(held: State<Held>, folder: PathBuf, name: String, private: boo
             return Err(format!("{why}: {}\n{}", failed.name, failed.output));
         }
     }
-    publish::publish(&folder, &name, private, &message, hold)
+    publish::publish(site, &folder, &name, private, &message, hold)
 }
 
 #[tauri::command(async)]
@@ -522,46 +528,61 @@ struct ResendStatus {
     sender: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+struct StripeStatus {
+    prepared: bool,
+    connected: bool,
+    #[serde(rename = "loggedIn")]
+    logged_in: bool,
+}
+
 #[tauri::command]
-fn resend_migrate() -> Result<(), String> {
-    resend::migrate()
+fn stripe_status(folder: PathBuf) -> StripeStatus {
+    let stripe = &oauth::STRIPE;
+    StripeStatus { prepared: stripe.prepared(&folder), connected: stripe.connected(&folder), logged_in: stripe.logged_in() }
 }
 
 #[tauri::command]
 fn resend_status(folder: PathBuf) -> ResendStatus {
-    let connected = resend::connected(&folder);
+    let service = &oauth::RESEND;
+    let connected = service.connected(&folder);
     ResendStatus {
-        account_key: resend::account_key(),
-        prepared: resend::prepared(&folder),
+        account_key: service.account_key(),
+        prepared: service.prepared(&folder),
         connected,
-        logged_in: resend::logged_in(),
+        logged_in: service.logged_in(),
         sender: if connected { resend::sender(&folder) } else { None },
     }
 }
 
 #[tauri::command]
-fn resend_connect(folder: PathBuf) -> Result<(), String> {
-    resend::connect(&folder)
+fn oauth_migrate() -> Result<(), String> {
+    oauth::migrate()
 }
 
 #[tauri::command]
-fn resend_disconnect(folder: PathBuf) -> Result<(), String> {
-    resend::disconnect(&folder)
-}
-
-#[tauri::command(async)]
-fn resend_login_start() -> Result<String, String> {
-    resend::login_start()
-}
-
-#[tauri::command(async)]
-fn resend_login_wait(folder: PathBuf) -> Result<(), String> {
-    resend::login_wait(&folder)
+fn oauth_connect(service: String, folder: PathBuf) -> Result<(), String> {
+    oauth::find(&service)?.connect(&folder)
 }
 
 #[tauri::command]
-fn resend_login_cancel() {
-    resend::cancel()
+fn oauth_disconnect(service: String, folder: PathBuf) -> Result<(), String> {
+    oauth::find(&service)?.disconnect(&folder)
+}
+
+#[tauri::command(async)]
+fn oauth_login_start(service: String) -> Result<String, String> {
+    oauth::find(&service)?.login_start()
+}
+
+#[tauri::command(async)]
+fn oauth_login_wait(service: String, folder: PathBuf) -> Result<(), String> {
+    oauth::find(&service)?.login_wait(&folder)
+}
+
+#[tauri::command]
+fn oauth_login_cancel(service: String) -> Result<(), String> {
+    oauth::find(&service).map(|s| s.cancel())
 }
 
 /// Czy projekt ma konfigurację Railwaya albo był już z programu wdrażany; adres, gdy jest.
@@ -820,21 +841,54 @@ fn cloud_deploy(held: State<Held>, folder: PathBuf) -> Result<cloud::Deploy, Str
 /// „właściciel/nazwa”, gdy origin projektu jest na GitHubie. Tylko odczyt `.git/config`.
 #[tauri::command]
 fn github(folder: PathBuf) -> Option<String> {
-    github_repo(&std::fs::read_to_string(folder.join(".git/config")).ok()?)
+    publish::Site::Github.repo(&folder)
+}
+
+/// Jak `github`, dla gitlab.com; projekt może leżeć w podgrupie („grupa/podgrupa/nazwa”).
+#[tauri::command]
+fn gitlab(folder: PathBuf) -> Option<String> {
+    publish::Site::Gitlab.repo(&folder)
 }
 
 /// Zwraca samą nazwę repozytorium, więc hasło lub token z adresu nie trafia do okna.
-fn github_repo(config: &str) -> Option<String> {
+fn origin_repo(config: &str, domain: &str) -> Option<String> {
     let origin = config.split(r#"[remote "origin"]"#).nth(1)?.split("
 [").next()?;
     let url = origin.lines().find_map(|line| line.trim().strip_prefix("url")?.trim_start().strip_prefix('='))?.trim();
-    let path = url.split_once("github.com").filter(|(before, _)| before.ends_with(['/', '@']))?.1;
+    let path = url.split_once(domain).filter(|(before, _)| before.ends_with(['/', '@']))?.1;
     let repo = path.strip_prefix([':', '/'])?.trim_end_matches('/').trim_end_matches(".git");
     repo.contains('/').then(|| repo.to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn creates_a_new_project_folder_only_once() {
+        let parent = std::env::temp_dir().join(format!("koordo-new-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let made = super::project_create(parent.clone(), " mój sklep 2 ".into()).unwrap();
+        assert!(made == parent.join("mój sklep 2") && made.is_dir());
+        assert!(super::project_create(parent.clone(), "mój sklep 2".into()).is_err());
+        for name in ["", "..", "../zly", "a\\b", "a/b", "C:x", "a:b", "x.", ".ukryty", "con", "NUL.txt", "Com1", &"a".repeat(61)] {
+            assert!(super::project_create(parent.clone(), name.into()).is_err(), "{name}");
+        }
+        assert!(super::project_create(parent.join("brak"), "ok".into()).is_err() && super::project_create("wzgledny".into(), "ok".into()).is_err());
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn opens_only_web_addresses() {
+        use super::web_address;
+        for url in ["https://raw.githubusercontent.com/a/b.svg", "http://localhost:3001/x?a=1#b", "https://koordo.dev/"] {
+            assert_eq!(web_address(url).as_deref(), Some(url));
+        }
+        for url in ["file:///C:/Windows/System32/calc.exe", "C:\\Windows\\System32\\calc.exe", "javascript:alert(1)", "ms-settings:", "https://github.com@zly.pl/", "calc.exe", ""] {
+            assert_eq!(web_address(url), None, "{url}");
+        }
+        assert_eq!(web_address("https://x.pl/\" --a").as_deref(), Some("https://x.pl/%22%20--a"));
+    }
+
     #[test]
     fn server_request() {
         assert!(super::wants_server("ok\n```koordo\n{\"uruchom\": true}\n```"));
@@ -885,12 +939,18 @@ mod tests {
 
     #[test]
     fn github_origin() {
-        let repo = |url: &str| super::github_repo(&format!("[core]
+        let at = |domain: &str, url: &str| super::origin_repo(&format!("[core]
 [remote \"origin\"]
 	url = {url}
 	fetch = x
 [branch \"main\"]
-"));
+"), domain);
+        let repo = |url: &str| at("github.com", url);
+        let lab = |url: &str| at("gitlab.com", url);
+        assert_eq!(lab("https://gitlab.com/group/sub/b.git").as_deref(), Some("group/sub/b"));
+        assert_eq!(lab("git@gitlab.com:a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(lab("https://oauth2:token@gitlab.com/a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(lab("https://github.com/a/b.git"), None);
         assert_eq!(repo("https://github.com/a/b.git").as_deref(), Some("a/b"));
         assert_eq!(repo("git@github.com:a/b").as_deref(), Some("a/b"));
         assert_eq!(repo("https://user:token@github.com/a/b.git").as_deref(), Some("a/b"));
@@ -915,14 +975,17 @@ fn server_stop(servers: State<Servers>, folder: PathBuf) {
     servers.stop(&folder);
 }
 
-/// Otwiera w przeglądarce tylko lokalne adresy, panele GitHub, Cloudflare i Supabase oraz strony wdrożone na Cloudflare.
+/// Adres strony, który wolno przekazać systemowi: tylko http i https, żeby odnośnik z czatu nie uruchomił programu ani pliku.
+/// Adres z loginem (`https://github.com@zly.pl`) udaje inną stronę, więc odpada.
+fn web_address(url: &str) -> Option<String> {
+    let url = tauri::Url::parse(url).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none()).then(|| url.to_string())
+}
+
+/// Otwiera stronę w domyślnej przeglądarce.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    let local = ["http://localhost:", "http://127.0.0.1:"].iter().any(|start| url.starts_with(start));
-    let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    if !local && host != "github.com" && host != "dash.cloudflare.com" && host != "supabase.com" && host != "resend.com" && host != "api.resend.com" && host != "vercel.com" && host != "railway.com" && host != "netlify.com" && host != "app.netlify.com" && host != "sentry.io" && !host.ends_with(".sentry.io") && !host.ends_with(".up.railway.app") && !host.ends_with(".workers.dev") && !host.ends_with(".vercel.app") && !host.ends_with(".netlify.app") && !cloud::deployed(&url) && !vercel::deployed(&url) && !netlify::deployed(&url) {
-        return Err(engine::tr("I only open local addresses and your deployed site.", "Otwieram tylko adresy lokalne i wdrożoną stronę.", "Solo abro direcciones locales y tu sitio desplegado.").into());
-    }
+    let url = web_address(&url).ok_or_else(|| engine::tr("I only open http and https addresses.", "Otwieram tylko adresy http i https.", "Solo abro direcciones http y https."))?;
     browse(url)
 }
 
@@ -1078,9 +1141,45 @@ fn stop(runs: State<Runs>, ids: Vec<u64>) {
     }
 }
 
+/// `parent`: wybierasz miejsce na nowy projekt, a nie sam projekt.
 #[tauri::command(async)]
-fn pick_folder(window: tauri::WebviewWindow) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title(engine::tr("Pick a project folder", "Wybierz folder projektu", "Elige la carpeta de un proyecto")).set_parent(&window).pick_folder()
+fn pick_folder(window: tauri::WebviewWindow, parent: Option<bool>) -> Option<PathBuf> {
+    let title = if parent == Some(true) {
+        engine::tr("Where should the new project go?", "Gdzie założyć nowy projekt?", "¿Dónde crear el proyecto nuevo?")
+    } else {
+        engine::tr("Pick a project folder", "Wybierz folder projektu", "Elige la carpeta de un proyecto")
+    };
+    rfd::FileDialog::new().set_title(title).set_parent(&window).pick_folder()
+}
+
+/// Nazwa folderu bez ścieżki i bez tego, czego Windows nie przyjmuje (znaki, kropka na końcu, `CON`, `NUL`).
+fn project_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let reserved = ["con", "prn", "aux", "nul"].contains(&stem.as_str())
+        || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.ends_with(|c: char| ('1'..='9').contains(&c)));
+    name.starts_with(char::is_alphanumeric)
+        && name.chars().count() <= 60
+        && name.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+        && !name.ends_with(['.', ' '])
+        && !reserved
+}
+
+/// Zakłada pusty folder nowego projektu. Istniejącego nie rusza; gita dokłada potem `git_prepare`.
+#[tauri::command(async)]
+fn project_create(parent: PathBuf, name: String) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if !project_name(name) {
+        return Err(engine::tr("The name may contain letters, digits, spaces, dots, hyphens and underscores. It must start with a letter or digit.", "Nazwa może mieć litery, cyfry, spacje, kropki, myślniki i podkreślenia. Musi zaczynać się literą lub cyfrą.", "El nombre puede tener letras, números, espacios, puntos, guiones y guiones bajos. Debe empezar por una letra o un número.").into());
+    }
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(engine::tr("That location does not exist.", "To miejsce nie istnieje.", "Esa ubicación no existe.").into());
+    }
+    let folder = parent.join(name);
+    std::fs::create_dir(&folder).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => engine::tr("A folder with this name already exists there. Choose another name or add it as an existing project.", "Jest tam już folder o tej nazwie. Podaj inną nazwę albo dodaj go jako istniejący projekt.", "Ya existe una carpeta con ese nombre. Elige otro nombre o añádela como proyecto existente.").into(),
+        _ => format!("{}: {e}", engine::tr("Could not create the folder", "Nie udało się założyć folderu", "No se pudo crear la carpeta")),
+    })?;
+    Ok(folder)
 }
 
 /// Karta „czeka na Ciebie” w prawym dolnym rogu ekranu. To nasze okienko, a nie dymek systemu,
@@ -1211,7 +1310,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![memory::project_memory, load, first_team, save, load_history, save_history, account, cli_versions, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_migrate, resend_status, resend_connect, resend_disconnect, resend_login_start, resend_login_wait, resend_login_cancel, github_status, github_login, github_publish, github_ci, github_runs, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![memory::project_memory, gitlab, load, first_team, save, load_history, save_history, account, cli_versions, missing_programs, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, repo_status, repo_login, repo_publish, github_ci, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

@@ -40,9 +40,12 @@ export const SERVICES = {
   netlify: { category: ['Hosting', 'Hosting', 'Hosting'], color: '#00c7b7' },
   cloudflare: { category: ['Whole account', 'Całe konto', 'Toda la cuenta'], color: '#f38020' },
   github: { category: ['Code', 'Kod', 'Código'], color: 'var(--text)' },
+  gitlab: { category: ['Code', 'Kod', 'Código'], color: '#fc6d26' },
   figma: { category: ['Design', 'Projektowanie', 'Diseño'], color: '#f24e1e' },
   sentry: { category: ['Errors', 'Błędy', 'Errores'], color: '#a78bfa' },
   resend: { category: ['E-mail', 'E-maile', 'Correo'], color: 'var(--text)' },
+  shopify: { category: ['Shopify docs', 'Dokumentacja Shopify', 'Documentación de Shopify'], color: '#7ab55c' },
+  stripe: { category: ['Payments', 'Płatności', 'Pagos'], color: '#7a73ff' },
 };
 export type Service = keyof typeof SERVICES;
 
@@ -58,7 +61,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', figma: 'Figma', sentry: 'Sentry', resend: 'Resend',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
@@ -77,9 +80,18 @@ export function categoryOf(server: McpServer): string {
 }
 
 export type Model = { id: string; label: string; efforts: string[] };
-export type Account = { loggedIn: boolean; models: Model[] };
+/** `missing`: programu nie ma na tym komputerze, więc nie ma też do czego się logować. */
+export type Account = { loggedIn: boolean; missing?: boolean; models: Model[] };
 /** brak wpisu = jeszcze sprawdzam */
 export type Accounts = Partial<Record<Tool, Account>>;
+
+/** Programy, których szuka Koordo. Ollama i llama.cpp działają przez OpenCode. */
+export type Program = 'git' | 'gh' | 'glab' | Exclude<Tool, 'ollama' | 'llamacpp'>;
+/** Których brakujących programów potrzebuje ten zespół; git przydaje się każdemu, a GitHub CLI każdemu poza projektami z GitLaba. */
+export function needed(missing: Program[], tools: Tool[], gitlab = false): Program[] {
+  const used = tools.map((tool) => (tool === 'ollama' || tool === 'llamacpp' ? 'opencode' : tool));
+  return missing.filter((program) => program === 'git' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
+}
 
 export type Worktree = { name: string; branch: string | null };
 export type Post = { asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; images?: string[];
@@ -269,6 +281,11 @@ export const MUTED = '#94959c';
 export const RED = '#da3e44';
 export const YELLOW = '#ca9654';
 
+/** Folder nadrzędny; dysk zostaje z ukośnikiem, bo samo „C:” znaczy dla Windows co innego. */
+export function parentOf(folder: string): string {
+  const up = folder.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
+  return /^[A-Za-z]:$/.test(up) ? `${up}\\` : up || '/';
+}
 export const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 
 export const newProject = (config: Config): Project => ({
@@ -526,15 +543,23 @@ function typos(a: string, b: string): number {
 }
 
 // przy literówkach („suapabse”, „cloudfalre”, „gihtub”) nazwa usługi nadal jest nazwą usługi
-const named = (m: string, service: string) => (m.match(/[a-z]+/g) ?? []).some((word) => typos(word, service) <= (service.length > 7 ? 2 : 1));
+const isName = (word: string, service: string) => typos(word, service) <= (service.length > 7 ? 2 : 1);
+const named = (m: string, service: string) => (m.match(/[a-z]+/g) ?? []).some((word) => isName(word, service));
+
+// „dodaj logo Stripe na stronę” mówi o wyglądzie strony, nie o koncie
+const SHOWN = /\b(logo|loga|logos|logotyp\w*|logotip\w*|ikon\w*|icons?|iconos?|badges?|marquee|stopk\w*|footer|readme|integrations? page|stron\w* integracji)\b|\/integrations\b/;
+// …chyba że prosisz wprost o konto albo wdrożenie, albo usługa jest celem („wrzuć nowe logo na GitHuba”)
+const ACCOUNT = /\b(zalog|podlacz|podepn|polacz|zintegruj|logowa|login|log ?in|sign ?in|connect|conect|integrate|wdroz|wypch|wypush|push|deploy|despleg|despliega|opublikuj|publish|publica|hostuj)/;
+const isTarget = (m: string, service: string) => [...m.matchAll(/\b(?:na|to|on|en|a) ([a-z]+)/g)].some(([, word]) => isName(word, service));
 
 const wants = (service: string, text: string) => {
   const m = plain(text);
-  return !OPINION.test(m) && !EXPLAIN.test(m) && named(m, service) && ACTION.test(m);
+  return !OPINION.test(m) && !EXPLAIN.test(m) && named(m, service) && ACTION.test(m) && (!SHOWN.test(m) || ACCOUNT.test(m) || isTarget(m, service));
 };
 
 /** Prośba o wysłanie projektu na GitHuba. Otwiera tylko kartę; wysyła dopiero Twoje kliknięcie. */
 export const wantsGithub = (text: string) => wants('github', text);
+export const wantsGitlab = (text: string) => wants('gitlab', text);
 
 /** Prośba o wrzucenie na Cloudflare albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
 export const wantsCloud = (text: string) => wants('cloudflare', text);
@@ -553,6 +578,9 @@ export const wantsSupabase = (text: string) => wants('supabase', text);
 
 /** Prośba o podłączenie Resend. Otwiera tylko kartę; logujesz się Ty. */
 export const wantsResend = (text: string) => wants('resend', text);
+
+/** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
+export const wantsStripe = (text: string) => /\bstripe(m|em)?\b/i.test(text) && wants('stripe', text);
 
 /** Gdy usługa jest już połączona, karta przydaje się tylko do logowania, łączenia i zmiany projektu. */
 export const aboutConnection = (text: string) =>
@@ -690,10 +718,11 @@ const plain = (text: string) => text.toLowerCase().replace(/ł/g, 'l').normalize
  */
 export function forAgent(text: string): string {
   const m = plain(text);
-  if (wantsGithub(text) && !wantsCloud(text)) {
+  if ((wantsGithub(text) || wantsGitlab(text)) && !wantsCloud(text)) {
+    const site = wantsGithub(text) ? 'GitHub' : 'GitLab';
     const push = t(
-      'do NOT commit, push or create the repository yourself. The user does it with the GitHub card of the app. Only help with files if they are needed, such as .gitignore or README.',
-      'NIE commituj, NIE wypychaj i NIE zakładaj repozytorium sam. Robi to użytkownik na karcie GitHub w programie. Pomóż tylko z plikami, jeśli trzeba, np. .gitignore albo README.', 'NO hagas commit, push ni crees el repositorio tú mismo. Lo hace el usuario con la tarjeta de GitHub de la app. Ayuda solo con los archivos si hacen falta, como .gitignore o README.',
+      `do NOT commit, push or create the repository yourself. The user does it with the ${site} card of the app. Only help with files if they are needed, such as .gitignore or README.`,
+      `NIE commituj, NIE wypychaj i NIE zakładaj repozytorium sam. Robi to użytkownik na karcie ${site} w programie. Pomóż tylko z plikami, jeśli trzeba, np. .gitignore albo README.`, `NO hagas commit, push ni crees el repositorio tú mismo. Lo hace el usuario con la tarjeta de ${site} de la app. Ayuda solo con los archivos si hacen falta, como .gitignore o README.`,
     );
     return `${text}\n\n[koordo: ${push}]`;
   }
@@ -703,6 +732,13 @@ export function forAgent(text: string): string {
       'NIE proś o klucz API Resend i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila.', 'NO pidas una clave de API de Resend ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Resend de la app. Una vez conectado tienes las herramientas de resend. Nunca envíes un correo a nadie sin su permiso.',
     );
     return `${text}\n\n[koordo: ${resend}]`;
+  }
+  if (wantsStripe(text)) {
+    const stripe = t(
+      'do NOT ask for a Stripe secret key and do not sign in yourself. The user signs in with the button in the Stripe card of the app. Once connected you have the stripe tools. Work in a sandbox. Never move money, make a refund, cancel a subscription or change anything in live mode without the user\'s explicit permission.',
+      'NIE proś o tajny klucz Stripe i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Stripe w programie. Po połączeniu masz narzędzia stripe. Pracuj w piaskownicy (sandbox). Bez wyraźnej zgody użytkownika nie przelewaj pieniędzy, nie rób zwrotów, nie anuluj subskrypcji i nie zmieniaj niczego w trybie live.', 'NO pidas una clave secreta de Stripe ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Stripe de la app. Una vez conectado tienes las herramientas de stripe. Trabaja en un entorno de prueba (sandbox). Sin permiso explícito del usuario, no muevas dinero, no hagas reembolsos, no canceles suscripciones ni cambies nada en modo live.',
+    );
+    return `${text}\n\n[koordo: ${stripe}]`;
   }
   if (wantsSupabase(text)) {
     const supabase = t(
@@ -1384,7 +1420,7 @@ export type FlowNode = { id: string; title: string; sub: string; x: number; y: n
 export type FlowEdge = { from: string; to: string; label?: string; back?: 'left' | 'right' };
 
 /** Droga zadania w tym zespole, do narysowania: te same reguły co `applyEvent`, `checked` i `ciResult`. */
-export function workflow(config: Config, host?: Host, sentry = false): { nodes: FlowNode[]; edges: FlowEdge[] } {
+export function workflow(config: Config, host?: Host, sentry = false, gitlab = false): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];
   let row = 0;
@@ -1417,13 +1453,14 @@ export function workflow(config: Config, host?: Host, sentry = false): { nodes: 
   }
   step([{ id: 'ready', title: t('Ready', 'Gotowe', 'Listo'), sub: reviewer && coders.length ? t('summary after review', 'podsumowanie po recenzji', 'resumen tras la revisión') : t('summary for you', 'podsumowanie dla Ciebie', 'resumen para ti') }], reviewer && coders.length ? 'OK' : undefined);
   if (lead && coders.length) edges.push({ from: 'ready', to: lead.name, label: t('report', 'raport', 'informe'), back: 'right' });
-  step([{ id: 'github', title: 'GitHub', service: 'github', sub: t('you click “Send”', '„Wyślij” klikasz Ty', 'pulsas «Enviar» tú') }]);
+  step([{ id: 'github', title: gitlab ? 'GitLab' : 'GitHub', service: gitlab ? 'gitlab' : 'github', sub: t('you click “Send”', '„Wyślij” klikasz Ty', 'pulsas «Enviar» tú') }]);
   if (host) step([{ id: 'host', title: host, service: host === 'Cloudflare' ? 'cloudflare' : 'vercel', sub: t('deploys by itself after push', 'wdraża się sam po pushu', 'se despliega solo tras el push') }]);
   if (host && sentry) {
     step([{ id: 'sentry', title: 'Sentry', service: 'sentry', sub: t('new errors after deployment', 'nowe błędy po wdrożeniu', 'errores nuevos tras desplegar') }]);
     if (lead) edges.push({ from: 'sentry', to: lead.name, label: t('“Fix”: is it serious?', '„Napraw”: czy to poważne?', '«Arreglar»: ¿es grave?'), back: 'left' });
   }
-  if (coders.length) edges.push({ from: 'github', to: coders[0].name, label: t('tests failed', 'testy padły', 'pruebas fallidas'), back: 'left' });
+  // testów na GitLabie jeszcze nie śledzimy
+  if (coders.length && !gitlab) edges.push({ from: 'github', to: coders[0].name, label: t('tests failed', 'testy padły', 'pruebas fallidas'), back: 'left' });
   return { nodes, edges };
 }
 

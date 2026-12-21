@@ -82,6 +82,9 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
     });
   const turnOn = async () => {
     if (await invoke<string | null>('github', { folder })) return connect();
+    if (await invoke<string | null>('gitlab', { folder })) {
+      return setFailed({ step: 'connect', log: t('From here I can connect only GitHub for now. Connect a GitLab project in the Vercel dashboard.', 'Stąd na razie łączę tylko GitHuba. Projekt z GitLaba połącz w panelu Vercela.', 'Por ahora desde aquí solo conecto GitHub. Conecta el proyecto de GitLab en el panel de Vercel.') });
+    }
     setWaiting(true);
     openGithub();
   };

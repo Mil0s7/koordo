@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { t } from './i18n.ts';
+import { missingPrograms } from './Install.tsx';
 
 // zamknięty pasek nie wraca do końca sesji programu
 const dismissed = new Set<string>();
@@ -11,8 +12,11 @@ export function GitBar({ folder }: { folder: string }) {
   const [error, setError] = useState('');
   useEffect(() => {
     let stale = false;
-    // bez zainstalowanego gita nie ma czego proponować
-    invoke<boolean>('git_prepare', { folder, create: false }).then((ready) => !stale && setShow(!ready && !dismissed.has(folder)), () => {});
+    // bez zainstalowanego gita nie ma czego włączać; o instalację prosi karta w czacie
+    Promise.all([invoke<boolean>('git_prepare', { folder, create: false }), missingPrograms()]).then(
+      ([ready, missing]) => !stale && setShow(!ready && !missing.includes('git') && !dismissed.has(folder)),
+      () => {},
+    );
     return () => {
       stale = true;
     };

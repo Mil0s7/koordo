@@ -31,7 +31,7 @@
 | Category | Desktop app that coordinates AI coding agents |
 | Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, Antigravity, Cursor CLI, and local Ollama or llama.cpp models (run through OpenCode), mixed in one team |
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
-| Ship | One click to GitHub and Cloudflare, plus a Supabase card |
+| Ship | One click to GitHub or GitLab and to Cloudflare, plus a Supabase card |
 | Remote | Work from your phone or another computer on the same network |
 | Accounts | Your own, through the CLIs. It runs no server for you |
 | Platform | Windows 10 / 11 (early alpha) |
@@ -55,11 +55,12 @@
 - Ideas, tasks and open questions are filed into `#ideas`, `#build` and `#decisions`.
 - Agents keep their conversation between messages, and you see the steps they take.
 - Starts your project's dev server inside the app, with its log and a stop button.
-- When work is done, **Ready to ship** cards send it to GitHub and deploy it to Cloudflare with one click. Once you are signed in to Cloudflare, the agents also get its MCP tools, which reach your whole account (switch them off in the sidebar). In projects with dependencies the agents also get **Context7** for current library documentation (their queries go to context7.com), and in web projects a browser. Both are on by default; turn them off under **⋯** next to MCP. A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project.
+- When work is done, **Ready to ship** cards send it to GitHub or GitLab (gitlab.com, through the official `glab` CLI) and deploy it to Cloudflare with one click. Once you are signed in to Cloudflare, the agents also get its MCP tools, which reach your whole account (switch them off in the sidebar). In projects with dependencies the agents also get **Context7** for current library documentation (their queries go to context7.com), and in web projects a browser. Both are on by default; turn them off under **⋯** next to MCP. A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project. A **Stripe** card signs you in through your browser. The agents can then do whatever you allow on the Stripe page, so choose a sandbox there. Signing in to Stripe again disconnects your other projects.
+- Recognizes **Shopify** apps, themes and Hydrogen stores and gives the agents Shopify's own documentation and code validation tools. They need no sign-in and have no access to your store. Documentation searches go to shopify.dev; Koordo turns off the server's usage statistics.
 - Shows running GitHub Actions live in the chat, step by step, wherever they were started.
 - Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.
-- Shows the project's MCP servers, skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Railway, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
+- Shows the project's MCP servers, skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
 - English, Polish and Spanish interface, with dark, plum and light themes.
 - Tells you when a new version is out. On Windows one click installs it and restarts the app; on macOS and Linux it opens the release page.
 - Tells you when an agent CLI has an update and runs it for you.
@@ -90,7 +91,7 @@ Click the phone icon, choose **Locally** and scan the QR code on the same truste
 - The LAN and online interfaces accept text chat, decision replies, stopping work, language selection, dismissing suggestions and selected status queries for open projects. Manage attachments, project configuration, reviews and deployments on the computer.
 - Signing in to GitHub, Cloudflare and other services opens a browser window on the computer, so do that there.
 
-**Windows credential storage.** Koordo protects Resend data and the desktop Supabase remote session with [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Windows Credential Manager holds separate protection secrets for Koordo/Resend and Koordo/Remote. The encrypted data remains in `resend.json` and WebView storage. Migration runs on startup for Resend and on session access for Supabase. Keep the Windows profile and credential entries intact. Older versions cannot read migrated data. The browser site's login, project environment files, chat history and third-party CLI credentials are separate.
+**Windows credential storage.** Koordo protects Resend and Stripe data and the desktop Supabase remote session with [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Windows Credential Manager holds separate protection secrets for Koordo/Resend, Koordo/Stripe and Koordo/Remote. The encrypted data remains in `resend.json`, `stripe-login.json` and WebView storage. Migration runs on startup for Resend and on session access for Supabase. Keep the Windows profile and credential entries intact. Older versions cannot read migrated data. The browser site's login, project environment files, chat history and third-party CLI credentials are separate.
 
 **From anywhere (experimental, not in the installers).** The same can run through your own Supabase project: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
 

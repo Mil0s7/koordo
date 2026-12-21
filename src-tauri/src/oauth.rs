@@ -1,0 +1,466 @@
+//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend i Stripe. Agenci dostają krótki token dopiero przy starcie,
+//! tylko dla serwera MCP tej usługi.
+
+use crate::engine::{hidden, tr};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const PATH: &str = "/oauth/callback";
+
+pub struct Service {
+    /// nazwa serwera MCP i karty
+    pub id: &'static str,
+    title: &'static str,
+    /// adres serwera MCP; tylko on dostaje token
+    pub url: &'static str,
+    api: &'static str,
+    scope: &'static str,
+    /// Adres zasobu (RFC 8707), jeśli usługa go oczekuje.
+    resource: Option<&'static str>,
+    /// Usługa pozwala na dowolny port w adresie 127.0.0.1, więc program rejestruje się raz. Bez tego rejestruje się przy każdym logowaniu, z dokładnym portem.
+    any_port: bool,
+    /// Nowe logowanie odłącza pozostałe projekty: inaczej projekt połączony z piaskownicą przeszedłby po cichu na prawdziwe konto.
+    one_login: bool,
+    /// Paczki npm, po których poznajemy, że projekt używa usługi.
+    packages: &'static [&'static str],
+    /// Logowanie i projekty, które z niego korzystają; obok koordo.json (poza projektem, więc nie trafi na GitHuba).
+    file: &'static str,
+    /// wpis w Menedżerze poświadczeń Windows
+    target: &'static str,
+    // token odświeżania działa raz, więc dwóch agentów nie może go użyć naraz
+    held: Mutex<()>,
+    pending: Mutex<Option<Pending>>,
+    // kolejne logowanie albo zamknięta karta kończą czekanie na poprzednie
+    attempt: AtomicU32,
+}
+
+pub static RESEND: Service = Service {
+    id: "resend",
+    title: "Resend",
+    url: "https://mcp.resend.com/mcp",
+    api: "https://api.resend.com/oauth",
+    scope: "full_access",
+    resource: None,
+    any_port: true,
+    one_login: false,
+    packages: &["resend"],
+    file: "resend.json",
+    target: "Koordo/Resend",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+/// Na stronie zgody Stripe wybierasz konto albo piaskownicę i uprawnienia, więc to tam kończy się zasięg agentów.
+pub static STRIPE: Service = Service {
+    id: "stripe",
+    title: "Stripe",
+    url: "https://mcp.stripe.com",
+    api: "https://access.stripe.com/mcp/oauth2",
+    scope: "mcp",
+    resource: Some("https://mcp.stripe.com"),
+    any_port: false,
+    one_login: true,
+    packages: &["stripe", "@stripe/stripe-js", "@stripe/react-stripe-js", "@stripe/stripe-react-native"],
+    // nie `stripe.json`: tak może nazywać się zwykły plik projektu
+    file: "stripe-login.json",
+    target: "Koordo/Stripe",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 2] = [&RESEND, &STRIPE];
+
+pub fn find(id: &str) -> Result<&'static Service, String> {
+    ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Store {
+    client_id: Option<String>,
+    refresh: Option<String>,
+    access: Option<String>,
+    /// sekundy od 1970
+    expires: u64,
+    folders: BTreeSet<String>,
+}
+
+fn read_store(path: &Path, _target: &str) -> Result<Store, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
+        Err(e) => return Err(e.to_string()),
+    };
+    #[cfg(windows)]
+    if text.starts_with(crate::vault::PREFIX) {
+        let plain = crate::vault::open(_target, &text)?;
+        return serde_json::from_str(&plain).map_err(|e| e.to_string());
+    }
+    let data: Store = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    write_store(path, _target, &data)?;
+    Ok(data)
+}
+
+fn write_store(path: &Path, _target: &str, data: &Store) -> Result<(), String> {
+    let text = serde_json::to_string(data).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let text = crate::vault::seal(_target, &text)?;
+    let tmp = path.with_extension(format!("json.{}.tmp", getrandom::u64().map_err(|e| e.to_string())?));
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    result.and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        e.to_string()
+    })
+}
+
+pub fn migrate() -> Result<(), String> {
+    ALL.into_iter().try_for_each(|service| {
+        let _held = service.held.lock().map_err(|e| e.to_string())?;
+        service.load().map(drop)
+    })
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
+}
+
+fn encode(value: &str) -> String {
+    value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn form(fields: &[(&str, &str)]) -> String {
+    fields.iter().map(|(name, value)| format!("{name}={}", encode(value))).collect::<Vec<_>>().join("&")
+}
+
+/// Zapisuje tokeny z odpowiedzi; `false`, gdy ich tam nie ma.
+fn keep(all: &mut Store, reply: &Value) -> bool {
+    // przy odświeżaniu usługa może nie przysłać nowego tokenu odświeżania; wtedy zostaje stary
+    let (Some(access), Some(refresh)) = (reply["access_token"].as_str(), reply["refresh_token"].as_str().map(String::from).or_else(|| all.refresh.clone())) else { return false };
+    if !access.chars().chain(refresh.chars()).all(|c| c.is_ascii_graphic() && c != '"' && c != '\\') {
+        return false;
+    }
+    all.access = Some(access.to_string());
+    all.refresh = Some(refresh);
+    all.expires = now() + reply["expires_in"].as_u64().unwrap_or(900);
+    true
+}
+
+struct Pending {
+    listener: TcpListener,
+    state: String,
+    verifier: String,
+    redirect: String,
+    client: String,
+}
+
+fn random() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// Kod z linii `GET /oauth/callback?code=…&state=… HTTP/1.1`; `None`, gdy to nie nasza odpowiedź.
+fn answer(line: &str, state: &str) -> Option<Result<String, String>> {
+    let query = line.split_whitespace().nth(1)?.strip_prefix(PATH)?.strip_prefix('?')?;
+    let get = |name: &str| query.split('&').find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='));
+    if get("state") != Some(state) {
+        return None;
+    }
+    Some(get("code").map(String::from).ok_or_else(|| get("error").unwrap_or_default().to_string()))
+}
+
+impl Service {
+    // Caller holds `held` across a read/modify/write, including the first migration.
+    fn load(&self) -> Result<Store, String> {
+        read_store(Path::new(self.file), self.target)
+    }
+
+    fn store(&self, all: &Store) -> Result<(), String> {
+        write_store(Path::new(self.file), self.target, all)
+    }
+
+    pub fn logged_in(&self) -> bool {
+        let Ok(_held) = self.held.lock() else { return false };
+        self.load().is_ok_and(|s| s.refresh.is_some())
+    }
+
+    /// Klucz lokalnej etykiety, niezależny od odświeżania tokenu. Nie służy do autoryzacji.
+    pub fn account_key(&self) -> Option<String> {
+        let _held = self.held.lock().ok()?;
+        let access = self.load().ok()?.access?;
+        let payload = URL_SAFE_NO_PAD.decode(access.split('.').nth(1)?).ok()?;
+        let claims: Value = serde_json::from_slice(&payload).ok()?;
+        let user = claims["sub"].as_str().filter(|s| !s.is_empty())?;
+        let team = claims["team_id"].as_str().filter(|s| !s.is_empty())?;
+        Some(URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{user}\0{team}"))))
+    }
+
+    pub fn connected(&self, folder: &Path) -> bool {
+        let Ok(_held) = self.held.lock() else { return false };
+        let Ok(all) = self.load() else { return false };
+        all.refresh.is_some() && all.folders.contains(folder.to_string_lossy().as_ref())
+    }
+
+    /// Ten projekt korzysta z zalogowanego konta.
+    pub fn connect(&self, folder: &Path) -> Result<(), String> {
+        let _held = self.held.lock().map_err(|e| e.to_string())?;
+        let mut all = self.load()?;
+        if all.refresh.is_none() {
+            return Err(self.failed(""));
+        }
+        all.folders.insert(folder.to_string_lossy().into_owned());
+        self.store(&all)
+    }
+
+    /// Logowanie zostaje dla innych projektów.
+    pub fn disconnect(&self, folder: &Path) -> Result<(), String> {
+        let _held = self.held.lock().map_err(|e| e.to_string())?;
+        let mut all = self.load()?;
+        all.folders.remove(folder.to_string_lossy().as_ref());
+        self.store(&all)
+    }
+
+    fn failed(&self, why: &str) -> String {
+        let text = tr("The {} sign-in did not finish.", "Logowanie do {} nie doszło do końca.", "El inicio de sesión en {} no terminó.").replace("{}", self.title);
+        format!("{text} {why}").trim().to_string()
+    }
+
+    /// Treść idzie przez stdin, żeby kodów i tokenów nie było widać na liście procesów.
+    fn post(&self, path: &str, kind: &str, body: &str) -> Result<Value, String> {
+        let mut child = hidden("curl")
+            .args(["-s", "--max-time", "20", "-A", "Koordo", "-H", &format!("Content-Type: {kind}"), "--data-binary", "@-", &format!("{}/{path}", self.api)])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        child.stdin.take().ok_or("curl")?.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&child.wait_with_output().map_err(|e| e.to_string())?.stdout).map_err(|_| self.failed(""))
+    }
+
+    /// Token dla agenta tego projektu; odświeżany, gdy zostało mu mniej niż 10 minut.
+    pub fn token(&self, folder: &Path) -> Option<String> {
+        let _held = self.held.lock().ok()?;
+        let mut all = self.load().ok()?;
+        if !all.folders.contains(folder.to_string_lossy().as_ref()) {
+            return None;
+        }
+        if all.expires < now() + 600 {
+            let body = self.form(&[("grant_type", "refresh_token"), ("client_id", all.client_id.as_deref()?), ("refresh_token", all.refresh.as_deref()?)]);
+            let reply = self.post("token", "application/x-www-form-urlencoded", &body).ok()?;
+            if !keep(&mut all, &reply) {
+                // cofnięta zgoda: trzeba zalogować się od nowa
+                if reply["error"] == "invalid_grant" {
+                    (all.refresh, all.access) = (None, None);
+                    let _ = self.store(&all);
+                }
+                return None;
+            }
+            self.store(&all).ok()?;
+        }
+        all.access
+    }
+
+    /// Pola formularza razem z adresem zasobu.
+    fn form(&self, fields: &[(&str, &str)]) -> String {
+        form(&fields.iter().copied().chain(self.resource.map(|r| ("resource", r))).collect::<Vec<_>>())
+    }
+
+    /// Identyfikator programu w usłudze; zakładany raz, a gdy liczy się dokładny port, przy każdym logowaniu.
+    fn client_id(&self, redirect: &str) -> Result<String, String> {
+        let _held = self.held.lock().map_err(|e| e.to_string())?;
+        let mut all = self.load()?;
+        if let (true, Some(id)) = (self.any_port, &all.client_id) {
+            return Ok(id.clone());
+        }
+        let registered = if self.any_port { format!("http://127.0.0.1{PATH}") } else { redirect.to_string() };
+        let body = serde_json::json!({ "client_name": "Koordo", "redirect_uris": [registered], "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "scope": self.scope });
+        let reply = self.post("register", "application/json", &body.to_string())?;
+        let id = reply["client_id"].as_str().ok_or_else(|| self.failed(reply["error_description"].as_str().unwrap_or_default()))?.to_string();
+        // identyfikator jednego logowania zapisujemy dopiero razem z jego tokenami, bo stare odświeżają się poprzednim
+        if self.any_port {
+            all.client_id = Some(id.clone());
+            self.store(&all)?;
+        }
+        Ok(id)
+    }
+
+    /// Adres strony, na której klikasz zgodę. Odpowiedź przyjdzie na port otwarty tylko na tym komputerze.
+    pub fn login_start(&self) -> Result<String, String> {
+        self.cancel();
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let redirect = format!("http://127.0.0.1:{}{PATH}", listener.local_addr().map_err(|e| e.to_string())?.port());
+        let client = self.client_id(&redirect)?;
+        let (state, verifier) = (random()?, random()?);
+        let query = self.form(&[("client_id", &client), ("response_type", "code"), ("redirect_uri", &redirect), ("scope", self.scope), ("state", &state), ("code_challenge", &challenge(&verifier)), ("code_challenge_method", "S256")]);
+        *self.pending.lock().map_err(|e| e.to_string())? = Some(Pending { listener, state, verifier, redirect, client });
+        Ok(format!("{}/authorize?{query}", self.api))
+    }
+
+    pub fn cancel(&self) {
+        self.attempt.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut pending) = self.pending.lock() {
+            *pending = None;
+        }
+    }
+
+    /// Czeka na zgodę z przeglądarki (do 5 minut) i łączy ten projekt.
+    pub fn login_wait(&self, folder: &Path) -> Result<(), String> {
+        let attempt = self.attempt.load(Ordering::SeqCst);
+        let pending = self.pending.lock().map_err(|e| e.to_string())?.take().ok_or_else(|| self.failed(""))?;
+        let until = Instant::now() + Duration::from_secs(300);
+        let (mut stream, answer) = loop {
+            if Instant::now() > until || self.attempt.load(Ordering::SeqCst) != attempt {
+                return Err(self.failed(""));
+            }
+            let Ok((mut stream, _)) = pending.listener.accept() else {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            if let Some(found) = answer(&line, &pending.state) {
+                break (stream, found);
+            }
+            let _ = write!(stream, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        };
+        let result = answer.map_err(|why| self.failed(&why)).and_then(|code| self.finish_login(folder, &pending, &code));
+        let text = if result.is_ok() {
+            tr("{} connected. You can return to Koordo.", "Połączono z {}. Możesz wrócić do Koordo.", "{} conectado. Puedes volver a Koordo.")
+        } else {
+            tr("Sign-in failed. Return to Koordo.", "Logowanie nie powiodło się. Wróć do Koordo.", "El inicio de sesión falló. Vuelve a Koordo.")
+        };
+        let text = text.replace("{}", self.title);
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{text}");
+        result
+    }
+
+    fn finish_login(&self, folder: &Path, pending: &Pending, code: &str) -> Result<(), String> {
+        let body = self.form(&[("grant_type", "authorization_code"), ("client_id", &pending.client), ("code", code), ("redirect_uri", &pending.redirect), ("code_verifier", &pending.verifier)]);
+        let reply = self.post("token", "application/x-www-form-urlencoded", &body)?;
+        let _held = self.held.lock().map_err(|e| e.to_string())?;
+        let mut all = self.load()?;
+        // token poprzedniego logowania nie może przejść do nowego
+        all.refresh = None;
+        all.client_id = Some(pending.client.clone());
+        if !keep(&mut all, &reply) {
+            return Err(self.failed(reply["error_description"].as_str().unwrap_or_default()));
+        }
+        if self.one_login {
+            all.folders.clear();
+        }
+        all.folders.insert(folder.to_string_lossy().into_owned());
+        self.store(&all)
+    }
+
+    /// Czy projekt używa usługi: jej paczka albo zmienna w `.env*`. Z plików `.env` czytamy tylko nazwy.
+    pub fn prepared(&self, folder: &Path) -> bool {
+        let package = crate::check::package(folder);
+        let name = self.id.to_ascii_uppercase();
+        self.packages.iter().any(|dep| ["dependencies", "devDependencies"].iter().any(|key| package[*key].get(*dep).is_some()))
+            || std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
+                entry.file_name().to_string_lossy().starts_with(".env")
+                    && std::fs::read_to_string(entry.path()).is_ok_and(|text| text.lines().any(|l| l.split_once('=').is_some_and(|(key, _)| !key.trim_start().starts_with('#') && key.to_ascii_uppercase().contains(&name))))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires an interactive Windows Credential Manager session"]
+    fn migrates_local_tokens() {
+        let target = format!("Koordo/test-{}-{}", std::process::id(), now());
+        let path = std::env::temp_dir().join(format!("koordo-test-{}-{}.json", std::process::id(), now()));
+        std::fs::write(&path, br#"{"refresh":"private-test-token","access":"private-test-access","folders":["demo"],"expires":10}"#).unwrap();
+        let data = read_store(&path, &target).unwrap();
+        assert_eq!(data.refresh.as_deref(), Some("private-test-token"));
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("private-test"));
+        let again = read_store(&path, &target).unwrap();
+        assert!(again.folders.contains("demo"));
+        assert_eq!(again.access.as_deref(), Some("private-test-access"));
+        let large = Store { access: Some("example".repeat(2000)), ..Store::default() };
+        write_store(&path, &target, &large).unwrap();
+        assert_eq!(read_store(&path, &target).unwrap().access.unwrap().len(), 14000);
+        let broken = format!("{}invalid", crate::vault::PREFIX);
+        std::fs::write(&path, &broken).unwrap();
+        assert!(read_store(&path, &target).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        crate::vault::remove_test_key(&target);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn builds_the_challenge_and_reads_the_answer() {
+        // przykład z RFC 7636
+        assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(form(&[("a", "http://127.0.0.1:1/x y")]), "a=http%3A%2F%2F127.0.0.1%3A1%2Fx%20y");
+        assert_eq!(answer("GET /oauth/callback?code=abc&state=s1 HTTP/1.1", "s1"), Some(Ok("abc".into())));
+        assert_eq!(answer("GET /oauth/callback?code=abc&state=obcy HTTP/1.1", "s1"), None);
+        assert_eq!(answer("GET /favicon.ico HTTP/1.1", "s1"), None);
+        assert!(answer("GET /oauth/callback?error=access_denied&state=s1 HTTP/1.1", "s1").is_some_and(|r| r.is_err()));
+    }
+
+    #[test]
+    fn keeps_the_old_refresh_token_only_while_refreshing() {
+        let mut all = Store { refresh: Some("old".into()), ..Store::default() };
+        assert!(keep(&mut all, &serde_json::json!({ "access_token": "a", "expires_in": 60 })));
+        assert_eq!((all.access.as_deref(), all.refresh.as_deref()), (Some("a"), Some("old")));
+        assert!(!keep(&mut Store::default(), &serde_json::json!({ "access_token": "a" })));
+        assert!(!keep(&mut all, &serde_json::json!({ "access_token": "a\nb", "refresh_token": "r" })));
+    }
+
+    #[test]
+    fn detects_a_project() {
+        let dir = std::env::temp_dir().join(format!("koordo-oauth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!RESEND.prepared(&dir) && !STRIPE.prepared(&dir));
+        std::fs::write(dir.join(".env.local"), "RESEND_API_KEY=\n# STRIPE_KEY=\n").unwrap();
+        assert!(RESEND.prepared(&dir) && !STRIPE.prepared(&dir));
+        std::fs::write(dir.join(".env.local"), "NEXT_PUBLIC_STRIPE_KEY=\n").unwrap();
+        assert!(!RESEND.prepared(&dir) && STRIPE.prepared(&dir));
+        std::fs::remove_file(dir.join(".env.local")).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"name":"stripe","dependencies":{"resend":"^6"}}"#).unwrap();
+        assert!(RESEND.prepared(&dir) && !STRIPE.prepared(&dir));
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"@stripe/stripe-js":"^8"}}"#).unwrap();
+        assert!(STRIPE.prepared(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn services_do_not_share_state() {
+        assert_ne!((RESEND.file, RESEND.target, RESEND.url), (STRIPE.file, STRIPE.target, STRIPE.url));
+        assert_eq!(find("stripe").unwrap().url, STRIPE.url);
+        assert!(find("inny").is_err());
+        assert_eq!(STRIPE.form(&[("a", "b")]), "a=b&resource=https%3A%2F%2Fmcp.stripe.com");
+        assert_eq!(RESEND.form(&[("a", "b")]), "a=b");
+    }
+}

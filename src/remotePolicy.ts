@@ -20,7 +20,7 @@ export function protectedStorage(
 }
 
 /** Shared by LAN and Realtime. Project membership comes from the desktop state. */
-const readOnly = new Set(['github', 'vercel', 'cloudflare', 'project_icon', 'supabase_linked', 'resend_status']);
+const readOnly = new Set(['github', 'gitlab', 'vercel', 'cloudflare', 'project_icon', 'supabase_linked', 'resend_status', 'stripe_status']);
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 const optionalText = (value: unknown) => value == null || typeof value === 'string';

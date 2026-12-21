@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AddProject } from './AddProject.tsx';
+import type { Site } from './GitHub.tsx';
 import { ProjectMemory } from './ProjectMemory.tsx';
 import { contextFor, readMemory } from './memory.ts';
 import { Board, BOARDS, channelName } from './Board.tsx';
@@ -60,11 +62,13 @@ export function App() {
   const [offline, setOffline] = useState('');
   // kto jest zalogowany na komputerze; do przeglądarki idzie sama nazwa, bez adresu e-mail
   const [host, setHost] = useState<string | null>(null);
+  // okno „nowy czy istniejący projekt”
+  const [adding, setAdding] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }>>({});
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean }>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
-  const card = (dir: string, kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend', open: boolean) => {
+  const card = (dir: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe', open: boolean) => {
     if (web) return;
     const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
@@ -161,9 +165,9 @@ export function App() {
       saved.current = JSON.stringify(projects);
       let problem = '';
       try {
-        await invoke('resend_migrate');
+        await invoke('oauth_migrate');
       } catch (e) {
-        alert(t('Cannot secure Resend credentials. Check Windows Credential Manager.', 'Nie można zabezpieczyć danych Resend. Sprawdź Menedżera poświadczeń Windows.', 'No se pudieron proteger las credenciales de Resend. Revisa el Administrador de credenciales de Windows.') + ' ' + String(e));
+        alert(t('Cannot secure Resend or Stripe credentials. Check Windows Credential Manager.', 'Nie można zabezpieczyć danych Resend lub Stripe. Sprawdź Menedżera poświadczeń Windows.', 'No se pudieron proteger las credenciales de Resend o Stripe. Revisa el Administrador de credenciales de Windows.') + ' ' + String(e));
       }
       try {
         const text = await invoke<string | null>('load_history');
@@ -443,14 +447,14 @@ export function App() {
     }
   }, [state]);
 
-  // po pushu z karty śledzimy testy GitHuba, także gdy karta już zniknęła
+  // po pushu z karty śledzimy testy GitHuba (GitLaba jeszcze nie), także gdy karta już zniknęła
   useEffect(() => {
     if (web) return;
     const pushed = (e: Event) => {
-      const { folder, sha, title } = (e as CustomEvent<{ folder: string; sha: string; title: string }>).detail;
+      const { site, folder, sha, title } = (e as CustomEvent<{ site: Site; folder: string; sha: string; title: string }>).detail;
       // wysłane zmiany mają już swój opis w historii
-      const done = `✓ GitHub: ${t(`sent “${title}”`, `wysłane „${title}”`, `envió “${title}”`)}`;
-      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto === 'Cloudflare' && kind === 'cloud')), ci: { sha, since: Date.now() } }));
+      const done = `✓ ${site === 'gitlab' ? 'GitLab' : 'GitHub'}: ${t(`sent “${title}”`, `wysłane „${title}”`, `envió “${title}”`)}`;
+      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, done, Date.now()), commits: [], ready: p.ready?.filter((kind) => kind !== 'github' && !(p.auto === 'Cloudflare' && kind === 'cloud')), ...(site === 'github' && { ci: { sha, since: Date.now() } }) }));
     };
     window.addEventListener('pushed', pushed);
     // klucze z .env są tylko u Ciebie: budowanie z GitHuba ich nie widzi, a wdrożenie z Koordo tak
@@ -540,14 +544,14 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.YELLOW, text, Date.now()));
     };
     window.addEventListener('actions-done', actions);
-    const mail = (event: Event) => {
-      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+    const signedIn = (event: Event) => {
+      const { folder, service, title } = (event as CustomEvent<{ folder: string; service: string; title: string }>).detail;
       update(folder, (p) => ({
-        ...s.say(p, 'koordo', s.YELLOW, `✓ Resend: ${t('connected', 'połączono', 'conectado')}`, Date.now()),
-        config: { ...p.config, mcp: [...new Set([...p.config.mcp, 'resend'])] },
+        ...s.say(p, 'koordo', s.YELLOW, `✓ ${title}: ${t('connected', 'połączono', 'conectado')}`, Date.now()),
+        config: { ...p.config, mcp: [...new Set([...p.config.mcp, service])] },
       }));
     };
-    window.addEventListener('resend-linked', mail);
+    window.addEventListener('oauth-linked', signedIn);
     const cloud = (event: Event) => {
       const { folder } = (event as CustomEvent<{ folder: string }>).detail;
       update(folder, (p) =>
@@ -563,7 +567,7 @@ export function App() {
       window.removeEventListener('sentry-created', created);
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('actions-done', actions);
-      window.removeEventListener('resend-linked', mail);
+      window.removeEventListener('oauth-linked', signedIn);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('pushed', keys);
@@ -693,9 +697,11 @@ export function App() {
     if (s.wantsNetlify(text)) card(folder, 'netlify', true);
     if (s.wantsRailway(text)) card(folder, 'railway', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
+    if (s.wantsGitlab(text)) card(folder, 'gitlab', true);
     // połączonej usługi agent po prostu używa, więc karta nie wyskakuje przy każdej wzmiance
     if (s.wantsSupabase(text)) void invoke<{ linked: unknown }>('supabase_linked', { folder }).then((x) => (!x.linked || s.aboutConnection(text)) && card(folder, 'supabase', true));
     if (s.wantsResend(text)) void invoke<{ connected: boolean }>('resend_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'resend', true));
+    if (s.wantsStripe(text)) void invoke<{ connected: boolean }>('stripe_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'stripe', true));
     // z przeglądarki wiadomość idzie do komputera; karty otwierają się też tutaj
     if (web) {
       if (images.length) {
@@ -805,11 +811,7 @@ export function App() {
     });
   };
 
-  const addProject = async () => {
-    if (web) return;
-    const picked = await invoke<string | null>('pick_folder');
-    if (picked) await addFolder(picked);
-  };
+  const addWindow = adding && <AddProject near={state.projects[state.current]?.config.folder} add={(picked) => void addFolder(picked)} close={() => setAdding(false)} />;
 
   // kliknięcia z przeglądarki idą tymi samymi drogami co kliknięcia w oknie (JSON zamienia „brak” na null)
   onCall.current = (name, raw) => {
@@ -841,8 +843,9 @@ export function App() {
     <nav
       className="rail"
       // folder upuszczony na pasek staje się projektem; ścieżkę odczytuje Rust (drop.rs)
+      // wiadomość musi być tekstem: na obiekcie obsługa w wry zwraca błąd i WebView2 nie woła już naszej
       onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
-      onDrop={(e) => e.dataTransfer.files.length && (window as any).chrome?.webview?.postMessageWithAdditionalObjects({ koordoDrop: true }, e.dataTransfer.files)}
+      onDrop={(e) => e.dataTransfer.files.length && (window as any).chrome?.webview?.postMessageWithAdditionalObjects('koordo-drop', e.dataTransfer.files)}
     >
       {state.projects.map((p, i) => (
         <button
@@ -871,7 +874,7 @@ export function App() {
           )}
         </button>
       ))}
-      {!web && <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={addProject}>
+      {!web && <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={() => setAdding(true)}>
         <span>+</span>
       </button>}
       {tipped && (
@@ -985,10 +988,11 @@ export function App() {
         <main className="pick">
           <h2>{t('Choose your project', 'Wybierz swój projekt', 'Elige tu proyecto')}</h2>
           <p>{t('Pick a folder with your code. The team, channels and skills appear after that.', 'Wskaż folder z kodem. Zespół, kanały i skille pojawią się dopiero potem.', 'Elige una carpeta con tu código. El equipo, los canales y las skills aparecen después.')}</p>
-          {!web && <button onClick={addProject}>{t('Add project', 'Dodaj projekt', 'Añadir proyecto')}</button>}
+          {!web && <button onClick={() => setAdding(true)}>{t('Add project', 'Dodaj projekt', 'Añadir proyecto')}</button>}
         </main>
         <aside className="team" />
         {menu && <Menu menu={menu} close={closeMenu} />}
+        {addWindow}
         {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
     );
@@ -1100,6 +1104,7 @@ export function App() {
       )}
       {!web && <WhatsNew returning={state.projects.some((p) => p.posts.length > 0)} />}
       {menu && <Menu menu={menu} close={closeMenu} />}
+      {addWindow}
       {settings && (
         <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />
       )}

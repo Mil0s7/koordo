@@ -72,9 +72,17 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
         found.push(Server { name: "supabase".into(), url: None, command: [command, vec![format!("--project-ref={}", project.id)]].concat(), headers: Map::new(), env: own_env(), auto: true });
     }
-    // projekt połączony na karcie Resend; nagłówek z tokenem dochodzi dopiero przy starcie agenta
-    if crate::resend::connected(folder) && found.iter().all(|s| s.name != "resend") {
-        found.push(Server { name: "resend".into(), url: Some(crate::resend::URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
+    // projekt połączony na karcie Resend albo Stripe; nagłówek z tokenem dochodzi dopiero przy starcie agenta
+    for service in crate::oauth::ALL {
+        if service.connected(folder) && found.iter().all(|s| s.name != service.id) {
+            found.push(Server { name: service.id.into(), url: Some(service.url.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
+        }
+    }
+    // Shopify: dokumentacja, schematy i sprawdzanie kodu, bez logowania i bez dostępu do sklepu; statystyk do Shopify nie wysyłamy
+    if crate::stack::shopify(folder) && found.iter().all(|s| s.name != "shopify") {
+        let mut server = npx("shopify", &["@shopify/dev-mcp@latest"]);
+        server.env.insert("OPT_OUT_INSTRUMENTATION".into(), json!("true"));
+        found.push(server);
     }
     // zalogowany wrangler wystarczy; token dochodzi dopiero przy starcie agenta (w testach nie zależymy od konta na komputerze)
     if !cfg!(test) && crate::cloud::signed_in() && found.iter().all(|s| s.name != "cloudflare") {
@@ -379,8 +387,8 @@ mod tests {
     #[test]
     fn key_goes_only_to_the_official_server() {
         let server = |name: &str, url: &str| Server { name: name.into(), url: Some(url.into()), command: vec![], headers: Map::new(), env: Map::new(), auto: false };
-        let mut all = [server("resend", crate::resend::URL), server("resend", "https://inny/mcp"), server("obcy", crate::resend::URL)];
-        authorize(&mut all, "resend", crate::resend::URL, "re_x");
+        let mut all = [server("resend", crate::oauth::RESEND.url), server("resend", "https://inny/mcp"), server("obcy", crate::oauth::RESEND.url)];
+        authorize(&mut all, "resend", crate::oauth::RESEND.url, "re_x");
         assert_eq!(all[0].headers["Authorization"], "Bearer re_x");
         assert!(all[1].headers.is_empty() && all[2].headers.is_empty());
     }
@@ -426,6 +434,22 @@ mod integrations {
         let all = vec![npx("sentry", &["sentry", "mcp"])];
         assert_eq!(enabled(&all, &[]), ["sentry"]);
         assert!(!enabled(&all, &["!sentry".to_string()]).contains(&"sentry".to_string()));
+    }
+
+    #[test]
+    fn shopify_project_gets_the_docs_server() {
+        let dir = std::env::temp_dir().join(format!("koordo-shopify-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(servers(&dir).iter().all(|s| s.name != "shopify"));
+        std::fs::write(dir.join("shopify.app.toml"), "").unwrap();
+        let all = servers(&dir);
+        let found = all.iter().find(|s| s.name == "shopify").unwrap();
+        assert!(found.auto && found.env["OPT_OUT_INSTRUMENTATION"] == "true" && found.entry().target.ends_with("@shopify/dev-mcp@latest"));
+        // własny serwer projektu o tej nazwie ma pierwszeństwo i czeka na włączenie
+        std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"shopify":{"command":"moj"}}}"#).unwrap();
+        let own: Vec<_> = servers(&dir).into_iter().filter(|s| s.name == "shopify").collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(own.len() == 1 && !own[0].auto && own[0].command == ["moj"]);
     }
 
     #[test]

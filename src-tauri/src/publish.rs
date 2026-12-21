@@ -1,19 +1,67 @@
-//! Wysłanie projektu na GitHuba przez `git` i `gh`. Tylko po Twoim kliknięciu, nigdy agent.
+//! Wysłanie projektu na GitHuba (`gh`) albo GitLaba (`glab`). Tylko po Twoim kliknięciu, nigdy agent.
 
 use crate::{engine::tr, update::git};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+/// Gdzie leży repozytorium.
+// ponytail: GitLab tylko na gitlab.com i bez podglądu pipeline'ów; własne serwery i CI, gdy ktoś o nie poprosi
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Site {
+    Github,
+    Gitlab,
+}
+
+impl Site {
+    fn title(self) -> &'static str {
+        if self == Site::Github { "GitHub" } else { "GitLab" }
+    }
+
+    fn domain(self) -> &'static str {
+        if self == Site::Github { "github.com" } else { "gitlab.com" }
+    }
+
+    fn cli(self, folder: &Path, args: &[&str]) -> Command {
+        if self == Site::Github { gh(folder, args) } else { program("glab", folder, args) }
+    }
+
+    pub fn repo(self, folder: &Path) -> Option<String> {
+        crate::origin_repo(&std::fs::read_to_string(folder.join(".git/config")).ok()?, self.domain())
+    }
+
+    /// Zakłada puste repozytorium na koncie i oddaje jego „właściciel/nazwa”.
+    fn create(self, folder: &Path, login: &str, name: &str, private: bool) -> Result<String, String> {
+        let visibility = if private { "private" } else { "public" };
+        let out = match self {
+            Site::Github => gh(folder, &["repo", "create", name, &format!("--{visibility}")]),
+            // `glab repo create` zakłada też katalog i pyta, więc samo API
+            Site::Gitlab => self.cli(folder, &["api", "projects", "--hostname", self.domain(), "-X", "POST", "-f", &format!("name={name}"), "-f", &format!("path={name}"), "-f", &format!("visibility={visibility}")]),
+        }
+        .output()
+        .map_err(|e| format!("{}: {e}", self.title()))?;
+        if !out.status.success() {
+            let text = if out.stderr.is_empty() { &out.stdout } else { &out.stderr };
+            return Err(String::from_utf8_lossy(text).trim().to_string());
+        }
+        if self == Site::Github {
+            return Ok(format!("{login}/{name}"));
+        }
+        let made: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("GitLab: {e}"))?;
+        made["path_with_namespace"].as_str().map(String::from).ok_or_else(|| "GitLab: path_with_namespace".into())
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// czy jest program `gh`
-    gh: bool,
+    /// czy jest program `gh` albo `glab`
+    cli: bool,
     account: Option<String>,
-    /// „właściciel/nazwa”, gdy projekt ma już repozytorium na GitHubie
+    /// „właściciel/nazwa”, gdy projekt ma już tam repozytorium
     repo: Option<String>,
     files: Vec<String>,
     /// pliki, które nie idą nigdy (sekrety po nazwie, paczki)
@@ -44,15 +92,21 @@ fn hosting(folder: &Path, sha: &str) -> (Vec<serde_json::Value>, &'static str) {
 }
 
 fn gh(folder: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("gh");
-    command.args(args).current_dir(folder).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1");
+    let mut command = program("gh", folder, args);
+    command.env("GH_PROMPT_DISABLED", "1");
+    command
+}
+
+fn program(name: &str, folder: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(name);
+    command.args(args).current_dir(folder).stdin(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     command
 }
 
 pub fn has_repo(folder: &Path) -> bool {
-    repo(folder).is_some()
+    Site::Github.repo(folder).is_some()
 }
 
 /// Token zalogowanego `gh`, tylko dla oficjalnego serwera MCP GitHuba.
@@ -63,18 +117,20 @@ pub fn token(folder: &Path) -> Option<String> {
 }
 
 /// Numer i login aktywnego konta; `None` w środku oznacza brak logowania.
-fn account(folder: &Path) -> (bool, Option<(String, String)>) {
-    match gh(folder, &["api", "user", "--jq", r#""\(.id) \(.login)""#]).output() {
+fn account(site: Site, folder: &Path) -> (bool, Option<(String, String)>) {
+    match site.cli(folder, &["api", "user", "--hostname", site.domain()]).output() {
         Err(_) => (false, None),
-        Ok(out) => {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let found = text.trim().split_once(' ').filter(|_| out.status.success());
-            (true, found.map(|(id, login)| (id.to_string(), login.to_string())))
-        }
+        Ok(out) => (true, if out.status.success() { user_in(&out.stdout) } else { None }),
     }
 }
 
-/// Nie idzie na GitHuba, cokolwiek mówi `.gitignore`.
+/// Odpowiedź `GET /user`: GitHub ma `login`, GitLab `username`.
+fn user_in(json: &[u8]) -> Option<(String, String)> {
+    let user: serde_json::Value = serde_json::from_slice(json).ok()?;
+    Some((user["id"].as_u64()?.to_string(), user["login"].as_str().or(user["username"].as_str())?.to_string()))
+}
+
+/// Nie wychodzi z komputera, cokolwiek mówi `.gitignore`.
 fn forbidden(path: &str) -> bool {
     let path = path.to_lowercase();
     let name = path.rsplit('/').next().unwrap_or_default();
@@ -82,7 +138,7 @@ fn forbidden(path: &str) -> bool {
         || name == ".env"
         || name == ".dev.vars" || name.starts_with(".dev.vars.")
         || matches!(name, ".npmrc" | ".netrc" | "_netrc")
-        || matches!(path.as_str(), "historia.json" | "historia.json.tmp" | "resend.json" | "remote.json" | "scripts.json" | "koordo.json")
+        || matches!(path.as_str(), "historia.json" | "historia.json.tmp" | "resend.json" | "stripe-login.json" | "remote.json" | "scripts.json" | "koordo.json")
         || (name.starts_with(".env.") && !name.ends_with(".example") && !name.ends_with(".sample"))
         || [".pem", ".key", ".pfx", ".p12"].iter().any(|end| name.ends_with(end))
         || name.starts_with("id_rsa")
@@ -93,7 +149,7 @@ fn forbidden(path: &str) -> bool {
 fn secret_in(text: &str) -> bool {
     let tail = |from: &str| from.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-').count();
     text.lines().any(|line| line.starts_with("-----BEGIN ") && line.contains("PRIVATE KEY-----"))
-        || [("ghp_", 36), ("github_pat_", 40), ("sk-ant-", 30), ("sk-proj-", 30), ("AKIA", 16)]
+        || [("ghp_", 36), ("github_pat_", 40), ("sk-ant-", 30), ("sk-proj-", 30), ("AKIA", 16), ("glpat-", 20)]
             .iter()
             .any(|(start, length)| text.match_indices(start).any(|(at, _)| tail(&text[at + start.len()..]) >= *length))
 }
@@ -170,10 +226,6 @@ fn leaked_in(patch: &str) -> Vec<String> {
     found
 }
 
-fn repo(folder: &Path) -> Option<String> {
-    crate::github_repo(&std::fs::read_to_string(folder.join(".git/config")).ok()?)
-}
-
 /// Commity, których nie ma jeszcze w żadnym zdalnym repozytorium.
 fn unsent(folder: &Path, extra: &[&str]) -> String {
     let args = [&["-c", "core.quotepath=false", "log", "HEAD", "--not", "--remotes"][..], extra].concat();
@@ -181,48 +233,50 @@ fn unsent(folder: &Path, extra: &[&str]) -> String {
     if folder.join(".git").exists() { git(folder, &args).unwrap_or_default() } else { String::new() }
 }
 
-pub fn status(folder: &Path) -> Result<Status, String> {
-    let (installed, account) = account(folder);
+pub fn status(site: Site, folder: &Path) -> Result<Status, String> {
+    let (installed, account) = account(site, folder);
     let changes = changes(folder)?;
     let emails = unsent(folder, &["--format=%ae"]);
     let name: String = folder
         .file_name()
         .map(|n| n.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect())
         .unwrap_or_default();
-    let repo = repo(folder);
+    let repo = site.repo(folder);
     // ostatni wysłany commit mówi, czy wysyłka od razu aktualizuje stronę
-    let pushed = repo.as_ref().filter(|_| account.is_some()).and_then(|_| git(folder, &["rev-parse", "--verify", "-q", "@{u}"]).ok());
+    let pushed = repo.as_ref().filter(|_| account.is_some() && site == Site::Github).and_then(|_| git(folder, &["rev-parse", "--verify", "-q", "@{u}"]).ok());
     let host = pushed.map(|sha| hosting(folder, &sha).1).unwrap_or_default();
     Ok(Status {
         host,
-        gh: installed,
+        cli: installed,
         account: account.map(|(_, login)| login),
         repo,
         files: changes.send,
         skipped: changes.skipped,
         blocked: changes.blocked,
         unpushed: emails.lines().count(),
-        own_email: emails.lines().any(|email| !email.ends_with("noreply.github.com") && email != crate::worktree::EMAIL),
+        own_email: emails.lines().any(|email| !email.ends_with(&format!("noreply.{}", site.domain())) && email != crate::worktree::EMAIL),
         name,
     })
 }
 
-/// Zwraca jednorazowy kod; `gh` czeka w tle, aż wpiszesz go na github.com/login/device.
-pub fn login(folder: &Path) -> Result<String, String> {
-    let mut child = gh(folder, &["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--scopes", "workflow"])
+/// Zwraca jednorazowy kod; `gh` albo `glab` czeka w tle, aż wpiszesz go w przeglądarce.
+pub fn login(site: Site, folder: &Path) -> Result<String, String> {
+    let how: &[&str] = if site == Site::Github { &["--web", "--scopes", "workflow"] } else { &["--device"] };
+    let mut child = site
+        .cli(folder, &[&["auth", "login", "--hostname", site.domain(), "--git-protocol", "https"][..], how].concat())
         .env_remove("GH_PROMPT_DISABLED")
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("gh: {e}"))?;
-    let mut lines = BufReader::new(child.stderr.take().ok_or("gh")?).lines();
+        .map_err(|e| format!("{}: {e}", site.title()))?;
+    let mut lines = BufReader::new(child.stderr.take().ok_or(site.title())?).lines();
     let mut seen = String::new();
     let code = lines.by_ref().map_while(Result::ok).find_map(|line| {
         seen.push_str(&line);
         seen.push('\n');
         code_in(&line)
     });
-    // kod wygasa po kwadransie i wtedy `gh` sam kończy
+    // kod wygasa po kilku minutach i wtedy program sam kończy
     std::thread::spawn(move || {
         lines.map_while(Result::ok).for_each(drop);
         let _ = child.wait();
@@ -230,9 +284,10 @@ pub fn login(folder: &Path) -> Result<String, String> {
     code.ok_or(seen)
 }
 
+/// Oba programy piszą „First copy your one-time code: …”; GitHub daje „AB12-CD34”, GitLab „0A44L90H”.
 fn code_in(line: &str) -> Option<String> {
-    let is_code = |word: &&str| word.len() == 9 && word.char_indices().all(|(i, c)| if i == 4 { c == '-' } else { c.is_ascii_uppercase() || c.is_ascii_digit() });
-    line.split_whitespace().find(is_code).map(String::from)
+    let code = line.split_once("one-time code:")?.1.split_whitespace().next()?;
+    code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-').then(|| code.to_string())
 }
 
 fn valid_name(name: &str) -> bool {
@@ -242,14 +297,15 @@ fn valid_name(name: &str) -> bool {
 #[derive(Serialize)]
 pub struct Published {
     url: String,
-    /// wysłany commit; po nim szukamy wyników testów GitHuba
+    /// wysłany commit; na GitHubie szukamy po nim wyników testów
     sha: String,
 }
 
 /// Commit i push, a gdy projekt nie ma repozytorium, najpierw je zakłada.
 /// `hold`: zmiany idą na gałąź `koordo-preview` zamiast na główną, więc Cloudflare nie wdraża produkcji.
-pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bool) -> Result<Published, String> {
-    let (id, login) = account(folder).1.ok_or_else(|| tr("Not signed in to GitHub.", "Nie jesteś zalogowany do GitHuba.", "No has iniciado sesión en GitHub.").to_string())?;
+pub fn publish(site: Site, folder: &Path, name: &str, private: bool, message: &str, hold: bool) -> Result<Published, String> {
+    let (title, domain) = (site.title(), site.domain());
+    let (id, login) = account(site, folder).1.ok_or_else(|| format!("{}: {title}", tr("Not signed in", "Brak zalogowania", "Sin sesión iniciada")))?;
     let changes = changes(folder)?;
     if !changes.blocked.is_empty() {
         return Err(format!("{}: {}", tr("Looks like a password or key in", "Wygląda na hasło lub klucz w", "Parece que hay una contraseña o una clave en"), changes.blocked.join(", ")));
@@ -260,10 +316,10 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     if !folder.join(".git").exists() {
         git(folder, &["init", "-q", "-b", "main"])?;
     }
-    let existing = repo(folder);
+    let existing = site.repo(folder);
     if existing.is_none() {
         if git(folder, &["remote", "get-url", "origin"]).is_ok() {
-            return Err(tr("This project already points somewhere other than GitHub.", "Ten projekt ma już zdalne repozytorium poza GitHubem.", "Este proyecto ya apunta a un sitio que no es GitHub.").into());
+            return Err(format!("{} {title}.", tr("This project already has a remote repository somewhere other than", "Ten projekt ma już zdalne repozytorium gdzie indziej niż", "Este proyecto ya tiene un repositorio remoto en un sitio que no es")));
         }
         if !valid_name(name) {
             return Err(tr("Use letters, digits, . _ - in the repository name.", "W nazwie repozytorium użyj liter, cyfr, . _ -", "Usa letras, cifras, . _ - en el nombre del repositorio.").into());
@@ -282,7 +338,7 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     }
     if !staged.is_empty() {
         let user = format!("user.name={login}");
-        let email = format!("user.email={id}+{login}@users.noreply.github.com");
+        let email = format!("user.email={id}{}{login}@users.noreply.{domain}", if site == Site::Github { '+' } else { '-' });
         let message = if message.trim().is_empty() { "Update" } else { message.trim() };
         git(folder, &["-c", &user, "-c", &email, "commit", "-q", "-m", message])?;
     }
@@ -290,19 +346,16 @@ pub fn publish(folder: &Path, name: &str, private: bool, message: &str, hold: bo
     let repo = match existing {
         Some(repo) => repo,
         None => {
-            let visibility = if private { "--private" } else { "--public" };
-            let out = gh(folder, &["repo", "create", name, visibility]).output().map_err(|e| format!("gh: {e}"))?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-            }
-            git(folder, &["remote", "add", "origin", &format!("https://github.com/{login}/{name}.git")])?;
-            format!("{login}/{name}")
+            let repo = site.create(folder, &login, name, private)?;
+            git(folder, &["remote", "add", "origin", &format!("https://{domain}/{repo}.git")])?;
+            repo
         }
     };
-    // hasło daje `gh`, więc wysyłka idzie z konta pokazanego na karcie
+    // hasło daje `gh` albo `glab`, więc wysyłka idzie z konta pokazanego na karcie
     let push: &[&str] = if hold { &["push", "-q", "origin", "HEAD:refs/heads/koordo-preview"] } else { &["push", "-q", "-u", "origin", "HEAD"] };
-    git(folder, &[&["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"][..], push].concat())?;
-    Ok(Published { url: format!("https://github.com/{repo}"), sha: git(folder, &["rev-parse", "HEAD"])? })
+    let helper = format!("credential.helper=!{} auth git-credential", if site == Site::Github { "gh" } else { "glab" });
+    git(folder, &[&["-c", "credential.helper=", "-c", &helper][..], push].concat())?;
+    Ok(Published { url: format!("https://{domain}/{repo}"), sha: git(folder, &["rev-parse", "HEAD"])? })
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -485,14 +538,14 @@ mod tests {
         for path in ["index.html", "spacja w nazwie [1].txt", ".env", "node_modules/a.js"] {
             std::fs::write(project.join(path), "x").unwrap();
         }
-        assert_eq!(publish(&project, "", true, "First", false).unwrap().url, "https://github.com/koordo-test/demo");
+        assert_eq!(publish(Site::Github, &project, "", true, "First", false).unwrap().url, "https://github.com/koordo-test/demo");
         let sent = git(&remote, &["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "main"]).unwrap();
         assert_eq!(sent, "index.html\nspacja w nazwie [1].txt");
         let author = git(&remote, &["log", "-1", "--format=%ae %s", "main"]).unwrap();
         assert!(author.ends_with("@users.noreply.github.com First"), "{author}");
         // prywatny plik dodany ręcznie zatrzymuje wysyłkę
         git(&project, &["add", "-f", ".env"]).unwrap();
-        assert!(publish(&project, "", true, "Second", false).err().unwrap().contains(".env"));
+        assert!(publish(Site::Github, &project, "", true, "Second", false).err().unwrap().contains(".env"));
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -533,9 +586,40 @@ mod tests {
         assert_eq!((failed.state, failed.name.as_str(), id), ("failed", "CI", Some(7)));
     }
 
+    /// Wymaga `glab` na PATH (także atrapy) z kontem i repozytorium podstawionym pod gitlab.com przez GIT_CONFIG_*.
+    #[test]
+    #[ignore]
+    fn publishes_to_gitlab() {
+        let root = std::env::temp_dir().join(format!("koordo-gitlab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("index.html"), "x").unwrap();
+        assert!(status(Site::Gitlab, &root).unwrap().account.is_some());
+        let sent = publish(Site::Gitlab, &root, "demo", true, "First", false).unwrap();
+        assert!(sent.url.starts_with("https://gitlab.com/") && sent.url.ends_with("/demo"), "{}", sent.url);
+        let author = git(&root, &["log", "-1", "--format=%ae"]).unwrap();
+        assert!(author.ends_with("@users.noreply.gitlab.com") && !author.contains('+'), "{author}");
+        let after = status(Site::Gitlab, &root).unwrap();
+        assert!(after.repo.is_some() && after.unpushed == 0 && !after.own_email && after.files.is_empty());
+        // projekt z GitLaba nie idzie przez pomyłkę na GitHuba
+        assert_eq!(Site::Github.repo(&root), None);
+        assert!(login(Site::Gitlab, &root).unwrap().len() >= 8);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reads_both_accounts() {
+        assert_eq!(user_in(br#"{"id":7,"login":"a"}"#), Some(("7".into(), "a".into())));
+        assert_eq!(user_in(br#"{"id":8,"username":"b","name":"B"}"#), Some(("8".into(), "b".into())));
+        assert_eq!(user_in(br#"{"message":"401 Unauthorized"}"#), None);
+        assert_eq!(code_in("First copy your one-time code: 0A44L90H").as_deref(), Some("0A44L90H"));
+        assert_eq!(code_in("Then open this URL on any device to authorize: https://gitlab.com/oauth/device"), None);
+        assert!(secret_in(&format!("token = glpat-{}", "a".repeat(20))));
+    }
+
     #[test]
     fn excludes_local_state_and_auth_files() {
-        for name in ["historia.json", "historia.json.tmp", "resend.json", "remote.json", "scripts.json", "sub/.dev.vars.local", ".npmrc", ".netrc"] {
+        for name in ["historia.json", "historia.json.tmp", "resend.json", "stripe-login.json", "remote.json", "scripts.json", "sub/.dev.vars.local", ".npmrc", ".netrc"] {
             assert!(forbidden(name), "{name}");
         }
         assert!(!forbidden("src/fixtures/historia.json"));

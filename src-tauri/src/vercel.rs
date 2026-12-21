@@ -17,11 +17,6 @@ pub fn site(folder: &Path) -> Option<String> {
     sites().remove(folder.to_string_lossy().as_ref())
 }
 
-/// Czy to adres któregoś wdrożenia; wtedy wolno go otworzyć, także pod własną domeną.
-pub fn deployed(url: &str) -> bool {
-    sites().values().any(|known| known == url)
-}
-
 fn remember(folder: &Path, url: &str) {
     let mut all = sites();
     all.insert(folder.to_string_lossy().into_owned(), url.to_string());

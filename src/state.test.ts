@@ -556,6 +556,44 @@ test('prośba o Resend otwiera kartę', () => {
   assert.equal(s.stepService('mcp__resend__send_email'), 'resend');
 });
 
+test('karta instalacji pokazuje tylko programy potrzebne temu zespołowi', () => {
+  assert.deepEqual(s.needed(['git', 'gh', 'claude', 'opencode', 'qwen'], ['claude', 'ollama']), ['git', 'gh', 'claude', 'opencode']);
+  assert.deepEqual(s.needed(['qwen', 'cursor'], ['claude']), []);
+  // projekt z GitLaba potrzebuje jego programu, a nie GitHuba
+  assert.deepEqual([s.needed(['gh', 'glab'], ['claude']), s.needed(['gh', 'glab'], ['claude'], true)], [['gh'], ['glab']]);
+});
+
+test('folder nadrzędny nowego projektu', () => {
+  assert.deepEqual(['C:\\x\\projekt\\sklep', 'C:\\sklep\\', '/home/a/sklep', '/sklep'].map(s.parentOf), ['C:\\x\\projekt', 'C:\\', '/home/a', '/']);
+});
+
+test('logo usługi na stronie to nie prośba o konto', () => {
+  const any = (text: string) => [s.wantsStripe, s.wantsSupabase, s.wantsGithub, s.wantsCloud, s.wantsVercel, s.wantsResend].some((wants) => wants(text));
+  for (const text of ['czy mozesz do naszego logo loopa i /integrations dodac shopify i stripe?', 'dodaj ikonę GitHub w stopce', 'add the Supabase logo to the footer', 'wrzuć logo Vercel na stronę', 'dopisz Resend do README']) {
+    assert.ok(!any(text), text);
+    assert.equal(s.forAgent(text), text);
+  }
+  for (const text of ['wrzuć nowe logo na GitHuba', 'push the new logo to github', 'dodaj logo i podłącz Stripe', 'dodaj integrację ze Stripe', 'dodaj bazę supabase do projektu']) assert.ok(any(text), text);
+});
+
+test('prośba o Stripe otwiera kartę, a „strip” nie', () => {
+  for (const text of ['podepnij stripe do projektu', 'dodaj płatności przez Stripe', 'connect Stripe']) {
+    assert.ok(s.wantsStripe(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*Stripe/);
+  }
+  for (const text of ['jak działa stripe?', 'use strip to clean the text', 'add a strike style', 'add stripes to the table']) assert.ok(!s.wantsStripe(text), text);
+  assert.equal(s.stepService('mcp__stripe__stripe_api_read'), 'stripe');
+  assert.equal(s.serverTitle({ name: 'shopify', target: 'npx -y @shopify/dev-mcp@latest' }), 'Shopify');
+});
+
+test('GitLab i GitHub to osobne karty', () => {
+  for (const text of ['wrzuć projekt na GitLaba', 'wypchnij to na gitlab', 'push this to gitlab', 'zaloguj mnie do gitlab', 'sube el proyecto a gitlab']) {
+    assert.ok(s.wantsGitlab(text) && !s.wantsGithub(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*GitLab/);
+  }
+  for (const text of ['wrzuć to na githuba', 'czy gitlab to to samo co github?', 'dodaj logo GitLab w stopce', 'czy warto wrzucić to na gitlab?']) assert.ok(!s.wantsGitlab(text), text);
+});
+
 test('prośba o GitHuba otwiera kartę, a agent nie wypycha sam', () => {
   for (const text of ['chcę wrzucić to na github', 'wypchnij projekt na GitHuba', 'push this to github']) {
     assert.ok(s.wantsGithub(text), text);
@@ -806,8 +844,10 @@ test('przepływ pracy: zlecenie, sprawdzenia, recenzja i powroty', () => {
   const full = s.workflow({ folder: 'f', roles, mcp: [], agents: [agent('K', 'Koordynator'), agent('P', 'Programista'), agent('P2', 'Programista'), agent('R', 'Recenzent')] }, 'Vercel');
   const path = full.edges.map((e) => `${e.from}>${e.to}`);
   for (const edge of ['you>K', 'K>P', 'K>P2', 'P2>checks', 'checks>R', 'R>ready', 'ready>github', 'github>host', 'checks>P', 'R>P']) assert.ok(path.includes(edge), edge);
-  const solo = s.workflow({ folder: 'f', roles, mcp: [], agents: [agent('K', 'Koordynator')] });
+  const alone = { folder: 'f', roles, mcp: [], agents: [agent('K', 'Koordynator')] };
+  const solo = s.workflow(alone);
   assert.deepEqual(solo.nodes.map((n) => n.id), ['you', 'K', 'ready', 'github']);
+  assert.equal(s.workflow(alone, undefined, false, true).nodes.at(-1)?.title, 'GitLab');
 });
 
 test('Sentry: tylko nowe błędy po pushu, a „Napraw” najpierw daje błąd do oceny dowodzącemu', () => {

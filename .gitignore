@@ -14,6 +14,7 @@ sentry-projects.json
 /tools
 supabase.json
 resend.json
+stripe-login.json
 remote.json
 dist-site
 keld.json

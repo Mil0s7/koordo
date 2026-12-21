@@ -4,7 +4,7 @@ export type Known = { agents: { name: string; color: string }[]; projects: { fol
 export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
-const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'figma', 'sentry', 'resend', 'koordo'];
+const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'koordo'];
 
 // „Vite 8.4.2 → 8.4.4” w linii o aktualizacji; samo „Go” albo „React” w rozmowie to zwykłe słowo
 const TECH = '(?<=[:,] )[^\\s:,@→]+(?: [^\\s:,@→]+){0,2}?(?= \\S+ → \\S)';

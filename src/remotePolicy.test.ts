@@ -42,7 +42,8 @@ test('I5: obie drogi obsługują tylko jawne operacje w otwartym projekcie', () 
   assert.ok(ok({act:'send',args:['p','hello',[],null,null,null]}));
   assert.ok(ok({act:'stop',args:['p']}));
   assert.ok(ok({cmd:'github',args:{folder:'p'}}));
-  for (const cmd of ['send','lan_start','load_history','update_apply','cloud_deploy','future_command','remote_session','resend_migrate']) {
+  assert.ok(ok({cmd:'gitlab',args:{folder:'p'}}));
+  for (const cmd of ['send','lan_start','load_history','update_apply','cloud_deploy','future_command','remote_session','oauth_migrate','oauth_login_start','oauth_connect','repo_status','repo_login','repo_publish']) {
     assert.equal(ok({cmd,args:{folder:'p'}}), false);
   }
   for (const act of ['config','event','remove','add','future_action']) assert.equal(ok({act,args:['p']}), false);

@@ -6,11 +6,19 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-type Kind = 'github' | 'vercel' | 'netlify' | 'cloud' | 'railway' | 'supabase' | 'sentry' | 'resend';
+type Kind = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'cloud' | 'railway' | 'supabase' | 'sentry' | 'resend' | 'stripe';
+
+const signedOut = async (site: 'github' | 'gitlab', folder: string) => {
+  if (!(await invoke(site, { folder }))) return false;
+  // bez programu nie ma jak się zalogować; o instalację prosi karta z programami (Install.tsx)
+  const { cli, account } = await invoke<{ cli: boolean; account: string | null }>('repo_status', { site, folder });
+  return cli && !account;
+};
 
 /** Każde sprawdzenie: czy projekt tej usługi używa, a my nie mamy do niej dostępu. */
 const CHECKS: [Kind, string, (folder: string) => Promise<boolean>][] = [
-  ['github', 'GitHub', async (folder) => !!(await invoke('github', { folder })) && !(await invoke<{ account: string | null }>('github_status', { folder })).account],
+  ['github', 'GitHub', (folder) => signedOut('github', folder)],
+  ['gitlab', 'GitLab', (folder) => signedOut('gitlab', folder)],
   ['vercel', 'Vercel', async (folder) => ((await invoke('vercel', { folder })) !== null || (await invoke('vercel_site', { folder })) !== null) && !(await invoke<boolean>('vercel_logged_in', { folder }))],
   ['netlify', 'Netlify', async (folder) => (await invoke('netlify', { folder })) !== null && !(await invoke<{ loggedIn: boolean }>('netlify_status', { folder })).loggedIn],
   // sam Turnstile nie wymaga logowania, tylko hosting
@@ -24,6 +32,10 @@ const CHECKS: [Kind, string, (folder: string) => Promise<boolean>][] = [
   ['resend', 'Resend', async (folder) => {
     const mail = await invoke<{ prepared: boolean; connected: boolean }>('resend_status', { folder });
     return mail.prepared && !mail.connected;
+  }],
+  ['stripe', 'Stripe', async (folder) => {
+    const pay = await invoke<{ prepared: boolean; connected: boolean }>('stripe_status', { folder });
+    return pay.prepared && !pay.connected;
   }],
 ];
 

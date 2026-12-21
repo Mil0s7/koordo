@@ -25,7 +25,9 @@ const MARGIN = 24;
 export function Workflow({ config, host }: { config: s.Config; host?: s.Host }) {
   const [sentry, setSentry] = useState(false);
   useEffect(() => void invoke('sentry', { folder: config.folder }).then((found) => setSentry(!!found), () => {}), [config.folder]);
-  const { nodes, edges } = s.workflow(config, host, sentry);
+  const [gitlab, setGitlab] = useState(false);
+  useEffect(() => void invoke('gitlab', { folder: config.folder }).then((found) => setGitlab(!!found), () => {}), [config.folder]);
+  const { nodes, edges } = s.workflow(config, host, sentry, gitlab);
   const [showReturns, setShowReturns] = useState(false);
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
   const from = useRef<{ x: number; y: number }>(undefined);

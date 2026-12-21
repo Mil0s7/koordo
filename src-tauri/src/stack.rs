@@ -16,7 +16,7 @@ pub struct Tech {
 }
 
 /// Paczka w `package.json` (dependencies lub devDependencies).
-const DEPS: [(&str, &str); 22] = [
+const DEPS: [(&str, &str); 24] = [
     ("react", "React"),
     ("next", "Next.js"),
     ("nuxt", "Nuxt"),
@@ -34,6 +34,8 @@ const DEPS: [(&str, &str); 22] = [
     ("eslint", "ESLint"),
     ("typescript", "TypeScript"),
     ("@tauri-apps/api", "Tauri"),
+    ("stripe", "Stripe"),
+    ("@stripe/stripe-js", "Stripe"),
     // TanStack to wiele paczek; po jednej nazwie na produkt, z wersją dla Reacta i Vue tam, gdzie obie są popularne
     ("@tanstack/react-query", "TanStack Query"),
     ("@tanstack/vue-query", "TanStack Query"),
@@ -63,6 +65,7 @@ fn category(name: &str) -> &'static str {
         "npm" | "pnpm" | "Yarn" | "Bun" => tr("Package manager", "Menedżer paczek", "Gestor de paquetes"),
         "Vitest" | "Jest" | "Playwright" => tr("Testing", "Testy", "Pruebas"),
         "ESLint" | "Vite" | "Prisma" => tr("Tooling", "Narzędzia", "Herramientas"),
+        "Shopify" | "Stripe" => tr("Commerce", "Sprzedaż", "Comercio"),
         "Docker" | "GitHub Actions" => tr("Infrastructure", "Infrastruktura", "Infraestructura"),
         _ => tr("Framework", "Framework", "Framework"),
     }
@@ -74,6 +77,30 @@ fn version_of(folder: &Path, package: &serde_json::Value, dep: &str) -> Option<S
     let installed = installed.and_then(|v| v["version"].as_str().map(String::from));
     let declared = ["dependencies", "devDependencies"].iter().find_map(|key| package[*key][dep].as_str()).map(|v| v.trim_start_matches(['^', '~', '=', 'v', ' ']).to_string());
     installed.or(declared).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Paczki tylko dla sklepów i aplikacji Shopify; samo `@shopify/` nie wystarczy, bo są tam też ogólne biblioteki (flash-list, react-native-skia).
+const SHOPIFY: [&str; 13] = [
+    "@shopify/hydrogen",
+    "@shopify/hydrogen-react",
+    "@shopify/shopify-api",
+    "@shopify/shopify-app-remix",
+    "@shopify/shopify-app-react-router",
+    "@shopify/shopify-app-express",
+    "@shopify/app-bridge",
+    "@shopify/app-bridge-react",
+    "@shopify/polaris",
+    "@shopify/ui-extensions",
+    "@shopify/admin-api-client",
+    "@shopify/storefront-api-client",
+    "shopify-buy",
+];
+
+/// Aplikacja (`shopify.app.toml`), motyw (`layout/theme.liquid`) albo sklep na paczkach Shopify.
+pub fn shopify(folder: &Path) -> bool {
+    let package = crate::check::package(folder);
+    ["shopify.app.toml", "layout/theme.liquid"].iter().any(|f| folder.join(f).is_file())
+        || SHOPIFY.iter().any(|dep| ["dependencies", "devDependencies"].iter().any(|key| package[*key].get(*dep).is_some()))
 }
 
 pub fn detect(folder: &Path) -> Vec<Tech> {
@@ -93,6 +120,9 @@ pub fn detect(folder: &Path) -> Vec<Tech> {
     }
     for (_, name) in FILES.iter().filter(|(file, _)| folder.join(file).exists()) {
         add(name, None, None);
+    }
+    if shopify(folder) {
+        add("Shopify", None, None);
     }
     // Tauri bywa tylko po stronie Rusta
     if std::fs::read_to_string(folder.join("src-tauri/Cargo.toml")).is_ok_and(|text| text.contains("tauri")) {
@@ -194,6 +224,23 @@ mod tests {
         let versions: Vec<(&str, Option<&str>)> = found.iter().map(|t| (t.name, t.version.as_deref())).collect();
         // zainstalowana wersja wygrywa z zapisem w package.json; zapis inny niż numer to brak wersji
         assert!(versions.contains(&("React", Some("18.3.1"))) && versions.contains(&("Nuxt", None)) && versions.contains(&("Electron", Some("1"))));
+    }
+
+    #[test]
+    fn recognizes_shopify_projects() {
+        let dir = std::env::temp_dir().join(format!("koordo-shopify-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("layout")).unwrap();
+        let package = |text: &str| std::fs::write(dir.join("package.json"), text).unwrap();
+        package(r#"{"dependencies":{"@shopify/flash-list":"1"}}"#);
+        assert!(!shopify(&dir));
+        package(r#"{"dependencies":{"@shopify/hydrogen":"2025.7.0","stripe":"^20.1.0"}}"#);
+        let found = detect(&dir);
+        assert!(found.iter().any(|t| t.name == "Shopify") && found.iter().any(|t| t.name == "Stripe" && t.version.as_deref() == Some("20.1.0")));
+        package("{}");
+        assert!(!shopify(&dir));
+        std::fs::write(dir.join("layout/theme.liquid"), "").unwrap();
+        assert!(shopify(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

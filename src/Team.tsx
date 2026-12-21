@@ -19,13 +19,13 @@ export type RoleDraft = { original?: string; name: string; instructions: string 
 const local = (tool: s.Tool) => tool === 'ollama' || tool === 'llamacpp';
 
 /** Dopisek przy dostawcy, do którego trzeba się zalogować. */
-const unavailable = (tool: s.Tool) =>
-  local(tool) ? '' : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
+const unavailable = (tool: s.Tool, account?: s.Account) =>
+  local(tool) ? '' : account?.missing ? t(' (not installed)', ' (niezainstalowany)', ' (sin instalar)') : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
 
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
   return s.TOOLS.map((tool) => {
     const account = accounts[tool];
-    const note = !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : unavailable(tool);
+    const note = !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : unavailable(tool, account);
     return {
       label: s.TITLES[tool] + note,
       tool,
@@ -45,7 +45,7 @@ type Props = {
   editRole: (draft: RoleDraft) => void;
   openWorkflow: () => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend') => void;
+  openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe') => void;
   toggleServer: (running: boolean) => void;
 };
 
@@ -87,7 +87,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
         label: t('Provider', 'Dostawca', 'Proveedor'),
         children: s.TOOLS.map((tool) => {
           const other = accounts[tool];
-          const note = !other ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : other.loggedIn ? '' : unavailable(tool);
+          const note = !other ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : other.loggedIn ? '' : unavailable(tool, other);
           return {
             label: s.TITLES[tool] + note,
             tool,
@@ -169,7 +169,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
     const about = working
       ? s.liveSteps(agent.tool, chat.steps, chat.live).now
       : account && !account.loggedIn
-        ? unavailable(agent.tool).replace(/^ \(|\)$/g, '')
+        ? unavailable(agent.tool, account).replace(/^ \(|\)$/g, '')
         : !account
           ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
           : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny', 'modelo predeterminado'), agent.effort].filter(Boolean).join(' · ');
@@ -238,6 +238,7 @@ function Act({ label, onClick }: { label: string; onClick: () => void }) {
 function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openWorkflow'>) {
   const [servers, setServers] = useState<s.McpServer[]>([]);
   const [repo, setRepo] = useState<string | null>(null);
+  const [code, setCode] = useState<'github' | 'gitlab'>('github');
   const [hosted, setHosted] = useState<string | null>(null);
   const [vercelUrl, setVercelUrl] = useState<string | null>(null);
   const [netlify, setNetlify] = useState<string | null>(null);
@@ -245,6 +246,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   const [sentry, setSentry] = useState<{ org: string | null; project: string | null } | null>(null);
   const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
   const [mail, setMail] = useState({ prepared: false, connected: false });
+  const [pay, setPay] = useState({ prepared: false, connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
     let stale = false;
@@ -262,11 +264,14 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         get<{ org: string | null; project: string | null } | null>('sentry', null),
         get<{ config: boolean; url: string | null; turnstile?: boolean }>('cloudflare', { config: false, url: null }),
         get('resend_status', { prepared: false, connected: false }),
+        get('stripe_status', { prepared: false, connected: false }),
+        get<string | null>('gitlab', null),
         get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
-      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, base]) => {
+      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, lab, base]) => {
         if (stale) return;
         setServers(servers);
-        setRepo(repo);
+        setRepo(repo ?? lab);
+        setCode(lab ? 'gitlab' : 'github');
         setHosted(hosted);
         setVercelUrl(vercelUrl);
         setNetlify(netlify);
@@ -274,6 +279,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         setSentry(sentry);
         setSite(site);
         setMail(mail);
+        setPay(pay);
         setBase(base);
       });
     setServers([]);
@@ -286,6 +292,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
     setSite({ config: false, url: null });
     setBase({ prepared: false, linked: null });
     setMail({ prepared: false, connected: false });
+    setPay({ prepared: false, connected: false });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -315,9 +322,9 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   const [more, setMore] = useState(false);
   const builtin = servers.filter((m) => m.builtin);
   const cloudflare = site.config || !!site.turnstile;
-  const resend = mail.prepared || mail.connected;
-  if (!resend && !server && !repo && hosted === null && vercelUrl === null && netlify === null && !techs.stack.length && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
-  const hasProject = resend || server || repo || hosted !== null || vercelUrl !== null || netlify !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
+  const signIns = mail.prepared || mail.connected || pay.prepared || pay.connected;
+  if (!signIns && !server && !repo && hosted === null && vercelUrl === null && netlify === null && !techs.stack.length && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
+  const hasProject = signIns || server || repo || hosted !== null || vercelUrl !== null || netlify !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
     <section className="services">
       <h3>
@@ -364,18 +371,18 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
           </button>
         </div>
       )}
-      {/* jak przy Cloudflare: wiersz dopiero, gdy projekt coś z GitHubem ma; wcześniej wystarczy napisać na czacie */}
+      {/* jak przy Cloudflare: wiersz dopiero, gdy projekt ma repozytorium na GitHubie albo GitLabie; wcześniej wystarczy napisać na czacie */}
       {repo && (
         <div className="mcp repo">
-          <span className="open" title={`github.com/${repo}`}>
-            <span className="service"><Mark service="github" /></span>
+          <span className="open" title={`${code}.com/${repo}`}>
+            <span className="service"><Mark service={code} /></span>
             <span className="who">
-              <b>GitHub</b>
-              <small>{repo.split('/')[1]}</small>
+              <b>{code === 'gitlab' ? 'GitLab' : 'GitHub'}</b>
+              <small>{repo.split('/').pop()}</small>
             </span>
           </span>
-          <Web url={`https://github.com/${repo}`} />
-          <Act label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('github')} />
+          <Web url={`https://${code}.com/${repo}`} />
+          <Act label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard(code)} />
         </div>
       )}
       {(hosted !== null || vercelUrl !== null) && (
@@ -460,19 +467,22 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
           <Act label={base.linked ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('supabase')} />
         </div>
       )}
-      {resend && (
-        <div className="mcp repo">
+      {([
+        ['resend', 'Resend', mail, 'https://resend.com/emails', t('e-mail', 'e-maile', 'correo')],
+        ['stripe', 'Stripe', pay, 'https://dashboard.stripe.com', t('payments', 'płatności', 'pagos')],
+      ] as const).map(([kind, name, state, url, what]) => (state.prepared || state.connected) && (
+        <div className="mcp repo" key={kind}>
           <span className="open">
-            <span className="service"><Mark service="resend" /></span>
+            <span className="service"><Mark service={kind} /></span>
             <span className="who">
-              <b>Resend</b>
-              <small>{mail.connected ? t('e-mail', 'e-maile', 'correo') : t('not connected', 'niepołączone', 'sin conectar')}</small>
+              <b>{name}</b>
+              <small>{state.connected ? what : t('not connected', 'niepołączone', 'sin conectar')}</small>
             </span>
           </span>
-          <Web url="https://resend.com/emails" />
-          <Act label={mail.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('resend')} />
+          <Web url={url} />
+          <Act label={state.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard(kind)} />
         </div>
-      )}
+      ))}
     </section>
   ) : null;
   const tech = techs.stack.length ? (
@@ -622,7 +632,7 @@ function McpPage({ config, change }: McpProps) {
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', github: '#24292f', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, off }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean }) {

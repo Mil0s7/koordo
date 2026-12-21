@@ -19,11 +19,6 @@ pub fn site(folder: &Path) -> Option<String> {
     sites().remove(folder.to_string_lossy().as_ref())
 }
 
-/// Poza lokalnymi i workers.dev wolno otworzyć tylko adresy własnych wdrożeń.
-pub fn deployed(url: &str) -> bool {
-    sites().values().any(|known| known == url)
-}
-
 const CONFIGS: [&str; 3] = ["wrangler.toml", "wrangler.json", "wrangler.jsonc"];
 
 /// Folder z konfiguracją wranglera: sam projekt albo jeden niżej.

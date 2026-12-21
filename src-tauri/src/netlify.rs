@@ -17,11 +17,6 @@ pub fn site(folder: &Path) -> Option<String> {
     sites().remove(folder.to_string_lossy().as_ref())
 }
 
-/// Czy to adres któregoś wdrożenia; wtedy wolno go otworzyć, także pod własną domeną.
-pub fn deployed(url: &str) -> bool {
-    sites().values().any(|known| known == url)
-}
-
 /// Projekt podpięty pod Netlify: powiązanie CLI (`.netlify/state.json`) albo konfiguracja. Tylko nazwy plików.
 pub fn configured(folder: &Path) -> bool {
     folder.join(".netlify/state.json").is_file() || folder.join("netlify.toml").is_file()

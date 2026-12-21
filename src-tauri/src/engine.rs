@@ -670,7 +670,9 @@ fn latest_version(tool: Tool) -> Option<String> {
 /// `None`, gdy programu nie ma na tym komputerze.
 pub fn cli(tool: Tool) -> Option<Cli> {
     let current = version(&output_within(command(tool).arg("--version"), 20)?)?;
-    let newer = latest_version(tool).filter(|latest| newer(latest, &current));
+    // Codexa z aplikacji ChatGPT aktualizuje sama aplikacja
+    let from_store = program(tool).to_string_lossy().contains("WindowsApps");
+    let newer = if from_store { None } else { latest_version(tool).filter(|latest| newer(latest, &current)) };
     Some(Cli { tool, current, newer })
 }
 
@@ -700,7 +702,47 @@ fn program(tool: Tool) -> PathBuf {
     std::env::split_paths(&path)
         .flat_map(|dir| [dir.join(&exe), dir.join("node_modules/@opencode/cli/bin").join(&exe)])
         .find(|candidate| candidate.is_file())
+        .or_else(|| if tool == Tool::Codex { chatgpt_app() } else { None })
         .unwrap_or_else(|| name.into())
+}
+
+/// Codex z aplikacji ChatGPT ze sklepu: ten sam program i to samo logowanie, tylko nie ma go na PATH.
+/// Folder paczki zmienia się z każdą wersją aplikacji, więc za każdym razem pytamy rejestr.
+fn chatgpt_app() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    const PACKAGES: &str = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let query = |args: &[&str]| output_within(hidden("reg").arg("query").args(args), 5);
+    let keys = query(&[PACKAGES, "/k", "/f", "OpenAI.Codex_"])?;
+    keys.lines().filter(|line| line.contains(r"\OpenAI.Codex_")).find_map(|key| {
+        let exe = package_folder(&query(&[key.trim(), "/v", "PackageRootFolder"])?)?.join("app").join("resources").join("codex.exe");
+        exe.is_file().then_some(exe)
+    })
+}
+
+/// Wartość z odpowiedzi `reg query … /v PackageRootFolder`.
+fn package_folder(answer: &str) -> Option<PathBuf> {
+    answer.lines().find_map(|line| Some(line.split_once("REG_SZ")?.1.trim().into()))
+}
+
+/// Czy jest co uruchomić. Same pliki, bez startowania programu, więc szybko.
+fn present(tool: Tool) -> bool {
+    match tool {
+        Tool::Ollama | Tool::LlamaCpp => present(Tool::OpenCode),
+        Tool::Qwen if qwen_launcher().is_some() => true,
+        Tool::Cursor if cursor_script().is_some() => true,
+        _ => program(tool).is_absolute(),
+    }
+}
+
+/// Programy, których Koordo używa, a nie ma ich na PATH: git, GitHub CLI, GitLab CLI i agenci.
+pub fn missing() -> Vec<Value> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = |name: &str| std::env::split_paths(&path).any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
+    let others = ["git", "gh", "glab"].into_iter().filter(|name| !found(name)).map(Value::from);
+    let agents = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor].into_iter().filter(|tool| !present(*tool));
+    others.chain(agents.map(|tool| serde_json::json!(tool))).collect()
 }
 
 /// Qwen to skrypt Node (`.cmd`), którego Windows nie uruchomi bez cmd.exe. Szukamy `cli-entry.js`
@@ -860,6 +902,8 @@ fn with_local(config: String, model: &str, local: &Local) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     pub logged_in: bool,
+    /// programu nie ma na tym komputerze
+    missing: bool,
     pub models: Vec<Model>,
 }
 
@@ -900,7 +944,7 @@ pub fn account(tool: Tool) -> Account {
         // Qwen ma ustawione modele, gdy jest skonfigurowany (OAuth albo własny dostawca)
         Tool::Qwen => !models.is_empty() && status(&["--version"]).is_some_and(|o| o.status.success()),
     };
-    Account { logged_in, models }
+    Account { logged_in, missing: !logged_in && !present(tool), models }
 }
 
 /// `cursor-agent models`: wiersze „id - Nazwa”; poziom wysiłku jest częścią id, więc `efforts` zostaje puste.
@@ -1209,7 +1253,7 @@ fn rule_path(dir: &Path) -> String {
 /// Czy polecenie otwiera osobne okno albo stawia serwer dla użytkownika.
 fn starts_server(command: &str) -> bool {
     let c = command.to_lowercase();
-    ["start-process", "start.bat", "cmd /c start", "start cmd", "npm run dev", "next dev", "wrangler deploy", "wrangler login", "wrangler pages deploy", "git push", "gh repo create", "gh auth login"].iter().any(|s| c.contains(s))
+    ["start-process", "start.bat", "cmd /c start", "start cmd", "npm run dev", "next dev", "wrangler deploy", "wrangler login", "wrangler pages deploy", "git push", "gh repo create", "gh auth login", "glab repo create", "glab auth login"].iter().any(|s| c.contains(s))
 }
 
 /// Czy polecenie tylko czyta. Rola bez prawa pisania dostaje powłokę wyłącznie na takich poleceniach,
@@ -1596,8 +1640,10 @@ pub fn start(
     if enabled.iter().any(|n| n == "supabase") {
         mcp::secrets(&mut all);
     }
-    if let (true, Some(key)) = (enabled.iter().any(|n| n == "resend"), crate::resend::token(folder)) {
-        mcp::authorize(&mut all, "resend", crate::resend::URL, &key);
+    for service in crate::oauth::ALL {
+        if let (true, Some(key)) = (enabled.iter().any(|n| n == service.id), service.token(folder)) {
+            mcp::authorize(&mut all, service.id, service.url, &key);
+        }
     }
     if enabled.iter().any(|n| n == "cloudflare") {
         if let Some(token) = crate::cloud::token(folder) {
@@ -1852,6 +1898,21 @@ mod tests {
         assert_eq!(ending(Tool::Agy, true, true, "", ""), None);
         assert!(ending(Tool::Agy, true, false, "", "please sign in").unwrap().ends_with("please sign in"));
         assert!(ending(Tool::Agy, false, false, "boom", "x").unwrap().ends_with("boom"));
+    }
+
+    #[test]
+    fn finds_codex_inside_the_chatgpt_app() {
+        let answer = "\r\nHKEY_CURRENT_USER\\Software\\X\\OpenAI.Codex_26.1_x64__a\r\n    PackageRootFolder    REG_SZ    C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1_x64__a\r\n\r\n";
+        assert_eq!(super::package_folder(answer), Some(r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1_x64__a".into()));
+        assert_eq!(super::package_folder("ERROR: The system was unable to find the specified registry key"), None);
+    }
+
+    /// Wymaga aplikacji ChatGPT ze sklepu.
+    #[test]
+    #[ignore]
+    fn live_chatgpt_app() {
+        let exe = super::chatgpt_app().unwrap();
+        assert!(super::version(&super::output_within(super::hidden(exe.to_str().unwrap()).arg("--version"), 20).unwrap()).is_some());
     }
 
     #[test]

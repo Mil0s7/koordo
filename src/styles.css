@@ -383,12 +383,23 @@ main[hidden] { display: none; }
 .window input:focus, .window textarea:focus { border-color: var(--blue); }
 .window .error { margin: 0; color: var(--red); }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.buttons button:disabled { opacity: .45; }
+.add-project label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.add-project label input { font-size: 15px; color: var(--text); }
+.add-project .option { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; text-align: left; }
+.add-project .option:hover, .add-project .option:focus-visible { border-color: var(--blue); background: var(--active); outline: 0; }
+.add-project .option svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.add-project .option span, .add-project .place span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.add-project .option b { color: var(--strong); }
+.add-project .option small { color: var(--muted); }
+.add-project .place { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+.add-project .place small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--text); }
+.add-project .place button { flex: none; padding: 6px 14px; border-radius: 8px; background: var(--active); color: var(--text); }
 .buttons button { padding: 8px 18px; border-radius: 8px; background: var(--active); }
 .buttons .primary { background: var(--blue); color: #fff; }
 
 /* nicki, projekty i programy w tekście */
 .mention.m-agent { color: var(--color); font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); border-radius: 4px; padding: 0 3px; }
-.mention.m-program.nick { font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); border-radius: 4px; padding: 0 3px; }
 .mention[data-agent] { cursor: pointer; }
 .mention[data-agent]:hover { background: color-mix(in srgb, var(--color) 35%, transparent); }
 .mention > .avatar, .mention > .mark, .mention > .tile { display: inline-grid; vertical-align: 0; margin: 0 4px 0 1px; }
@@ -572,7 +583,11 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 /* sam globus zostaje w swojej kolumnie, po lewej od przycisków funkcji */
 .mcp.repo:not(:has(.act:not(.web), .run)) > .web:last-child { margin-right: 40px; }
 .cloud .after { flex: none; display: flex; align-items: center; gap: 6px; }
-[data-card='resend'] .row > .step > span:not(.dots) { white-space: normal; overflow-wrap: anywhere; }
+[data-card='install'] .card .step small { margin: 0 0 0 8px; padding: 0; color: var(--muted); }
+[data-card='install'] .step .avatar { display: inline-grid; margin-right: 6px; vertical-align: -3px; }
+[data-card='install'] .card.cloud > small { white-space: normal; }
+[data-card='resend'] .row > .step > span:not(.dots),
+[data-card='stripe'] .row > .step > span:not(.dots) { white-space: normal; overflow-wrap: anywhere; }
 .card.github { --role: var(--muted); }
 .cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
 .cloud .fields input { flex: 1; min-width: 0; }

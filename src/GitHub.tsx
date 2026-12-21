@@ -1,4 +1,4 @@
-// Karta GitHub w czacie: konto, repozytorium, lista plików i wysyłka po Twoim kliknięciu.
+// Karta GitHub albo GitLab w czacie: konto, repozytorium, lista plików i wysyłka po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { IntegrationCard } from './IntegrationCard.tsx';
@@ -6,12 +6,13 @@ import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
+import { Download, missingPrograms } from './Install.tsx';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
 import { commitMessage, type Commit, type Host } from './state.ts';
 
 type Status = {
-  gh: boolean;
+  cli: boolean;
   account: string | null;
   repo: string | null;
   files: string[];
@@ -23,30 +24,40 @@ type Status = {
   host: Host | '';
 };
 
-const DEVICE = 'https://github.com/login/device';
+export type Site = 'github' | 'gitlab';
+/** Strona z kodem logowania i program, którym wysyłamy. */
+const SITES = {
+  github: { title: 'GitHub', device: 'https://github.com/login/device', program: 'gh', cli: 'GitHub CLI' },
+  gitlab: { title: 'GitLab', device: 'https://gitlab.com/oauth/device', program: 'glab', cli: 'GitLab CLI' },
+} as const;
 
 /** `busy`: agenci pracują, więc pliki mogą być w połowie zmiany. */
-export function GitHub({ folder, commits, auto, busy, close }: { folder: string; commits?: Commit[]; auto?: Host; busy: boolean; close: () => void }) {
+export function GitHub({ site, folder, commits, auto, busy, close }: { site: Site; folder: string; commits?: Commit[]; auto?: Host; busy: boolean; close: () => void }) {
+  const { title, device, program, cli } = SITES[site];
   const [status, setStatus] = useState<Status>();
   const [code, setCode] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState('');
   const [failed, setFailed] = useState('');
   const [unread, setUnread] = useState('');
+  const [noGit, setNoGit] = useState(false);
   const [name, setName] = useState<string>();
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<string>();
   const [deploy, setDeploy] = useState(true);
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState<MenuState>();
-  const [accountSelected, use] = useAccount('github', folder);
+  const [accountSelected, use] = useAccount(site, folder);
   // konto, z którego właśnie przechodzisz na inne
   const [previous, setPrevious] = useState<string | null>(null);
 
   const read = () =>
-    invoke<Status>('github_status', { folder }).then(
+    invoke<Status>('repo_status', { site, folder }).then(
       (found) => (setStatus(found), setUnread('')),
-      (error) => setUnread(String(error)),
+      (error) => {
+        setUnread(String(error));
+        missingPrograms().then((missing) => setNoGit(missing.includes('git')), () => {});
+      },
     );
   useEffect(() => void read(), [folder, busy]);
 
@@ -65,10 +76,10 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
 
   const login = () => {
     setFailed('');
-    invoke<string>('github_login', { folder }).then(
+    invoke<string>('repo_login', { site, folder }).then(
       (found) => {
         setCode(found);
-        invoke('open_url', { url: DEVICE });
+        invoke('open_url', { url: device });
       },
       (error) => setFailed(String(error)),
     );
@@ -89,13 +100,13 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   const publish = () => {
     setSending(true);
     setFailed('');
-    invoke<{ url: string; sha: string }>('github_publish', { folder, name: repoName, private: !open, message: message ?? suggested, hold: !!host && !deploy })
+    invoke<{ url: string; sha: string }>('repo_publish', { site, folder, name: repoName, private: !open, message: message ?? suggested, hold: !!host && !deploy })
       .then(
         ({ url, sha }) => {
           // bez wdrożenia: zmiany czekają na gałęzi koordo-preview, główna i strona bez zmian
           if (host && !deploy) return setHeld(true);
           setSent(url);
-          window.dispatchEvent(new CustomEvent('pushed', { detail: { folder, sha, title: (message ?? suggested).split('\n')[0] } }));
+          window.dispatchEvent(new CustomEvent('pushed', { detail: { site, folder, sha, title: (message ?? suggested).split('\n')[0] } }));
           window.dispatchEvent(new Event('project-changed'));
           close();
         },
@@ -108,7 +119,7 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
   };
 
   return (
-    <article className="message" data-card="github">
+    <article className="message" data-card={site}>
       <Avatar name="koordo" color="" />
       <div className="body">
         <header>
@@ -116,23 +127,29 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
         </header>
         <IntegrationCard className="github">
           <div className="title">
-            <Mark service="github" />
-            GitHub
+            <Mark service={site} />
+            {title}
             <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
           </div>
 
-          {!status ? (
+          {!status && noGit ? (
+            <Row state="failed" text={t('Install Git first', 'Najpierw zainstaluj Git', 'Primero instala Git')}>
+              <Download program="git" />
+            </Row>
+          ) : !status ? (
             <Row state={unread ? 'failed' : 'now'} text={unread ? t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta') : t('Checking your account…', 'Sprawdzam konto…', 'Comprobando tu cuenta…')} />
-          ) : !status.gh ? (
-            <Row state="failed" text={t('Install GitHub CLI first: cli.github.com', 'Najpierw zainstaluj GitHub CLI: cli.github.com', 'Primero instala GitHub CLI: cli.github.com')} />
+          ) : !status.cli ? (
+            <Row state="failed" text={`${t('Install first', 'Najpierw zainstaluj', 'Primero instala')}: ${cli}`}>
+              <Download program={program} />
+            </Row>
           ) : account && !previous ? (
             <AccountRow name={account} chosen={chosen} use={use} other={() => (setPrevious(account), login())} />
           ) : code ? (
             <Row state="now" text={`${t('Enter this code', 'Wpisz ten kod', 'Introduce este código')}: ${code}`}>
-              <button className="action" onClick={() => invoke('open_url', { url: DEVICE })}>
-                {t('Open GitHub', 'Otwórz GitHub', 'Abrir GitHub')}
+              <button className="action" onClick={() => invoke('open_url', { url: device })}>
+                {`${t('Open', 'Otwórz', 'Abrir')} ${title}`}
               </button>
             </Row>
           ) : (
@@ -206,8 +223,8 @@ export function GitHub({ folder, commits, auto, busy, close }: { folder: string;
           {sending ? (
             <Row state="now" text={t('Sending…', 'Wysyłam…', 'Enviando…')} />
           ) : sent || nothing ? (
-            <Row state="done" text={sent ? t('Sent', 'Wysłane', 'Enviado') : t('Everything is on GitHub', 'Wszystko jest na GitHubie', 'Todo está en GitHub')}>
-              <Web url={sent || `https://github.com/${repo}`} />
+            <Row state="done" text={sent ? t('Sent', 'Wysłane', 'Enviado') : t(`Everything is on ${title}`, `Wszystko jest na ${title}ie`, `Todo está en ${title}`)}>
+              <Web url={sent || `https://${site}.com/${repo}`} />
             </Row>
           ) : (
             account &&

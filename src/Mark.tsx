@@ -2,15 +2,18 @@ import cloudflare from './logos/cloudflare.svg';
 import context7 from './logos/context7.svg';
 import figma from './logos/figma.svg';
 import github from './logos/github.svg';
+import gitlab from './logos/gitlab.svg';
 import netlify from './logos/netlify.svg';
 import railway from './logos/railway.svg';
 import resend from './logos/resend.svg';
 import sentry from './logos/sentry.svg';
+import shopify from './logos/tech/shopify.svg';
+import stripe from './logos/tech/stripe.svg';
 import supabase from './logos/supabase.svg';
 import vercel from './logos/vercel.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, netlify, railway, resend, sentry, supabase, vercel };
+const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, gitlab, netlify, railway, resend, sentry, shopify, stripe, supabase, vercel };
 
 /** Znak usługi w jej kolorze. */
 export const Mark = ({ service, white }: { service: Service; white?: boolean }) => service === 'context7' ? (

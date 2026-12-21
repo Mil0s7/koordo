@@ -9,3 +9,10 @@ test('technologia dostaje logo tylko przy zmianie wersji', () => {
   assert.deepEqual(tech('Plan: Go i React, potem Vite 8'), []);
   assert.equal(split('Wersja: Claude 4 → 5')[1].hit?.kind, 'program');
 });
+
+test('agenta oznacza „@” albo numer, sama nazwa to marka', () => {
+  const { split } = finder({ agents: [{ name: 'Claude', color: '' }, { name: 'ChatGPT 2', color: '' }], projects: [] });
+  const kinds = (text: string) => split(text).filter((p) => p.hit).map((p) => p.hit!.kind);
+  assert.deepEqual(kinds('Claude, ChatGPT i Stripe'), ['program', 'program', 'program']);
+  assert.deepEqual(kinds('@Claude i ChatGPT 2'), ['agent', 'agent']);
+});

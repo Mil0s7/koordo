@@ -81,13 +81,13 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - sinks: procesy CLI, pliki projektu, stan zakończenia i kolejka poprawek
 
 ### S5 MCP i dostęp do kont
-- paths: `src-tauri/src/mcp.rs`, `src-tauri/src/engine.rs`, `src-tauri/src/supabase.rs`, `src-tauri/src/resend.rs`, `src-tauri/src/vault.rs`, `src-tauri/src/sentry.rs`, `src-tauri/src/skills.rs`
+- paths: `src-tauri/src/mcp.rs`, `src-tauri/src/engine.rs`, `src-tauri/src/supabase.rs`, `src-tauri/src/oauth.rs`, `src-tauri/src/vault.rs`, `src-tauri/src/sentry.rs`, `src-tauri/src/skills.rs`
 - reached by: P2, P3, P5, P6
 - input: konfiguracja serwera, adres, polecenie, wybrane integracje i sesje CLI
 - invariants:
   - I11 Token Supabase trafia tylko do konfiguracji rozpoznanej przez official_supabase. Enforced: `src-tauri/src/mcp.rs` `secrets`.
   - I12 Dodanie nagłówka autoryzacji wymaga zgodności nazwy i adresu oraz braku własnych nagłówków. Enforced: `src-tauri/src/mcp.rs` `authorize`.
-  - I19 Na Windows nowe zapisy stanu Resend i sesji Supabase aplikacji desktopowej wymagają ochrony DPAPI z osobnymi wpisami w Menedżerze poświadczeń. Enforced: `src-tauri/src/vault.rs` `seal`, `src-tauri/src/resend.rs` `write_store`, `src/remotePolicy.ts` `protectedStorage`.
+  - I19 Na Windows nowe zapisy stanu Resend i Stripe oraz sesji Supabase aplikacji desktopowej wymagają ochrony DPAPI z osobnymi wpisami w Menedżerze poświadczeń. Enforced: `src-tauri/src/vault.rs` `seal`, `src-tauri/src/oauth.rs` `write_store`, `src/remotePolicy.ts` `protectedStorage`.
 - sinks: poświadczenia udostępniane narzędziom i operacje na usługach
 
 ### S6 Git i wdrożenia

@@ -15,13 +15,14 @@ import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
 import { isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
 import { web } from './web.ts';
-import { Resend } from './Resend.tsx';
+import { OAuthCard } from './OAuthCard.tsx';
 import { Sentry } from './Sentry.tsx';
 import { Vercel } from './Vercel.tsx';
+import { Install } from './Install.tsx';
 import { SignIn } from './SignIn.tsx';
 import { Supabase } from './Supabase.tsx';
 import { Face } from './Face.tsx';
-import { GitHub } from './GitHub.tsx';
+import { GitHub, type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { mentions, type Known } from './mentions.ts';
@@ -86,13 +87,12 @@ const PAGE = 100;
 /** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
   const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
-  const style = { '--color': color ?? (kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined), color: kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name)?.color : undefined } as React.CSSProperties;
+  const style = { '--color': color } as React.CSSProperties;
   const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', 'cursor cli': 'cursor', ollama: 'ollama', 'llama.cpp': 'llamacpp' } as Record<string, Tool>)[name];
-  // „OpenCode” bez „@” to program, ale gdy ktoś z zespołu tak się nazywa, dostaje kolor jego roli
-  const member = kind === 'program' ? known.agents.find((a) => a.name.toLowerCase() === name) : undefined;
   return (
     <span
-      className={`mention m-${kind}${member ? ' nick' : ''}`}
+      // „Claude” bez „@” to marka, nawet gdy ktoś z zespołu tak się nazywa: ma logo, ale nie wygląda jak oznaczenie agenta
+      className={`mention m-${kind}`}
       style={style}
       // kliknięcie nicku wybiera agenta; obsługuje je lista wiadomości
       {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do', 'Escribir a')}: ${name}` } : {})}
@@ -199,8 +199,8 @@ export const Message = memo(function Message({ post, known, again, reply, after 
             },
             // odnośniki nie mogą wyprowadzić okna z aplikacji, a obrazki sięgać do sieci
             a: ({ href, children }) => (
-              // lokalny adres otwiera przeglądarkę, reszta zostaje tylko do przeczytania
-              <a title={href} href={href} onClick={(e) => (e.preventDefault(), /^http:\/\/(localhost|127\.0\.0\.1):/.test(href ?? '') && invoke('open_url', { url: href }))}>
+              // stronę otwiera przeglądarka; prawdziwy adres widać po najechaniu, a ścieżki plików zostają do przeczytania
+              <a title={href} href={href} onClick={(e) => (e.preventDefault(), /^https?:\/\//i.test(href ?? '') && void invoke('open_url', { url: href }).catch((error) => alert(String(error))))}>
                 {children}
               </a>
             ),
@@ -374,16 +374,18 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
-function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | 'github') => void; close: () => void }) {
+function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
   const [has, setHas] = useState<{ github: boolean; cloud: boolean }>();
+  // „github” w `left` znaczy wysyłkę kodu, także na GitLaba
+  const [site, setSite] = useState<Site>('github');
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
-    Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder })])
+    Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder }), invoke<string | null>('gitlab', { folder })])
       // przy wdrażaniu po pushu osobny przycisk Cloudflare byłby drugim wdrożeniem tego samego
-      .then(([repo, site]) => setHas({ github: !!repo, cloud: site.config && !(auto === 'Cloudflare' && repo) }));
+      .then(([repo, cloud, lab]) => (setSite(lab ? 'gitlab' : 'github'), setHas({ github: !!(repo || lab), cloud: cloud.config && !(auto === 'Cloudflare' && repo) })));
   }, [folder, auto]);
   const rows = left.filter((kind) => has?.[kind]);
   useLayoutEffect(() => {
@@ -410,12 +412,12 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
               state="wait"
               text={
                 <>
-                  <Mark service={kind === 'cloud' ? 'cloudflare' : 'github'} />
-                  {kind === 'cloud' ? 'Cloudflare' : auto ? t('GitHub, the site updates too', 'GitHub, strona też się zaktualizuje', 'GitHub, y el sitio también se actualiza') : 'GitHub'}
+                  <Mark service={kind === 'cloud' ? 'cloudflare' : site} />
+                  {kind === 'cloud' ? 'Cloudflare' : site === 'gitlab' ? 'GitLab' : auto ? t('GitHub, the site updates too', 'GitHub, strona też się zaktualizuje', 'GitHub, y el sitio también se actualiza') : 'GitHub'}
                 </>
               }
             >
-              <button className="action" onClick={() => open(kind)}>
+              <button className="action" onClick={() => open(kind === 'cloud' ? kind : site)}>
                 {kind === 'cloud' ? t('Deploy', 'Wdróż', 'Desplegar') : t('Send', 'Wyślij', 'Enviar')}
               </button>
             </Row>
@@ -523,9 +525,11 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
     update: () => <Update key={`up ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('update')} />,
     sentry: () => <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking || (!project.paused && project.queue.length > 0)} close={() => closeCard('sentry')} />,
     railway: () => <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />,
-    resend: () => <Resend key={`re ${project.config.folder}`} folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!resend')} close={() => closeCard('resend')} />,
+    resend: () => <OAuthCard key={`re ${project.config.folder}`} service="resend" folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!resend')} close={() => closeCard('resend')} />,
+    stripe: () => <OAuthCard key={`st ${project.config.folder}`} service="stripe" folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!stripe')} close={() => closeCard('stripe')} />,
     supabase: () => <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />,
-    github: () => <GitHub key={`gh ${project.config.folder}`} folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />,
+    gitlab: () => <GitHub key={`gl ${project.config.folder}`} site="gitlab" folder={project.config.folder} commits={project.commits} busy={working.length > 0 || !!project.checking} close={() => closeCard('gitlab')} />,
+    github: () => <GitHub key={`gh ${project.config.folder}`} site="github" folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />,
   };
   const opened = useRef(new Map<string, Map<keyof typeof CARDS, number>>());
   const places = opened.current.get(project.config.folder) ?? new Map<keyof typeof CARDS, number>();
@@ -542,6 +546,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
     // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
     const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
     const inserts: [number, React.ReactNode][] = [
+      ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map((a) => a.tool)} />] as [number, React.ReactNode]]),
       [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
     for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
@@ -617,7 +622,8 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
           if (!post) setProblem(t('Dropping a folder works only on Windows. Paste its path instead.', 'Upuszczenie folderu działa tylko na Windowsie. Wklej jego ścieżkę.', 'Soltar una carpeta solo funciona en Windows. Pega su ruta.'));
           else {
             dropped.current = false;
-            post.call((window as any).chrome.webview, { koordoDrop: 'chat' }, e.dataTransfer.files);
+            // tekst, nie obiekt (powód w App.tsx, przy pasku projektów)
+            post.call((window as any).chrome.webview, 'koordo-drop-chat', e.dataTransfer.files);
             setTimeout(() => dropped.current || setProblem(t('Could not read the path of the dropped item.', 'Nie udało się odczytać ścieżki upuszczonego elementu.', 'No se pudo leer la ruta del elemento soltado.')), 1500);
           }
           input.current?.focus();
@@ -716,7 +722,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
             </div>
           </article>
         )}
-        {!web && project.ready && project.merge === undefined && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && (
+        {!web && project.ready && project.merge === undefined && !working.length && !project.checking && !project.asking && !project.queue.length && !project.ci && !cards.cloud && !cards.github && !cards.gitlab && (
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {web && project.asking && <p>{t('Choose the review on the computer.', 'Wybierz recenzję na komputerze.', 'Elige la revisión en el equipo.')}</p>}

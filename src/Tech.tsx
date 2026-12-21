@@ -12,7 +12,7 @@ const SLUGS: Record<string, string> = { 'Next.js': 'nextdotjs', Vue: 'vuedotjs',
 const COLORS: Record<string, string> = {
   React: '#61dafb', Nuxt: '#00dc82', Electron: '#47848f', Vue: '#4fc08d', Svelte: '#ff3e00', Astro: '#bc52ee', Vite: '#9135ff', 'Tailwind CSS': '#06b6d4',
   Vitest: '#00ff74', Jest: '#c21325', Playwright: '#2ead33', ESLint: '#4b32c3', Tauri: '#24c8d8', TypeScript: '#3178c6', Python: '#3776ab', Go: '#00add8',
-  npm: '#cb3837', pnpm: '#f69220', Yarn: '#2c8ebb', Docker: '#6172ff', 'GitHub Actions': '#2088ff', Windows: '#0078d4',
+  npm: '#cb3837', pnpm: '#f69220', Yarn: '#2c8ebb', Docker: '#6172ff', 'GitHub Actions': '#2088ff', Windows: '#0078d4', Git: '#f05032', Shopify: '#7ab55c', Stripe: '#7a73ff',
 };
 const slug = (name: string) => (name.startsWith('TanStack') ? 'tanstack' : SLUGS[name] ?? name.toLowerCase());
 
