@@ -329,10 +329,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   const [more, setMore] = useState(false);
   const builtin = servers.filter((m) => m.builtin);
   const cloudflare = site.config || !!site.turnstile;
-  const signIns = mail.prepared || mail.connected || pay.prepared || pay.connected || ui.connected;
-  if (!signIns && !server && !repo && hosted === null && vercelUrl === null && netlify === null && !techs.stack.length && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
-  const hasProject = signIns || server || repo || hosted !== null || vercelUrl !== null || netlify !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
-  const project = hasProject ? (
+  // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
+  const project = (
     <section className="services">
       <h3>
         {t('Project', 'Projekt', 'Proyecto')}
@@ -378,8 +376,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
           </button>
         </div>
       )}
-      {/* jak przy Cloudflare: wiersz dopiero, gdy projekt ma repozytorium na GitHubie albo GitLabie; wcześniej wystarczy napisać na czacie */}
-      {repo && (
+      {/* bez repozytorium wiersz i tak jest: „Wyślij” otwiera kartę, która prowadzi przez instalację, logowanie i wysyłkę */}
+      {repo ? (
         <div className="mcp repo">
           <span className="open" title={`${code}.com/${repo}`}>
             <span className="service"><Mark service={code} /></span>
@@ -390,6 +388,17 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
           </span>
           <Web url={`https://${code}.com/${repo}`} />
           <Act label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard(code)} />
+        </div>
+      ) : (
+        <div className="mcp repo">
+          <span className="open">
+            <span className="service"><Mark service="github" /></span>
+            <span className="who">
+              <b>GitHub</b>
+              <small>{t('not sent', 'niewysłane', 'sin enviar')}</small>
+            </span>
+          </span>
+          <Act label={t('Send', 'Wyślij', 'Enviar')} onClick={() => openCard('github')} />
         </div>
       )}
       {(hosted !== null || vercelUrl !== null) && (
@@ -492,7 +501,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         </div>
       ))}
     </section>
-  ) : null;
+  );
   const tech = techs.stack.length ? (
     <section className="services">
       <h3>

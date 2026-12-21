@@ -6,7 +6,7 @@ import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
-import { Download, missingPrograms } from './Install.tsx';
+import { Get, missingPrograms } from './Install.tsx';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
 import { commitMessage, type Commit, type Host } from './state.ts';
@@ -136,13 +136,13 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
 
           {!status && noGit ? (
             <Row state="failed" text={t('Install Git first', 'Najpierw zainstaluj Git', 'Primero instala Git')}>
-              <Download program="git" />
+              <Get program="git" done={read} />
             </Row>
           ) : !status ? (
             <Row state={unread ? 'failed' : 'now'} text={unread ? t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta') : t('Checking your account…', 'Sprawdzam konto…', 'Comprobando tu cuenta…')} />
           ) : !status.cli ? (
             <Row state="failed" text={`${t('Install first', 'Najpierw zainstaluj', 'Primero instala')}: ${cli}`}>
-              <Download program={program} />
+              <Get program={program} done={read} />
             </Row>
           ) : account && !previous ? (
             <AccountRow name={account} chosen={chosen} use={use} other={() => (setPrevious(account), login())} />

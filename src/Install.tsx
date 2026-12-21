@@ -31,6 +31,24 @@ export const Download = ({ program }: { program: Program }) => (
   </button>
 );
 
+/** „Zainstaluj” na innej karcie (np. GitHuba), gdy system ma czym; inaczej strona programu. `done` odświeża tę kartę. */
+export function Get({ program, done }: { program: Program; done: () => void }) {
+  const [plan, setPlan] = useState<string | null>(null);
+  const [state, setState] = useState('');
+  useEffect(() => void invoke<string | null>('install_plan', { program }).then(setPlan, () => {}), [program]);
+  // po błędzie zostaje strona; opis błędu widać po najechaniu
+  if (!plan || (state && state !== 'now')) return <span title={state || undefined}><Download program={program} /></span>;
+  const install = () => {
+    setState('now');
+    void invoke('install_program', { program }).then(() => setState(''), (e) => setState(String(e))).finally(done);
+  };
+  return (
+    <button className="action" title={plan} disabled={state === 'now'} onClick={install}>
+      {state === 'now' ? t('Installing…', 'Instaluję…', 'Instalando…') : t('Install', 'Zainstaluj', 'Instalar')}
+    </button>
+  );
+}
+
 const why = (program: Program) =>
   program === 'git'
     ? t('a separate branch for each task', 'osobny branch na każde zadanie', 'una rama para cada tarea')
@@ -44,9 +62,9 @@ const why = (program: Program) =>
             ? t('runs the Python code of this project', 'uruchamia kod w Pythonie z tego projektu', 'ejecuta el código Python de este proyecto')
             : t('for an agent on this team', 'dla agenta z zespołu', 'para un agente del equipo');
 
-// zamknięte wiersze nie wracają także po ponownym uruchomieniu; nowy brak pokaże się znowu
+// zamknięta karta wraca po ponownym uruchomieniu; zamknięta na zawsze chowała programy, o które potem nikt już nie pytał
 const CLOSED = 'install-closed';
-const closedOnes = (): string[] => JSON.parse(localStorage.getItem(CLOSED) ?? '[]');
+const closedOnes = (): string[] => JSON.parse(sessionStorage.getItem(CLOSED) ?? '[]');
 
 export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   const [missing, setMissing] = useState<Program[]>([]);
@@ -89,7 +107,7 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   if (!rows.length) return null;
   const close = () => {
     const all = [...new Set([...closed, ...rows])];
-    localStorage.setItem(CLOSED, JSON.stringify(all));
+    sessionStorage.setItem(CLOSED, JSON.stringify(all));
     setClosed(all);
   };
   return (
