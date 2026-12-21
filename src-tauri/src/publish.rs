@@ -33,8 +33,33 @@ impl Site {
         crate::origin_repo(&std::fs::read_to_string(folder.join(".git/config")).ok()?, self.domain())
     }
 
+    /// Czy na koncie jest już repozytorium o tej nazwie: `Some(true)` puste, `Some(false)` z plikami, `None` brak (albo nie da się sprawdzić).
+    fn existing(self, folder: &Path, login: &str, name: &str) -> Option<bool> {
+        let json = |args: &[&str]| -> Option<serde_json::Value> {
+            let out = self.cli(folder, args).output().ok()?;
+            out.status.success().then(|| serde_json::from_slice(&out.stdout).ok()).flatten()
+        };
+        match self {
+            // puste repozytorium nie ma żadnej gałęzi
+            Site::Github => json(&["api", &format!("repos/{login}/{name}/branches")]).and_then(|v| v.as_array().map(Vec::is_empty)),
+            Site::Gitlab => json(&["api", &format!("projects/{login}%2F{name}"), "--hostname", self.domain()]).and_then(|v| v["empty_repo"].as_bool()),
+        }
+    }
+
     /// Zakłada puste repozytorium na koncie i oddaje jego „właściciel/nazwa”.
     fn create(self, folder: &Path, login: &str, name: &str, private: bool) -> Result<String, String> {
+        // to samo repozytorium nie powstaje dwa razy: puste (np. założone ręcznie) bierzemy, z plikami nie ruszamy
+        match self.existing(folder, login, name) {
+            Some(true) => return Ok(format!("{login}/{name}")),
+            Some(false) => {
+                return Err(format!(
+                    "{} „{name}”. {}",
+                    tr("Your account already has a repository with files named", "Na koncie jest już repozytorium z plikami o nazwie", "Tu cuenta ya tiene un repositorio con archivos llamado"),
+                    tr("Choose another name.", "Wybierz inną nazwę.", "Elige otro nombre.")
+                ));
+            }
+            None => {}
+        }
         let visibility = if private { "private" } else { "public" };
         let out = match self {
             Site::Github => gh(folder, &["repo", "create", name, &format!("--{visibility}")]),

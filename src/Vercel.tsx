@@ -161,10 +161,18 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
             ) : (
               <Row state={failed?.step === 'connect' ? 'failed' : 'wait'} text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na', 'Desplegar tras cada push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>}>
                 <button className="action" onClick={turnOn}>
-                  {t('Turn on', 'Włącz', 'Activar')}
+                  {failed?.step === 'connect' ? t('Try again', 'Spróbuj ponownie', 'Reintentar') : t('Turn on', 'Włącz', 'Activar')}
                 </button>
               </Row>
             ))}
+          {/* najczęstsza przyczyna: aplikacja Vercela na GitHubie nie widzi tego (zwykle prywatnego) repozytorium */}
+          {failed?.step === 'connect' && (
+            <Row state="wait" text={t('Let Vercel see your GitHub repositories, then try again', 'Daj Vercelowi dostęp do repozytoriów na GitHubie i spróbuj ponownie', 'Da a Vercel acceso a tus repositorios de GitHub y vuelve a intentarlo')}>
+              <button className="action" onClick={() => invoke('open_url', { url: 'https://github.com/apps/vercel/installations/new' })}>
+                {t('Give access', 'Daj dostęp', 'Dar acceso')}
+              </button>
+            </Row>
+          )}
 
           {loadError && <pre>{loadError}</pre>}
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}

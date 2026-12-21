@@ -50,6 +50,7 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
   const [accountSelected, use] = useAccount(site, folder);
   // konto, z którego właśnie przechodzisz na inne
   const [previous, setPrevious] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const read = () =>
     invoke<Status>('repo_status', { site, folder }).then(
@@ -79,6 +80,8 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
     invoke<string>('repo_login', { site, folder }).then(
       (found) => {
         setCode(found);
+        // kod od razu w schowku: w przeglądarce wystarczy Ctrl+V
+        void navigator.clipboard?.writeText(found).then(() => setCopied(true), () => {});
         invoke('open_url', { url: device });
       },
       (error) => setFailed(String(error)),
@@ -148,6 +151,9 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
             <AccountRow name={account} chosen={chosen} use={use} other={() => (setPrevious(account), login())} />
           ) : code ? (
             <Row state="now" text={`${t('Enter this code', 'Wpisz ten kod', 'Introduce este código')}: ${code}`}>
+              <button className="action" onClick={() => void navigator.clipboard?.writeText(code).then(() => setCopied(true))}>
+                {copied ? t('Copied', 'Skopiowano', 'Copiado') : t('Copy', 'Kopiuj', 'Copiar')}
+              </button>
               <button className="action" onClick={() => invoke('open_url', { url: device })}>
                 {`${t('Open', 'Otwórz', 'Abrir')} ${title}`}
               </button>

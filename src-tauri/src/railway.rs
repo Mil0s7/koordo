@@ -37,14 +37,20 @@ pub fn command() -> Vec<String> {
     }
 }
 
-fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
-    if let Some(program) = bundled() {
-        return check::run(dir, &program.to_string_lossy(), args, true, Duration::from_secs(limit));
+/// Program i początek polecenia: CLI dołączone do Koordo albo to z PATH.
+fn program() -> (String, Vec<&'static str>) {
+    match bundled() {
+        Some(program) => (program.to_string_lossy().into_owned(), vec![]),
+        // na Windowsie CLI z npm to skrypt .cmd, a z innych źródeł .exe; `cmd /C` znajduje oba
+        None if cfg!(windows) => ("cmd".into(), vec!["/C", "railway"]),
+        None => ("railway".into(), vec![]),
     }
-    // na Windowsie CLI z npm to skrypt .cmd, a z innych źródeł .exe; `cmd /C` znajduje oba
-    let (program, mut all) = if cfg!(windows) { ("cmd", vec!["/C", "railway"]) } else { ("railway", vec![]) };
+}
+
+fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
+    let (program, mut all) = program();
     all.extend(args);
-    check::run(dir, program, &all, true, Duration::from_secs(limit))
+    check::run(dir, &program, &all, true, Duration::from_secs(limit))
 }
 
 fn target() -> &'static str {
@@ -101,15 +107,16 @@ pub fn account(folder: &Path) -> Option<String> {
 }
 
 /// Inne konto: CLI nie zaloguje nowego, dopóki stare jest zalogowane.
-pub fn switch(folder: &Path) -> Result<(), String> {
+pub fn switch(folder: &Path, open: impl Fn(String)) -> Result<(), String> {
     cli(folder, &["logout"], 60);
-    login(folder)
+    login(folder, open)
 }
 
-/// CLI samo otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
-pub fn login(folder: &Path) -> Result<(), String> {
-    let result = cli(folder, &["login"], 300);
-    result.ok.then_some(()).ok_or(result.output)
+/// CLI czeka na zgodę w przeglądarce; hasła program nie widzi. Od 5.9 tylko wypisuje adres z kodem, więc otwiera go `open`.
+pub fn login(folder: &Path, open: impl Fn(String)) -> Result<(), String> {
+    let (program, mut all) = program();
+    all.push("login");
+    check::sign_in(folder, &program, &all, true, "https://railway.com/", open)
 }
 
 #[derive(Serialize)]

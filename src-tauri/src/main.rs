@@ -634,7 +634,7 @@ fn railway_install() -> Result<(), String> {
 
 #[tauri::command(async)]
 fn railway_login(folder: PathBuf) -> Result<(), String> {
-    railway::login(&folder)
+    railway::login(&folder, |url| drop(browse(url)))
 }
 
 #[tauri::command(async)]
@@ -790,7 +790,7 @@ fn vercel_refresh(folder: PathBuf) -> Option<String> {
 
 #[tauri::command(async)]
 fn vercel_login(folder: PathBuf) -> Result<(), String> {
-    vercel::login(&folder)
+    vercel::login(&folder, |url| drop(browse(url)))
 }
 
 #[tauri::command(async)]
@@ -821,9 +821,9 @@ fn account_name(folder: PathBuf, service: String) -> Option<String> {
 #[tauri::command(async)]
 fn account_switch(folder: PathBuf, service: String) -> Result<(), String> {
     match service.as_str() {
-        "vercel" => vercel::login(&folder),
+        "vercel" => vercel::login(&folder, |url| drop(browse(url))),
         "cloudflare" => cloud::login(&folder),
-        "railway" => railway::switch(&folder),
+        "railway" => railway::switch(&folder, |url| drop(browse(url))),
         "netlify" => netlify::switch(&folder),
         "sentry" => sentry::switch(),
         other => Err(other.to_string()),

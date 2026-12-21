@@ -72,10 +72,10 @@ pub fn account(folder: &Path) -> Option<String> {
     who.ok.then(|| who.output.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.contains(' ')).map(String::from)).flatten()
 }
 
-/// CLI samo otwiera przeglądarkę i czeka na zgodę; hasła program nie widzi.
-pub fn login(folder: &Path) -> Result<(), String> {
-    let result = cli(folder, &["login"], 300);
-    result.ok.then_some(()).ok_or(result.output)
+/// CLI czeka, aż zatwierdzisz logowanie w przeglądarce; hasła program nie widzi.
+pub fn login(folder: &Path, open: impl Fn(String)) -> Result<(), String> {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    check::sign_in(folder, npx, &["--yes", "vercel", "login"], false, "https://vercel.com/", open)
 }
 
 /// Podpina repozytorium z GitHuba, żeby każdy push wdrażał stronę (wymaga wdrożonego już projektu).

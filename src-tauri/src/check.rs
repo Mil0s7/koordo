@@ -62,6 +62,55 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
     }
 }
 
+/// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają,
+/// więc pierwszy adres zaczynający się od `site` otwiera `open`. Po 5 minutach bez zgody kończymy i pokazujemy, co wypisało CLI.
+pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str, open: impl Fn(String)) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut command = Command::new(program);
+    if ci {
+        command.env("CI", "1");
+    }
+    command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
+    let mut child = command.spawn().map_err(|e| format!("{program}: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+    for pipe in pipes.into_iter().flatten() {
+        let tx = tx.clone();
+        std::thread::spawn(move || BufReader::new(pipe).lines().map_while(Result::ok).for_each(|line| drop(tx.send(line))));
+    }
+    drop(tx);
+    let until = Instant::now() + Duration::from_secs(300);
+    let (mut seen, mut opened) = (String::new(), false);
+    loop {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(line) => {
+                if !opened {
+                    if let Some(url) = url_in(&line, site) {
+                        open(url);
+                        opened = true;
+                    }
+                }
+                seen.push_str(&line);
+                seen.push('\n');
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                return Err(format!("{}\n{seen}", engine::tr("Sign-in was not confirmed within 5 minutes.", "Logowanie nie zostało zatwierdzone w ciągu 5 minut.", "El inicio de sesión no se confirmó en 5 minutos.")));
+            }
+        }
+    }
+    child.wait().is_ok_and(|status| status.success()).then_some(()).ok_or(seen)
+}
+
+/// Pierwszy adres zaczynający się od `site`, bez interpunkcji na końcu.
+fn url_in(line: &str, site: &str) -> Option<String> {
+    line.split_whitespace().find(|w| w.starts_with(site)).map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']).to_string())
+}
+
 /// `ci` wyłącza pytania w terminalu; logowanie musi działać bez tego.
 pub fn run(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Duration) -> Check {
     run_command(folder, program, args, ci, limit, false, &AtomicBool::new(false))
@@ -238,6 +287,25 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_sign_in_address() {
+        let vercel = "https://vercel.com/";
+        assert_eq!(url_in("  Visit https://vercel.com/oauth/device?user_code=ABCD-EFGH", vercel).as_deref(), Some("https://vercel.com/oauth/device?user_code=ABCD-EFGH"));
+        assert_eq!(url_in("> Open https://vercel.com/login?next=x.", vercel).as_deref(), Some("https://vercel.com/login?next=x"));
+        assert_eq!(url_in("    https://railway.com/activate?user_code=WZSN-WDSP", "https://railway.com/").as_deref(), Some("https://railway.com/activate?user_code=WZSN-WDSP"));
+        assert_eq!(url_in("npm notice run npx", vercel), None);
+    }
+
+    #[test]
+    fn sign_in_opens_the_printed_address() {
+        let opened = std::sync::Mutex::new(Vec::new());
+        let script = "console.log('npm notice x'); console.error('  Visit https://vercel.com/oauth/device?user_code=AB-CD')";
+        let result = sign_in(Path::new("."), "node", &["-e", script], false, "https://vercel.com/", |url| opened.lock().unwrap().push(url));
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(*opened.lock().unwrap(), ["https://vercel.com/oauth/device?user_code=AB-CD"]);
+        assert!(sign_in(Path::new("."), "node", &["-e", "process.exit(3)"], false, "https://vercel.com/", |_| {}).is_err());
+    }
 
     #[test]
     fn project_checks_stop_at_failure_and_recover_after_fix() {
