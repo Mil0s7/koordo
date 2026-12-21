@@ -133,12 +133,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
     {
       label: t('Delete role', 'Usuń rolę', 'Eliminar rol'),
       color: s.RED,
-      onClick: () =>
-        change({
-          ...config,
-          roles: config.roles.filter((r) => r !== role),
-          agents: config.agents.map((a) => (a.role === role.name ? { ...a, role: '' } : a)),
-        }),
+      onClick: () => change(s.deleteRole(config, role)),
     },
   ];
 
@@ -194,6 +189,9 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
   };
 
   const free = config.agents.filter((a) => !config.roles.some((r) => r.name === a.role));
+  const [standard, setStandard] = useState<s.Role[]>([]);
+  // na telefonie zespołu się nie zmienia
+  useEffect(() => void (web || invoke<s.Role[]>('default_roles').then(setStandard, () => {})), []);
   return (
     <aside className="team">
       {config.roles.map((role) => {
@@ -214,6 +212,11 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
           {free.map(member)}
         </section>
       )}
+      {s.missingRoles(config, standard).map((role) => (
+        <button key={role.name} className="restore" onClick={() => change(s.restoreRole(config, standard, role))}>
+          ↺ {t('Restore role', 'Przywróć rolę', 'Restaurar rol')}: {s.roleLabel(role.name)}
+        </button>
+      ))}
       <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openWorkflow={openWorkflow} dots={dots} />
       <Skills folder={config.folder} />
     </aside>

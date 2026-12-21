@@ -25,7 +25,8 @@ export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'cur
 export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp' };
 
 export type Role = { name: string; instructions: string };
-export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string };
+/** `was`: usunięta rola agenta, do której wróci po jej przywróceniu; tylko do zamknięcia programu. */
+export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string; was?: string };
 export type Config = { folder: string; roles: Role[]; agents: Agent[]; mcp: string[] };
 /** `builtin`: włączony, dopóki w `config.mcp` nie ma „!nazwa”. */
 export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean };
@@ -1462,6 +1463,31 @@ export function workflow(config: Config, host?: Host, sentry = false, gitlab = f
   // testów na GitLabie jeszcze nie śledzimy
   if (coders.length && !gitlab) edges.push({ from: 'github', to: coders[0].name, label: t('tests failed', 'testy padły', 'pruebas fallidas'), back: 'left' });
   return { nodes, edges };
+}
+
+/** Usunięta rola; jej agenci zostają w zespole bez roli. */
+export const deleteRole = (config: Config, role: Role): Config => ({
+  ...config,
+  roles: config.roles.filter((r) => r !== role),
+  agents: config.agents.map((a) => (a.role === role.name ? { ...a, role: '', was: role.name } : a)),
+});
+
+/** Domyślne role (`default_roles` w engine.rs), których w zespole nie ma, w żadnym z języków. */
+export const missingRoles = (config: Config, standard: Role[]): Role[] =>
+  standard.filter((role) => !config.roles.some((r) => roleLabel(r.name) === roleLabel(role.name)));
+
+/** Rola wraca na swoje miejsce, bo dowodzi pierwsza na liście, a kolor bierze się z kolejności. */
+export function restoreRole(config: Config, standard: Role[], role: Role): Config {
+  const place = (r: Role) => standard.findIndex((d) => roleLabel(d.name) === roleLabel(r.name));
+  const mine = place(role);
+  // przed pierwszą dalszą domyślną rolą, inaczej na końcu; koordynator zawsze pierwszy
+  const next = mine === 0 ? 0 : config.roles.findIndex((r) => place(r) > mine);
+  const at = next < 0 ? config.roles.length : next;
+  return {
+    ...config,
+    roles: [...config.roles.slice(0, at), role, ...config.roles.slice(at)],
+    agents: config.agents.map((a) => (!a.role && a.was && roleLabel(a.was) === roleLabel(role.name) ? { ...a, role: role.name, was: undefined } : a)),
+  };
 }
 
 /** Nazwy są kluczami, więc muszą być niepuste i niepowtarzalne. */

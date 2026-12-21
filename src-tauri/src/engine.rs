@@ -150,6 +150,11 @@ fn default_config() -> Config {
     }
 }
 
+/// Role na nowy zespół; okno przywraca z nich te, które ktoś usunął.
+pub fn default_roles() -> Vec<Role> {
+    default_config().roles
+}
+
 /// Programy agentów, które da się tu uruchomić.
 pub fn installed() -> Vec<Tool> {
     let all = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor];

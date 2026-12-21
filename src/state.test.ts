@@ -990,6 +990,30 @@ test('renaming roles moves their agents, also when two roles swap names', () => 
   assert.deepEqual(next.roles.map((r) => r.name), ['B', 'A', 'New']);
 });
 
+test('usunięta domyślna rola wraca na swoje miejsce razem z agentami', () => {
+  const role = (name: string) => ({ name, instructions: name });
+  const standard = ['Koordynator', 'Programista', 'Recenzent'].map(role);
+  const agent = (name: string, r: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role: r });
+  const team: s.Config = { folder: 'p', mcp: [], roles: [...standard, role('Tester')], agents: [agent('K', 'Koordynator'), agent('P', 'Programista'), agent('T', 'Tester')] };
+  const names = (c: s.Config) => c.roles.map((r) => r.name);
+  assert.deepEqual(s.missingRoles(team, standard), []);
+  for (const gone of standard) {
+    const without = s.deleteRole(team, gone);
+    assert.deepEqual(s.missingRoles(without, standard), [gone]);
+    const back = s.restoreRole(without, standard, gone);
+    assert.deepEqual([names(back).slice(0, 2).includes(gone.name) || gone.name === 'Recenzent', back.agents.map((a) => a.role)], [true, ['Koordynator', 'Programista', 'Tester']]);
+  }
+  // koordynator dowodzi, więc wraca na początek także przed własnymi rolami
+  const own = standard.reduce(s.deleteRole, team);
+  assert.deepEqual(own.agents.map((a) => a.role), ['', '', 'Tester']);
+  assert.deepEqual(names(s.missingRoles(own, standard).reduce((c, r) => s.restoreRole(c, standard, r), own)), ['Koordynator', 'Tester', 'Programista', 'Recenzent']);
+  // agent, który dostał w międzyczasie inną rolę, przy niej zostaje
+  const moved = { ...own, agents: own.agents.map((a) => (a.name === 'P' ? { ...a, role: 'Tester' } : a)) };
+  assert.equal(s.restoreRole(moved, standard, standard[1]).agents[1].role, 'Tester');
+  // zespół założony po angielsku ma te same role
+  assert.deepEqual(s.missingRoles({ ...team, roles: ['Coordinator', 'Programmer', 'Reviewer'].map(role) }, standard), []);
+});
+
 test('powiadomienia: co czeka na Ciebie i czy zespół jeszcze pracuje', () => {
   const idle = s.newProject(config);
   assert.deepEqual(s.look(idle), { waiting: 0, busy: false });
