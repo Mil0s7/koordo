@@ -543,6 +543,8 @@ test('prośba o Supabase otwiera kartę, a agent nie łączy się sam', () => {
   }
   for (const text of ['odpal mi supabase', 'podepnij supabase do projektu', 'zrób nam nowy projekt na supabase', 'postaw nam bazę w supabase', 'set up supabase for this']) assert.ok(s.wantsSupabase(text), text);
   for (const text of ['chce dodac baze danych suapabse do projektu i chce przy okazji istworzyc nowy projekt', 'zaloguj mnie do cloudfalre', 'wrzuc na gihtub']) assert.ok(s.wantsSupabase(text) || s.wantsCloud(text) || s.wantsGithub(text), text);
+  // odmiana nazwy usługi
+  assert.ok(s.wantsGithub('polacz projekt z githubem') && s.wantsGitlab('połącz z gitlabem') && s.wantsVercel('połącz z vercelem'));
   assert.ok(!s.wantsSupabase('dodaj mi database do projektu'));
   for (const text of ['czy supabase jest lepszy od firebase?', 'jak działa supabase auth', 'wrzuć to na cloudflare']) assert.ok(!s.wantsSupabase(text), text);
 });

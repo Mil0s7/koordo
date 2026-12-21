@@ -45,7 +45,7 @@ type Props = {
   editRole: (draft: RoleDraft) => void;
   openWorkflow: () => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic') => void;
+  openCard: (kind: Card) => void;
   toggleServer: (running: boolean) => void;
 };
 
@@ -590,7 +590,10 @@ function Skills({ folder }: { folder: string }) {
   );
 }
 
+type Card = 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic';
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
+// kafel „Do podłączenia” otwiera kartę usługi w czacie; usługi bez karty zostają samym kafelkiem
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic' };
 
 /** Gałąź pod napisem w menu: skok do sekcji strony. */
 function Branch({ items, open }: { items: { id: string; name: string }[]; open: () => void }) {
@@ -609,7 +612,7 @@ const MCP_SECTIONS = () => [
   { id: 'mcp-more', name: t('Available to connect', 'Do podłączenia', 'Disponibles para conectar') },
 ];
 
-function McpPage({ config, change }: McpProps) {
+function McpPage({ config, change, openCard }: McpProps & { openCard?: (kind: Card) => void }) {
   const [servers, setServers] = useState<s.McpServer[] | null>();
   useEffect(() => {
     let stale = false;
@@ -639,7 +642,7 @@ function McpPage({ config, change }: McpProps) {
           <h3>{t('Available to connect', 'Do podłączenia', 'Disponibles para conectar')}</h3>
           <div className="mcp-grid">
             {missing.map((k) => (
-              <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={t('not connected', 'niepodłączone', 'sin conectar')} />
+              <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={t('not connected', 'niepodłączone', 'sin conectar')} onClick={CARD[k] && openCard && (() => openCard(CARD[k]!))} />
             ))}
           </div>
         </section>
@@ -652,9 +655,10 @@ function McpPage({ config, change }: McpProps) {
 const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
-function Tile({ service, browser, title, hint, children, off }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean }) {
+function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
+  const click = onClick && { role: 'button', tabIndex: 0, title: t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onClick() };
   return (
-    <div className={off ? 'mcp-tile off' : 'mcp-tile'} style={{ '--brand': (service && BRAND[service]) || '#2a2a2e' } as CSSProperties}>
+    <div className={(off ? 'mcp-tile off' : 'mcp-tile') + (onClick ? ' link' : '')} style={{ '--brand': (service && BRAND[service]) || '#2a2a2e' } as CSSProperties} {...click}>
       <span className="art">
         {browser ? (
           <svg className="globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" /><ellipse cx="8" cy="8" rx="2.8" ry="6.4" /><path d="M1.6 8h12.8" /></svg>
@@ -703,7 +707,7 @@ function mcpRow({ config, change }: McpProps, tile = false) {
 }
 
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ draft, config, host, change, close }: { draft?: RoleDraft; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void }) {
+export function RoleWindow({ draft, config, host, change, close, openCard }: { draft?: RoleDraft; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; openCard?: (kind: Card) => void }) {
   const tech = useTech(config.folder);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const fold = (key: string) => (
@@ -769,7 +773,7 @@ export function RoleWindow({ draft, config, host, change, close }: { draft?: Rol
               </svg>
             </button>
           </header>
-          {page === 'mcp' ? <McpPage config={config} change={change} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
+          {page === 'mcp' ? <McpPage config={config} change={change} openCard={openCard && ((kind) => (close(), openCard(kind)))} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />

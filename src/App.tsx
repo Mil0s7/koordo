@@ -1123,7 +1123,7 @@ export function App() {
       {settings && (
         <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} />}
+      {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} openCard={(kind) => card(folder, kind, true)} />}
     </div>
   );
 }

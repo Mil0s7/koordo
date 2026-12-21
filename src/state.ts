@@ -557,7 +557,9 @@ function typos(a: string, b: string): number {
 }
 
 // przy literówkach („suapabse”, „cloudfalre”, „gihtub”) nazwa usługi nadal jest nazwą usługi
-const isName = (word: string, service: string) => typos(word, service) <= (service.length > 7 ? 2 : 1);
+// …a odmiana („z GitHubem”, „na Vercelu”, „w Supabasie”) nadal jest tą samą usługą
+const ENDING = /(a|u|y|e|em|ie|owi|om|ach|ami)$/;
+const isName = (word: string, service: string) => [word, word.replace(ENDING, '')].some((w) => typos(w, service) <= (service.length > 7 ? 2 : 1));
 const named = (m: string, service: string) => (m.match(/[a-z]+/g) ?? []).some((word) => isName(word, service));
 
 // „dodaj logo Stripe na stronę” mówi o wyglądzie strony, nie o koncie
