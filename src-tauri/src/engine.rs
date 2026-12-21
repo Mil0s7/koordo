@@ -1408,6 +1408,19 @@ pub fn hands_off(system: &str) -> bool {
 }
 
 /// Argumenty wywołania. Każdy agent poza dowodzącym z programistą może kodować w folderze projektu.
+/// Czy w config.toml Codexa ktoś wybrał piaskownicę Windows (sekcja [windows] albo klucz z kropką).
+fn sandbox_chosen(config: &str) -> bool {
+    let mut section = "";
+    config.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            section = line;
+            return false;
+        }
+        let key = line.split('=').next().unwrap_or_default().trim();
+        (section == "[windows]" && key == "sandbox") || (section.is_empty() && key == "windows.sandbox")
+    })
+}
+
 fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Option<&str>, on: &[mcp::Server], dirs: &[PathBuf]) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut add = |list: &[&str]| args.extend(list.iter().map(|s| s.to_string()));
@@ -1446,6 +1459,10 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
         Tool::Codex => {
             let sandbox = if read_only { "read-only" } else { "workspace-write" };
             add(&["exec", "--json", "-s", sandbox, "--skip-git-repo-check"]);
+            // świeży Codex na Windowsie bez wybranej piaskownicy odmawia zapisu nawet w projekcie; czyjś wybór zostaje
+            if cfg!(windows) && !sandbox_chosen(&home_file(".codex/config.toml")) {
+                add(&["-c", "windows.sandbox=\"unelevated\""]);
+            }
             add(&mcp::codex_args(on).iter().map(String::as_str).collect::<Vec<_>>());
             if !model.is_empty() {
                 add(&["-m", model]);
@@ -2146,6 +2163,14 @@ mod tests {
         for bad in ["echo a\rRemove-Item x", "echo #'\recho (del a) #'", "git grep --op=echo foo", "rg $'--pre=sh' x .", "git diff --o\"utput\"=x", "echo (Remove-Item a.txt)", "echo @(rm a)", "rg --pre ./x.sh foo .", "rg --p\"r\"e=sh foo", "git grep -Orm foo", "git grep -nOrm foo", "git grep --open-files-in-pager=rm x", "echo #'\necho (del a) #'", "echo 'x\u{2019} (del a)", "echo hi > proof.txt", "cat a >> b", "rm a.txt", "git commit -am x", "git diff --output=x", "node -e \"1\"", "ls; del a.txt", "echo $(rm a)", "Set-Content a.txt hi", "sed -i s/a/b/ f", "git -c x=y diff"] {
             assert!(!reads_only(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn codex_sandbox_choice_is_found() {
+        assert!(sandbox_chosen("model = \"x\"\n[windows]\nsandbox = \"elevated\"\n"));
+        assert!(sandbox_chosen("windows.sandbox = \"elevated\"\n[tui]\n"));
+        assert!(!sandbox_chosen(""));
+        assert!(!sandbox_chosen("[windows]\nother = 1\n[tui]\nsandbox = 1\n"));
     }
 
     #[test]
