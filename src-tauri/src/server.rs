@@ -112,7 +112,15 @@ impl Servers {
         command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
-        let mut child = command.spawn().map_err(|e| format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar")))?;
+        let mut child = command.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => engine::tr(
+                "Node.js is not installed on this computer (npm is missing). Install it from nodejs.org and restart Koordo.",
+                "Na tym komputerze nie ma Node.js (brakuje npm). Zainstaluj go ze strony nodejs.org i uruchom Koordo ponownie.",
+                "Node.js no está instalado en este equipo (falta npm). Instálalo desde nodejs.org y reinicia Koordo.",
+            )
+            .to_string(),
+            _ => format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar")),
+        })?;
         let output = Arc::new(Mutex::new(Output { installing, ..Output::default() }));
         follow(child.stdout.take().expect("stdout jest potokiem"), output.clone());
         follow(child.stderr.take().expect("stderr jest potokiem"), output.clone());

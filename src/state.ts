@@ -47,6 +47,7 @@ export const SERVICES = {
   resend: { category: ['E-mail', 'E-maile', 'Correo'], color: 'var(--text)' },
   shopify: { category: ['Shopify docs', 'Dokumentacja Shopify', 'Documentación de Shopify'], color: '#7ab55c' },
   stripe: { category: ['Payments', 'Płatności', 'Pagos'], color: '#7a73ff' },
+  magic: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: '#0040ff' },
 };
 export type Service = keyof typeof SERVICES;
 
@@ -62,7 +63,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
@@ -87,11 +88,12 @@ export type Account = { loggedIn: boolean; missing?: boolean; models: Model[] };
 export type Accounts = Partial<Record<Tool, Account>>;
 
 /** Programy, których szuka Koordo. Ollama i llama.cpp działają przez OpenCode. */
-export type Program = 'git' | 'gh' | 'glab' | Exclude<Tool, 'ollama' | 'llamacpp'>;
+export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | Exclude<Tool, 'ollama' | 'llamacpp'>;
 /** Których brakujących programów potrzebuje ten zespół; git przydaje się każdemu, a GitHub CLI każdemu poza projektami z GitLaba. */
 export function needed(missing: Program[], tools: Tool[], gitlab = false): Program[] {
   const used = tools.map((tool) => (tool === 'ollama' || tool === 'llamacpp' ? 'opencode' : tool));
-  return missing.filter((program) => program === 'git' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
+  // Node i Pythona zaplecze zgłasza tylko wtedy, gdy projekt ich potrzebuje
+  return missing.filter((program) => program === 'git' || program === 'node' || program === 'python' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
 }
 
 export type Worktree = { name: string; branch: string | null };
@@ -581,6 +583,8 @@ export const wantsSupabase = (text: string) => wants('supabase', text);
 export const wantsResend = (text: string) => wants('resend', text);
 
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
+/** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
+export const wantsMagic = (text: string) => /\b21st\b/i.test(text) && wants('twentyfirst', text.replace(/\b21st(\.dev)?\b/gi, 'twentyfirst'));
 export const wantsStripe = (text: string) => /\bstripe(m|em)?\b/i.test(text) && wants('stripe', text);
 
 /** Gdy usługa jest już połączona, karta przydaje się tylko do logowania, łączenia i zmiany projektu. */
@@ -733,6 +737,14 @@ export function forAgent(text: string): string {
       'NIE proś o klucz API Resend i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila.', 'NO pidas una clave de API de Resend ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Resend de la app. Una vez conectado tienes las herramientas de resend. Nunca envíes un correo a nadie sin su permiso.',
     );
     return `${text}\n\n[koordo: ${resend}]`;
+  }
+  if (wantsMagic(text)) {
+    const magic = t(
+      'do NOT ask for a 21st.dev API key and do not sign in yourself. The user signs in with the button in the 21st.dev card of the app. Once connected you have the magic tools (find, show, create, check). Getting component code and generating count against the user\'s 21st.dev limit, so search first and fetch only what you use.',
+      'NIE proś o klucz API 21st.dev i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie 21st.dev w programie. Po połączeniu masz narzędzia magic (find, show, create, check). Pobranie kodu komponentu i generowanie liczą się do limitu konta 21st.dev, więc najpierw szukaj, a pobieraj tylko to, czego użyjesz.',
+      'NO pidas una clave API de 21st.dev ni inicies sesión tú. El usuario inicia sesión con el botón de la tarjeta de 21st.dev en la aplicación. Una vez conectado tienes las herramientas magic (find, show, create, check). Obtener el código de un componente y generar cuentan para el límite de la cuenta de 21st.dev, así que busca primero y descarga solo lo que uses.',
+    );
+    return `${text}\n\n[koordo: ${magic}]`;
   }
   if (wantsStripe(text)) {
     const stripe = t(

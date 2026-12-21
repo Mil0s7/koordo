@@ -138,7 +138,7 @@ fn forbidden(path: &str) -> bool {
         || name == ".env"
         || name == ".dev.vars" || name.starts_with(".dev.vars.")
         || matches!(name, ".npmrc" | ".netrc" | "_netrc")
-        || matches!(path.as_str(), "historia.json" | "historia.json.tmp" | "resend.json" | "stripe-login.json" | "remote.json" | "scripts.json" | "koordo.json")
+        || matches!(path.as_str(), "historia.json" | "historia.json.tmp" | "resend.json" | "stripe-login.json" | "magic-login.json" | "remote.json" | "scripts.json" | "koordo.json")
         || (name.starts_with(".env.") && !name.ends_with(".example") && !name.ends_with(".sample"))
         || [".pem", ".key", ".pfx", ".p12"].iter().any(|end| name.ends_with(end))
         || name.starts_with("id_rsa")

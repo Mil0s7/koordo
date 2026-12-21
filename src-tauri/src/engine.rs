@@ -741,13 +741,35 @@ fn present(tool: Tool) -> bool {
     }
 }
 
-/// Programy, których Koordo używa, a nie ma ich na PATH: git, GitHub CLI, GitLab CLI i agenci.
-pub fn missing() -> Vec<Value> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let found = |name: &str| std::env::split_paths(&path).any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
-    let others = ["git", "gh", "glab"].into_iter().filter(|name| !found(name)).map(Value::from);
+/// Programy, których Koordo używa, a nie ma ich na PATH: git, GitHub CLI, GitLab CLI, agenci,
+/// a gdy projekt ich potrzebuje, także Node.js i Python.
+pub fn missing(folder: Option<&Path>) -> Vec<Value> {
+    let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    let found = |name: &str| dirs.iter().any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
+    let others = ["git", "gh", "glab"].into_iter().filter(|name| !found(name));
+    let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| if *name == "node" { !found("node") } else { !python(&dirs) });
     let agents = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor].into_iter().filter(|tool| !present(*tool));
-    others.chain(agents.map(|tool| serde_json::json!(tool))).collect()
+    others.chain(runtimes).map(Value::from).chain(agents.map(|tool| serde_json::json!(tool))).collect()
+}
+
+/// Na czym działa projekt: Node.js (package.json) albo Python.
+fn runs_on(folder: &Path) -> Vec<&'static str> {
+    let has = |name: &str| folder.join(name).is_file();
+    let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f))
+        || std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "py"));
+    [("node", has("package.json")), ("python", py)].into_iter().filter(|(_, yes)| *yes).map(|(name, _)| name).collect()
+}
+
+/// Windows ma w WindowsApps zaślepkę `python.exe`, która tylko otwiera Sklep. Prawdziwy Python ze Sklepu
+/// zostawia tam też `python3.X.exe`, a instalator z python.org daje `py` albo `python` gdzie indziej.
+fn python(dirs: &[PathBuf]) -> bool {
+    let exe = |dir: &Path, name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file();
+    dirs.iter().any(|dir| {
+        if dir.ends_with("WindowsApps") {
+            return std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("python3."));
+        }
+        ["py", "python", "python3"].iter().any(|name| exe(dir, name))
+    })
 }
 
 /// Qwen to skrypt Node (`.cmd`), którego Windows nie uruchomi bez cmd.exe. Szukamy `cli-entry.js`
@@ -2163,6 +2185,28 @@ mod tests {
         for bad in ["echo a\rRemove-Item x", "echo #'\recho (del a) #'", "git grep --op=echo foo", "rg $'--pre=sh' x .", "git diff --o\"utput\"=x", "echo (Remove-Item a.txt)", "echo @(rm a)", "rg --pre ./x.sh foo .", "rg --p\"r\"e=sh foo", "git grep -Orm foo", "git grep -nOrm foo", "git grep --open-files-in-pager=rm x", "echo #'\necho (del a) #'", "echo 'x\u{2019} (del a)", "echo hi > proof.txt", "cat a >> b", "rm a.txt", "git commit -am x", "git diff --output=x", "node -e \"1\"", "ls; del a.txt", "echo $(rm a)", "Set-Content a.txt hi", "sed -i s/a/b/ f", "git -c x=y diff"] {
             assert!(!reads_only(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn node_and_python_only_when_the_project_needs_them() {
+        let root = std::env::temp_dir().join(format!("koordo-runtimes-{}", std::process::id()));
+        let (project, store, real) = (root.join("p"), root.join("WindowsApps"), root.join("Python313"));
+        for dir in [&project, &store, &real] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        assert!(runs_on(&project).is_empty());
+        std::fs::write(project.join("package.json"), "{}").unwrap();
+        std::fs::write(project.join("main.py"), "").unwrap();
+        assert_eq!(runs_on(&project), ["node", "python"]);
+        let exe = |dir: &Path, name: &str| std::fs::write(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
+        // sama zaślepka ze Sklepu to brak Pythona
+        exe(&store, "python");
+        assert!(!python(std::slice::from_ref(&store)));
+        exe(&store, "python3.13");
+        assert!(python(std::slice::from_ref(&store)));
+        exe(&real, "python");
+        assert!(python(std::slice::from_ref(&real)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

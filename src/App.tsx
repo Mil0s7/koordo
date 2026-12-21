@@ -65,10 +65,10 @@ export function App() {
   // okno „nowy czy istniejący projekt”
   const [adding, setAdding] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean }>>({});
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean }>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
-  const card = (dir: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe', open: boolean) => {
+  const card = (dir: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic', open: boolean) => {
     if (web) return;
     const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
@@ -702,6 +702,7 @@ export function App() {
     if (s.wantsSupabase(text)) void invoke<{ linked: unknown }>('supabase_linked', { folder }).then((x) => (!x.linked || s.aboutConnection(text)) && card(folder, 'supabase', true));
     if (s.wantsResend(text)) void invoke<{ connected: boolean }>('resend_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'resend', true));
     if (s.wantsStripe(text)) void invoke<{ connected: boolean }>('stripe_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'stripe', true));
+    if (s.wantsMagic(text)) void invoke<{ connected: boolean }>('magic_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'magic', true));
     // z przeglądarki wiadomość idzie do komputera; karty otwierają się też tutaj
     if (web) {
       if (images.length) {

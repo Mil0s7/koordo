@@ -1,4 +1,4 @@
-//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend i Stripe. Agenci dostają krótki token dopiero przy starcie,
+//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe i 21st.dev. Agenci dostają krótki token dopiero przy starcie,
 //! tylko dla serwera MCP tej usługi.
 
 use crate::engine::{hidden, tr};
@@ -80,7 +80,27 @@ pub static STRIPE: Service = Service {
     attempt: AtomicU32::new(0),
 };
 
-pub static ALL: [&Service; 2] = [&RESEND, &STRIPE];
+/// Gotowe komponenty UI z biblioteki 21st.dev (dawniej Magic). Logowanie przez ich Clerka; pobieranie kodu i generowanie liczą się do limitu konta.
+pub static MAGIC: Service = Service {
+    id: "magic",
+    title: "21st.dev",
+    url: "https://21st.dev/api/mcp",
+    api: "https://clerk.21st.dev/oauth",
+    // bez offline_access nie ma tokenu odświeżania
+    scope: "openid profile email offline_access",
+    resource: Some("https://21st.dev/api/mcp"),
+    any_port: false,
+    one_login: false,
+    // projekt niczym tego nie zdradza, więc karta otwiera się tylko na prośbę
+    packages: &[],
+    file: "magic-login.json",
+    target: "Koordo/21st",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 3] = [&RESEND, &STRIPE, &MAGIC];
 
 pub fn find(id: &str) -> Result<&'static Service, String> {
     ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))
@@ -460,6 +480,7 @@ mod tests {
         assert_ne!((RESEND.file, RESEND.target, RESEND.url), (STRIPE.file, STRIPE.target, STRIPE.url));
         assert_eq!(find("stripe").unwrap().url, STRIPE.url);
         assert!(find("inny").is_err());
+        assert_eq!(find("magic").unwrap().file, "magic-login.json");
         assert_eq!(STRIPE.form(&[("a", "b")]), "a=b&resource=https%3A%2F%2Fmcp.stripe.com");
         assert_eq!(RESEND.form(&[("a", "b")]), "a=b");
     }

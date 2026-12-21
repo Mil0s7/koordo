@@ -12,6 +12,8 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
   git: { name: 'Git', url: 'https://git-scm.com/downloads' },
   gh: { name: 'GitHub CLI', url: 'https://cli.github.com/' },
   glab: { name: 'GitLab CLI', url: 'https://gitlab.com/gitlab-org/cli/#installation' },
+  node: { name: 'Node.js', url: 'https://nodejs.org/en/download' },
+  python: { name: 'Python', url: 'https://www.python.org/downloads/' },
   claude: { name: 'Claude Code', url: 'https://code.claude.com/docs/en/setup' },
   codex: { name: 'Codex (ChatGPT)', url: 'https://developers.openai.com/codex/cli' },
   opencode: { name: 'OpenCode', url: 'https://opencode.ai/docs/' },
@@ -20,7 +22,7 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
   cursor: { name: 'Cursor CLI', url: 'https://cursor.com/cli' },
 };
 
-export const missingPrograms = () => invoke<Program[]>('missing_programs');
+export const missingPrograms = (folder?: string) => invoke<Program[]>('missing_programs', { folder });
 
 export const Download = ({ program }: { program: Program }) => (
   <button className="action" title={PROGRAMS[program].url} onClick={() => invoke('open_url', { url: PROGRAMS[program].url })}>
@@ -35,7 +37,11 @@ const why = (program: Program) =>
       ? t('sending projects to GitHub', 'wysyłanie projektów na GitHuba', 'enviar proyectos a GitHub')
       : program === 'glab'
         ? t('sending projects to GitLab', 'wysyłanie projektów na GitLaba', 'enviar proyectos a GitLab')
-        : t('for an agent on this team', 'dla agenta z zespołu', 'para un agente del equipo');
+        : program === 'node'
+          ? t('runs this project (npm)', 'uruchamia ten projekt (npm)', 'ejecuta este proyecto (npm)')
+          : program === 'python'
+            ? t('runs the Python code of this project', 'uruchamia kod w Pythonie z tego projektu', 'ejecuta el código Python de este proyecto')
+            : t('for an agent on this team', 'dla agenta z zespołu', 'para un agente del equipo');
 
 // zamknięte wiersze nie wracają także po ponownym uruchomieniu; nowy brak pokaże się znowu
 const CLOSED = 'install-closed';
@@ -46,7 +52,7 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   const [gitlab, setGitlab] = useState(false);
   const [closed, setClosed] = useState(closedOnes);
   useEffect(() => {
-    const read = () => void Promise.all([missingPrograms(), invoke<string | null>('gitlab', { folder })]).then(([found, lab]) => (setMissing(found), setGitlab(!!lab)), () => {});
+    const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder })]).then(([found, lab]) => (setMissing(found), setGitlab(!!lab)), () => {});
     read();
     window.addEventListener('focus', read);
     return () => window.removeEventListener('focus', read);
@@ -79,7 +85,7 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
               state="wait"
               text={
                 <>
-                  {program === 'git' ? <TechMark name="Git" /> : program === 'gh' || program === 'glab' ? <Mark service={program === 'gh' ? 'github' : 'gitlab'} /> : <Avatar name={program} color="" tool={program} size={17} />}
+                  {program === 'git' || program === 'python' ? <TechMark name={program === 'git' ? 'Git' : 'Python'} /> : program === 'node' ? <TechMark name="npm" /> : program === 'gh' || program === 'glab' ? <Mark service={program === 'gh' ? 'github' : 'gitlab'} /> : <Avatar name={program} color="" tool={program} size={17} />}
                   {PROGRAMS[program].name}
                   <small>{why(program)}</small>
                 </>

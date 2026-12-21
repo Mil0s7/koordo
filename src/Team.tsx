@@ -45,7 +45,7 @@ type Props = {
   editRole: (draft: RoleDraft) => void;
   openWorkflow: () => void;
   server?: s.Server;
-  openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe') => void;
+  openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic') => void;
   toggleServer: (running: boolean) => void;
 };
 
@@ -250,6 +250,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   const [base, setBase] = useState<{ prepared: boolean; linked: { id: string; name: string } | null }>({ prepared: false, linked: null });
   const [mail, setMail] = useState({ prepared: false, connected: false });
   const [pay, setPay] = useState({ prepared: false, connected: false });
+  const [ui, setUi] = useState({ prepared: false, connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
     let stale = false;
@@ -268,9 +269,10 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         get<{ config: boolean; url: string | null; turnstile?: boolean }>('cloudflare', { config: false, url: null }),
         get('resend_status', { prepared: false, connected: false }),
         get('stripe_status', { prepared: false, connected: false }),
+        get('magic_status', { prepared: false, connected: false }),
         get<string | null>('gitlab', null),
         get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
-      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, lab, base]) => {
+      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, lab, base]) => {
         if (stale) return;
         setServers(servers);
         setRepo(repo ?? lab);
@@ -283,6 +285,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         setSite(site);
         setMail(mail);
         setPay(pay);
+        setUi(ui);
         setBase(base);
       });
     setServers([]);
@@ -296,6 +299,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
     setBase({ prepared: false, linked: null });
     setMail({ prepared: false, connected: false });
     setPay({ prepared: false, connected: false });
+    setUi({ prepared: false, connected: false });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -325,7 +329,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   const [more, setMore] = useState(false);
   const builtin = servers.filter((m) => m.builtin);
   const cloudflare = site.config || !!site.turnstile;
-  const signIns = mail.prepared || mail.connected || pay.prepared || pay.connected;
+  const signIns = mail.prepared || mail.connected || pay.prepared || pay.connected || ui.connected;
   if (!signIns && !server && !repo && hosted === null && vercelUrl === null && netlify === null && !techs.stack.length && railway === null && sentry === null && !cloudflare && !base.prepared && !base.linked && !servers.length) return null;
   const hasProject = signIns || server || repo || hosted !== null || vercelUrl !== null || netlify !== null || railway !== null || sentry !== null || cloudflare || base.prepared || base.linked;
   const project = hasProject ? (
@@ -473,6 +477,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
       {([
         ['resend', 'Resend', mail, 'https://resend.com/emails', t('e-mail', 'e-maile', 'correo')],
         ['stripe', 'Stripe', pay, 'https://dashboard.stripe.com', t('payments', 'płatności', 'pagos')],
+        ['magic', '21st.dev', ui, 'https://21st.dev', t('UI components', 'komponenty UI', 'componentes UI')],
       ] as const).map(([kind, name, state, url, what]) => (state.prepared || state.connected) && (
         <div className="mcp repo" key={kind}>
           <span className="open">
@@ -635,7 +640,7 @@ function McpPage({ config, change }: McpProps) {
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, off }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean }) {

@@ -9,11 +9,12 @@ import resend from './logos/resend.svg';
 import sentry from './logos/sentry.svg';
 import shopify from './logos/tech/shopify.svg';
 import stripe from './logos/tech/stripe.svg';
+import magic from './logos/21st.svg';
 import supabase from './logos/supabase.svg';
 import vercel from './logos/vercel.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, gitlab, netlify, railway, resend, sentry, shopify, stripe, supabase, vercel };
+const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, gitlab, netlify, railway, resend, sentry, shopify, stripe, supabase, vercel, magic };
 
 /** Znak usługi w jej kolorze. */
 export const Mark = ({ service, white }: { service: Service; white?: boolean }) => service === 'context7' ? (

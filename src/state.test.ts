@@ -559,6 +559,7 @@ test('prośba o Resend otwiera kartę', () => {
 test('karta instalacji pokazuje tylko programy potrzebne temu zespołowi', () => {
   assert.deepEqual(s.needed(['git', 'gh', 'claude', 'opencode', 'qwen'], ['claude', 'ollama']), ['git', 'gh', 'claude', 'opencode']);
   assert.deepEqual(s.needed(['qwen', 'cursor'], ['claude']), []);
+  assert.deepEqual(s.needed(['node', 'python', 'qwen'], ['claude']), ['node', 'python']);
   // projekt z GitLaba potrzebuje jego programu, a nie GitHuba
   assert.deepEqual([s.needed(['gh', 'glab'], ['claude']), s.needed(['gh', 'glab'], ['claude'], true)], [['gh'], ['glab']]);
 });
@@ -1012,6 +1013,11 @@ test('usunięta domyślna rola wraca na swoje miejsce razem z agentami', () => {
   assert.equal(s.restoreRole(moved, standard, standard[1]).agents[1].role, 'Tester');
   // zespół założony po angielsku ma te same role
   assert.deepEqual(s.missingRoles({ ...team, roles: ['Coordinator', 'Programmer', 'Reviewer'].map(role) }, standard), []);
+});
+
+test('21st.dev: prośba o podłączenie, a nie magic link ani zwykła wzmianka', () => {
+  for (const text of ['podłącz 21st.dev', 'dodaj 21st jako mcp', 'connect 21st.dev']) assert.ok(s.wantsMagic(text), text);
+  for (const text of ['dodaj logowanie magic link', 'czy 21st.dev jest dobre?', 'wrzuć to na github']) assert.ok(!s.wantsMagic(text), text);
 });
 
 test('powiadomienia: co czeka na Ciebie i czy zespół jeszcze pracuje', () => {
