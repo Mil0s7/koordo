@@ -47,4 +47,4 @@ jobs:
       - name: Sign in with each CLI and read its output like Koordo does
         env:
           KOORDO_LIVE: '1'
-        run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=4 live:: live_login_link
+        run: "cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=4 live:: live_login_link"
