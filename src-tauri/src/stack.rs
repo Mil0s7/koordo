@@ -182,11 +182,30 @@ fn upgrade_args(manager: &str, packages: &[&str]) -> Vec<String> {
     }
 }
 
+// paczki, które muszą mieć tę samą wersję: sam `react` bez `react-dom` psuje projekt („Incompatible React versions”)
+const TOGETHER: &[(&str, &[&str])] = &[("react", &["react-dom", "@types/react", "@types/react-dom"]), ("vue", &["@vue/compiler-sfc", "vue-template-compiler"])];
+
+/// Dokłada do aktualizacji paczki z `TOGETHER`, które projekt ma.
+fn together(folder: &Path, packages: &mut Vec<&str>) {
+    let package = crate::check::package(folder);
+    let has = |dep: &str| ["dependencies", "devDependencies"].iter().any(|key| package[*key].get(dep).is_some());
+    for (main, with) in TOGETHER {
+        if packages.contains(main) {
+            for p in *with {
+                if has(p) && !packages.contains(p) {
+                    packages.push(p);
+                }
+            }
+        }
+    }
+}
+
 /// Aktualizuje technologie po Twoim kliknięciu, jednym poleceniem (jeden zapis lockfile). Paczki bierzemy z własnej tablicy, nie z tego, co przyszło z okna.
 pub fn update(folder: &Path, names: &[String]) -> Result<String, String> {
     let techs = detect(folder);
     let mut packages: Vec<&str> = techs.iter().filter(|t| names.iter().any(|n| n == t.name)).filter_map(|t| t.package).collect();
     packages.dedup();
+    together(folder, &mut packages);
     if packages.is_empty() {
         return Err(tr("This technology cannot be updated here.", "Tej technologii nie da się tu zaktualizować.", "Esta tecnología no se puede actualizar aquí.").to_string());
     }
@@ -224,6 +243,20 @@ mod tests {
         let versions: Vec<(&str, Option<&str>)> = found.iter().map(|t| (t.name, t.version.as_deref())).collect();
         // zainstalowana wersja wygrywa z zapisem w package.json; zapis inny niż numer to brak wersji
         assert!(versions.contains(&("React", Some("18.3.1"))) && versions.contains(&("Nuxt", None)) && versions.contains(&("Electron", Some("1"))));
+    }
+
+    #[test]
+    fn react_dom_goes_with_react() {
+        let dir = std::env::temp_dir().join(format!("koordo-together-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"react":"19.1.1","react-dom":"19.1.1"},"devDependencies":{"@types/react":"19"}}"#).unwrap();
+        let mut packages = vec!["react", "typescript"];
+        together(&dir, &mut packages);
+        let mut alone = vec!["typescript"];
+        together(&dir, &mut alone);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(packages, ["react", "typescript", "react-dom", "@types/react"]);
+        assert_eq!(alone, ["typescript"]);
     }
 
     #[test]

@@ -269,25 +269,38 @@ pub fn login(site: Site, folder: &Path) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{}: {e}", site.title()))?;
-    let mut lines = BufReader::new(child.stderr.take().ok_or(site.title())?).lines();
-    let mut seen = String::new();
-    let code = lines.by_ref().map_while(Result::ok).find_map(|line| {
-        seen.push_str(&line);
-        seen.push('\n');
-        code_in(&line)
-    });
-    // kod wygasa po kilku minutach i wtedy program sam kończy
+    let lines = BufReader::new(child.stderr.take().ok_or(site.title())?).lines();
+    // program czyta dalej w tle, bo kod wygasa po kilku minutach i dopiero wtedy kończy
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        lines.map_while(Result::ok).for_each(drop);
+        lines.map_while(Result::ok).for_each(|line| drop(tx.send(line)));
         let _ = child.wait();
     });
-    code.ok_or(seen)
+    // gdy nowa wersja programu napisze kod inaczej, po 30 s pokazujemy, co napisał, zamiast czekać bez końca
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut seen = String::new();
+    while let Ok(line) = rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+        if let Some(code) = code_in(&line) {
+            return Ok(code);
+        }
+        seen.push_str(&line);
+        seen.push('\n');
+    }
+    Err(format!("{}\n{seen}", tr("No sign-in code arrived.", "Nie przyszedł kod logowania.", "No llegó el código de inicio de sesión.")))
 }
 
-/// Oba programy piszą „First copy your one-time code: …”; GitHub daje „AB12-CD34”, GitLab „0A44L90H”.
+/// Kod z wiersza, w którym jest słowo „code”, niezależnie od zdania wokół: gh pisało „First copy your one-time code: AB12-CD34”,
+/// od 2.108 pisze „One-time code (AB12-CD34) copied to clipboard”; GitLab daje „0A44L90H”.
 fn code_in(line: &str) -> Option<String> {
-    let code = line.split_once("one-time code:")?.1.split_whitespace().next()?;
-    code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-').then(|| code.to_string())
+    if !line.to_lowercase().contains("code") {
+        return None;
+    }
+    let looks = |w: &&str| {
+        let b = w.as_bytes();
+        w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')
+            && (b.len() == 9 && b[4] == b'-' && w.matches('-').count() == 1 || b.len() == 8 && !w.contains('-') && w.chars().any(|c| c.is_ascii_digit()))
+    };
+    line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).find(looks).map(str::to_string)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -652,6 +665,9 @@ mod tests {
         assert_eq!(leaked_in(&patch), ["a.js"]);
         assert!(!secret_in("[(\"ghp_\", 36), (\"AKIA\", 16)]"));
         assert_eq!(code_in("! First copy your one-time code: AB12-CD34").as_deref(), Some("AB12-CD34"));
+        assert_eq!(code_in("! One-time code (WDJB-MJHT) copied to clipboard").as_deref(), Some("WDJB-MJHT"));
+        assert_eq!(code_in("Your code is [AB12-CD34], paste it in the browser").as_deref(), Some("AB12-CD34"));
+        assert_eq!(code_in("Open this URL to continue in your web browser: https://github.com/login/device"), None);
         assert!(valid_name("koordo.dev") && !valid_name("-x") && !valid_name("a b") && !valid_name(""));
     }
 }
