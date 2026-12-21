@@ -808,7 +808,7 @@ fn cursor_script() -> Option<PathBuf> {
     beside.chain(home).find(|script| script.is_file())
 }
 
-fn command(tool: Tool) -> Command {
+pub(crate) fn command(tool: Tool) -> Command {
     let mut command = match (tool, qwen_launcher()) {
         (Tool::Cursor, _) if cfg!(windows) && cursor_script().is_some() => {
             let mut command = Command::new("powershell.exe");

@@ -315,7 +315,7 @@ pub fn login(site: Site, folder: &Path) -> Result<String, String> {
 }
 
 /// Kod z wiersza, w którym jest słowo „code”, niezależnie od zdania wokół: gh pisało „First copy your one-time code: AB12-CD34”,
-/// od 2.108 pisze „One-time code (AB12-CD34) copied to clipboard”; GitLab daje „0A44L90H”.
+/// od 2.108 pisze „One-time code (AB12-CD34) copied to clipboard”; GitLab daje „0A44L90H” albo same litery, „LZIDNGDX”.
 pub(crate) fn code_in(line: &str) -> Option<String> {
     if !line.to_lowercase().contains("code") {
         return None;
@@ -323,7 +323,7 @@ pub(crate) fn code_in(line: &str) -> Option<String> {
     let looks = |w: &&str| {
         let b = w.as_bytes();
         w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')
-            && (b.len() == 9 && b[4] == b'-' && w.matches('-').count() == 1 || b.len() == 8 && !w.contains('-') && w.chars().any(|c| c.is_ascii_digit()))
+            && (b.len() == 9 && b[4] == b'-' && w.matches('-').count() == 1 || b.len() == 8 && !w.contains('-'))
     };
     line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).find(looks).map(str::to_string)
 }
@@ -651,6 +651,7 @@ mod tests {
         assert_eq!(user_in(br#"{"id":8,"username":"b","name":"B"}"#), Some(("8".into(), "b".into())));
         assert_eq!(user_in(br#"{"message":"401 Unauthorized"}"#), None);
         assert_eq!(code_in("First copy your one-time code: 0A44L90H").as_deref(), Some("0A44L90H"));
+        assert_eq!(code_in("First copy your one-time code: QWERTYUI").as_deref(), Some("QWERTYUI"));
         assert_eq!(code_in("Then open this URL on any device to authorize: https://gitlab.com/oauth/device"), None);
         assert!(secret_in(&format!("token = glpat-{}", "a".repeat(20))));
     }

@@ -1,7 +1,11 @@
 name: cli-watch
 
-# Every day the newest gh, glab, Vercel, Railway, Wrangler, Netlify, Sentry and Supabase CLIs sign in on an empty account,
-# and their real output goes through the same code Koordo uses. A failure means a CLI changed how it signs in.
+# Every day, with the newest versions and an empty account:
+# - gh, glab, Vercel, Railway, Wrangler, Netlify, Sentry and Supabase sign in, and their real output goes through Koordo's code;
+# - the MCP servers Koordo adds start and list their tools, and the remote ones still answer and ask for sign-in;
+# - Claude Code, Codex, OpenCode and Qwen Code still have the options Koordo starts them with;
+# - the winget and Homebrew names on the install card still exist.
+# A failure means one of them changed before the change reaches users.
 on:
   schedule:
     - cron: '23 5 * * *'
@@ -13,7 +17,7 @@ permissions:
 jobs:
   watch:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -44,7 +48,18 @@ jobs:
           Get-Exe (Join-Path $env:RUNNER_TEMP 'glab.zip') 'glab.exe'
           $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           & "$bin\gh.exe" --version; & "$bin\glab.exe" --version; & "$bin\railway.exe" --version
-      - name: Sign in with each CLI and read its output like Koordo does
+      - name: Install the newest agents
+        run: npm install -g @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai@latest @qwen-code/qwen-code@latest
+      # npx downloads each package on first use; doing it here keeps the checks below within their time limits
+      - name: Download the npx packages once
+        shell: pwsh
+        run: |
+          foreach ($p in 'vercel@latest', 'wrangler@latest', 'netlify-cli@latest', 'sentry@latest', 'supabase', '@playwright/mcp@latest', '@shopify/dev-mcp@latest', '@netlify/mcp') {
+            npx --yes $p --version *> $null
+            "$p ready"
+          }
+      - name: Check every CLI, MCP server, agent and install name like Koordo uses them
         env:
           KOORDO_LIVE: '1'
+          GITHUB_TOKEN: ${{ github.token }}
         run: "cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=4 live:: live_login_link"

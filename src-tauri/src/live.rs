@@ -85,7 +85,7 @@ fn live_vercel_address() {
     }
     let config = empty("vercel");
     let args = ["--yes", "vercel@latest", "login", "--global-config", config.to_str().unwrap()];
-    prints(npx(), &args, &[], 180, |l| url_in(l, "https://vercel.com/").is_some()).unwrap();
+    prints(npx(), &args, &[], 300, |l| url_in(l, "https://vercel.com/").is_some()).unwrap();
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn live_cloudflare_address() {
     if !live() {
         return;
     }
-    prints(npx(), &["--yes", "wrangler@latest", "login", "--browser=false"], &[], 180, |l| url_in(l, "https://dash.cloudflare.com/").is_some()).unwrap();
+    prints(npx(), &["--yes", "wrangler@latest", "login", "--browser=false"], &[], 300, |l| url_in(l, "https://dash.cloudflare.com/").is_some()).unwrap();
 }
 
 // Netlify i Sentry nie dają wyłączyć własnego otwierania przeglądarki; sprawdzamy, że nadal podają adres logowania.
@@ -115,7 +115,7 @@ fn live_netlify_address() {
     if !live() {
         return;
     }
-    prints(npx(), &["--yes", "netlify-cli@latest", "login"], &[], 180, |l| url_in(l, "https://app.netlify.com/").is_some()).unwrap();
+    prints(npx(), &["--yes", "netlify-cli@latest", "login"], &[], 300, |l| url_in(l, "https://app.netlify.com/").is_some()).unwrap();
 }
 
 #[test]
@@ -125,5 +125,174 @@ fn live_sentry_address() {
         return;
     }
     let args = ["--yes", "sentry@latest", "auth", "login", "--force", "--scope", "org:read"];
-    prints(npx(), &args, &[], 180, |l| url_in(l, "https://sentry.io/").is_some()).unwrap();
+    prints(npx(), &args, &[], 300, |l| url_in(l, "https://sentry.io/").is_some()).unwrap();
+}
+
+/// Kod HTTP adresu (POST z `initialize` dla serwera MCP albo zwykły GET).
+fn http(url: &str, mcp: bool) -> String {
+    let body = std::env::temp_dir().join(format!("koordo-live-http-{}", std::process::id()));
+    let mut command = Command::new("curl");
+    command.args(["-s", "--max-time", "30", "-A", "Koordo", "-o"]).arg(&body).args(["-w", "%{http_code}"]);
+    if mcp {
+        command.args(["-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream", "--data", &HELLO.to_string()]);
+    }
+    let out = crate::check::output(command.arg(url), 60).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let _ = std::fs::remove_file(&body);
+    out
+}
+
+static HELLO: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+    serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "koordo-watch", "version": "1"}}})
+});
+
+/// Ile narzędzi podaje serwer MCP uruchomiony tak jak dla agenta: `initialize`, potem `tools/list` przez stdin.
+fn tools(server: &crate::mcp::Server) -> Result<usize, String> {
+    use std::io::Write;
+    let (program, args) = server.command.split_first().ok_or("no command")?;
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    for (key, value) in &server.env {
+        command.env(key, value.as_str().unwrap_or_default());
+    }
+    let mut child = command.spawn().map_err(|e| format!("{program}: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    let stdout = child.stdout.take().ok_or("stdout")?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || BufReader::new(stdout).lines().map_while(Result::ok).for_each(|line| drop(tx.send(line))));
+    let send = |stdin: &mut std::process::ChildStdin, message: serde_json::Value| writeln!(stdin, "{message}").and_then(|_| stdin.flush());
+    let mut result = Err(format!("{}: no answer", server.name));
+    if send(&mut stdin, HELLO.clone()).is_ok() {
+        // pierwsze uruchomienie przez npx pobiera paczkę
+        let until = Instant::now() + Duration::from_secs(240);
+        while let Ok(line) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if message["id"] == 1 {
+                let _ = send(&mut stdin, serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+                let _ = send(&mut stdin, serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+            } else if message["id"] == 2 {
+                result = message["result"]["tools"].as_array().map(Vec::len).ok_or(format!("{}: {line}", server.name));
+                break;
+            }
+        }
+    }
+    crate::engine::kill_tree(&mut child);
+    let _ = child.wait();
+    result
+}
+
+/// Serwery MCP, które Koordo dodaje projektom: lokalne wstają i podają narzędzia, zdalne odpowiadają i żądają logowania jak dotąd.
+#[test]
+#[ignore]
+fn live_mcp_servers() {
+    if !live() {
+        return;
+    }
+    let dir = empty("mcp");
+    for file in ["package.json", "shopify.app.toml", "netlify.toml", "railway.json"] {
+        std::fs::write(dir.join(file), if file.ends_with(".json") { "{}" } else { "" }).unwrap();
+    }
+    let servers = crate::mcp::servers(&dir);
+    let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).collect();
+    for want in ["shopify", "railway", "netlify", "browser", "context7"] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+    let mut failed = Vec::new();
+    for server in servers.iter().filter(|s| s.url.is_none()) {
+        match tools(server) {
+            Ok(n) if n > 0 => {}
+            other => failed.push(format!("{}: {other:?}", server.name)),
+        }
+    }
+    let mut remote: Vec<(String, &str)> = vec![(crate::mcp::DOCS_URL.into(), "200"), (crate::mcp::GITHUB_URL.into(), "401"), (crate::cloud::MCP_URL.into(), "401")];
+    remote.extend(crate::oauth::ALL.iter().map(|s| (s.url.to_string(), "401")));
+    for (url, want) in remote {
+        let got = http(&url, true);
+        if got != want {
+            failed.push(format!("{url}: {got}, expected {want}"));
+        }
+    }
+    // logowanie przez stronę: adres musi istnieć (przekierowanie albo błąd o brakujących danych, nie 404)
+    for service in crate::oauth::ALL {
+        let got = http(&format!("{}/authorize", service.api), false);
+        if !matches!(got.as_str(), "200" | "302" | "303" | "400") {
+            failed.push(format!("{} authorize: {got}", service.id));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Serwery, których bez konta nie da się uruchomić: paczka i opcje, których używa Koordo, muszą nadal istnieć.
+#[test]
+#[ignore]
+fn live_mcp_packages() {
+    if !live() {
+        return;
+    }
+    let sentry = crate::check::output(Command::new(npx()).args(["--yes", "sentry@latest", "mcp", "--help"]), 300).unwrap();
+    assert!(String::from_utf8_lossy(&sentry.stdout).contains("--skills"), "sentry mcp --help: {}", String::from_utf8_lossy(&sentry.stderr));
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let supabase = crate::check::output(Command::new(npm).args(["view", "@supabase/mcp-server-supabase", "version"]), 120).unwrap();
+    assert!(supabase.status.success(), "{}", String::from_utf8_lossy(&supabase.stderr));
+}
+
+/// Agenci w najnowszych wersjach nadal mają opcje, z którymi Koordo ich uruchamia (bez rozmowy, bo ta wymaga konta).
+#[test]
+#[ignore]
+fn live_agent_options() {
+    use crate::engine::{command, Tool};
+    if !live() {
+        return;
+    }
+    let claude = ["--output-format", "stream-json", "--verbose", "--add-dir", "--disallowedTools", "--tools", "--strict-mcp-config", "--append-system-prompt", "--permission-mode", "--settings", "--allowedTools", "--model", "--effort", "--resume"];
+    let checks: [(Tool, &[&str], &[&str]); 7] = [
+        (Tool::Claude, &["--help"], &claude),
+        (Tool::Claude, &["auth", "--help"], &["status"]),
+        (Tool::Codex, &["exec", "--help"], &["--json", "--sandbox", "--skip-git-repo-check", "--model", "--config", "resume"]),
+        (Tool::Codex, &["login", "--help"], &["status"]),
+        (Tool::OpenCode, &["run", "--help"], &["--format", "--agent", "--model", "--standalone"]),
+        (Tool::OpenCode, &["models", "--help"], &["--standalone"]),
+        (Tool::Qwen, &["--help"], &["--output-format", "stream-json", "--approval-mode", "--add-dir", "--append-system-prompt", "--model", "--resume"]),
+    ];
+    let mut failed = Vec::new();
+    for (tool, help, options) in checks {
+        let out = crate::check::output(command(tool).args(help), 120).map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)));
+        let text = out.unwrap_or_else(|e| e.to_string());
+        for option in options.iter().filter(|o| !text.contains(**o)) {
+            failed.push(format!("{tool:?} {}: {option}", help.join(" ")));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Programy z karty instalacji nadal istnieją w winget i Homebrew pod nazwami, których używa Koordo.
+#[test]
+#[ignore]
+fn live_install_names() {
+    if !live() {
+        return;
+    }
+    let exists = |path: &str| {
+        let mut curl = Command::new("curl");
+        curl.args(["-s", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{http_code}", "--max-time", "30", "-A", "Koordo"]);
+        if let Ok(token) = std::env::var("GITHUB_TOKEN") {
+            curl.args(["-H", &format!("Authorization: Bearer {token}")]);
+        }
+        crate::check::output(curl.arg(format!("https://api.github.com/repos/{path}")), 60).is_ok_and(|o| o.stdout == b"200")
+    };
+    let mut failed = Vec::new();
+    for program in ["git", "gh", "glab", "node", "python"] {
+        let windows = crate::install::command(program, "windows", Some(std::path::Path::new("winget")), None).unwrap();
+        let id = &windows[windows.iter().position(|w| w == "--id").unwrap() + 1];
+        let path = id.replace('.', "/");
+        if !exists(&format!("microsoft/winget-pkgs/contents/manifests/{}/{path}", path[..1].to_lowercase())) {
+            failed.push(format!("winget {id}"));
+        }
+        let mac = crate::install::command(program, "macos", Some(std::path::Path::new("brew")), None).unwrap();
+        let name = mac.last().unwrap();
+        let formula = format!("Homebrew/homebrew-core/contents/Formula/{}/{name}.rb", &name[..1]);
+        if !exists(&formula) && !exists(&format!("Homebrew/homebrew-core/contents/Aliases/{name}")) {
+            failed.push(format!("brew {name}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }

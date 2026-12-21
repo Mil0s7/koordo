@@ -23,7 +23,7 @@ pub struct Service {
     title: &'static str,
     /// adres serwera MCP; tylko on dostaje token
     pub url: &'static str,
-    api: &'static str,
+    pub(crate) api: &'static str,
     scope: &'static str,
     /// Adres zasobu (RFC 8707), jeśli usługa go oczekuje.
     resource: Option<&'static str>,

@@ -28,7 +28,7 @@ pub fn plan(program: &str) -> Option<Vec<String>> {
     command(program, os, tool.as_deref(), linux)
 }
 
-fn command(program: &str, os: &str, tool: Option<&Path>, linux: Option<&str>) -> Option<Vec<String>> {
+pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Option<&str>) -> Option<Vec<String>> {
     let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     match os {
         "windows" => {

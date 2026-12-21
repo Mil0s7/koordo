@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 pub struct Server {
     pub name: String,
     /// serwer zdalny; `None` = program uruchamiany lokalnie (`command`)
-    url: Option<String>,
-    command: Vec<String>,
+    pub(crate) url: Option<String>,
+    pub(crate) command: Vec<String>,
     headers: Map<String, Value>,
-    env: Map<String, Value>,
+    pub(crate) env: Map<String, Value>,
     /// dodany przez koordo dla integracji podłączonej w tym projekcie: włączony, dopóki go nie wyłączysz
     auto: bool,
 }
@@ -155,7 +155,7 @@ fn official_supabase(s: &Server) -> bool {
 }
 
 pub const DOCS: &str = "context7";
-const DOCS_URL: &str = "https://mcp.context7.com/mcp";
+pub(crate) const DOCS_URL: &str = "https://mcp.context7.com/mcp";
 pub const BROWSER: &str = "browser";
 const PLAYWRIGHT: &str = "@playwright/mcp@latest";
 
