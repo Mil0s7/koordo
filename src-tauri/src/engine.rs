@@ -627,7 +627,7 @@ fn qwen_models(settings: &str) -> Vec<Model> {
 #[derive(Serialize)]
 pub struct Cli {
     tool: Tool,
-    current: String,
+    pub(crate) current: String,
     /// `None`, gdy nie ma nowszej albo nie udało się sprawdzić
     newer: Option<String>,
 }
@@ -678,7 +678,7 @@ pub fn cli(tool: Tool) -> Option<Cli> {
     let current = version(&output_within(command(tool).arg("--version"), 20)?)?;
     // program z aplikacji ChatGPT albo OpenCode aktualizuje sama aplikacja
     let path = program(tool);
-    let from_app = path.to_string_lossy().contains("WindowsApps") || path.ends_with("opencode-cli.exe");
+    let from_app = ["WindowsApps", ".app/Contents"].iter().any(|part| path.to_string_lossy().contains(part)) || path.file_stem().is_some_and(|name| name == "opencode-cli");
     let newer = if from_app { None } else { latest_version(tool).filter(|latest| newer(latest, &current)) };
     Some(Cli { tool, current, newer })
 }
@@ -739,8 +739,10 @@ fn npm_folders(tool: Tool) -> &'static [&'static str] {
 }
 
 /// Pełna ścieżka do programu; sama nazwa, gdy go nie ma.
-fn program(tool: Tool) -> PathBuf {
+pub(crate) fn program(tool: Tool) -> PathBuf {
     find_program(tool, &agent_dirs())
+        // paczka aplikacji OpenCode na Linuksie kładzie tu okno, nie CLI
+        .filter(|path| tool != Tool::OpenCode || !cfg!(target_os = "linux") || opencode_app().is_none() || path.canonicalize().ok() != Some("/usr/bin/opencode".into()))
         .or_else(|| match tool {
             Tool::Codex => chatgpt_app(),
             Tool::OpenCode => opencode_app(),
@@ -760,15 +762,35 @@ fn find_program(tool: Tool, dirs: &[PathBuf]) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// CLI z aplikacji OpenCode na Windowsie: ten sam program i to samo logowanie, tylko pod inną nazwą.
+/// CLI z aplikacji OpenCode: ten sam program i to samo logowanie, tylko pod inną nazwą.
+/// ponytail: AppImage nie ma stałego miejsca, więc tam potrzebne jest osobne CLI
 fn opencode_app() -> Option<PathBuf> {
-    let exe = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs/@opencode-aidesktop/opencode-cli.exe");
-    exe.is_file().then_some(exe)
+    if cfg!(windows) {
+        // świeża instalacja, folder po starszej wersji, a na końcu miejsce wybrane przez użytkownika, zapisane w rejestrze
+        let programs = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs");
+        let inside = |dir: PathBuf| Some(dir.join("opencode-cli.exe")).filter(|exe| exe.is_file());
+        return ["ai.opencode.desktop", "@opencode-aidesktop"].iter().find_map(|dir| inside(programs.join(dir))).or_else(|| {
+            const APP: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ai.opencode.desktop";
+            inside(package_folder(&output_within(hidden("reg").args(["query", APP, "/v", "InstallLocation"]), 5)?)?)
+        });
+    }
+    if cfg!(target_os = "macos") {
+        return mac_app(&["OpenCode.app/Contents/Resources/opencode-cli"]);
+    }
+    Some(PathBuf::from("/usr/share/opencode/opencode-cli")).filter(|exe| exe.is_file())
+}
+
+/// Program w środku aplikacji na Macu: w /Applications albo w Applications użytkownika.
+fn mac_app(inside: &[&str]) -> Option<PathBuf> {
+    [PathBuf::from("/Applications"), home("Applications")].iter().flat_map(|dir| inside.iter().map(|path| dir.join(path))).find(|exe| exe.is_file())
 }
 
 /// Codex z aplikacji ChatGPT ze sklepu: ten sam program i to samo logowanie, tylko nie ma go na PATH.
 /// Folder paczki zmienia się z każdą wersją aplikacji, więc za każdym razem pytamy rejestr.
 fn chatgpt_app() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return mac_app(&["ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", "Codex.app/Contents/Resources/codex"]);
+    }
     if !cfg!(windows) {
         return None;
     }
@@ -781,7 +803,7 @@ fn chatgpt_app() -> Option<PathBuf> {
     })
 }
 
-/// Wartość z odpowiedzi `reg query … /v PackageRootFolder`.
+/// Folder z odpowiedzi `reg query … /v …`.
 fn package_folder(answer: &str) -> Option<PathBuf> {
     answer.lines().find_map(|line| Some(line.split_once("REG_SZ")?.1.trim().into()))
 }

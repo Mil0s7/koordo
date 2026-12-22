@@ -1,5 +1,6 @@
 //! Instalacja programów z karty „Programy do zainstalowania” menedżerem pakietów systemu:
-//! winget na Windowsie, Homebrew na macOS, apt, dnf albo pacman na Linuksie. Agenci zostają przy stronie programu.
+//! winget na Windowsie, Homebrew na macOS, apt, dnf albo pacman na Linuksie.
+//! Agentów instalują ich oficjalne skrypty; OpenCode na Windowsie takiego nie ma, więc zostaje strona programu.
 
 use crate::engine::{hidden, tr};
 use std::path::{Path, PathBuf};
@@ -28,8 +29,34 @@ pub fn plan(program: &str) -> Option<Vec<String>> {
     command(program, os, tool.as_deref(), linux)
 }
 
+/// Oficjalny skrypt instalacyjny agenta, ten sam, który podaje jego strona.
+fn agent_script(program: &str, windows: bool) -> Option<&'static str> {
+    Some(match (program, windows) {
+        ("claude", true) => "https://claude.ai/install.ps1",
+        ("claude", false) => "https://claude.ai/install.sh",
+        ("codex", true) => "https://chatgpt.com/codex/install.ps1",
+        ("codex", false) => "https://chatgpt.com/codex/install.sh",
+        ("opencode", false) => "https://opencode.ai/v2/install",
+        ("agy", true) => "https://antigravity.google/cli/install.ps1",
+        ("agy", false) => "https://antigravity.google/cli/install.sh",
+        ("qwen", true) => "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1",
+        ("qwen", false) => "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh",
+        ("cursor", true) => "https://cursor.com/install?win32=true",
+        ("cursor", false) => "https://cursor.com/install",
+        _ => return None,
+    })
+}
+
 pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Option<&str>) -> Option<Vec<String>> {
     let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    if let Some(url) = agent_script(program, os == "windows") {
+        // bez CODEX_NON_INTERACTIVE instalator Codexa czeka na odpowiedź, której nie ma kto wpisać
+        return Some(if os == "windows" {
+            words(&["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &format!("$ErrorActionPreference='Stop'; $env:CODEX_NON_INTERACTIVE='1'; irm '{url}' | iex")])
+        } else {
+            words(&["bash", "-c", &format!("set -o pipefail; export CODEX_NON_INTERACTIVE=1; curl -fsSL '{url}' | bash")])
+        });
+    }
     match os {
         "windows" => {
             tool?;
@@ -285,8 +312,11 @@ mod tests {
         assert_eq!(command("node", "macos", Some(brew), None).unwrap(), ["/opt/homebrew/bin/brew", "install", "node"]);
         assert_eq!(command("gh", "linux", None, Some("pacman")).unwrap()[3], "pacman -S --noconfirm github-cli");
         assert_eq!(command("node", "linux", None, Some("apt-get")).unwrap()[3], "apt-get update && apt-get install -y nodejs npm");
-        // bez menedżera pakietów i dla agentów zostaje strona programu
+        // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie zostaje przy stronie
+        assert!(command("agy", "windows", None, None).unwrap()[5].contains("antigravity.google/cli/install.ps1"));
+        assert!(command("claude", "macos", None, None).unwrap()[2].contains("https://claude.ai/install.sh"));
+        assert!(command("opencode", "linux", None, None).is_some() && command("opencode", "windows", Some(brew), None).is_none());
+        // bez menedżera pakietów zostaje strona programu
         assert!(command("git", "windows", None, None).is_none() && command("git", "linux", None, None).is_none());
-        assert!(command("claude", "macos", Some(brew), None).is_none());
     }
 }

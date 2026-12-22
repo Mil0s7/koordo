@@ -272,6 +272,46 @@ fn live_agent_options() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// Każdy agent zainstalowany przyciskiem Koordo daje się potem znaleźć i uruchomić, bez dopisywania czegokolwiek do PATH.
+/// Naprawdę instaluje programy, więc działa tylko z KOORDO_INSTALL (cli-watch.yml, na czystych Windowsie, macOS i Linuksie).
+#[test]
+#[ignore]
+fn live_agent_installs() {
+    use crate::engine::{cli, program, Tool};
+    if std::env::var_os("KOORDO_INSTALL").is_none() {
+        return;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut failed = Vec::new();
+    for tool in [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor] {
+        if crate::install::plan(tool.name()).is_none() {
+            println!("{tool:?}: only a download page on this system");
+            continue;
+        }
+        let installed = crate::install::run(tool.name(), false);
+        // SAFETY: jedyny test w tym uruchomieniu; PATH sprzed instalacji, jak w Koordo otwartym wcześniej
+        unsafe { std::env::set_var("PATH", &path) };
+        match cli(tool) {
+            Some(found) => println!("{tool:?}: {} in {}", found.current, program(tool).display()),
+            None => failed.push(format!("{tool:?}: installer {installed:?}, program {}", program(tool).display())),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Sama aplikacja (bez CLI) też wystarcza. KOORDO_APPS to agenci, których aplikacje są zainstalowane, np. „opencode,codex”.
+#[test]
+#[ignore]
+fn live_agent_apps() {
+    use crate::engine::{cli, program, Tool};
+    let Ok(apps) = std::env::var("KOORDO_APPS") else { return };
+    for tool in [Tool::OpenCode, Tool::Codex].into_iter().filter(|tool| apps.split(',').any(|name| name == tool.name())) {
+        let path = program(tool);
+        let found = cli(tool).unwrap_or_else(|| panic!("{tool:?}: the app is not found or does not start: {}", path.display()));
+        println!("{tool:?}: {} in {}", found.current, path.display());
+    }
+}
+
 /// Programy z karty instalacji nadal istnieją w winget i Homebrew pod nazwami, których używa Koordo.
 #[test]
 #[ignore]

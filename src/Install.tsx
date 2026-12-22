@@ -1,5 +1,5 @@
 // Karta w czacie: programy, których Koordo potrzebuje, a nie ma ich na tym komputerze. Git, CLI i Node/Python instaluje
-// menedżerem pakietów systemu (install.rs); agentów i to, czego system nie zainstaluje, otwiera na oficjalnej stronie.
+// menedżerem pakietów systemu, agentów ich oficjalnym skryptem (install.rs); czego nie zainstaluje, otwiera na oficjalnej stronie.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
@@ -18,7 +18,7 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
   claude: { name: 'Claude Code', url: 'https://code.claude.com/docs/en/setup' },
   codex: { name: 'Codex (ChatGPT)', url: 'https://developers.openai.com/codex/cli' },
   opencode: { name: 'OpenCode', url: 'https://opencode.ai/docs/' },
-  agy: { name: 'Antigravity', url: 'https://antigravity.google/download' },
+  agy: { name: 'Antigravity', url: 'https://antigravity.google/docs/install/?tab=cli' },
   qwen: { name: 'Qwen Code', url: 'https://github.com/QwenLM/qwen-code' },
   cursor: { name: 'Cursor CLI', url: 'https://cursor.com/cli' },
 };
@@ -116,6 +116,8 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
         const found = await missingPrograms(folder).catch(() => missing);
         setMissing(found);
         setWork((w) => ({ ...w, [program]: !found.includes(program) ? 'done' : error ?? 'restart' }));
+        // App.tsx po powrocie do okna sprawdza niezalogowanych agentów; tu to samo od razu po instalacji
+        window.dispatchEvent(new Event('focus'));
       });
   };
   // co zobaczysz w trakcie: winget pyta o zgodę administratora, pkexec o hasło, Homebrew o nic
@@ -124,7 +126,9 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
       ? t('installing… Windows may ask for administrator permission: click Yes', 'instaluję… Windows może poprosić o zgodę administratora: kliknij Tak', 'instalando… Windows puede pedir permiso de administrador: pulsa Sí')
       : plan?.startsWith('pkexec')
         ? t('installing… enter your password in the system window', 'instaluję… podaj hasło w okienku systemu', 'instalando… escribe tu contraseña en la ventana del sistema')
-        : t('installing with Homebrew…', 'instaluję przez Homebrew…', 'instalando con Homebrew…');
+        : plan?.includes('://')
+          ? t('installing with its official installer…', 'instaluję oficjalnym instalatorem…', 'instalando con su instalador oficial…')
+          : t('installing with Homebrew…', 'instaluję przez Homebrew…', 'instalando con Homebrew…');
   if (!rows.length && !staleRows.length) return null;
   const close = () => {
     const all = [...new Set([...closed, ...rows, ...stale.map((o) => `old:${o.program}`)])];

@@ -18,6 +18,9 @@ export type RoleDraft = { original?: string; name: string; instructions: string 
 // lokalne serwery się nie logują; wybrać można zawsze, a gdy serwer nie działa, powie o tym błąd przy starcie
 const local = (tool: s.Tool) => tool === 'ollama' || tool === 'llamacpp';
 
+/** Niezainstalowanego też można wybrać: wtedy na czacie pojawia się karta z przyciskiem „Zainstaluj”. */
+const pickable = (tool: s.Tool, account?: s.Account) => local(tool) || !!account?.loggedIn || !!account?.missing;
+
 /** Dopisek przy dostawcy, do którego trzeba się zalogować. */
 const unavailable = (tool: s.Tool, account?: s.Account) =>
   local(tool) ? '' : account?.missing ? t(' (not installed)', ' (niezainstalowany)', ' (sin instalar)') : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
@@ -29,7 +32,7 @@ export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c
     return {
       label: s.TITLES[tool] + note,
       tool,
-      disabled: !local(tool) && !account?.loggedIn,
+      disabled: !pickable(tool, account),
       onClick: () =>
         change({ ...config, agents: [...config.agents, { name: s.freeName(config, s.TITLES[tool]), tool, model: '', effort: '', role }] }),
     };
@@ -92,7 +95,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
             label: s.TITLES[tool] + note,
             tool,
             checked: agent.tool === tool,
-            disabled: agent.tool !== tool && !local(tool) && !other?.loggedIn,
+            disabled: agent.tool !== tool && !pickable(tool, other),
             onClick: () => change(s.switchTool(config, agent, tool)),
           };
         }),
