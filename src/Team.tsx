@@ -71,6 +71,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
     const account = accounts[agent.tool];
     return [
       { label: t('Send a message', 'Wyślij wiadomość', 'Enviar un mensaje'), onClick: () => select(agent.name) },
+      ...(!web && s.signedOut(agent.tool, account) ? [{ label: t('Sign in', 'Zaloguj się', 'Iniciar sesión'), onClick: () => void window.dispatchEvent(new CustomEvent('agent-login', { detail: agent.tool })) }] : []),
       ...askItems(agent.role),
       'sep',
       {

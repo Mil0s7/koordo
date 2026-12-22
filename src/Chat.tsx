@@ -38,7 +38,7 @@ import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import firebase from './logos/firebase.svg';
 import cursor from './logos/cursor.svg';
-import { addressee, agentColor, duration, isFailure, ME, standIns, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, isFailure, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -187,7 +187,7 @@ function WorktreeBadge({ tree }: { tree?: Worktree }) {
 }
 
 /** `swap`: imiona tych, którzy mogą przejąć zadanie po wyczerpanym limicie, po jednym w linii (napis, żeby memo działało). */
-export const Message = memo(function Message({ post, known, again, reply, after, swap }: { post: Post; known: Known; again?: boolean; reply?: boolean; after?: string; swap?: string }) {
+export const Message = memo(function Message({ post, known, again, reply, after, swap, login }: { post: Post; known: Known; again?: boolean; reply?: boolean; after?: string; swap?: string; login?: Tool }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
@@ -278,6 +278,11 @@ export const Message = memo(function Message({ post, known, again, reply, after,
         {!web && (post.resume || post.retry || isFailure(post) || again) && (
           <button className={post.resume || post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
             {post.fix ? t('Fix', 'Napraw', 'Arreglar') : <>↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}</>}
+          </button>
+        )}
+        {!web && login && (
+          <button className="retry" onClick={() => window.dispatchEvent(new CustomEvent('agent-login', { detail: login }))}>
+            {t('Sign in', 'Zaloguj się', 'Iniciar sesión')}: {TITLES[login]}
           </button>
         )}
         {!web && swap && (
@@ -389,7 +394,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -443,7 +448,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
   );
 }
 
-export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -690,7 +695,7 @@ export function Chat({ countLogins, openCard, dismissReady, cards, closeCard, se
         {withCards(project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
           <Fragment key={hidden + i}>
-            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} reply />
+            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} reply />
             {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
             {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
               <div className="ask" key={note.id}>

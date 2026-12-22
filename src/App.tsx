@@ -385,10 +385,25 @@ export function App() {
         return s.unpause({ ...said, queue: [...said.queue, s.transfer(order, agent)] });
       }) });
     };
+    // logowanie kończy się w przeglądarce albo w terminalu, a wynik widać po ponownym sprawdzeniu konta
+    const login = (e: Event) => {
+      const tool = (e as CustomEvent<s.Tool>).detail;
+      const say = (color: string, text: string) => setState((st) => st && { ...st, projects: st.projects.map((p, i) => (i === st.current ? s.say(p, 'koordo', color, text, Date.now()) : p)) });
+      say(s.MUTED, t(`Finish signing in to ${s.TITLES[tool]} in the window that opens.`, `Dokończ logowanie do ${s.TITLES[tool]} w oknie, które się otworzy.`, `Termina de iniciar sesión en ${s.TITLES[tool]} en la ventana que se abre.`));
+      void invoke<boolean>('agent_login', { tool })
+        .then(async (done) => {
+          const account = await invoke<s.Account>('account', { tool });
+          setAccounts((a) => ({ ...a, [tool]: account }));
+          if (done && account.loggedIn) say(s.MUTED, t(`Signed in to ${s.TITLES[tool]}. You can retry the task.`, `Zalogowano do ${s.TITLES[tool]}. Możesz ponowić zadanie.`, `Sesión iniciada en ${s.TITLES[tool]}. Puedes reintentar la tarea.`));
+        })
+        .catch((error) => say(s.YELLOW, String(error)));
+    };
+    window.addEventListener('agent-login', login);
     window.addEventListener('retry', again);
     window.addEventListener('handover', handover);
     window.addEventListener('retry-without-browser', recover);
     return () => {
+      window.removeEventListener('agent-login', login);
       window.removeEventListener('retry', again);
       window.removeEventListener('handover', handover);
       window.removeEventListener('retry-without-browser', recover);
@@ -1079,7 +1094,7 @@ export function App() {
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
       {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat countLogins={setLogins} openCard={(kind) => card(folder, kind, true)} dismissReady={() => dismiss(folder)} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={stopAll} answer={answer} />
+      <Chat accounts={accounts} countLogins={setLogins} openCard={(kind) => card(folder, kind, true)} dismissReady={() => dismiss(folder)} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={stopAll} answer={answer} />
       {project.channel !== 'general' && (
         <Board
           project={project}

@@ -129,3 +129,9 @@ jobs:
         env:
           KOORDO_INSTALL: '1'
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_agent_installs
+      # Linux runners have no browser, so there the programs may give up at once
+      - name: Start every agent's sign-in like Koordo does
+        if: runner.os != 'Linux'
+        env:
+          KOORDO_INSTALL: '1'
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_agent_sign_in

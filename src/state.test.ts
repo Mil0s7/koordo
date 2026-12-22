@@ -1170,3 +1170,17 @@ test('asking to connect Neon opens its card', () => {
   for (const text of ['podłącz neon', 'connect neon to this project', 'zrób bazę na neonie']) assert.ok(s.wantsNeon(text), text);
   assert.ok(!s.wantsNeon('what is neon?'));
 });
+
+test('przycisk logowania jest pod błędem tylko wtedy, gdy agent jest zainstalowany i wylogowany', () => {
+  let project = s.newProject({ folder: 'x', brief: '', mcp: [], roles: [], agents: [{ name: 'Claude', tool: 'claude', model: '', effort: '', role: '' }, { name: 'Lokalny', tool: 'ollama', model: '', effort: '', role: '' }] } as unknown as s.Config);
+  project = s.say(project, 'Ty', s.MUTED, '@Claude zrób to', 1);
+  project = s.say(project, 'koordo', s.RED, 'Claude: Not logged in', 2);
+  const post = project.posts.at(-1)!;
+  const account = (loggedIn: boolean, missing = false) => ({ claude: { loggedIn, missing, models: [] } });
+  assert.equal(s.signInFor(project, post, account(false)), 'claude');
+  assert.equal(s.signInFor(project, post, account(true)), undefined);
+  assert.equal(s.signInFor(project, post, account(false, true)), undefined);
+  assert.equal(s.signInFor(project, post, {}), undefined);
+  assert.equal(s.signInFor(project, project.posts[0], account(false)), undefined);
+  assert.equal(s.signedOut('ollama', { loggedIn: false, models: [] }), false);
+});

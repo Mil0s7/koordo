@@ -464,6 +464,17 @@ export function standIns(project: Project, post: Post): Agent[] {
   return name ? project.config.agents.filter((a) => a.name !== name && a.tool !== tool) : [];
 }
 
+/** Program, do którego trzeba się zalogować, żeby „Ponów” pod tym błędem miało sens. */
+export function signInFor(project: Project, post: Post, accounts: Accounts): Tool | undefined {
+  if (!post.retry && !isFailure(post)) return;
+  const name = retryOrder(project, post)?.to;
+  const tool = project.config.agents.find((a) => a.name === name)?.tool;
+  return tool && signedOut(tool, accounts[tool]) ? tool : undefined;
+}
+
+/** Zainstalowany, ale bez logowania; lokalne modele się nie logują. */
+export const signedOut = (tool: Tool, account?: Account) => tool !== 'ollama' && tool !== 'llamacpp' && !!account && !account.loggedIn && !account.missing;
+
 export function retryOrder(project: Project, post: Post): Order | undefined {
   if (post.retry) return post.retry;
   // błąd zaczyna się od „Nazwa: ”; zwykła odpowiedź agenta ma go w polu autora
