@@ -61,7 +61,10 @@ for await (const line of createInterface({ input: app.stdout })) {
     for (let i = 0; i < 20 && (await open()); i++) await pause(250);
     if (await open()) problems.push('The site still answers after it was stopped');
   }
-  if (line === 'UI DROP' && process.platform === 'linux') await drag();
+  if (line === 'UI DROP' && process.platform === 'linux') {
+    await drag();
+    if (process.env.SHOT) execFileSync('import', ['-window', 'root', process.env.SHOT]);
+  }
   if (line === 'UI DONE') done = true;
 }
 clearTimeout(timer);
