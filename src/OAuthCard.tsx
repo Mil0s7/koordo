@@ -1,4 +1,4 @@
-// Karta Resend, Stripe i 21st.dev w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
+// Karta Resend, Stripe, 21st.dev i Neon w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { IntegrationCard } from './IntegrationCard.tsx';
@@ -8,9 +8,9 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-export type OAuthService = 'resend' | 'stripe' | 'magic';
-const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev' };
-const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev' };
+export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon';
+const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon' };
+const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech' };
 
 type Status = { connected: boolean; loggedIn: boolean; sender?: string | null; accountKey?: string | null };
 

@@ -1,4 +1,4 @@
-//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe, 21st.dev, Vercel i GitLab. Agenci dostają krótki token dopiero przy starcie,
+//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe, 21st.dev, Vercel, GitLab i Neon. Agenci dostają krótki token dopiero przy starcie,
 //! tylko dla serwera MCP tej usługi.
 
 use crate::engine::{hidden, tr};
@@ -157,7 +157,28 @@ pub static GITLAB: Service = Service {
     attempt: AtomicU32::new(0),
 };
 
-pub static ALL: [&Service; 5] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB];
+/// Baza Postgres: projekty, gałęzie bazy, zapytania i migracje. Neon, jak Vercel, przyjmuje Koordo po opisie z koordo.dev.
+pub static NEON: Service = Service {
+    id: "neon",
+    title: "Neon",
+    url: "https://mcp.neon.tech/mcp",
+    authorize: "https://mcp.neon.tech/api/authorize",
+    token_url: "https://mcp.neon.tech/api/token",
+    register: "",
+    client: Some("https://koordo.dev/oauth/client.json"),
+    scope: "read write",
+    resource: Some("https://mcp.neon.tech/mcp"),
+    any_port: true,
+    one_login: false,
+    packages: &["@neondatabase/serverless", "@neondatabase/neon-js"],
+    file: "neon-login.json",
+    target: "Koordo/Neon",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 6] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON];
 
 pub fn find(id: &str) -> Result<&'static Service, String> {
     ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))

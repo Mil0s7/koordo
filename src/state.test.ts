@@ -1165,3 +1165,8 @@ test('a service hint points at the card in the chat, not at MCP tiles', () => {
     assert.match(out, /MCP/, text);
   }
 });
+
+test('asking to connect Neon opens its card', () => {
+  for (const text of ['podłącz neon', 'connect neon to this project', 'zrób bazę na neonie']) assert.ok(s.wantsNeon(text), text);
+  assert.ok(!s.wantsNeon('what is neon?'));
+});

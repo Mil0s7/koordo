@@ -48,6 +48,7 @@ export const SERVICES = {
   shopify: { category: ['Shopify docs', 'Dokumentacja Shopify', 'Documentación de Shopify'], color: '#7ab55c' },
   stripe: { category: ['Payments', 'Płatności', 'Pagos'], color: '#7a73ff' },
   magic: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: '#0040ff' },
+  neon: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#00e599' },
 };
 export type Service = keyof typeof SERVICES;
 
@@ -63,7 +64,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
@@ -597,6 +598,7 @@ export const wantsResend = (text: string) => wants('resend', text);
 
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
+export const wantsNeon = (text: string) => wants('neon', text);
 export const wantsMagic = (text: string) => /\b21st\b/i.test(text) && wants('twentyfirst', text.replace(/\b21st(\.dev)?\b/gi, 'twentyfirst'));
 export const wantsStripe = (text: string) => /\bstripe(m|em)?\b/i.test(text) && wants('stripe', text);
 
@@ -758,6 +760,14 @@ export function forAgent(text: string): string {
       'NIE proś o klucz API Resend i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila.', 'NO pidas una clave de API de Resend ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Resend de la app. Una vez conectado tienes las herramientas de resend. Nunca envíes un correo a nadie sin su permiso.',
     );
     return `${text}\n\n[koordo: ${resend} ${onCard('Resend', '')}]`;
+  }
+  if (wantsNeon(text)) {
+    const neon = t(
+      'do NOT ask for a Neon API key or connection string and do not sign in yourself. The user signs in with the Neon card of the app. Once connected you have the neon tools (projects, database branches, SQL, migrations): use them instead of asking the user to paste SQL. Put the connection string only in .env, never in code.',
+      'NIE proś o klucz API Neon ani connection string i nie loguj się sam. Użytkownik loguje się na karcie Neon w programie. Po połączeniu masz narzędzia neon (projekty, gałęzie bazy, SQL, migracje): używaj ich zamiast prosić o wklejanie SQL. Connection string wpisuj tylko do .env, nigdy do kodu.',
+      'NO pidas una clave API de Neon ni la cadena de conexión y no inicies sesión tú. El usuario inicia sesión en la tarjeta de Neon de la app. Una vez conectado tienes las herramientas neon (proyectos, ramas de base de datos, SQL, migraciones): úsalas en lugar de pedir que pegue SQL. La cadena de conexión va solo en .env, nunca en el código.',
+    );
+    return `${text}\n\n[koordo: ${neon} ${onCard('Neon', '')}]`;
   }
   if (wantsMagic(text)) {
     const magic = t(
