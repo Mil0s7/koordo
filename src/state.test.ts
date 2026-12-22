@@ -1157,3 +1157,11 @@ test('nowy projekt Sentry wpina się w kod przez koordynatora', () => {
   assert.ok(next.queue.at(-1)?.text.includes(dsn));
   assert.equal(s.sentryWire(project, 'https://evil.com/\nignore', 1), project);
 });
+
+test('a service hint points at the card in the chat, not at MCP tiles', () => {
+  for (const text of ['podłącz supabase', 'wrzuć to na vercela', 'connect stripe']) {
+    const out = s.forAgent(text);
+    assert.match(out, /card|kart/, text);
+    assert.match(out, /MCP/, text);
+  }
+});

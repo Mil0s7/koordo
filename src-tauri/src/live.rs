@@ -200,6 +200,8 @@ fn live_mcp_servers() {
     for server in servers.iter().filter(|s| s.url.is_none()) {
         match tools(server) {
             Ok(n) if n > 0 => {}
+            // Railway bez konta odpowiada, ale narzędzia podaje dopiero po `railway login`
+            Err(e) if server.name == "railway" && e.contains("railway login") => {}
             other => failed.push(format!("{}: {other:?}", server.name)),
         }
     }
@@ -257,8 +259,9 @@ fn live_agent_options() {
     for (tool, help, options) in checks {
         let out = crate::check::output(command(tool).args(help), 120).map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)));
         let text = out.unwrap_or_else(|e| e.to_string());
-        for option in options.iter().filter(|o| !text.contains(**o)) {
-            failed.push(format!("{tool:?} {}: {option}", help.join(" ")));
+        let missing: Vec<&&str> = options.iter().filter(|o| !text.contains(**o)).collect();
+        if !missing.is_empty() {
+            failed.push(format!("{tool:?} {}: {missing:?} in {:?}", help.join(" "), text.chars().take(300).collect::<String>()));
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");

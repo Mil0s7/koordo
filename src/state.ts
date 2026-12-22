@@ -734,6 +734,14 @@ const plain = (text: string) => text.toLowerCase().replace(/ł/g, 'l').normalize
  * Wiadomość dla agenta. Gdy mowa o włączaniu projektu, przypominamy tuż przy niej, kto włącza serwer:
  * w dłuższej rozmowie agent powtarza to, co robił wcześniej, mimo instrukcji systemowej.
  */
+/** Karta usługi pokazana właśnie w czacie: agent ma wskazać ją, a nie zgadywać zakładki, kafelki MCP czy wygląd strony. */
+const onCard = (site: string, steps: string) =>
+  t(
+    `The app has just shown the ${site} card in this chat under the user's message${steps ? `: ${steps}` : ''}. That card is the only place to do it: there is no separate ${site} tab, MCP setting, tile or 'Connect account' button, so do not describe any and do not guess what the website shows; tell the user to use that card. If they do not see it, tell them to write 'connect ${site}'.`,
+    `Program właśnie pokazał kartę ${site} w tym czacie pod wiadomością użytkownika${steps ? `: ${steps}` : ''}. Tylko na niej się to robi: nie ma osobnej zakładki ${site}, ustawień MCP, kafelka ani przycisku „Połącz konto”, więc ich nie opisuj i nie zgaduj, co pokazuje strona; powiedz, żeby użył tej karty. Jeśli jej nie widzi, niech napisze „połącz ${site}”.`,
+    `La app acaba de mostrar la tarjeta de ${site} en este chat bajo el mensaje del usuario${steps ? `: ${steps}` : ''}. Solo se hace en esa tarjeta: no hay pestaña de ${site}, ajustes de MCP, mosaico ni botón «Conectar cuenta» aparte, así que no describas ninguno ni adivines lo que muestra la web; dile que use esa tarjeta. Si no la ve, que escriba «conecta ${site}».`,
+  );
+
 export function forAgent(text: string): string {
   const m = plain(text);
   if ((wantsGithub(text) || wantsGitlab(text)) && !wantsCloud(text)) {
@@ -749,7 +757,7 @@ export function forAgent(text: string): string {
       'do NOT ask for a Resend API key and do not sign in yourself. The user signs in with the button in the Resend card of the app. Once connected you have the resend tools. Never send an e-mail to anyone without their permission.',
       'NIE proś o klucz API Resend i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila.', 'NO pidas una clave de API de Resend ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Resend de la app. Una vez conectado tienes las herramientas de resend. Nunca envíes un correo a nadie sin su permiso.',
     );
-    return `${text}\n\n[koordo: ${resend}]`;
+    return `${text}\n\n[koordo: ${resend} ${onCard('Resend', '')}]`;
   }
   if (wantsMagic(text)) {
     const magic = t(
@@ -757,14 +765,14 @@ export function forAgent(text: string): string {
       'NIE proś o klucz API 21st.dev i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie 21st.dev w programie. Po połączeniu masz narzędzia magic (find, show, create, check). Pobranie kodu komponentu i generowanie liczą się do limitu konta 21st.dev, więc najpierw szukaj, a pobieraj tylko to, czego użyjesz.',
       'NO pidas una clave API de 21st.dev ni inicies sesión tú. El usuario inicia sesión con el botón de la tarjeta de 21st.dev en la aplicación. Una vez conectado tienes las herramientas magic (find, show, create, check). Obtener el código de un componente y generar cuentan para el límite de la cuenta de 21st.dev, así que busca primero y descarga solo lo que uses.',
     );
-    return `${text}\n\n[koordo: ${magic}]`;
+    return `${text}\n\n[koordo: ${magic} ${onCard('21st.dev', '')}]`;
   }
   if (wantsStripe(text)) {
     const stripe = t(
       'do NOT ask for a Stripe secret key and do not sign in yourself. The user signs in with the button in the Stripe card of the app. Once connected you have the stripe tools. Work in a sandbox. Never move money, make a refund, cancel a subscription or change anything in live mode without the user\'s explicit permission.',
       'NIE proś o tajny klucz Stripe i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Stripe w programie. Po połączeniu masz narzędzia stripe. Pracuj w piaskownicy (sandbox). Bez wyraźnej zgody użytkownika nie przelewaj pieniędzy, nie rób zwrotów, nie anuluj subskrypcji i nie zmieniaj niczego w trybie live.', 'NO pidas una clave secreta de Stripe ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Stripe de la app. Una vez conectado tienes las herramientas de stripe. Trabaja en un entorno de prueba (sandbox). Sin permiso explícito del usuario, no muevas dinero, no hagas reembolsos, no canceles suscripciones ni cambies nada en modo live.',
     );
-    return `${text}\n\n[koordo: ${stripe}]`;
+    return `${text}\n\n[koordo: ${stripe} ${onCard('Stripe', '')}]`;
   }
   if (wantsSupabase(text)) {
     const supabase = t(
@@ -773,35 +781,35 @@ export function forAgent(text: string): string {
     );
     return `${text}
 
-[koordo: ${supabase}]`;
+[koordo: ${supabase} ${onCard('Supabase', t('Sign in opens the browser, the user copies the code shown there into the Code field and clicks Confirm, then picks an existing project or creates a new one on the card', 'Zaloguj otwiera przeglądarkę, użytkownik przepisuje pokazany tam kod do pola Kod i klika Potwierdź, a potem na karcie wybiera istniejący projekt albo zakłada nowy', 'Iniciar sesión abre el navegador, el usuario copia el código que aparece allí en el campo Código y pulsa Confirmar, y luego elige un proyecto existente o crea uno nuevo en la tarjeta'))}]`;
   }
   if (wantsRailway(text)) {
     const railway = t(
       'do NOT sign in or deploy yourself and do not run the railway CLI. The user signs in and deploys with the buttons in the Railway card of the app.',
       'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI railway. Użytkownik loguje się i wdraża przyciskami na karcie Railway w programie.', 'NO inicies sesión ni despliegues tú mismo y no ejecutes la CLI de railway. El usuario inicia sesión y despliega con los botones de la tarjeta de Railway de la app.',
     );
-    return `${text}\n\n[koordo: ${railway}]`;
+    return `${text}\n\n[koordo: ${railway} ${onCard('Railway', '')}]`;
   }
   if (wantsNetlify(text)) {
     const netlify = t(
       'do NOT sign in or deploy yourself and do not run the netlify CLI. The user signs in and deploys with the buttons in the Netlify card of the app.',
       'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI netlify. Użytkownik loguje się i wdraża przyciskami na karcie Netlify w programie.', 'NO inicies sesión ni despliegues tú mismo y no ejecutes la CLI de netlify. El usuario inicia sesión y despliega con los botones de la tarjeta de Netlify de la app.',
     );
-    return `${text}\n\n[koordo: ${netlify}]`;
+    return `${text}\n\n[koordo: ${netlify} ${onCard('Netlify', '')}]`;
   }
   if (wantsVercel(text)) {
     const vercel = t(
       'do NOT sign in or deploy yourself and do not run the vercel CLI. Vercel needs no config file for a typical site. The user signs in and deploys with the buttons in the Vercel card of the app.',
       'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI vercel. Typowa strona nie potrzebuje pliku konfiguracji. Użytkownik loguje się i wdraża przyciskami na karcie Vercel w programie.', 'NO inicies sesión ni despliegues tú mismo y no ejecutes la CLI de vercel. Vercel no necesita archivo de configuración para un sitio típico. El usuario inicia sesión y despliega con los botones de la tarjeta de Vercel de la app.',
     );
-    return `${text}\n\n[koordo: ${vercel}]`;
+    return `${text}\n\n[koordo: ${vercel} ${onCard('Vercel', '')}]`;
   }
   if (wantsCloud(text)) {
     const cloud = t(
       'do NOT sign in or deploy yourself. If the project has no wrangler config yet, prepare wrangler.jsonc for Cloudflare Workers (static assets for a static site). The user signs in and deploys with the buttons in the Cloudflare card of the app.',
       'NIE loguj się i NIE wdrażaj sam. Jeśli projekt nie ma jeszcze pliku wrangler, przygotuj wrangler.jsonc dla Cloudflare Workers (static assets dla strony statycznej). Użytkownik loguje się i wdraża przyciskami na karcie Cloudflare w programie.', 'NO inicies sesión ni despliegues tú mismo. Si el proyecto aún no tiene configuración de wrangler, prepara wrangler.jsonc para Cloudflare Workers (recursos estáticos para un sitio estático). El usuario inicia sesión y despliega con los botones de la tarjeta de Cloudflare de la app.',
     );
-    return `${text}\n\n[koordo: ${cloud}]`;
+    return `${text}\n\n[koordo: ${cloud} ${onCard('Cloudflare', '')}]`;
   }
   if (!/\b(wlacz|odpal|uruchom|run|start|launch)/.test(m) || !/\b(projekt|stron|serwer|aplikacj|apk|appk|project|site|website|server|app\b|page)/.test(m)) return text;
   const note = t(

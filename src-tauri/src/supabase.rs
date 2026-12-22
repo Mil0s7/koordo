@@ -250,14 +250,24 @@ fn password() -> String {
 }
 
 /// Zakłada nowy projekt w pierwszej organizacji konta (Frankfurt) i od razu go wybiera.
+/// Świeże konto nie ma żadnej organizacji, więc wtedy najpierw zakładamy darmową.
 pub fn create(folder: &Path, name: &str) -> Result<Project, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
         return Err(tr("Give the project a name of up to 60 characters.", "Podaj nazwę projektu do 60 znaków.", "Da al proyecto un nombre de hasta 60 caracteres.").into());
     }
-    let orgs: Vec<Value> = serde_json::from_str(&cli(&["orgs", "list", "-o", "json"])?).unwrap_or_default();
-    let org = orgs.first().and_then(|o| o["id"].as_str()).ok_or_else(|| tr("The account has no organization.", "Konto nie ma organizacji.", "La cuenta no tiene ninguna organización.").to_string())?;
-    let made = cli(&["projects", "create", name, "--org-id", org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json"])?;
+    let first = || -> Result<Option<String>, String> {
+        let orgs: Vec<Value> = serde_json::from_str(&cli(&["orgs", "list", "-o", "json"])?).unwrap_or_default();
+        Ok(orgs.first().and_then(|o| o["id"].as_str()).map(str::to_string))
+    };
+    let org = match first()? {
+        Some(org) => org,
+        None => {
+            cli(&["orgs", "create", tr("Personal", "Prywatna", "Personal")])?;
+            first()?.ok_or_else(|| tr("Could not create an organization in Supabase.", "Nie udało się założyć organizacji w Supabase.", "No se pudo crear una organización en Supabase.").to_string())?
+        }
+    };
+    let made = cli(&["projects", "create", name, "--org-id", &org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json"])?;
     let id = serde_json::from_str::<Value>(&made).ok().and_then(|v| v["ref"].as_str().or(v["id"].as_str()).map(str::to_string)).ok_or(made)?;
     connect(folder, &id)
 }

@@ -48,8 +48,18 @@ jobs:
           Get-Exe (Join-Path $env:RUNNER_TEMP 'glab.zip') 'glab.exe'
           $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           & "$bin\gh.exe" --version; & "$bin\glab.exe" --version; & "$bin\railway.exe" --version
+      # Koordo starts Claude Code and Codex as .exe files, so their native programs from the npm packages go on PATH
       - name: Install the newest agents
-        run: npm install -g @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai@latest @qwen-code/qwen-code@latest
+        shell: pwsh
+        run: |
+          npm install -g --allow-scripts=@anthropic-ai/claude-code,@opencode/cli @anthropic-ai/claude-code@latest @openai/codex@latest @opencode/cli@latest @qwen-code/qwen-code@latest
+          $root = npm root -g
+          foreach ($name in 'claude.exe', 'codex.exe') {
+            $exe = Get-ChildItem $root -Recurse -Depth 8 -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $exe) { throw "$name not found in the npm packages" }
+            Split-Path $exe.FullName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            & $exe.FullName --version
+          }
       # npx downloads each package on first use; doing it here keeps the checks below within their time limits
       - name: Download the npx packages once
         shell: pwsh
