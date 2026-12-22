@@ -65,13 +65,29 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
     return () => void (stop = true);
   }, [status?.loggedIn, status?.project, changing, folder, busy]);
 
-  const login = (create = false) => {
+  // skąd Sentry przyjmuje błędy: jawny klucz DSN bez tej listy pozwala każdemu zasypać projekt fałszywymi błędami
+  const [domains, setDomains] = useState<{ allowed: string[]; sites: string[] }>();
+  const [guarding, setGuarding] = useState('');
+  useEffect(() => {
+    if (!status?.loggedIn || !status.project || changing || status.project.includes('*')) return;
+    void invoke<{ allowed: string[]; sites: string[] }>('sentry_domains', { folder }).then(setDomains, () => setDomains(undefined));
+  }, [status?.loggedIn, status?.project, changing, folder, busy]);
+  const open = !domains?.allowed.length || domains.allowed.includes('*');
+  const guard = () => {
+    setGuarding('now');
+    invoke<string[]>('sentry_allow', { folder }).then(
+      (allowed) => (setDomains((d) => d && { ...d, allowed }), setGuarding('')),
+      (e) => setGuarding(String(e)),
+    );
+  };
+  // `make`: po zalogowaniu z prawem zapisu zakładamy projekt; z wiersza domen zamiast tego od razu je ustawiamy
+  const login = (create = false, make = create) => {
     setDoing('login');
     setError('');
     invoke('sentry_login', { create })
       .then(read)
       // po zalogowaniu z prawem tworzenia od razu zakładamy projekt, o który chodziło
-      .then(() => create && makeProject())
+      .then(() => (make ? makeProject() : create && guard()))
       .catch((e) => setError(String(e)))
       .finally(() => setDoing(''));
   };
@@ -222,6 +238,18 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
 
               {status.project && !changing && !status.project.includes('*') && wired !== undefined && (
                 <Row state={wired ? 'done' : 'now'} text={wired ? t('The site code has the project key (deploy it to start sending errors)', 'Kod strony ma klucz projektu (wdróż go, żeby zaczął wysyłać błędy)', 'El código del sitio tiene la clave del proyecto (despliégalo para que envíe errores)') : t('The coordinator is adding the project key to the code…', 'Koordynator wpina klucz projektu w kod…', 'El coordinador está añadiendo la clave del proyecto al código…')} />
+              )}
+              {domains && domains.sites.length > 0 && !changing && (
+                <>
+                  <Row state={guarding && guarding !== 'now' ? 'failed' : open ? 'wait' : 'done'} text={open ? t('Sentry accepts errors from any website, so anyone with the public key could flood it', 'Sentry przyjmuje błędy z każdej strony, więc każdy z jawnym kluczem może go zasypać', 'Sentry acepta errores de cualquier sitio, así que cualquiera con la clave pública podría inundarlo') : `${t('Errors accepted only from', 'Błędy przyjmowane tylko z', 'Errores aceptados solo de')}: ${domains.allowed.join(', ')}`}>
+                    {open && (
+                      <button className="action" disabled={guarding === 'now'} onClick={guarding.includes('project:write') ? () => login(true, false) : guard}>
+                        {guarding.includes('project:write') ? t('Sign in', 'Zaloguj', 'Iniciar sesión') : `${t('Only', 'Tylko', 'Solo')} ${domains.sites.join(', ')}`}
+                      </button>
+                    )}
+                  </Row>
+                  {guarding && guarding !== 'now' && <pre>{guarding}</pre>}
+                </>
               )}
               {status.project && !changing && (
                 <Row state={error || found?.length ? 'failed' : found === undefined ? 'wait' : 'done'} text={found === undefined ? t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver') : `${t('Unresolved errors', 'Nierozwiązane błędy', 'Errores sin resolver')}: ${found.length}`}>

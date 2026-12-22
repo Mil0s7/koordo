@@ -344,9 +344,13 @@ pub fn projects(folder: &Path) -> Result<Vec<Choice>, String> {
 
 /// Zapytanie POST do API (tworzenie); token idzie przez stdin jak w `get`, a treść to JSON z samych bezpiecznych znaków.
 fn post(token: &str, path: &str, json: &str) -> Result<String, String> {
+    send(token, "POST", path, json)
+}
+
+fn send(token: &str, method: &str, path: &str, json: &str) -> Result<String, String> {
     for base in ["https://sentry.io", "https://de.sentry.io"] {
         let url = format!("{base}/api/0/{path}");
-        let mut child = hidden("curl").args(["-s", "--max-time", "30", "-A", "Koordo", "-w", "\n%{http_code}", "-K", "-", &url])
+        let mut child = hidden("curl").args(["-s", "--max-time", "30", "-A", "Koordo", "-X", method, "-w", "\n%{http_code}", "-K", "-", &url])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
         let config = format!("header = \"Authorization: Bearer {token}\"\nheader = \"Content-Type: application/json\"\ndata = \"{}\"\n", json.replace('\\', "\\\\").replace('"', "\\\""));
         child.stdin.take().ok_or("curl")?.write_all(config.as_bytes()).map_err(|e| e.to_string())?;
@@ -415,6 +419,83 @@ pub fn wired(folder: &Path) -> Result<Value, String> {
         }
     }
     Ok(serde_json::json!({ "dsn": dsn, "wired": false }))
+}
+
+/// Domeny wdrożonych stron projektu (Cloudflare, Vercel, Netlify, Railway), z których Sentry ma przyjmować błędy.
+fn site_hosts(folder: &Path) -> Vec<String> {
+    let urls = [crate::cloud::site(folder), crate::vercel::site(folder), crate::netlify::site(folder), crate::railway::site(folder)];
+    let mut hosts: Vec<String> = urls.into_iter().flatten().filter_map(|url| host(&url)).collect();
+    hosts.dedup();
+    hosts
+}
+
+/// Sama domena z adresu; tylko bezpieczne znaki, bo trafia do JSON-a.
+fn host(url: &str) -> Option<String> {
+    let host = url.trim().trim_start_matches("https://").trim_start_matches("http://").split(['/', ':', '?']).next()?.to_lowercase();
+    (host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))).then_some(host)
+}
+
+/// Lista dozwolonych domen po dopisaniu stron; `None`, gdy nic się nie zmienia.
+/// Domyślne „wszystkie” (`*`) zastępujemy domenami stron; listy ustawionej przez kogoś tylko uzupełniamy.
+fn merged(now: &[String], hosts: &[String]) -> Option<Vec<String>> {
+    let open = now.is_empty() || now.iter().any(|d| d == "*");
+    let mut next: Vec<String> = if open { vec![] } else { now.to_vec() };
+    for host in hosts {
+        // domena główna obejmuje też www i inne subdomeny; adresy typu projekt.vercel.app zostają dokładne
+        let wild = format!("*.{host}");
+        for d in std::iter::once(host.clone()).chain((host.matches('.').count() == 1).then_some(wild)) {
+            if !next.contains(&d) {
+                next.push(d);
+            }
+        }
+    }
+    (next.as_slice() != now && !next.is_empty()).then_some(next)
+}
+
+/// Projekt Sentry tego folderu (jeden, nie „wszystkie”).
+fn one_project(folder: &Path) -> Option<(String, String)> {
+    chosen(folder).into_iter().find(|(_, p)| p != ALL).or_else(|| {
+        let setup = detect(folder)?;
+        Some((setup.org?, setup.project.filter(|p| !p.contains([',', '*']))?))
+    })
+}
+
+#[derive(Serialize)]
+pub struct Domains {
+    /// skąd Sentry przyjmuje teraz błędy z przeglądarki (`*` to wszędzie)
+    allowed: Vec<String>,
+    /// domeny wdrożonych stron projektu
+    sites: Vec<String>,
+}
+
+/// Dozwolone domeny projektu w Sentry i domeny stron. Tylko odczyt.
+pub fn domains(folder: &Path) -> Result<Domains, String> {
+    let (org, project) = one_project(folder).ok_or("project")?;
+    let token = token(folder).ok_or("token")?;
+    let info: Value = serde_json::from_str(&get(&token, &format!("projects/{org}/{project}/"))?).map_err(|e| e.to_string())?;
+    let allowed = info["allowedDomains"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect()).unwrap_or_default();
+    Ok(Domains { allowed, sites: site_hosts(folder) })
+}
+
+/// Sentry przyjmuje błędy z przeglądarki tylko ze stron projektu, więc obcy z jawnym kluczem DSN nie zasypie go fałszywymi.
+/// Wołane samo po wdrożeniu i z karty Sentry. Zmiana ustawień projektu wymaga logowania z `project:write`.
+pub fn allow_sites(folder: &Path) -> Result<Vec<String>, String> {
+    if detect(folder).is_none() {
+        return Err("sentry".into());
+    }
+    let now = domains(folder)?;
+    let Some(next) = merged(&now.allowed, &now.sites) else { return Ok(now.allowed) };
+    let (org, project) = one_project(folder).ok_or("project")?;
+    let token = token(folder).ok_or("token")?;
+    let json = serde_json::json!({ "allowedDomains": next }).to_string();
+    send(&token, "PUT", &format!("projects/{org}/{project}/"), &json).map_err(|e| {
+        if e.contains("403") || e.contains("401") || e.contains("project:write") {
+            tr("Changing the allowed domains needs the project:write permission. Sign in again with it.", "Zmiana dozwolonych domen wymaga uprawnienia project:write. Zaloguj się ponownie z tym uprawnieniem.", "Cambiar los dominios permitidos necesita el permiso project:write. Inicia sesión de nuevo con él.").to_string()
+        } else {
+            e
+        }
+    })?;
+    Ok(next)
 }
 
 pub fn choose(folder: &Path, projects: &[String]) -> Result<(), String> {
@@ -517,6 +598,29 @@ mod tests {
         let found = read_only(&root);
         println!("read_only: {found:?}");
         assert!(found.is_some());
+    }
+
+    /// Prawdziwe konto, tylko odczyt: `KOORDO_FOLDER=… cargo test -- --ignored live_sentry_domains --nocapture`
+    #[test]
+    #[ignore]
+    fn live_sentry_domains() {
+        let d = domains(Path::new(&std::env::var("KOORDO_FOLDER").unwrap())).unwrap();
+        println!("dozwolone: {:?}, strony: {:?}", d.allowed, d.sites);
+        assert!(!d.allowed.is_empty(), "Sentry nie zwróciło allowedDomains");
+    }
+
+    #[test]
+    fn allows_only_the_sites() {
+        let v = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(host("https://koordo.dev/integrations"), Some("koordo.dev".into()));
+        assert_eq!(host("http://localhost:3000"), None);
+        // domyślne „wszędzie” zamienia się na strony; domena główna dostaje też subdomeny
+        assert_eq!(merged(&v(&["*"]), &v(&["koordo.dev", "app.vercel.app"])), Some(v(&["koordo.dev", "*.koordo.dev", "app.vercel.app"])));
+        // czyjąś listę tylko uzupełniamy, a gdy nic nie brakuje, nic nie wysyłamy
+        assert_eq!(merged(&v(&["my.site"]), &v(&["koordo.dev"])), Some(v(&["my.site", "koordo.dev", "*.koordo.dev"])));
+        assert_eq!(merged(&v(&["koordo.dev", "*.koordo.dev"]), &v(&["koordo.dev"])), None);
+        // bez wdrożonej strony zostaje „wszędzie”
+        assert_eq!(merged(&v(&["*"]), &[]), None);
     }
 
     #[test]
