@@ -36,6 +36,7 @@ import ollama from './logos/ollama.png';
 import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
+import firebase from './logos/firebase.svg';
 import cursor from './logos/cursor.svg';
 import { addressee, agentColor, duration, isFailure, ME, standIns, ROLE_COLORS, SERVICES, stepService, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
 
@@ -103,6 +104,9 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
       {kind === 'program' &&
         (tool || name === 'koordo' ? (
           <Avatar name={name} color="" tool={tool} size={17} />
+        ) : name === 'firebase' ? (
+          // płomień ma kilka kolorów, a maska zostawiłaby z niego jeden kształt; Firebase nie jest usługą Koordo, ale agenci często o nim piszą
+          <img className="mark" src={firebase} alt="" title={name} />
         ) : PROGRAM_MARKS[name] ? (
           <i className="mark" title={name} style={{ background: PROGRAM_MARKS[name].color, maskImage: `url("${PROGRAM_MARKS[name].icon}")` }} />
         ) : (

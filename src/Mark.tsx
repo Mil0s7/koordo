@@ -1,12 +1,14 @@
 import cloudflare from './logos/cloudflare.svg';
 import context7 from './logos/context7.svg';
 import figma from './logos/figma.svg';
+import figmaColor from './logos/figma-color.svg';
 import github from './logos/github.svg';
 import gitlab from './logos/gitlab.svg';
 import netlify from './logos/netlify.svg';
 import railway from './logos/railway.svg';
 import resend from './logos/resend.svg';
 import neon from './logos/neon.svg';
+import neonColor from './logos/neon-color.svg';
 import sentry from './logos/sentry.svg';
 import shopify from './logos/tech/shopify.svg';
 import stripe from './logos/tech/stripe.svg';
@@ -17,9 +19,14 @@ import { SERVICES, type Service } from './state.ts';
 
 const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, gitlab, netlify, railway, resend, sentry, shopify, stripe, supabase, vercel, magic, neon };
 
+// oryginalne kolorowe logo; na kolorowym kaflu (white) zostaje biały kształt
+const COLOR: Partial<Record<Service, string>> = { figma: figmaColor, neon: neonColor };
+
 /** Znak usługi w jej kolorze. */
 export const Mark = ({ service, white }: { service: Service; white?: boolean }) => service === 'context7' ? (
   <img className="mark" src={context7} alt="" title="Context7" />
+) : COLOR[service] && !white ? (
+  <img className="mark" src={COLOR[service]} alt="" title={service} />
 ) : (
   <i className="mark" title={service} style={{ background: white ? '#fff' : SERVICES[service].color, maskImage: `url("${ICONS[service]}")` }} />
 );
