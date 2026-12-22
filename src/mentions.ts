@@ -1,7 +1,7 @@
-// Co w tekście wiadomości dostaje kolor lub ikonę: @agent, ścieżka projektu, nazwa programu.
+// Co w tekście wiadomości dostaje kolor lub ikonę: @agent, ścieżka projektu, nazwa programu, ✓ i ✗.
 
 export type Known = { agents: { name: string; color: string }[]; projects: { folder: string; color: string }[] };
-export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech'; key: string };
+export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech' | 'sign'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
 const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', 'context7', 'firebase', 'koordo'];
@@ -16,6 +16,9 @@ export function finder(known: Known) {
   const hits = new Map<string, Hit>();
   const names = new Map<string, Hit>(); // sama nazwa projektu liczy się tylko w `kodzie`, bo bywa zwykłym słowem
   for (const name of PROGRAMS) hits.set(name, { kind: 'program', key: name });
+  // wynik sprawdzenia: zielony albo czerwony
+  hits.set('✓', { kind: 'sign', key: 'ok' });
+  hits.set('✗', { kind: 'sign', key: 'fail' });
   for (const a of known.agents) {
     hits.set(plain(`@${a.name}`), { kind: 'agent', key: a.name });
     // „Claude 2” to agent także bez @; inaczej pasował sam program „Claude”

@@ -149,6 +149,34 @@ fn account(site: Site, folder: &Path) -> (bool, Option<(String, String)>) {
     }
 }
 
+/// Adres noreply konta jako autor commitów agentów (`koordo.name`, `koordo.email`); zwraca opcje dla `git -c`.
+fn own_identity(folder: &Path, site: Site, id: &str, login: &str) -> (String, String) {
+    let address = format!("{id}{}{login}@users.noreply.{}", if site == Site::Github { '+' } else { '-' }, site.domain());
+    let _ = git(folder, &["config", "--local", "koordo.name", login]);
+    let _ = git(folder, &["config", "--local", "koordo.email", &address]);
+    (format!("user.name={login}"), format!("user.email={address}"))
+}
+
+/// Vercel blokuje wdrożenie, gdy autor ostatniego commita nie jest kontem na GitHubie, a dawne commity agentów mają adres donikąd.
+/// Niewysłany commit dostaje autora z konta; wysłanego nie przepisujemy, tylko dokładamy pusty commit, bo zablokowanego wdrożenia Vercel nie powtórzy.
+fn sign_head(folder: &Path, user: &str, email: &str) -> Result<(), String> {
+    if !git(folder, &["log", "-1", "--format=%ae"]).is_ok_and(|author| author.trim() == crate::worktree::EMAIL) {
+        return Ok(());
+    }
+    let unpushed = git(folder, &["rev-list", "-1", "HEAD", "--not", "--remotes"]).is_ok_and(|out| !out.trim().is_empty());
+    let args: &[&str] = if unpushed { &["commit", "--amend", "--allow-empty", "--no-edit", "--reset-author", "--no-verify", "-q"] } else { &["commit", "--allow-empty", "--no-verify", "-q", "-m", "Deploy again with the account as author"] };
+    git(folder, &[&["-c", user, "-c", email][..], args].concat()).map(|_| ())
+}
+
+/// Przed wdrożeniem z Vercel CLI, które wysyła autora ostatniego commita: commit agenta dostaje autora z konta GitHub albo GitLab.
+pub fn sign_for_deploy(folder: &Path) {
+    let site = if git(folder, &["remote", "get-url", "origin"]).is_ok_and(|url| url.contains("gitlab")) { Site::Gitlab } else { Site::Github };
+    if let Some((id, login)) = account(site, folder).1 {
+        let (user, email) = own_identity(folder, site, &id, &login);
+        let _ = sign_head(folder, &user, &email);
+    }
+}
+
 /// Odpowiedź `GET /user`: GitHub ma `login`, GitLab `username`.
 fn user_in(json: &[u8]) -> Option<(String, String)> {
     let user: serde_json::Value = serde_json::from_slice(json).ok()?;
@@ -374,20 +402,12 @@ pub fn publish(site: Site, folder: &Path, name: &str, private: bool, message: &s
     if let Some(bad) = staged.lines().chain(history.lines()).find(|path| forbidden(path) || crate::memory::local_document(folder, path)) {
         return Err(format!("{}: {bad}", tr("A private file is already staged or committed", "Prywatny plik jest już dodany albo w historii", "Ya hay un archivo privado preparado o con commit")));
     }
-    let address = format!("{id}{}{login}@users.noreply.{domain}", if site == Site::Github { '+' } else { '-' });
-    let (user, email) = (format!("user.name={login}"), format!("user.email={address}"));
+    let (user, email) = own_identity(folder, site, &id, &login);
     if !staged.is_empty() {
         let message = if message.trim().is_empty() { "Update" } else { message.trim() };
         git(folder, &["-c", &user, "-c", &email, "commit", "-q", "-m", message])?;
     }
-    // Vercel blokuje wdrożenie, gdy autor ostatniego commita nie jest kontem na GitHubie, a commity agentów mają adres donikąd.
-    // Od teraz agenci podpisują się adresem noreply tego konta, a ostatni niewysłany commit dostaje go przed wysyłką.
-    let _ = git(folder, &["config", "--local", "koordo.name", login.as_str()]);
-    let _ = git(folder, &["config", "--local", "koordo.email", &address]);
-    let unpushed = git(folder, &["rev-list", "-1", "HEAD", "--not", "--remotes"]).is_ok_and(|out| !out.trim().is_empty());
-    if unpushed && git(folder, &["log", "-1", "--format=%ae"]).is_ok_and(|author| author.trim() == crate::worktree::EMAIL) {
-        git(folder, &["-c", &user, "-c", &email, "commit", "--amend", "--no-edit", "--reset-author", "--no-verify", "-q"])?;
-    }
+    sign_head(folder, &user, &email)?;
     git(folder, &["rev-parse", "--verify", "-q", "HEAD"]).map_err(|_| tr("There is nothing to send.", "Nie ma czego wysłać.", "No hay nada que enviar.").to_string())?;
     let repo = match existing {
         Some(repo) => repo,
@@ -592,6 +612,36 @@ mod tests {
         // prywatny plik dodany ręcznie zatrzymuje wysyłkę
         git(&project, &["add", "-f", ".env"]).unwrap();
         assert!(publish(Site::Github, &project, "", true, "Second", false).err().unwrap().contains(".env"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn signs_an_agent_commit_without_rewriting_a_sent_one() {
+        let root = std::env::temp_dir().join(format!("koordo-sign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (project, remote) = (root.join("project"), root.join("remote.git"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&remote).unwrap();
+        git(&remote, &["init", "-q", "--bare"]).unwrap();
+        git(&project, &["init", "-q", "-b", "main"]).unwrap();
+        git(&project, &["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
+        let agent = ["-c", "user.name=Koordo", "-c", "user.email=koordo@localhost"];
+        let (user, email) = ("user.name=me".to_string(), "user.email=1+me@users.noreply.github.com".to_string());
+        // wysłany commit agenta zostaje, dochodzi pusty z autorem z konta
+        git(&project, &[&agent[..], &["commit", "--allow-empty", "-q", "-m", "a"]].concat()).unwrap();
+        git(&project, &["push", "-q", "origin", "main"]).unwrap();
+        let sent = git(&project, &["rev-parse", "HEAD"]).unwrap();
+        sign_head(&project, &user, &email).unwrap();
+        assert_eq!(git(&project, &["rev-parse", "HEAD~1"]).unwrap(), sent);
+        assert_eq!(git(&project, &["log", "-1", "--format=%ae"]).unwrap().trim(), "1+me@users.noreply.github.com");
+        // niewysłany commit agenta dostaje autora bez dodatkowego commita
+        git(&project, &[&agent[..], &["commit", "--allow-empty", "-q", "-m", "b"]].concat()).unwrap();
+        sign_head(&project, &user, &email).unwrap();
+        assert_eq!(git(&project, &["log", "--format=%ae %s", "-2"]).unwrap().trim(), "1+me@users.noreply.github.com b\n1+me@users.noreply.github.com Deploy again with the account as author");
+        // drugi raz nic się nie zmienia
+        let head = git(&project, &["rev-parse", "HEAD"]).unwrap();
+        sign_head(&project, &user, &email).unwrap();
+        assert_eq!(git(&project, &["rev-parse", "HEAD"]).unwrap(), head);
         let _ = std::fs::remove_dir_all(root);
     }
 

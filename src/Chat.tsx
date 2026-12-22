@@ -87,7 +87,7 @@ const PAGE = 100;
 
 /** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
-  const color = kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
+  const color = kind === 'sign' ? `var(--${name === 'ok' ? 'green' : 'red'})` : kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
   const style = { '--color': color } as React.CSSProperties;
   const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', 'cursor cli': 'cursor', ollama: 'ollama', 'llama.cpp': 'llamacpp' } as Record<string, Tool>)[name];
   return (

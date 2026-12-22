@@ -129,6 +129,7 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
         let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie", "No desplegado, una comprobación falla");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }
+    crate::publish::sign_for_deploy(folder);
     // projekt już jest: publiczne klucze z .env trafiają do ustawień przed budowaniem (Vercel CLI pomija .env.local)
     let before = crate::hostenv::sync_public(crate::hostenv::Host::Vercel, folder);
     let mut result = cli(folder, &["deploy", "--prod", "--yes"], 600);
