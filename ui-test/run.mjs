@@ -27,6 +27,8 @@ if (process.platform === 'darwin') {
 }
 
 async function drag() {
+  // without a window manager X11 does not tell a drag which window is under the pointer
+  const manager = spawn('openbox', { stdio: 'inherit' });
   const source = spawn('python3', ['-c', `
 import gi, sys, pathlib
 gi.require_version('Gtk', '3.0')
@@ -38,15 +40,18 @@ b.drag_source_add_uri_targets()
 b.connect('drag-data-get', lambda w, c, d, i, t: d.set_uris([pathlib.Path(sys.argv[1]).as_uri()]))
 w.show_all(); Gtk.main()`, dropped], { stdio: 'inherit' });
   const mouse = async (...args) => { execFileSync('xdotool', args.map(String)); await pause(100); };
-  await pause(2000);
+  await pause(3000);
+  await mouse('search', '--name', '^Koordo$', 'windowmove', 0, 0);
   await mouse('mousemove', 1450, 150);
   await mouse('mousedown', 1);
   for (let i = 1; i <= 20; i++) await mouse('mousemove', 1450 - 71 * i, 150 + 15 * i);
   await pause(1000);
   await mouse('mousemove', 32, 452);
+  if (process.env.SHOT) execFileSync('import', ['-window', 'root', process.env.SHOT]);
   await mouse('mouseup', 1);
   await pause(1000);
   source.kill();
+  manager.kill();
 }
 
 const program = resolve(fileURLToPath(new URL('../src-tauri/target/debug', import.meta.url)), process.platform === 'win32' ? 'koordo.exe' : 'koordo');
@@ -61,10 +66,7 @@ for await (const line of createInterface({ input: app.stdout })) {
     for (let i = 0; i < 20 && (await open()); i++) await pause(250);
     if (await open()) problems.push('The site still answers after it was stopped');
   }
-  if (line === 'UI DROP' && process.platform === 'linux') {
-    await drag();
-    if (process.env.SHOT) execFileSync('import', ['-window', 'root', process.env.SHOT]);
-  }
+  if (line === 'UI DROP' && process.platform === 'linux') await drag();
   if (line === 'UI DONE') done = true;
 }
 clearTimeout(timer);
