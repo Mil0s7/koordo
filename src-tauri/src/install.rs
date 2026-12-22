@@ -112,7 +112,8 @@ pub fn run(program: &str, update: bool) -> Result<(), String> {
             plan[1] = "upgrade".into();
         }
     }
-    let output = crate::check::output(hidden(&plan[0]).args(&plan[1..]), 1800).map_err(|e| e.to_string())?;
+    // Koordo uruchomione z PowerShella 7 dostaje jego foldery modułów, a z nimi Windows PowerShell nie ma np. Get-FileHash
+    let output = crate::check::output(hidden(&plan[0]).args(&plan[1..]).env_remove("PSModulePath"), 1800).map_err(|e| e.to_string())?;
     refresh_path();
     if output.status.success() {
         return Ok(());
