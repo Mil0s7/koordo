@@ -262,7 +262,7 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
           // z kodu nie ma numeru wersji, są za to nowe commity
           note: `${t('New changes', 'Nowe zmiany', 'Cambios nuevos')}: ${app.news.length}`,
           done: false,
-          button: release && !navigator.userAgent.includes('Windows') ? t('Download', 'Pobierz', 'Descargar') : t('Update', 'Zaktualizuj', 'Actualizar'),
+          button: t('Update', 'Zaktualizuj', 'Actualizar'),
           apply: () => invoke('update_apply').then(() => setApp(undefined)),
         }]
       : []),

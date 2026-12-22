@@ -62,7 +62,7 @@
 - Paste or drop images into the chat.
 - Shows the project's MCP servers, skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
 - English, Polish and Spanish interface, with dark, plum and light themes.
-- Tells you when a new version is out. On Windows one click installs it and restarts the app; on macOS and Linux it opens the release page.
+- Tells you when a new version is out. One click installs it and restarts the app; the Linux `.deb` asks for your password first.
 - Tells you when an agent CLI has an update and runs it for you.
 
 ## Shared project memory

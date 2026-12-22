@@ -129,6 +129,22 @@ jobs:
         env:
           KOORDO_INSTALL: '1'
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_agent_installs
+      - name: Update the released Mac app like Koordo does and see it start
+        if: runner.os == 'macOS' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R ${{ github.repository }} -p '*_x64.dmg' -D "$RUNNER_TEMP/release"
+          KOORDO_DMG=$(ls "$RUNNER_TEMP"/release/*.dmg) cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_mac_update
+      - name: Update the released Linux app like Koordo does and see it start
+        if: runner.os == 'Linux' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          sudo apt-get install -y xvfb
+          gh release download -R ${{ github.repository }} -p '*.AppImage' -p '*.deb' -D "$RUNNER_TEMP/release"
+          KOORDO_LINUX="$RUNNER_TEMP/release" xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_linux_update
       # Linux runners have no browser, so there the programs may give up at once
       - name: Start every agent's sign-in like Koordo does
         if: runner.os != 'Linux'

@@ -139,8 +139,8 @@ fn update_check(app: tauri::AppHandle) -> Result<update::Update, String> {
 fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
     // zainstalowany z instalatora: pobieramy nowy instalator i zamykamy program
     if !update::installed_from_git(".".as_ref()) {
-        // poza Windows nie ma czego uruchomić: otwieramy stronę z wydaniem
-        if !cfg!(windows) {
+        // zbudowany samemu na Linuksie: nie ma czego podmienić, więc otwieramy stronę z wydaniem
+        if !update::in_place() {
             return open_url("https://github.com/Mil0s7/koordo/releases/latest".into());
         }
         update::install(&app.package_info().version.to_string())?;
