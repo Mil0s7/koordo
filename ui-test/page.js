@@ -24,6 +24,8 @@
     await say('STOPPED');
     const count = () => document.querySelectorAll('nav.rail .server:not(.add)').length;
     const before = count();
+    for (const kind of ['dragenter', 'drop', 'dragleave']) addEventListener(kind, (e) => void say(`${kind} ${[...e.dataTransfer.types]} files ${e.dataTransfer.files.length}`), true);
+    addEventListener('pagehide', () => void say('the page went away'));
     await say('DROP');
     // Linux gets a real drag from run.mjs
     if (navigator.userAgent.includes('Mac')) {

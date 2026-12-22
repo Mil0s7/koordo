@@ -23,7 +23,7 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 if (process.platform === 'darwin') {
   // what Finder leaves for the app during a drag
-  execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const b = $.NSPasteboard.pasteboardWithName('Apple CFPasteboard drag'); b.clearContents; b.writeObjects($([$.NSURL.fileURLWithPath(${JSON.stringify(dropped)})]))`]);
+  execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const b = $.NSPasteboard.pasteboardWithName('Apple CFPasteboard drag'); b.clearContents; b.setStringForType($.NSURL.fileURLWithPath(${JSON.stringify(dropped)}).absoluteString, 'public.file-url')`]);
 }
 
 async function drag() {
@@ -47,16 +47,16 @@ w.show_all(); Gtk.main()`, dropped], { stdio: 'inherit' });
   for (let i = 1; i <= 20; i++) await mouse('mousemove', 1450 - 71 * i, 150 + 15 * i);
   await pause(1000);
   await mouse('mousemove', 32, 452);
-  if (process.env.SHOT) execFileSync('import', ['-window', 'root', process.env.SHOT]);
   await mouse('mouseup', 1);
-  await pause(1000);
+  await pause(3000);
+  if (process.env.SHOT) execFileSync('import', ['-window', 'root', process.env.SHOT]);
   source.kill();
   manager.kill();
 }
 
 const program = resolve(fileURLToPath(new URL('../src-tauri/target/debug', import.meta.url)), process.platform === 'win32' ? 'koordo.exe' : 'koordo');
 const app = spawn(program, { cwd: home, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(home, 'webview') } });
-const timer = setTimeout(() => { problems.push('No answer from the window within 4 minutes'); app.kill(); }, 240_000);
+const timer = setTimeout(() => { problems.push('No answer from the window within 2 minutes'); app.kill(); }, 120_000);
 const problems = [];
 let done = false;
 for await (const line of createInterface({ input: app.stdout })) {

@@ -52,7 +52,10 @@ fn paths() -> Vec<std::path::PathBuf> {
 /// Strona zgłasza upuszczenie (macOS i Linux). Bez `async`, bo schowek i GTK są w głównym wątku.
 #[tauri::command]
 pub fn dropped(window: tauri::WebviewWindow, chat: bool) {
-    for path in paths().iter().filter(|path| path.is_dir()) {
+    let paths = paths();
+    #[cfg(feature = "ui-test")]
+    println!("UI dropped {paths:?}");
+    for path in paths.iter().filter(|path| path.is_dir()) {
         let _ = window.emit(if chat { "path-dropped" } else { "folder-dropped" }, path);
     }
 }
