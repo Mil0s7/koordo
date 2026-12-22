@@ -5,6 +5,8 @@ name: cli-watch
 # - the MCP servers Koordo adds start and list their tools, and the remote ones still answer and ask for sign-in;
 # - Claude Code, Codex, OpenCode and Qwen Code still have the options Koordo starts them with;
 # - the winget and Homebrew names on the install card still exist.
+# - on Windows, macOS and Linux, Koordo installs every agent with its own button and then finds and starts it,
+#   and it also finds the agents inside the OpenCode and ChatGPT desktop apps.
 # A failure means one of them changed before the change reaches users.
 on:
   schedule:
@@ -73,3 +75,57 @@ jobs:
           KOORDO_LIVE: '1'
           GITHUB_TOKEN: ${{ github.token }}
         run: "cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=4 live:: live_login_link"
+
+  agents:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
+      - run: npm ci
+      - run: npm run build
+      - name: Make the icons for this system
+        if: runner.os != 'Windows'
+        run: npx tauri icon src-tauri/icons/icon.png
+      - name: Build the checks
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-run
+      # The apps go first, while there is no command-line version that Koordo could find instead
+      - name: Install the desktop apps (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'opencode.exe'
+          Invoke-WebRequest https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-win-x64.exe -OutFile $setup
+          $run = Start-Process $setup -ArgumentList '--silent' -PassThru
+          if (-not $run.WaitForExit(300000)) { $run.Kill(); throw 'The OpenCode installer did not finish' }
+          "KOORDO_APPS=opencode" >> $env:GITHUB_ENV
+      - name: Install the desktop apps (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask opencode-desktop chatgpt
+          echo "KOORDO_APPS=opencode,codex" >> "$GITHUB_ENV"
+      - name: Install the desktop apps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/opencode.deb" https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-amd64.deb
+          sudo apt-get install -y "$RUNNER_TEMP/opencode.deb"
+          echo "KOORDO_APPS=opencode" >> "$GITHUB_ENV"
+      - name: Find the agents inside the desktop apps
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_agent_apps
+      - name: Install every agent like Koordo does, then find and start it
+        if: always()
+        env:
+          KOORDO_INSTALL: '1'
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_agent_installs
