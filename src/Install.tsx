@@ -82,8 +82,11 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   useEffect(() => {
     const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder }), oldPrograms(folder)]).then(([found, lab, stale]) => (setMissing(found), setGitlab(!!lab), setOld(stale)), () => {});
     read();
+    // bez tych programów coś właśnie nie ruszyło, więc zamknięta karta wraca
+    const reopen = () => (sessionStorage.removeItem(CLOSED), setClosed([]), read());
     window.addEventListener('focus', read);
-    return () => window.removeEventListener('focus', read);
+    window.addEventListener('programs-needed', reopen);
+    return () => (window.removeEventListener('focus', read), window.removeEventListener('programs-needed', reopen));
   }, [folder]);
 
   const wanted = needed(missing, tools, gitlab).filter((program) => !closed.includes(program));

@@ -824,9 +824,15 @@ pub fn missing(folder: Option<&Path>) -> Vec<Value> {
     let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     let found = |name: &str| dirs.iter().any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
     let others = ["git", "gh", "glab"].into_iter().filter(|name| !found(name));
-    let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| if *name == "node" { !found("node") } else { !python(&dirs) });
+    let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| if *name == "node" { !(found("node") && npm()) } else { !python(&dirs) });
     let agents = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor].into_iter().filter(|tool| !present(*tool));
     others.chain(runtimes).map(Value::from).chain(agents.map(|tool| serde_json::json!(tool))).collect()
+}
+
+/// Czy jest npm; w Debianie i Ubuntu to osobna paczka, więc sam Node nie wystarcza.
+pub fn npm() -> bool {
+    let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(name).is_file())
 }
 
 /// Na czym działa projekt: Node.js (package.json) albo Python.
@@ -1673,10 +1679,12 @@ Sam nie możesz usuwać plików. Żeby usunąć pliki lub foldery projektu, zako
 
 /// Opis commita; czyta go `sortOut` w state.ts i podpowiada na karcie GitHub.
 const COMMIT_EN: &str = r#"
-Whenever you changed files, put a commit message in the block: {"commit": "..."}. It is always in English, in the imperative, at most 72 characters, and says concretely what changed for the user of the project, e.g. "Add a navbar with the logo and a GitHub link". Never just file names or words like "update" or "changes"."#;
+Whenever you changed files, put a commit message in the block: {"commit": "..."}. It is always in English, in the imperative, at most 72 characters, and says concretely what changed for the user of the project, e.g. "Add a navbar with the logo and a GitHub link". Never just file names or words like "update" or "changes".
+The app commits and merges task branches (koordo/...) itself, after the checks and the review. Do not do it yourself, do not ask for write access to .git and do not send the user to a terminal for it. When a task is left on its branch, the user merges it with the "Merge" button above the message field."#;
 
 const COMMIT_PL: &str = r#"
-Zawsze gdy zmieniłeś pliki, dodaj w bloku opis commita: {"commit": "..."}. Zawsze po angielsku, w trybie rozkazującym, do 72 znaków, konkretnie o tym, co się zmieniło dla użytkownika projektu, np. "Add a navbar with the logo and a GitHub link". Nigdy same nazwy plików ani słowa typu "update" czy "changes"."#;
+Zawsze gdy zmieniłeś pliki, dodaj w bloku opis commita: {"commit": "..."}. Zawsze po angielsku, w trybie rozkazującym, do 72 znaków, konkretnie o tym, co się zmieniło dla użytkownika projektu, np. "Add a navbar with the logo and a GitHub link". Nigdy same nazwy plików ani słowa typu "update" czy "changes".
+Commit i scalenie gałęzi zadania (koordo/...) robi sam program, po sprawdzeniach i recenzji. Nie rób tego sam, nie proś o zapis do .git i nie odsyłaj z tym użytkownika do terminala. Gdy zadanie zostanie na swojej gałęzi, użytkownik scala je przyciskiem „Scal” nad polem pisania."#;
 
 const CHANNELS_PL: &str = r#"
 Program ma kanały #pomysły, #budowa i #decyzje. Gdy z rozmowy wynika coś nowego do odłożenia, zakończ odpowiedź takim blokiem (puste listy pomiń):
@@ -1712,7 +1720,8 @@ No puedes borrar archivos tú mismo. Para borrar archivos o carpetas del proyect
 ```"#;
 
 const COMMIT_ES: &str = r#"
-Siempre que hayas cambiado archivos, pon en el bloque un mensaje de commit: {"commit": "..."}. Siempre en inglés, en imperativo, de 72 caracteres como máximo, y que diga en concreto qué ha cambiado para el usuario del proyecto, p. ej. "Add a navbar with the logo and a GitHub link". Nunca solo nombres de archivos ni palabras como "update" o "changes"."#;
+Siempre que hayas cambiado archivos, pon en el bloque un mensaje de commit: {"commit": "..."}. Siempre en inglés, en imperativo, de 72 caracteres como máximo, y que diga en concreto qué ha cambiado para el usuario del proyecto, p. ej. "Add a navbar with the logo and a GitHub link". Nunca solo nombres de archivos ni palabras como "update" o "changes".
+La propia app hace el commit y fusiona las ramas de tarea (koordo/...), tras las comprobaciones y la revisión. No lo hagas tú, no pidas acceso de escritura a .git y no mandes al usuario a la terminal para eso. Si una tarea se queda en su rama, el usuario la fusiona con el botón "Fusionar" sobre el campo de mensaje."#;
 
 /// `on_event` dostaje zdarzenia z wątku w tle; ostatnie to zawsze `Done`.
 pub fn start(

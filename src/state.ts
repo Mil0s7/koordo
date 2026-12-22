@@ -997,6 +997,12 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
   };
 }
 
+/** Nic nie pracuje i nic nie czeka, więc gałąź zadania sama się już nie scali. */
+export const idle = (p: Project) => p.merge === undefined && !p.checking && !p.asking && !p.batch && !p.queue.length && !Object.values(p.chats).some((c) => c.run !== undefined);
+
+/** „Scal” po Twoim kliknięciu, gdy zadanie nie przeszło całej drogi. Resztę robi to samo co po udanej recenzji. */
+export const mergeNow = (p: Project, branch: string): Project => (idle(p) ? { ...p, paused: undefined, ready: ['github', 'cloud'], merge: p.commits?.at(-1)?.text || branch.replace('koordo/', '').replaceAll('-', ' ') } : p);
+
 /** Koniec scalania gałęzi zadania. Wynik innego scalenia niż oczekiwane niczego nie zmienia. */
 export function merged(project: Project, merge: string, { said, error }: { said?: string | null; error?: string }, now: number): Project {
   if (project.merge !== merge) return project;

@@ -96,6 +96,15 @@ impl Servers {
         if list.get_mut(folder).is_some_and(|s| matches!(s.child.try_wait(), Ok(None))) {
             return Ok(());
         }
+        // sprawdzamy przed startem, bo powłoka wypisałaby tylko „npm: command not found”
+        if !engine::npm() {
+            return Err(engine::tr(
+                "This project needs Node.js, and it is not on this computer. Install it with the button below, then start the project again.",
+                "Ten projekt potrzebuje Node.js, a nie ma go na tym komputerze. Zainstaluj go przyciskiem poniżej i uruchom projekt ponownie.",
+                "Este proyecto necesita Node.js y no está en este equipo. Instálalo con el botón de abajo y vuelve a iniciar el proyecto.",
+            )
+            .into());
+        }
         // `script` to zawsze "dev" albo "start", więc w linii poleceń nie ma nic od agenta
         let installing = check::needs_install(folder);
         let mut command = if installing {
@@ -112,15 +121,7 @@ impl Servers {
         command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
-        let mut child = command.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => engine::tr(
-                "Node.js is not installed on this computer (npm is missing). Install it from nodejs.org and restart Koordo.",
-                "Na tym komputerze nie ma Node.js (brakuje npm). Zainstaluj go ze strony nodejs.org i uruchom Koordo ponownie.",
-                "Node.js no está instalado en este equipo (falta npm). Instálalo desde nodejs.org y reinicia Koordo.",
-            )
-            .to_string(),
-            _ => format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar")),
-        })?;
+        let mut child = command.spawn().map_err(|e| format!("{} npm: {e}", engine::tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar")))?;
         let output = Arc::new(Mutex::new(Output { installing, ..Output::default() }));
         follow(child.stdout.take().expect("stdout jest potokiem"), output.clone());
         follow(child.stderr.take().expect("stderr jest potokiem"), output.clone());

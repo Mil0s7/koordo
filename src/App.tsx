@@ -104,6 +104,12 @@ export function App() {
     setState((st) => st && { ...st, projects: st.projects.map((p) => (p.config.folder === folder ? apply(p) : p)) });
   }, []);
 
+  /** Projekt nie ruszył: błąd w #ogólny, a pod nim karta z brakującymi programami (Install.tsx), jeśli to ich brak. */
+  const notStarted = (folder: string) => (error: unknown) => {
+    update(folder, (p) => ({ ...s.say(p, 'koordo', s.RED, String(error), Date.now()), channel: 'general' }));
+    window.dispatchEvent(new Event('programs-needed'));
+  };
+
   // praca zdalna: raz przy starcie, a potem przeglądarka dostaje świeży stan po każdej zmianie
   useEffect(() => {
     if (web) return;
@@ -145,6 +151,13 @@ export function App() {
   useEffect(() => {
     if (web) return;
     const unlisten = listen<string>('folder-dropped', (e) => onCall.current('add', [e.payload]));
+    return () => void unlisten.then((stop) => stop());
+  }, []);
+
+  // o start poprosił agent, więc nie ma komu odebrać błędu z `server_start`
+  useEffect(() => {
+    if (web) return;
+    const unlisten = listen<{ folder: string; error: string }>('server-failed', (e) => notStarted(e.payload.folder)(e.payload.error));
     return () => void unlisten.then((stop) => stop());
   }, []);
 
@@ -421,9 +434,15 @@ export function App() {
       const { folder, ask } = (e as CustomEvent<{ folder: string; ask: boolean }>).detail;
       update(folder, (p) => ({ ...p, ask }));
     };
+    const merge = (e: Event) => {
+      const { folder, branch } = (e as CustomEvent<{ folder: string; branch: string }>).detail;
+      update(folder, (p) => s.mergeNow(p, branch));
+    };
+    window.addEventListener('task-merge', merge);
     window.addEventListener('review', choose);
     window.addEventListener('review-mode', mode);
     return () => {
+      window.removeEventListener('task-merge', merge);
       window.removeEventListener('review', choose);
       window.removeEventListener('review-mode', mode);
     };
@@ -745,7 +764,7 @@ export function App() {
     // o serwer nie prosimy agenta: koordo włącza go sam, a agent dostaje tylko resztę zadania
     if (s.wantsRun(text) && servers.some((x) => x.folder === folder)) {
       invoke('server_start', { folder })
-        .catch((error) => update(folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now())))
+        .catch(notStarted(folder))
         .finally(readServers);
       if (!images.length && s.onlyRun(text)) {
         update(folder, (p) => s.say(p, s.ME, '#fff', text, Date.now()));
@@ -1116,7 +1135,7 @@ export function App() {
         server={servers.find((x) => x.folder === folder)}
         toggleServer={(running) =>
           invoke(running ? 'server_stop' : 'server_start', { folder })
-            .catch((error) => update(folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now())))
+            .catch(notStarted(folder))
             .finally(readServers)
         }
         accounts={accounts}

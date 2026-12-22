@@ -140,6 +140,13 @@ pub fn task_start(folder: &Path, task: &str) -> Result<Option<String>, String> {
     Ok(None)
 }
 
+/// Gałąź zadania, na której stoi projekt, i ta, do której wróci: dla paska „Scal” w oknie.
+pub fn task_branch(folder: &Path) -> Option<(String, String)> {
+    let branch = folder.join(".git").exists().then(|| git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()).flatten().filter(|b| b.starts_with("koordo/"))?;
+    let base = git(folder, &["config", &format!("branch.{branch}.koordo-base")]).ok()?;
+    Some((branch, base))
+}
+
 /// Koniec udanego zadania: commit, scalenie do brancha, z którego wyszło, i sprzątnięcie.
 /// `None`, gdy nie ma czego scalać. Przy konflikcie branch zostaje, a baza jest nietknięta.
 pub fn task_finish(folder: &Path, message: &str) -> Result<Option<String>, String> {
@@ -206,6 +213,7 @@ mod tests {
         write(".env", "SECRET=1");
         assert_eq!(task_start(&dir, "Zrób żółtą nawigację\nszczegóły"), Ok(None));
         assert_eq!(head(), "koordo/zrob-zolta-nawigacje");
+        assert_eq!(task_branch(&dir), Some(("koordo/zrob-zolta-nawigacje".into(), "main".into())));
         // recenzja i poprawki zostają na tym samym branchu
         assert_eq!(task_start(&dir, "Popraw to"), Ok(None));
         assert_eq!(head(), "koordo/zrob-zolta-nawigacje");
@@ -214,6 +222,7 @@ mod tests {
         assert_eq!(head(), "koordo/zrob-zolta-nawigacje");
         assert!(task_finish(&dir, "Add yellow nav").unwrap().unwrap().contains("main"));
         assert_eq!(head(), "main");
+        assert_eq!(task_branch(&dir), None);
         assert_eq!(git(&dir, &["show", "main:index.html"]).unwrap(), "v2");
         assert_eq!(git(&dir, &["ls-files"]).unwrap(), "index.html");
         assert_eq!(git(&dir, &["branch", "--list", "koordo/*"]).unwrap(), "");

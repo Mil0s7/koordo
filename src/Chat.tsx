@@ -13,7 +13,7 @@ import { Railway } from './Railway.tsx';
 import { Review } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
-import { isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
+import { idle, isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
 import { web } from './web.ts';
 import { OAuthCard } from './OAuthCard.tsx';
 import { Sentry } from './Sentry.tsx';
@@ -562,6 +562,17 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
   }
   // „Trzeba się zalogować” stoi tam, gdzie pojawiło się pierwszy raz, więc nie przeskakuje, gdy zamykasz karty
   const notice = useRef(new Map<string, number>());
+  const [, moved] = useState(0);
+  // projekt nie ruszył przez brak programu: karta przeskakuje na dół, pod błąd
+  useEffect(() => {
+    const move = () => {
+      notice.current.delete(project.config.folder);
+      bottom.current = true;
+      moved((n) => n + 1);
+    };
+    window.addEventListener('programs-needed', move);
+    return () => window.removeEventListener('programs-needed', move);
+  }, [project.config.folder]);
   notice.current.set(project.config.folder, Math.min(notice.current.get(project.config.folder) ?? Infinity, project.posts.length));
   const withCards = (rows: React.ReactNode[]) => {
     const out = [...rows];
@@ -750,7 +761,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
         {web && project.asking && <p>{t('Choose the review on the computer.', 'Wybierz recenzję na komputerze.', 'Elige la revisión en el equipo.')}</p>}
         {!web && project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
-      {!web && <GitBar key={project.config.folder} folder={project.config.folder} />}
+      {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}
       {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
         {(images.length > 0 || problem) && (

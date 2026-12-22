@@ -447,7 +447,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .card.steps[open], .card.active-steps, .pending .card.review-steps { width: min(760px, 100%); }
 .card.gitbar { width: 100%; margin: 0; padding: 6px 8px 6px 14px; flex-direction: row; align-items: center; gap: 10px; font-size: 13px; animation: none; }
 .gitbar span { flex: 1; min-width: 0; color: var(--muted); }
-.gitbar button:last-child { padding: 4px 8px; color: var(--muted); }
+.gitbar button:not(.action) { padding: 4px 8px; color: var(--muted); }
 .message.joined { margin-top: 0; padding-top: 0; }
 .message.joined .indent { width: 40px; flex: none; }
 /* recenzja i jej kroki to jedna praca, więc jedna karta */

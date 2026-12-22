@@ -1184,3 +1184,11 @@ test('przycisk logowania jest pod błędem tylko wtedy, gdy agent jest zainstalo
   assert.equal(s.signInFor(project, project.posts[0], account(false)), undefined);
   assert.equal(s.signedOut('ollama', { loggedIn: false, models: [] }), false);
 });
+
+test('zadanie, które utknęło na gałęzi, scala się jednym kliknięciem, ale nie w trakcie pracy', () => {
+  const project = s.newProject({ folder: 'p', roles: [], agents: [], mcp: [] });
+  const now = s.mergeNow(project, 'koordo/zrob-menu');
+  assert.equal(now.merge, 'zrob menu');
+  assert.equal(s.mergeNow({ ...project, commits: [{ text: 'Add a menu' }] as s.Commit[] }, 'koordo/zrob-menu').merge, 'Add a menu');
+  assert.equal(s.mergeNow(now, 'koordo/zrob-menu'), now, 'scalanie już trwa');
+});
