@@ -9,6 +9,7 @@ import { t } from './i18n.ts';
 import { Get, missingPrograms } from './Install.tsx';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
+import { McpLogin } from './McpLogin.tsx';
 import { commitMessage, type Commit, type Host } from './state.ts';
 
 type Status = {
@@ -244,6 +245,7 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
             )
           )}
 
+          {site === 'gitlab' && account && chosen && repo && <McpLogin service="gitlab" folder={folder} />}
           {(failed || unread) && <pre>{failed || unread}</pre>}
         </IntegrationCard>
         {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}

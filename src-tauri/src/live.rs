@@ -215,10 +215,15 @@ fn live_mcp_servers() {
     }
     // logowanie przez stronę: adres musi istnieć (przekierowanie albo błąd o brakujących danych, nie 404)
     for service in crate::oauth::ALL {
-        let got = http(&format!("{}/authorize", service.api), false);
+        let got = http(service.authorize, false);
         if !matches!(got.as_str(), "200" | "302" | "303" | "400") {
             failed.push(format!("{} authorize: {got}", service.id));
         }
+    }
+    // opis Koordo, po którym Vercel wpuszcza logowanie
+    let client = http("https://koordo.dev/oauth/client.json", false);
+    if client != "200" {
+        failed.push(format!("koordo.dev/oauth/client.json: {client}"));
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
@@ -298,4 +303,20 @@ fn live_install_names() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Zakładanie organizacji i projektu w Supabase nie czeka na potwierdzenie (od CLI 3 bez `--yes` nic się nie dzieje).
+/// Fałszywy token: polecenie dochodzi do API i kończy się odmową, niczego nie zakładając.
+#[test]
+#[ignore]
+fn live_supabase_create() {
+    if !live() {
+        return;
+    }
+    let token = format!("sbp_{}", "0".repeat(40));
+    for args in [&["orgs", "create", "Koordo test", "--yes"][..], &["projects", "create", "koordo-test", "--org-id", "x", "--region", "eu-central-1", "--db-password", "Koordo-test-123456", "-o", "json", "--yes"]] {
+        let out = crate::check::output(Command::new(npx()).args(["--yes", "supabase"]).args(args).env("SUPABASE_ACCESS_TOKEN", &token), 300).unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(text.contains("access token") && !text.contains("Confirmation required"), "{args:?}: {text}");
+    }
 }

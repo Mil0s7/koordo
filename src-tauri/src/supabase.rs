@@ -263,11 +263,12 @@ pub fn create(folder: &Path, name: &str) -> Result<Project, String> {
     let org = match first()? {
         Some(org) => org,
         None => {
-            cli(&["orgs", "create", tr("Personal", "Prywatna", "Personal")])?;
+            // od CLI 3 bez `--yes` nic nie zakłada, bo program nie działa w terminalu i nie może zapytać
+            cli(&["orgs", "create", tr("Personal", "Prywatna", "Personal"), "--yes"])?;
             first()?.ok_or_else(|| tr("Could not create an organization in Supabase.", "Nie udało się założyć organizacji w Supabase.", "No se pudo crear una organización en Supabase.").to_string())?
         }
     };
-    let made = cli(&["projects", "create", name, "--org-id", &org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json"])?;
+    let made = cli(&["projects", "create", name, "--org-id", &org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json", "--yes"])?;
     let id = serde_json::from_str::<Value>(&made).ok().and_then(|v| v["ref"].as_str().or(v["id"].as_str()).map(str::to_string)).ok_or(made)?;
     connect(folder, &id)
 }

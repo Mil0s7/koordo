@@ -1,4 +1,4 @@
-//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe i 21st.dev. Agenci dostają krótki token dopiero przy starcie,
+//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe, 21st.dev, Vercel i GitLab. Agenci dostają krótki token dopiero przy starcie,
 //! tylko dla serwera MCP tej usługi.
 
 use crate::engine::{hidden, tr};
@@ -23,7 +23,12 @@ pub struct Service {
     title: &'static str,
     /// adres serwera MCP; tylko on dostaje token
     pub url: &'static str,
-    pub(crate) api: &'static str,
+    pub(crate) authorize: &'static str,
+    token_url: &'static str,
+    /// rejestracja programu (RFC 7591); pusta, gdy usługa zna Koordo z opisu na koordo.dev (`client`)
+    register: &'static str,
+    /// stały identyfikator: adres opisu programu (Client ID Metadata Document)
+    client: Option<&'static str>,
     scope: &'static str,
     /// Adres zasobu (RFC 8707), jeśli usługa go oczekuje.
     resource: Option<&'static str>,
@@ -48,7 +53,10 @@ pub static RESEND: Service = Service {
     id: "resend",
     title: "Resend",
     url: "https://mcp.resend.com/mcp",
-    api: "https://api.resend.com/oauth",
+    authorize: "https://api.resend.com/oauth/authorize",
+    token_url: "https://api.resend.com/oauth/token",
+    register: "https://api.resend.com/oauth/register",
+    client: None,
     scope: "full_access",
     resource: None,
     any_port: true,
@@ -66,7 +74,10 @@ pub static STRIPE: Service = Service {
     id: "stripe",
     title: "Stripe",
     url: "https://mcp.stripe.com",
-    api: "https://access.stripe.com/mcp/oauth2",
+    authorize: "https://access.stripe.com/mcp/oauth2/authorize",
+    token_url: "https://access.stripe.com/mcp/oauth2/token",
+    register: "https://access.stripe.com/mcp/oauth2/register",
+    client: None,
     scope: "mcp",
     resource: Some("https://mcp.stripe.com"),
     any_port: false,
@@ -85,7 +96,10 @@ pub static MAGIC: Service = Service {
     id: "magic",
     title: "21st.dev",
     url: "https://21st.dev/api/mcp",
-    api: "https://clerk.21st.dev/oauth",
+    authorize: "https://clerk.21st.dev/oauth/authorize",
+    token_url: "https://clerk.21st.dev/oauth/token",
+    register: "https://clerk.21st.dev/oauth/register",
+    client: None,
     // bez offline_access nie ma tokenu odświeżania
     scope: "openid profile email offline_access",
     resource: Some("https://21st.dev/api/mcp"),
@@ -100,7 +114,50 @@ pub static MAGIC: Service = Service {
     attempt: AtomicU32::new(0),
 };
 
-pub static ALL: [&Service; 3] = [&RESEND, &STRIPE, &MAGIC];
+/// Wdrożenia, logi z budowania i błędy stron na Vercelu. Vercel wpuszcza tylko znane programy, więc Koordo przedstawia się opisem z koordo.dev.
+pub static VERCEL: Service = Service {
+    id: "vercel",
+    title: "Vercel",
+    url: "https://mcp.vercel.com",
+    authorize: "https://vercel.com/oauth/authorize",
+    token_url: "https://vercel.com/api/login/oauth/token",
+    register: "",
+    client: Some("https://koordo.dev/oauth/client.json"),
+    // bez offline_access nie ma tokenu odświeżania
+    scope: "openid offline_access",
+    resource: Some("https://mcp.vercel.com/"),
+    any_port: true,
+    one_login: false,
+    packages: &[],
+    file: "vercel-mcp.json",
+    target: "Koordo/Vercel",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+/// Zgłoszenia, merge requesty i pipeline'y na GitLab.com. Serwer przyjmuje tylko tokeny OAuth z zakresem `mcp`, więc token glab się nie nada.
+pub static GITLAB: Service = Service {
+    id: "gitlab",
+    title: "GitLab",
+    url: "https://gitlab.com/api/v4/mcp",
+    authorize: "https://gitlab.com/oauth/authorize",
+    token_url: "https://gitlab.com/oauth/token",
+    register: "https://gitlab.com/oauth/register",
+    client: None,
+    scope: "mcp",
+    resource: Some("https://gitlab.com/api/v4/mcp"),
+    any_port: false,
+    one_login: false,
+    packages: &[],
+    file: "gitlab-mcp.json",
+    target: "Koordo/GitLab",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 5] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB];
 
 pub fn find(id: &str) -> Result<&'static Service, String> {
     ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))
@@ -267,9 +324,9 @@ impl Service {
     }
 
     /// Treść idzie przez stdin, żeby kodów i tokenów nie było widać na liście procesów.
-    fn post(&self, path: &str, kind: &str, body: &str) -> Result<Value, String> {
+    fn post(&self, url: &str, kind: &str, body: &str) -> Result<Value, String> {
         let mut child = hidden("curl")
-            .args(["-s", "--max-time", "20", "-A", "Koordo", "-H", &format!("Content-Type: {kind}"), "--data-binary", "@-", &format!("{}/{path}", self.api)])
+            .args(["-s", "--max-time", "20", "-A", "Koordo", "-H", &format!("Content-Type: {kind}"), "--data-binary", "@-", url])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -288,7 +345,7 @@ impl Service {
         }
         if all.expires < now() + 600 {
             let body = self.form(&[("grant_type", "refresh_token"), ("client_id", all.client_id.as_deref()?), ("refresh_token", all.refresh.as_deref()?)]);
-            let reply = self.post("token", "application/x-www-form-urlencoded", &body).ok()?;
+            let reply = self.post(self.token_url, "application/x-www-form-urlencoded", &body).ok()?;
             if !keep(&mut all, &reply) {
                 // cofnięta zgoda: trzeba zalogować się od nowa
                 if reply["error"] == "invalid_grant" {
@@ -309,6 +366,9 @@ impl Service {
 
     /// Identyfikator programu w usłudze; zakładany raz, a gdy liczy się dokładny port, przy każdym logowaniu.
     fn client_id(&self, redirect: &str) -> Result<String, String> {
+        if let Some(id) = self.client {
+            return Ok(id.to_string());
+        }
         let _held = self.held.lock().map_err(|e| e.to_string())?;
         let mut all = self.load()?;
         if let (true, Some(id)) = (self.any_port, &all.client_id) {
@@ -316,7 +376,7 @@ impl Service {
         }
         let registered = if self.any_port { format!("http://127.0.0.1{PATH}") } else { redirect.to_string() };
         let body = serde_json::json!({ "client_name": "Koordo", "redirect_uris": [registered], "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "scope": self.scope });
-        let reply = self.post("register", "application/json", &body.to_string())?;
+        let reply = self.post(self.register, "application/json", &body.to_string())?;
         let id = reply["client_id"].as_str().ok_or_else(|| self.failed(reply["error_description"].as_str().unwrap_or_default()))?.to_string();
         // identyfikator jednego logowania zapisujemy dopiero razem z jego tokenami, bo stare odświeżają się poprzednim
         if self.any_port {
@@ -336,7 +396,7 @@ impl Service {
         let (state, verifier) = (random()?, random()?);
         let query = self.form(&[("client_id", &client), ("response_type", "code"), ("redirect_uri", &redirect), ("scope", self.scope), ("state", &state), ("code_challenge", &challenge(&verifier)), ("code_challenge_method", "S256")]);
         *self.pending.lock().map_err(|e| e.to_string())? = Some(Pending { listener, state, verifier, redirect, client });
-        Ok(format!("{}/authorize?{query}", self.api))
+        Ok(format!("{}?{query}", self.authorize))
     }
 
     pub fn cancel(&self) {
@@ -381,7 +441,7 @@ impl Service {
 
     fn finish_login(&self, folder: &Path, pending: &Pending, code: &str) -> Result<(), String> {
         let body = self.form(&[("grant_type", "authorization_code"), ("client_id", &pending.client), ("code", code), ("redirect_uri", &pending.redirect), ("code_verifier", &pending.verifier)]);
-        let reply = self.post("token", "application/x-www-form-urlencoded", &body)?;
+        let reply = self.post(self.token_url, "application/x-www-form-urlencoded", &body)?;
         let _held = self.held.lock().map_err(|e| e.to_string())?;
         let mut all = self.load()?;
         // token poprzedniego logowania nie może przejść do nowego
@@ -442,6 +502,8 @@ mod tests {
     fn builds_the_challenge_and_reads_the_answer() {
         // przykład z RFC 7636
         assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        // Vercel nie rejestruje programu: identyfikatorem jest adres opisu na koordo.dev
+        assert_eq!(VERCEL.client_id("http://127.0.0.1:1/oauth/callback").unwrap(), "https://koordo.dev/oauth/client.json");
         assert_eq!(form(&[("a", "http://127.0.0.1:1/x y")]), "a=http%3A%2F%2F127.0.0.1%3A1%2Fx%20y");
         assert_eq!(answer("GET /oauth/callback?code=abc&state=s1 HTTP/1.1", "s1"), Some(Ok("abc".into())));
         assert_eq!(answer("GET /oauth/callback?code=abc&state=obcy HTTP/1.1", "s1"), None);

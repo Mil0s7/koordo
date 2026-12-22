@@ -6,6 +6,7 @@ import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
+import { McpLogin } from './McpLogin.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
@@ -165,6 +166,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
                 </button>
               </Row>
             ))}
+          {loggedIn && chosen && <McpLogin service="vercel" folder={folder} />}
           {/* najczęstsza przyczyna: aplikacja Vercela na GitHubie nie widzi tego (zwykle prywatnego) repozytorium */}
           {failed?.step === 'connect' && (
             <Row state="wait" text={t('Let Vercel see your GitHub repositories, then try again', 'Daj Vercelowi dostęp do repozytoriów na GitHubie i spróbuj ponownie', 'Da a Vercel acceso a tus repositorios de GitHub y vuelve a intentarlo')}>

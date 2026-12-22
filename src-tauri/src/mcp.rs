@@ -105,6 +105,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     if (crate::netlify::site(folder).is_some() || crate::netlify::configured(folder)) && found.iter().all(|s| s.name != "netlify") {
         found.push(npx("netlify", &["@netlify/mcp"]));
     }
+    // Figma: serwer aplikacji Figma na tym komputerze (Dev Mode, płatne miejsce), bez logowania; Figma nie wpuszcza innych programów do serwera w chmurze
+    if !cfg!(test) && found.iter().all(|s| s.name != "figma") && std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 3845).into(), std::time::Duration::from_millis(150)).is_ok() {
+        found.push(Server { name: "figma".into(), url: Some(FIGMA_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
+    }
     // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
     if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
         // `--isolated`: agenci pracują naraz, więc każdy ma osobny profil; zrzuty poza projekt, żeby nie trafiły do zmian
@@ -120,6 +124,7 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     found
 }
 
+const FIGMA_URL: &str = "http://127.0.0.1:3845/mcp";
 pub const GITHUB_URL: &str = "https://api.githubcopilot.com/mcp/readonly";
 
 /// Serwer uruchamiany przez npx dla podłączonej integracji.
