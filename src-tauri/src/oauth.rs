@@ -194,27 +194,27 @@ struct Store {
     folders: BTreeSet<String>,
 }
 
-fn read_store(path: &Path, _target: &str) -> Result<Store, String> {
+fn read_store(path: &Path, target: &str) -> Result<Store, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
         Err(e) => return Err(e.to_string()),
     };
-    #[cfg(windows)]
     if text.starts_with(crate::vault::PREFIX) {
-        let plain = crate::vault::open(_target, &text)?;
+        let plain = crate::vault::open(target, &text)?;
         return serde_json::from_str(&plain).map_err(|e| e.to_string());
     }
     let data: Store = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    write_store(path, _target, &data)?;
+    if crate::vault::available(target) {
+        write_store(path, target, &data)?;
+    }
     Ok(data)
 }
 
-fn write_store(path: &Path, _target: &str, data: &Store) -> Result<(), String> {
+fn write_store(path: &Path, target: &str, data: &Store) -> Result<(), String> {
     let text = serde_json::to_string(data).map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    let text = crate::vault::seal(_target, &text)?;
+    // Linux bez pęku kluczy: zwykły plik, który czyta tylko właściciel (0600 poniżej)
+    let text = if crate::vault::available(target) { crate::vault::seal(target, &text)? } else { text };
     let tmp = path.with_extension(format!("json.{}.tmp", getrandom::u64().map_err(|e| e.to_string())?));
     let mut options = std::fs::OpenOptions::new();
     #[cfg(unix)]
@@ -494,9 +494,8 @@ impl Service {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
-    #[ignore = "requires an interactive Windows Credential Manager session"]
+    #[ignore = "requires the credential store of an interactive session"]
     fn migrates_local_tokens() {
         let target = format!("Koordo/test-{}-{}", std::process::id(), now());
         let path = std::env::temp_dir().join(format!("koordo-test-{}-{}.json", std::process::id(), now()));

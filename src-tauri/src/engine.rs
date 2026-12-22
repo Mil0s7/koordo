@@ -1326,10 +1326,37 @@ fn kill_all(helpers: &Mutex<Vec<Child>>) {
     }
 }
 
+/// Wszystko, co uruchomił proces `root` i jego dzieci. `npm run dev` to npm, powłoka i dopiero w niej serwer.
+#[cfg(unix)]
+fn descendants(root: u32) -> Vec<u32> {
+    let out = Command::new("ps").args(["-A", "-o", "pid=", "-o", "ppid="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = out.lines().filter_map(|line| {
+        let mut words = line.split_whitespace().map(str::parse);
+        Some((words.next()?.ok()?, words.next()?.ok()?))
+    }).collect();
+    let mut found = vec![root];
+    let mut at = 0;
+    while at < found.len() {
+        let parent = found[at];
+        found.extend(pairs.iter().filter(|(pid, ppid)| *ppid == parent && *pid != parent).map(|(pid, _)| *pid));
+        at += 1;
+    }
+    found.split_off(1)
+}
+
 /// Zabija proces razem z tym, co sam uruchomił (np. serwer zostawiony w tle).
 pub fn kill_tree(child: &mut Child) {
     if !matches!(child.try_wait(), Ok(None)) {
         return;
+    }
+    #[cfg(unix)]
+    {
+        let family = descendants(child.id());
+        // najpierw rodzic, żeby npm nie zdążył zareagować na śmierć serwera
+        let _ = child.kill();
+        if !family.is_empty() {
+            let _ = Command::new("kill").arg("-9").args(family.iter().map(u32::to_string)).stderr(Stdio::null()).status();
+        }
     }
     #[cfg(windows)]
     {
@@ -1987,6 +2014,23 @@ fn ending(tool: Tool, success: bool, said: bool, stderr: &str, last: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_tree_takes_grandchildren() {
+        let mut child = Command::new("sh").args(["-c", "sh -c 'sleep 60 & echo $!; wait' & wait"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+        let alive = || Command::new("kill").args(["-0", line.trim()]).stderr(Stdio::null()).status().unwrap().success();
+        assert!(alive());
+        kill_tree(&mut child);
+        let _ = child.wait();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while alive() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!alive());
+    }
 
     #[test]
     fn codex_usage_tracks_resumed_sessions() {

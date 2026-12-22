@@ -100,6 +100,11 @@ fn transform(name: &str, input: &[u8], protect: bool) -> Result<Vec<u8>, String>
     }
 }
 
+/// Na Windowsie magazyn poświadczeń jest zawsze (na macOS i Linuksie: keyring.rs).
+pub fn available(_name: &str) -> bool {
+    true
+}
+
 pub fn seal(name: &str, text: &str) -> Result<String, String> {
     let encoded = format!(
         "{PREFIX}{}",

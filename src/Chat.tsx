@@ -26,6 +26,7 @@ import { GitHub, type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { mentions, type Known } from './mentions.ts';
+import { dropPaths } from './drop.ts';
 import { isImage, saveImage, Shot } from './Shots.tsx';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
@@ -651,12 +652,10 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
         // folder (i każdy plik niebędący obrazkiem) z Eksploratora: ścieżkę odczytuje Rust (drop.rs) i wpisuje do wiadomości
         const others = Array.from(e.dataTransfer.files).filter((file) => !isImage(file));
         if (others.length) {
-          const post = (window as any).chrome?.webview?.postMessageWithAdditionalObjects;
-          if (!post) setProblem(t('Dropping a folder works only on Windows. Paste its path instead.', 'Upuszczenie folderu działa tylko na Windowsie. Wklej jego ścieżkę.', 'Soltar una carpeta solo funciona en Windows. Pega su ruta.'));
+          if (web) setProblem(t('A browser does not know the path of a folder. Type it instead.', 'Przeglądarka nie zna ścieżki folderu. Wpisz ją.', 'El navegador no conoce la ruta de la carpeta. Escríbela.'));
           else {
             dropped.current = false;
-            // tekst, nie obiekt (powód w App.tsx, przy pasku projektów)
-            post.call((window as any).chrome.webview, 'koordo-drop-chat', e.dataTransfer.files);
+            dropPaths(e.dataTransfer.files, true);
             setTimeout(() => dropped.current || setProblem(t('Could not read the path of the dropped item.', 'Nie udało się odczytać ścieżki upuszczonego elementu.', 'No se pudo leer la ruta del elemento soltado.')), 1500);
           }
           input.current?.focus();

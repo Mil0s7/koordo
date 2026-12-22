@@ -1,3 +1,6 @@
+/** Sealed by the computer: DPAPI on Windows (vault.rs), the system keyring elsewhere (keyring.rs). */
+const SEALED = /^koordo-(dpapi|keyring)-v1:/;
+
 /** Desktop WebView only. Never replace the old value before a successful seal. */
 export function protectedStorage(
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
@@ -7,7 +10,7 @@ export function protectedStorage(
     async getItem(key: string) {
       const current = storage.getItem(key);
       if (current === null) return null;
-      if (current.startsWith('koordo-dpapi-v1:')) return transform(current, false);
+      if (SEALED.test(current)) return transform(current, false);
       const sealed = await transform(current, true);
       if (storage.getItem(key) === current) storage.setItem(key, sealed);
       return current;

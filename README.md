@@ -34,7 +34,7 @@
 | Ship | One click to GitHub or GitLab and to Cloudflare, plus a Supabase card |
 | Remote | Work from your phone or another computer on the same network |
 | Accounts | Your own, through the CLIs. It runs no server for you |
-| Platform | Windows 10 / 11 (early alpha) |
+| Platform | Windows 10 / 11, macOS, Linux (early alpha) |
 | License | [PolyForm Shield 1.0.0](LICENSE.md), source-available |
 
 ![Demo with sample data: the programmer writes a shop page, a failing test and a review send it back, then it goes to GitHub and Cloudflare](docs/demo.webp)
@@ -91,7 +91,7 @@ Click the phone icon, choose **Locally** and scan the QR code on the same truste
 - The LAN and online interfaces accept text chat, decision replies, stopping work, language selection, dismissing suggestions and selected status queries for open projects. Manage attachments, project configuration, reviews and deployments on the computer.
 - Signing in to GitHub, Cloudflare and other services opens a browser window on the computer, so do that there.
 
-**Windows credential storage.** Koordo protects Resend and Stripe data and the desktop Supabase remote session with [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Windows Credential Manager holds separate protection secrets for Koordo/Resend, Koordo/Stripe and Koordo/Remote. The encrypted data remains in `resend.json`, `stripe-login.json` and WebView storage. Migration runs on startup for Resend and on session access for Supabase. Keep the Windows profile and credential entries intact. Older versions cannot read migrated data. The browser site's login, project environment files, chat history and third-party CLI credentials are separate.
+**Credential storage.** On Windows, Koordo protects Resend and Stripe data and the desktop Supabase remote session with [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Windows Credential Manager holds separate protection secrets for Koordo/Resend, Koordo/Stripe and Koordo/Remote. The encrypted data remains in `resend.json`, `stripe-login.json` and WebView storage. Migration runs on startup for Resend and on session access for Supabase. Keep the Windows profile and credential entries intact. Older versions cannot read migrated data. On macOS and Linux the same data is encrypted with AES-256-GCM and its keys are in the macOS Keychain or, through `secret-tool`, in the Linux keyring. On Linux without a keyring or `secret-tool` (package `libsecret-tools`), the files stay unencrypted and only your user can read them. The browser site's login, project environment files, chat history and third-party CLI credentials are separate.
 
 **From anywhere (experimental, not in the installers).** The same can run through your own Supabase project: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
 

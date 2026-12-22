@@ -8,6 +8,7 @@ import { contextFor, readMemory } from './memory.ts';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { WhatsNew } from './WhatsNew.tsx';
 import { Avatar, Chat } from './Chat.tsx';
+import { dropPaths } from './drop.ts';
 import { Face } from './Face.tsx';
 import { LANGS, lang, switchLang, t } from './i18n.ts';
 import * as remote from './remote.ts';
@@ -180,7 +181,7 @@ export function App() {
       try {
         await invoke('oauth_migrate');
       } catch (e) {
-        alert(t('Cannot secure Resend or Stripe credentials. Check Windows Credential Manager.', 'Nie można zabezpieczyć danych Resend lub Stripe. Sprawdź Menedżera poświadczeń Windows.', 'No se pudieron proteger las credenciales de Resend o Stripe. Revisa el Administrador de credenciales de Windows.') + ' ' + String(e));
+        alert(t('Cannot secure Resend or Stripe credentials. Check the credential store of your system.', 'Nie można zabezpieczyć danych Resend lub Stripe. Sprawdź magazyn haseł systemu.', 'No se pudieron proteger las credenciales de Resend o Stripe. Revisa el almacén de credenciales del sistema.') + ' ' + String(e));
       }
       try {
         const text = await invoke<string | null>('load_history');
@@ -893,9 +894,12 @@ export function App() {
     <nav
       className="rail"
       // folder upuszczony na pasek staje się projektem; ścieżkę odczytuje Rust (drop.rs)
-      // wiadomość musi być tekstem: na obiekcie obsługa w wry zwraca błąd i WebView2 nie woła już naszej
       onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
-      onDrop={(e) => e.dataTransfer.files.length && (window as any).chrome?.webview?.postMessageWithAdditionalObjects('koordo-drop', e.dataTransfer.files)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        dropPaths(e.dataTransfer.files, false);
+      }}
     >
       {state.projects.map((p, i) => (
         <button

@@ -98,7 +98,7 @@ pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str
             }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
-                let _ = child.kill();
+                engine::kill_tree(&mut child);
                 return Err(format!("{}\n{seen}", engine::tr("Sign-in was not confirmed within 5 minutes.", "Logowanie nie zostało zatwierdzone w ciągu 5 minut.", "El inicio de sesión no se confirmó en 5 minutos.")));
             }
         }

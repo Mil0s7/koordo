@@ -88,7 +88,7 @@ jobs:
       - name: Build deb and AppImage
         run: |
           npx tauri icon src-tauri/icons/icon.png
-          echo '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["deb","appimage"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png"]}}' > "$RUNNER_TEMP/linux.json"
+          echo '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["deb","appimage"],"linux":{"deb":{"recommends":["libsecret-tools"]}},"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png"]}}' > "$RUNNER_TEMP/linux.json"
           npm run tauri build -- --config "$RUNNER_TEMP/linux.json"
       - name: Add to release
         env:

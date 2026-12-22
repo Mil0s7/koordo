@@ -5,7 +5,6 @@
 mod check;
 mod install;
 mod cloud;
-#[cfg(windows)]
 mod drop;
 mod engine;
 mod lan;
@@ -29,7 +28,7 @@ mod stack;
 mod supabase;
 mod trace;
 mod vercel;
-#[cfg(windows)]
+#[cfg_attr(not(windows), path = "keyring.rs")]
 mod vault;
 mod worktree;
 
@@ -440,25 +439,18 @@ fn supabase_linked(folder: PathBuf) -> SupabaseSide {
 }
 
 /// Adres i klucz publiczny (anon) Supabase, przez który komputer łączy się z przeglądarką. Z pliku obok koordo.json, nie z kodu.
-#[tauri::command]
+#[tauri::command(async)]
 fn remote_config() -> Option<Value> {
     let config: Value = serde_json::from_str(&std::fs::read_to_string("remote.json").ok()?).ok()?;
     let url = config["url"].as_str().filter(|u| u.starts_with("https://") && u.ends_with(".supabase.co"))?;
-    Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()?, "vault": cfg!(windows) }))
+    Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()?, "vault": vault::available(REMOTE) }))
 }
 
-#[tauri::command]
+const REMOTE: &str = "Koordo/Remote";
+
+#[tauri::command(async)]
 fn remote_session(text: String, seal: bool) -> Result<String, String> {
-    #[cfg(windows)]
-    {
-        const TARGET: &str = "Koordo/Remote";
-        if seal { vault::seal(TARGET, &text) } else { vault::open(TARGET, &text) }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (text, seal);
-        Err("Windows only".into())
-    }
+    if seal { vault::seal(REMOTE, &text) } else { vault::open(REMOTE, &text) }
 }
 
 /// Polecenia z przeglądarki, które czekają na odpowiedź okna.
@@ -1362,6 +1354,16 @@ fn paint_title_bar(window: &impl raw_window_handle::HasWindowHandle, [r, g, b]: 
     unsafe { DwmSetWindowAttribute(handle.hwnd.get(), CAPTION_COLOR, &bgr, 4) };
 }
 
+/// Wynik kroku testu klikającego po oknie (ui-test/run.mjs); ostatni kończy program.
+#[cfg(feature = "ui-test")]
+#[tauri::command]
+fn ui_report(app: tauri::AppHandle, text: String) {
+    println!("UI {text}");
+    if text.starts_with("DONE") || text.starts_with("FAIL") {
+        app.exit(i32::from(text.starts_with("FAIL")));
+    }
+}
+
 fn main() {
     // ten sam program służy agentom jako strażnik poleceń
     if std::env::args().nth(1).as_deref() == Some("--guard") {
@@ -1408,7 +1410,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_runs, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -1421,6 +1423,17 @@ fn main() {
                 // ten sam kolor co pasek projektów (--bar w styles.css)
                 paint_title_bar(&window, [0x22, 0x23, 0x27]);
                 drop::watch(&window);
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                drop::watch(&window);
+            }
+            #[cfg(feature = "ui-test")]
+            if let Some(window) = app.get_webview_window("main") {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let _ = window.eval(include_str!("../../ui-test/page.js"));
+                });
             }
             Ok(())
         })
