@@ -258,7 +258,7 @@ fn missing_programs(folder: Option<PathBuf>) -> Vec<Value> {
 /// Polecenie, którym karta zainstaluje program; bez niego zostaje przycisk ze stroną.
 #[tauri::command]
 fn install_plan(program: String) -> Option<String> {
-    install::plan(&program).map(|plan| plan.join(" "))
+    install::plan(&program).map(|plan| plan.join(" ").replace(install::GET, "get.sh"))
 }
 
 #[tauri::command(async)]
@@ -1363,6 +1363,9 @@ fn main() {
     // prawdziwe. Ta zmienna to wyłącza, a dziedziczą ją wszyscy uruchamiani stąd agenci i ich serwery MCP.
     // bezpieczne: to pierwsze linie programu, przed jakimkolwiek wątkiem
     unsafe { std::env::set_var(engine::NO_CWD, "1") };
+    if cfg!(not(windows)) {
+        install::refresh_path();
+    }
     // `tauri dev` startuje w src-tauri, a koordo.json leży w folderze projektu
     if std::env::current_dir().is_ok_and(|dir| dir.ends_with("src-tauri")) {
         let _ = std::env::set_current_dir("..");

@@ -129,6 +129,11 @@ jobs:
         env:
           KOORDO_INSTALL: '1'
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_agent_installs
+      - name: Install GitHub CLI, GitLab CLI and Node without a package manager
+        if: runner.os != 'Windows' && !cancelled()
+        env:
+          KOORDO_INSTALL: '1'
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture live_package_installs
       - name: Update the released Mac app like Koordo does and see it start
         if: runner.os == 'macOS' && !cancelled()
         env:

@@ -299,6 +299,30 @@ fn live_agent_installs() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// GitHub CLI, GitLab CLI i Node bez menedżera pakietów (get.sh) instalują się i uruchamiają na czystym macOS i Linuksie.
+#[test]
+#[ignore]
+fn live_package_installs() {
+    if std::env::var_os("KOORDO_INSTALL").is_none() || cfg!(windows) {
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    for (program, file) in [("gh", ".local/bin/gh"), ("glab", ".local/bin/glab"), ("node", ".local/share/koordo/node/bin/node")] {
+        let plan = crate::install::command(program, std::env::consts::OS, None, None).unwrap();
+        let out = crate::check::output(Command::new(&plan[0]).args(&plan[1..]), 600).unwrap();
+        assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
+        let version = Command::new(home.join(file)).arg("--version").output().unwrap();
+        assert!(version.status.success(), "{program} does not start");
+        println!("{program}: {}", String::from_utf8_lossy(&version.stdout).lines().next().unwrap_or_default());
+    }
+    // start z Findera: bez tych folderów na PATH
+    // SAFETY: jedyny test w tym uruchomieniu
+    unsafe { std::env::set_var("PATH", "/usr/bin:/bin") };
+    crate::install::refresh_path();
+    let missing = crate::engine::missing(None);
+    assert!(!missing.iter().any(|m| m == "gh" || m == "glab"), "{missing:?}");
+}
+
 /// Sama aplikacja (bez CLI) też wystarcza. KOORDO_APPS to agenci, których aplikacje są zainstalowane, np. „opencode,codex”.
 #[test]
 #[ignore]

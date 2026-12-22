@@ -1,5 +1,6 @@
 //! Instalacja programów z karty „Programy do zainstalowania” menedżerem pakietów systemu:
 //! winget na Windowsie, Homebrew na macOS, apt, dnf albo pacman na Linuksie.
+//! GitHub CLI, GitLab CLI i Node bez Homebrew albo na Linuksie pobiera get.sh: oficjalna paczka do folderu użytkownika.
 //! Agentów instalują ich oficjalne skrypty; OpenCode na Windowsie takiego nie ma, więc zostaje strona programu.
 
 use crate::engine::{hidden, tr};
@@ -47,6 +48,19 @@ fn agent_script(program: &str, windows: bool) -> Option<&'static str> {
     })
 }
 
+/// Pobiera oficjalną paczkę; argumenty to program i adres jego wydań.
+pub const GET: &str = include_str!("get.sh");
+
+fn package(program: &str) -> Option<Vec<String>> {
+    let url = match program {
+        "gh" => "https://github.com/cli/cli/releases/latest",
+        "glab" => "https://gitlab.com/gitlab-org/cli/-/releases/permalink/latest",
+        "node" => "https://nodejs.org/dist",
+        _ => return None,
+    };
+    Some(["sh", "-c", GET, program, url].map(String::from).to_vec())
+}
+
 pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Option<&str>) -> Option<Vec<String>> {
     let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     if let Some(url) = agent_script(program, os == "windows") {
@@ -80,16 +94,20 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             if !matches!(program, "git" | "gh" | "glab" | "node" | "python") {
                 return None;
             }
-            Some(vec![tool?.to_string_lossy().into_owned(), "install".into(), program.into()])
+            let Some(brew) = tool else { return package(program) };
+            Some(vec![brew.to_string_lossy().into_owned(), "install".into(), program.into()])
         }
         _ => {
-            let manager = linux?;
+            // paczki dystrybucji bywają stare albo ich nie ma (glab w Ubuntu 22.04), a do tego proszą o hasło
+            if matches!(program, "gh" | "glab") {
+                return package(program);
+            }
+            let Some(manager) = linux else { return package(program) };
             let names = match (program, manager) {
                 ("node", _) => "nodejs npm",
                 ("python", "pacman") => "python",
                 ("python", _) => "python3",
-                ("gh", "pacman") => "github-cli",
-                ("git" | "gh" | "glab", _) => program,
+                ("git", _) => program,
                 _ => return None,
             };
             let run = match manager {
@@ -125,7 +143,9 @@ pub fn run(program: &str, update: bool) -> Result<(), String> {
     Err(format!("{} {program}: {}", tr("Could not install", "Nie udało się zainstalować", "No se pudo instalar"), lines.join(" ")))
 }
 
-fn refresh_path() {
+/// Dopisuje do PATH foldery, w których instalatory zostawiają programy. Poza Windowsem także przy starcie:
+/// okno z Findera albo menu nie dostaje PATH z terminala.
+pub fn refresh_path() {
     let old = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&old).collect();
     let fresh: Vec<PathBuf> = if cfg!(windows) {
@@ -133,7 +153,9 @@ fn refresh_path() {
         let text = crate::check::output(hidden("powershell").args(["-NoProfile", "-Command", ask]), 30).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         std::env::split_paths(&text).collect()
     } else {
-        brew().and_then(|b| b.parent().map(Path::to_path_buf)).into_iter().collect()
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let own = [home.join(".local/bin"), home.join(".local/share/koordo/node/bin")];
+        brew().and_then(|b| b.parent().map(Path::to_path_buf)).into_iter().chain(own).collect()
     };
     for dir in fresh {
         if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
@@ -311,7 +333,11 @@ mod tests {
         let win = command("python", "windows", Some(Path::new("winget.exe")), None).unwrap();
         assert!(win.join(" ").contains("--id Python.Python.3.14") && win.iter().any(|w| w.contains("PrependPath=1")));
         assert_eq!(command("node", "macos", Some(brew), None).unwrap(), ["/opt/homebrew/bin/brew", "install", "node"]);
-        assert_eq!(command("gh", "linux", None, Some("pacman")).unwrap()[3], "pacman -S --noconfirm github-cli");
+        assert_eq!(command("git", "linux", None, Some("pacman")).unwrap()[3], "pacman -S --noconfirm git");
+        // bez Homebrew i na Linuksie: oficjalna paczka, bez hasła
+        assert_eq!(command("gh", "macos", None, None).unwrap()[3], "gh");
+        assert_eq!(command("glab", "linux", None, Some("apt-get")).unwrap()[3], "glab");
+        assert!(command("node", "linux", None, None).is_some() && command("gh", "windows", None, None).is_none());
         assert_eq!(command("node", "linux", None, Some("apt-get")).unwrap()[3], "apt-get update && apt-get install -y nodejs npm");
         // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie zostaje przy stronie
         assert!(command("agy", "windows", None, None).unwrap()[5].contains("antigravity.google/cli/install.ps1"));

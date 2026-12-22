@@ -1,5 +1,5 @@
 // Karta w czacie: programy, których Koordo potrzebuje, a nie ma ich na tym komputerze. Git, CLI i Node/Python instaluje
-// menedżerem pakietów systemu, agentów ich oficjalnym skryptem (install.rs); czego nie zainstaluje, otwiera na oficjalnej stronie.
+// menedżerem pakietów systemu albo oficjalną paczką, agentów ich oficjalnym skryptem (install.rs); czego nie zainstaluje, otwiera na oficjalnej stronie.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
