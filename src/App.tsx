@@ -8,7 +8,7 @@ import { contextFor, readMemory } from './memory.ts';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { WhatsNew } from './WhatsNew.tsx';
 import { Avatar, Chat } from './Chat.tsx';
-import { dropPaths } from './drop.ts';
+import { dropPaths, hasFiles } from './drop.ts';
 import { Face } from './Face.tsx';
 import { LANGS, lang, switchLang, t } from './i18n.ts';
 import * as remote from './remote.ts';
@@ -894,9 +894,9 @@ export function App() {
     <nav
       className="rail"
       // folder upuszczony na pasek staje się projektem; ścieżkę odczytuje Rust (drop.rs)
-      onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
+      onDragOver={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
       onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
+        if (!hasFiles(e.dataTransfer)) return;
         e.preventDefault();
         dropPaths(e.dataTransfer.files, false);
       }}
@@ -1056,8 +1056,8 @@ export function App() {
     <div
       className={web ? `app phone-view on-${screen}` : 'app'}
       // plik upuszczony obok czatu otworzyłby się zamiast aplikacji
-      onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
-      onDrop={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
+      onDragOver={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
+      onDrop={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
       onContextMenu={(e) => {
         // zostaje systemowe menu w polach tekstowych i przy zaznaczeniu
         if (!(e.target as Element).closest('input, textarea') && !window.getSelection()?.toString()) e.preventDefault();

@@ -26,7 +26,7 @@ import { GitHub, type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { mentions, type Known } from './mentions.ts';
-import { dropPaths } from './drop.ts';
+import { dropPaths, hasFiles } from './drop.ts';
 import { isImage, saveImage, Shot } from './Shots.tsx';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
@@ -647,11 +647,12 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
       // Esc w czacie robi to samo co przycisk zatrzymania; listy z @ i menu, które same obsłużyły Esc, są pomijane
       onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (working.length > 0 || project.checking || project.paused) && (e.preventDefault(), stopAll())}
       onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
+        if (!hasFiles(e.dataTransfer)) return;
         e.preventDefault();
         // folder (i każdy plik niebędący obrazkiem) z Eksploratora: ścieżkę odczytuje Rust (drop.rs) i wpisuje do wiadomości
         const others = Array.from(e.dataTransfer.files).filter((file) => !isImage(file));
-        if (others.length) {
+        // Linux: lista jest pusta, choć pliki są
+        if (others.length || !e.dataTransfer.files.length) {
           if (web) setProblem(t('A browser does not know the path of a folder. Type it instead.', 'Przeglądarka nie zna ścieżki folderu. Wpisz ją.', 'El navegador no conoce la ruta de la carpeta. Escríbela.'));
           else {
             dropped.current = false;

@@ -49,13 +49,13 @@ fn paths() -> Vec<std::path::PathBuf> {
     vec![]
 }
 
-/// Strona zgłasza upuszczenie (macOS i Linux). Bez `async`, bo schowek i GTK są w głównym wątku.
+/// Strona zgłasza upuszczenie (macOS i Linux). Na Linuksie nie dostaje samych plików, więc do czatu idą też ich ścieżki, np. obrazka. Bez `async`, bo schowek i GTK są w głównym wątku.
 #[tauri::command]
 pub fn dropped(window: tauri::WebviewWindow, chat: bool) {
     let paths = paths();
     #[cfg(feature = "ui-test")]
     println!("UI dropped {paths:?}");
-    for path in paths.iter().filter(|path| path.is_dir()) {
+    for path in paths.iter().filter(|path| path.is_dir() || (chat && cfg!(target_os = "linux") && path.is_file())) {
         let _ = window.emit(if chat { "path-dropped" } else { "folder-dropped" }, path);
     }
 }
