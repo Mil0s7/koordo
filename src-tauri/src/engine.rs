@@ -676,9 +676,10 @@ fn latest_version(tool: Tool) -> Option<String> {
 /// `None`, gdy programu nie ma na tym komputerze.
 pub fn cli(tool: Tool) -> Option<Cli> {
     let current = version(&output_within(command(tool).arg("--version"), 20)?)?;
-    // Codexa z aplikacji ChatGPT aktualizuje sama aplikacja
-    let from_store = program(tool).to_string_lossy().contains("WindowsApps");
-    let newer = if from_store { None } else { latest_version(tool).filter(|latest| newer(latest, &current)) };
+    // program z aplikacji ChatGPT albo OpenCode aktualizuje sama aplikacja
+    let path = program(tool);
+    let from_app = path.to_string_lossy().contains("WindowsApps") || path.ends_with("opencode-cli.exe");
+    let newer = if from_app { None } else { latest_version(tool).filter(|latest| newer(latest, &current)) };
     Some(Cli { tool, current, newer })
 }
 
@@ -698,17 +699,71 @@ pub fn cli_update(tool: Tool) -> Result<Cli, String> {
     }
 }
 
-/// Pełna ścieżka do .exe. OpenCode z npm to skrypt .cmd, więc sięgamy do jego .exe,
-/// żeby argumenty nie przechodziły przez cmd.exe.
+/// Foldery z agentami: PATH, a po nim stałe miejsca instalatorów. Instalator Claude Code na Windowsie nie dopisuje się
+/// do PATH, a pozostałe dopisują się tak, że działające już Koordo (albo okno z Findera) tego nie widzi.
+fn agent_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    dirs.extend([".local/bin", ".opencode/bin"].map(home));
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            dirs.extend(["Programs/OpenAI/Codex/bin", "agy/bin", "qwen-code/bin", "cursor-agent", "Microsoft/WinGet/Links"].map(|dir| local.join(dir)));
+        }
+        dirs.extend(std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm")));
+    } else {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
+    dirs
+}
+
+/// Prawdziwy program w paczce npm, względem folderu z jej skryptem `.cmd`: skrypt musiałby iść przez cmd.exe,
+/// a z nim wszystkie argumenty.
+fn npm_folders(tool: Tool) -> &'static [&'static str] {
+    match tool {
+        // bez zgody na skrypt instalacyjny w `cli/bin` leży atrapa .exe, więc najpierw paczki systemu; „baseline” działa na każdym procesorze
+        Tool::OpenCode if cfg!(windows) => &[
+            "node_modules/@opencode/cli/node_modules/@opencode/cli-windows-x64-baseline/bin",
+            "node_modules/@opencode/cli/node_modules/@opencode/cli-windows-arm64/bin",
+            "node_modules/@opencode/cli/bin",
+        ],
+        Tool::OpenCode => &["node_modules/@opencode/cli/bin"],
+        Tool::Claude if cfg!(windows) => &[
+            "node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64",
+            "node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-arm64",
+        ],
+        Tool::Codex if cfg!(windows) => &[
+            "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin",
+            "node_modules/@openai/codex/node_modules/@openai/codex-win32-arm64/vendor/aarch64-pc-windows-msvc/bin",
+        ],
+        _ => &[],
+    }
+}
+
+/// Pełna ścieżka do programu; sama nazwa, gdy go nie ma.
 fn program(tool: Tool) -> PathBuf {
-    let name = if tool == Tool::Cursor { "cursor-agent" } else { tool.name() };
-    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .flat_map(|dir| [dir.join(&exe), dir.join("node_modules/@opencode/cli/bin").join(&exe)])
+    find_program(tool, &agent_dirs())
+        .or_else(|| match tool {
+            Tool::Codex => chatgpt_app(),
+            Tool::OpenCode => opencode_app(),
+            _ => None,
+        })
+        .unwrap_or_else(|| program_name(tool).into())
+}
+
+fn program_name(tool: Tool) -> &'static str {
+    if tool == Tool::Cursor { "cursor-agent" } else { tool.name() }
+}
+
+fn find_program(tool: Tool, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let exe = format!("{}{}", program_name(tool), std::env::consts::EXE_SUFFIX);
+    dirs.iter()
+        .flat_map(|dir| std::iter::once(dir.join(&exe)).chain(npm_folders(tool).iter().map(|sub| dir.join(sub).join(&exe))))
         .find(|candidate| candidate.is_file())
-        .or_else(|| if tool == Tool::Codex { chatgpt_app() } else { None })
-        .unwrap_or_else(|| name.into())
+}
+
+/// CLI z aplikacji OpenCode na Windowsie: ten sam program i to samo logowanie, tylko pod inną nazwą.
+fn opencode_app() -> Option<PathBuf> {
+    let exe = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs/@opencode-aidesktop/opencode-cli.exe");
+    exe.is_file().then_some(exe)
 }
 
 /// Codex z aplikacji ChatGPT ze sklepu: ten sam program i to samo logowanie, tylko nie ma go na PATH.
@@ -782,8 +837,7 @@ fn qwen_launcher() -> Option<(PathBuf, PathBuf)> {
         let exe = dir.join(format!("node{}", std::env::consts::EXE_SUFFIX));
         if exe.is_file() { exe } else { PathBuf::from("node") }
     };
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
+    for dir in agent_dirs() {
         // instalacja npm: <dir>/node_modules/@qwen-code/qwen-code/cli-entry.js
         let npm = dir.join("node_modules/@qwen-code/qwen-code/cli-entry.js");
         if npm.is_file() {
@@ -802,10 +856,7 @@ fn qwen_launcher() -> Option<(PathBuf, PathBuf)> {
 
 /// Cursor na Windowsie to skrypt `cursor-agent.ps1` (obok `.cmd`), który sam wybiera najnowszą pobraną wersję; uruchamiamy go bez `cmd.exe`.
 fn cursor_script() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let beside = std::env::split_paths(&path).map(|dir| dir.join("cursor-agent.ps1"));
-    let home = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("cursor-agent/cursor-agent.ps1"));
-    beside.chain(home).find(|script| script.is_file())
+    agent_dirs().into_iter().map(|dir| dir.join("cursor-agent.ps1")).find(|script| script.is_file())
 }
 
 pub(crate) fn command(tool: Tool) -> Command {
@@ -1945,6 +1996,22 @@ mod tests {
         assert_eq!(ending(Tool::Agy, true, true, "", ""), None);
         assert!(ending(Tool::Agy, true, false, "", "please sign in").unwrap().ends_with("please sign in"));
         assert!(ending(Tool::Agy, false, false, "boom", "x").unwrap().ends_with("boom"));
+    }
+
+    #[test]
+    fn finds_agents_installed_with_and_without_npm() {
+        let root = std::env::temp_dir().join(format!("koordo-agents-{}", std::process::id()));
+        for tool in [Tool::Claude, Tool::Codex, Tool::OpenCode] {
+            let exe = format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
+            for sub in std::iter::once(&"").chain(super::npm_folders(tool)) {
+                let _ = std::fs::remove_dir_all(&root);
+                assert_eq!(super::find_program(tool, &[root.clone()]), None);
+                std::fs::create_dir_all(root.join(sub)).unwrap();
+                std::fs::write(root.join(sub).join(&exe), "").unwrap();
+                assert_eq!(super::find_program(tool, &[root.clone()]), Some(root.join(sub).join(&exe)));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
