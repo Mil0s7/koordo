@@ -24,6 +24,9 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
 };
 
 export const missingPrograms = (folder?: string) => invoke<Program[]>('missing_programs', { folder });
+/** Zainstalowany Node albo Python, którego projekt nie przyjmie; `by` to biblioteka z wymaganiem, pusty to sam projekt. */
+type Old = { program: Program; version: string; need: string; by: string };
+const oldPrograms = (folder: string) => invoke<Old[]>('outdated_programs', { folder });
 
 export const Download = ({ program }: { program: Program }) => (
   <button className="action" title={PROGRAMS[program].url} onClick={() => invoke('open_url', { url: PROGRAMS[program].url })}>
@@ -73,20 +76,38 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   // polecenie instalacji (null: tylko strona) i stan: 'now' w toku, 'done' gotowe, 'restart' gotowe po ponownym uruchomieniu, inny napis to błąd
   const [plans, setPlans] = useState<Partial<Record<Program, string | null>>>({});
   const [work, setWork] = useState<Partial<Record<Program, string>>>({});
+  const [old, setOld] = useState<Old[]>([]);
+  // aktualizacja: 'now' w toku, 'done' gotowe, inny napis to błąd
+  const [updates, setUpdates] = useState<Partial<Record<Program, string>>>({});
   useEffect(() => {
-    const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder })]).then(([found, lab]) => (setMissing(found), setGitlab(!!lab)), () => {});
+    const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder }), oldPrograms(folder)]).then(([found, lab, stale]) => (setMissing(found), setGitlab(!!lab), setOld(stale)), () => {});
     read();
     window.addEventListener('focus', read);
     return () => window.removeEventListener('focus', read);
   }, [folder]);
 
   const wanted = needed(missing, tools, gitlab).filter((program) => !closed.includes(program));
+  const stale = old.filter((o) => !closed.includes(`old:${o.program}`) && !missing.includes(o.program));
+  // zaktualizowane zostają z ptaszkiem
+  const staleRows: (Old & { fixed?: boolean })[] = [...stale, ...(Object.keys(updates) as Program[]).filter((p) => updates[p] === 'done' && !stale.some((o) => o.program === p)).map((program) => ({ program, version: '', need: '', by: '', fixed: true }))];
   // zainstalowane zostają na karcie z ptaszkiem, żeby było widać, że się udało
   const rows = [...wanted, ...(Object.keys(work) as Program[]).filter((p) => !wanted.includes(p) && (work[p] === 'done' || work[p] === 'restart'))];
   useEffect(() => {
-    for (const program of wanted) if (!(program in plans)) void invoke<string | null>('install_plan', { program }).then((plan) => setPlans((x) => ({ ...x, [program]: plan })), () => {});
-  }, [wanted.join()]);
-  const busy = Object.values(work).includes('now');
+    for (const program of [...wanted, ...stale.map((o) => o.program)]) if (!(program in plans)) void invoke<string | null>('install_plan', { program }).then((plan) => setPlans((x) => ({ ...x, [program]: plan })), () => {});
+  }, [wanted.join(), stale.map((o) => o.program).join()]);
+  const busy = Object.values(work).includes('now') || Object.values(updates).includes('now');
+  const update = (program: Program) => {
+    setUpdates((u) => ({ ...u, [program]: 'now' }));
+    void invoke('install_program', { program, update: true })
+      .then(() => null, (e) => String(e))
+      .then(async (error) => {
+        const now = await oldPrograms(folder).catch(() => old);
+        setOld(now);
+        const still = now.find((o) => o.program === program);
+        // np. Node z nvm: menedżer systemu go nie widzi, więc zostaje strona programu
+        setUpdates((u) => ({ ...u, [program]: !still ? 'done' : error ?? t(`still ${still.version}: update it the way you installed it`, `nadal ${still.version}: zaktualizuj go tak, jak go instalowałeś`, `sigue en ${still.version}: actualízalo como lo instalaste`) }));
+      });
+  };
   const install = (program: Program) => {
     setWork((w) => ({ ...w, [program]: 'now' }));
     void invoke('install_program', { program })
@@ -104,9 +125,9 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
       : plan?.startsWith('pkexec')
         ? t('installing… enter your password in the system window', 'instaluję… podaj hasło w okienku systemu', 'instalando… escribe tu contraseña en la ventana del sistema')
         : t('installing with Homebrew…', 'instaluję przez Homebrew…', 'instalando con Homebrew…');
-  if (!rows.length) return null;
+  if (!rows.length && !staleRows.length) return null;
   const close = () => {
-    const all = [...new Set([...closed, ...rows])];
+    const all = [...new Set([...closed, ...rows, ...stale.map((o) => `old:${o.program}`)])];
     sessionStorage.setItem(CLOSED, JSON.stringify(all));
     setClosed(all);
   };
@@ -119,7 +140,11 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
         </header>
         <div className="card cloud">
           <div className="title">
-            {t('Programs to install', 'Programy do zainstalowania', 'Programas por instalar')}: {wanted.length}
+            {!staleRows.length
+              ? `${t('Programs to install', 'Programy do zainstalowania', 'Programas por instalar')}: ${wanted.length}`
+              : !rows.length
+                ? `${t('Programs to update', 'Programy do aktualizacji', 'Programas por actualizar')}: ${stale.length}`
+                : t('Programs to install or update', 'Programy do zainstalowania lub aktualizacji', 'Programas por instalar o actualizar')}
             <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               ✕
             </button>
@@ -157,11 +182,38 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
             </Row>
             );
           })}
-          <small>
+          {staleRows.map((o) => {
+            const state = updates[o.program];
+            const failed = state !== undefined && state !== 'now' && state !== 'done';
+            return (
+              <Row key={`old ${o.program}`} state={state === 'now' ? 'now' : state === 'done' || o.fixed ? 'done' : failed ? 'failed' : 'wait'} text={
+                <>
+                  <TechMark name={o.program === 'node' ? 'Node.js' : 'Python'} />
+                  {PROGRAMS[o.program].name}
+                  <small>
+                    {state === 'now'
+                      ? t('updating…', 'aktualizuję…', 'actualizando…')
+                      : state === 'done' || o.fixed
+                        ? t('updated', 'zaktualizowany', 'actualizado')
+                        : failed
+                          ? state
+                          : `${t(`${o.version} is too old`, `${o.version} jest za stary`, `${o.version} es demasiado antiguo`)}: ${o.by || t('this project', 'ten projekt', 'este proyecto')} ${t('needs', 'wymaga', 'necesita')} ${o.need}`}
+                  </small>
+                </>
+              }>
+                {state === undefined && !o.fixed && plans[o.program] ? (
+                  <button className="action" title={plans[o.program]!} disabled={busy} onClick={() => update(o.program)}>
+                    {t('Update', 'Aktualizuj', 'Actualizar')}
+                  </button>
+                ) : (state === undefined || failed) && !o.fixed && <Download program={o.program} />}
+              </Row>
+            );
+          })}
+          {rows.length > 0 && <small>
             {rows.some((p) => !plans[p])
               ? t('I did not find them on this computer. After installing from the page, restart Koordo.', 'Nie znalazłem ich na tym komputerze. Po instalacji ze strony uruchom Koordo ponownie.', 'No los encontré en este equipo. Tras instalar desde la página, reinicia Koordo.')
               : t('I did not find them on this computer.', 'Nie znalazłem ich na tym komputerze.', 'No los encontré en este equipo.')}
-          </small>
+          </small>}
         </div>
       </div>
     </article>

@@ -42,8 +42,21 @@ fn cli(args: &[&str]) -> Result<String, String> {
     Err(lines.join("\n"))
 }
 
+/// Lista z wyjścia CLI: sama tablica, `{"projects": [...]}` (CLI 3 z `--output-format json`) albo JSON między innymi liniami,
+/// np. „Cannot find project ref”, które niektóre wersje piszą na stdout.
+fn items(text: &str) -> Vec<Value> {
+    let found = serde_json::from_str::<Value>(text).ok().or_else(|| {
+        text.char_indices().filter(|&(_, c)| c == '[' || c == '{').find_map(|(i, _)| serde_json::Deserializer::from_str(&text[i..]).into_iter::<Value>().next()?.ok())
+    });
+    match found {
+        Some(Value::Array(all)) => all,
+        Some(Value::Object(map)) => map.into_values().find_map(|v| match v { Value::Array(all) => Some(all), _ => None }).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 fn parse(list: &str) -> Vec<Project> {
-    let all: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
+    let all = items(list);
     all.iter().filter_map(|p| Some(Project { id: p["ref"].as_str()?.to_string(), name: p["name"].as_str()?.to_string() })).collect()
 }
 
@@ -206,6 +219,11 @@ pub fn linked(folder: &Path) -> Option<Project> {
 /// Zapamiętuje projekt tylko z listy konta, więc do pliku nie trafi nic wpisanego z ręki.
 pub fn connect(folder: &Path, id: &str) -> Result<Project, String> {
     let project = projects().and_then(|all| all.into_iter().find(|p| p.id == id)).ok_or_else(|| tr("No such project on this account.", "Takiego projektu nie ma na tym koncie.", "No existe ese proyecto en esta cuenta.").to_string())?;
+    keep(folder, project)
+}
+
+/// Zapisuje wybrany projekt dla tego folderu.
+fn keep(folder: &Path, project: Project) -> Result<Project, String> {
     let mut all = links();
     all.insert(folder.to_string_lossy().into_owned(), project.clone());
     std::fs::write(LINKS, serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| e.to_string())?;
@@ -256,8 +274,12 @@ pub fn create(folder: &Path, name: &str) -> Result<Project, String> {
     if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
         return Err(tr("Give the project a name of up to 60 characters.", "Podaj nazwę projektu do 60 znaków.", "Da al proyecto un nombre de hasta 60 caracteres.").into());
     }
+    // projekt o tej nazwie już jest (np. poprzednie „Załóż” go założyło): łączymy go zamiast zakładać drugi
+    if let Some(project) = projects().and_then(|all| all.into_iter().find(|p| p.name == name)) {
+        return keep(folder, project);
+    }
     let first = || -> Result<Option<String>, String> {
-        let orgs: Vec<Value> = serde_json::from_str(&cli(&["orgs", "list", "-o", "json"])?).unwrap_or_default();
+        let orgs = items(&cli(&["orgs", "list", "-o", "json"])?);
         Ok(orgs.first().and_then(|o| o["id"].as_str()).map(str::to_string))
     };
     let org = match first()? {
@@ -270,12 +292,22 @@ pub fn create(folder: &Path, name: &str) -> Result<Project, String> {
     };
     let made = cli(&["projects", "create", name, "--org-id", &org, "--region", "eu-central-1", "--db-password", &password(), "-o", "json", "--yes"])?;
     let id = serde_json::from_str::<Value>(&made).ok().and_then(|v| v["ref"].as_str().or(v["id"].as_str()).map(str::to_string)).ok_or(made)?;
-    connect(folder, &id)
+    // świeży projekt pojawia się na liście projektów dopiero po chwili, więc nie szukamy go tam
+    keep(folder, Project { id, name: name.to_string() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_lists_between_other_lines() {
+        let list = r#"[{"ref":"abc","name":"pro1"}]"#;
+        for text in [list.to_string(), format!("Cannot find project ref. Have you run supabase link?\n{list}\n"), format!(r#"{{"projects":{list}}}"#)] {
+            assert_eq!(parse(&text).first().map(|p| p.id.as_str()), Some("abc"), "{text}");
+        }
+        assert!(parse("Cannot find project ref.").is_empty());
+    }
 
     #[test]
     fn finds_the_login_link() {

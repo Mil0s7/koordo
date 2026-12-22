@@ -66,12 +66,15 @@ pub fn watch(folder: &Path, app: tauri::AppHandle, run: u64) -> Arc<Watch> {
     tree
 }
 
-/// Autor commitów, które Koordo robi samo. Adres donikąd, więc wysyłka nie ujawni Twojego.
+/// Autor commitów, które Koordo robi samo, zanim projekt trafi na GitHuba. Adres donikąd, więc wysyłka nie ujawni Twojego.
 pub const EMAIL: &str = "koordo@localhost";
 
 fn commit(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let email = format!("user.email={EMAIL}");
-    git(folder, &[&["-c", "user.name=Koordo", "-c", &email, "-c", "commit.gpgsign=false"][..], args].concat())
+    // po pierwszej wysyłce: adres noreply konta, które wysyła (zapisuje go publish), bo Vercel nie wdroży commita od nieznanego autora
+    let own = |key: &str| git(folder, &["config", "--get", key]).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let name = format!("user.name={}", own("koordo.name").unwrap_or_else(|| "Koordo".into()));
+    let email = format!("user.email={}", own("koordo.email").unwrap_or_else(|| EMAIL.into()));
+    git(folder, &[&["-c", &name, "-c", &email, "-c", "commit.gpgsign=false"][..], args].concat())
 }
 
 fn stage_and_commit(folder: &Path, files: &[String], message: &str) -> Result<(), String> {
@@ -273,6 +276,12 @@ mod tests {
         assert_eq!(linked.root.file_name().unwrap(), "menu");
         assert_eq!(linked.branch().as_deref(), Some("koordo/menu"));
         git(&dir.join("menu"), &["checkout", "--detach"]).unwrap();
+        // commity Koordo: adres donikąd, a po pierwszej wysyłce noreply konta, także w osobnej kopii (wspólna konfiguracja)
+        commit(&dir, &["commit", "--allow-empty", "-q", "-m", "a"]).unwrap();
+        assert_eq!(git(&dir, &["log", "-1", "--format=%ae"]).unwrap().trim(), EMAIL);
+        git(&dir, &["config", "--local", "koordo.email", "1+me@users.noreply.github.com"]).unwrap();
+        commit(&dir.join("menu"), &["commit", "--allow-empty", "-q", "-m", "b"]).unwrap();
+        assert_eq!(git(&dir.join("menu"), &["log", "-1", "--format=%ae"]).unwrap().trim(), "1+me@users.noreply.github.com");
         assert!(linked.branch().unwrap().starts_with("HEAD @ "));
         std::fs::remove_dir_all(dir).unwrap();
     }

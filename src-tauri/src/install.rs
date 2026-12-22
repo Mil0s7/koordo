@@ -75,9 +75,16 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
     }
 }
 
-/// Instaluje i od razu dopisuje nowe foldery do PATH, żeby Koordo i agenci widzieli program bez ponownego uruchomienia.
-pub fn run(program: &str) -> Result<(), String> {
-    let plan = plan(program).ok_or_else(|| tr("There is no installer on this computer. Download the program from its page.", "Na tym komputerze nie ma czym zainstalować. Pobierz program ze strony.", "No hay con qué instalar en este equipo. Descarga el programa desde su página.").to_string())?;
+/// Instaluje (albo aktualizuje: `update`) i od razu dopisuje nowe foldery do PATH, żeby Koordo i agenci widzieli program bez ponownego uruchomienia.
+pub fn run(program: &str, update: bool) -> Result<(), String> {
+    let mut plan = plan(program).ok_or_else(|| tr("There is no installer on this computer. Download the program from its page.", "Na tym komputerze nie ma czym zainstalować. Pobierz program ze strony.", "No hay con qué instalar en este equipo. Descarga el programa desde su página.").to_string())?;
+    if update {
+        // winget install bez --no-upgrade podnosi zainstalowany program; Homebrew ma do tego osobne polecenie
+        plan.retain(|w| w != "--no-upgrade");
+        if cfg!(target_os = "macos") && plan.get(1).is_some_and(|w| w == "install") {
+            plan[1] = "upgrade".into();
+        }
+    }
     let output = crate::check::output(hidden(&plan[0]).args(&plan[1..]), 1800).map_err(|e| e.to_string())?;
     refresh_path();
     if output.status.success() {
@@ -111,8 +118,163 @@ fn refresh_path() {
     }
 }
 
+/// Programy w wersji, której projekt nie przyjmie: `engines.node` projektu i jego bibliotek albo `requires-python`.
+/// Same nowsze wersje nie są powodem do ostrzeżenia; liczy się tylko to, co realnie zepsuje budowanie.
+pub fn outdated(folder: &Path) -> Vec<serde_json::Value> {
+    let mut found = Vec::new();
+    let package = crate::check::package(folder);
+    if package.is_object() {
+        let engines = |p: &serde_json::Value| p["engines"]["node"].as_str().map(str::to_string);
+        // pusta nazwa: sam projekt
+        let mut needs: Vec<(String, String)> = engines(&package).map(|n| (String::new(), n)).into_iter().collect();
+        for key in ["dependencies", "devDependencies"] {
+            for name in package[key].as_object().into_iter().flat_map(|deps| deps.keys()) {
+                let dep: serde_json::Value = std::fs::read_to_string(folder.join("node_modules").join(name).join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                needs.extend(engines(&dep).map(|n| (name.clone(), n)));
+            }
+        }
+        if !needs.is_empty() {
+            if let Some(version) = version_of("node", &["--version"]) {
+                if let Some((by, need)) = needs.into_iter().find(|(_, need)| satisfies(&version, need) == Some(false)) {
+                    found.push(serde_json::json!({ "program": "node", "version": version, "need": need, "by": by }));
+                }
+            }
+        }
+    }
+    let pyproject = std::fs::read_to_string(folder.join("pyproject.toml")).unwrap_or_default();
+    let need = pyproject.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "requires-python").then(|| value.trim().trim_matches(['"', '\'']).to_string())
+    });
+    if let Some(need) = need {
+        // zaślepka `python.exe` z WindowsApps nic nie wypisuje, więc próbujemy dalej
+        let version = ["python", "python3", "py"].into_iter().find_map(|p| version_of(p, &["--version"]));
+        if let Some(version) = version.filter(|v| satisfies(v, &need) == Some(false)) {
+            found.push(serde_json::json!({ "program": "python", "version": version, "need": need, "by": "" }));
+        }
+    }
+    found
+}
+
+/// Numer wersji z `node --version` („v18.20.4”) albo `python --version` („Python 3.9.7”).
+fn version_of(program: &str, args: &[&str]) -> Option<String> {
+    let out = crate::check::output(hidden(program).args(args), 15).ok().filter(|o| o.status.success())?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    text.split_whitespace().map(|w| w.trim_start_matches('v')).find(|w| w.starts_with(|c: char| c.is_ascii_digit()) && w.contains('.')).map(str::to_string)
+}
+
+/// Czy wersja spełnia zakres npm (`^20.19.0 || >=22.12.0`, `18.x`) albo PEP 440 (`>=3.10,<4`, `~=3.10`).
+/// `None`, gdy zakresu nie rozumiemy: wtedy nie ostrzegamy.
+pub(crate) fn satisfies(version: &str, range: &str) -> Option<bool> {
+    let parse = |v: &str| -> Option<(Vec<u64>, usize)> {
+        let mut full = Vec::new();
+        for part in v.trim_start_matches(['v', '=']).split('.').take(3) {
+            if matches!(part, "x" | "X" | "*") {
+                break;
+            }
+            // „0-beta.1”: liczy się sama liczba
+            full.push(part.split(['-', '+']).next()?.parse::<u64>().ok()?);
+        }
+        if full.is_empty() {
+            return None;
+        }
+        let given = full.len();
+        full.resize(3, 0);
+        Some((full, given))
+    };
+    let have = parse(version)?.0;
+    // górna granica „następnej” wersji na danej pozycji: 20.19 → 20.20, 3 → 4
+    let bump = |v: &[u64], at: usize| -> Vec<u64> {
+        let mut up = v.to_vec();
+        up[at] += 1;
+        up[at + 1..].iter_mut().for_each(|x| *x = 0);
+        up
+    };
+    let one = |token: &str| -> Option<bool> {
+        let (op, rest) = ["~=", ">=", "<=", "==", "!=", ">", "<", "=", "^", "~"].into_iter().find_map(|op| token.strip_prefix(op).map(|r| (op, r))).unwrap_or(("", token));
+        if matches!(rest, "*" | "x" | "X" | "") {
+            return Some(true);
+        }
+        let (v, given) = parse(rest)?;
+        Some(match op {
+            ">=" => have >= v,
+            ">" => have > v,
+            "<=" => have <= v,
+            "<" => have < v,
+            "!=" => have != v,
+            "^" => {
+                let at = v.iter().position(|&x| x != 0).unwrap_or(given.saturating_sub(1)).min(given.saturating_sub(1));
+                have >= v && have < bump(&v, at)
+            }
+            "~" => have >= v && have < bump(&v, if given > 1 { 1 } else { 0 }),
+            "~=" => have >= v && have < bump(&v, given.saturating_sub(2)),
+            // „20”, „20.19” i „20.x” to wszystkie wersje z tym początkiem
+            _ => have >= v && (given == 3 || have < bump(&v, given - 1)),
+        })
+    };
+    let mut any = false;
+    for alternative in range.split("||") {
+        // „>= 3.10” ze spacją sklejamy z liczbą
+        let mut tokens: Vec<String> = Vec::new();
+        for word in alternative.split([' ', ',']).filter(|w| !w.is_empty()) {
+            match tokens.last_mut() {
+                Some(last) if last.chars().all(|c| "<>=!~^".contains(c)) => last.push_str(word),
+                _ => tokens.push(word.to_string()),
+            }
+        }
+        if tokens.iter().any(|t| t == "-") {
+            return None;
+        }
+        let mut all = true;
+        for token in &tokens {
+            all &= one(token)?;
+        }
+        any |= all;
+    }
+    Some(any)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_version_ranges() {
+        use super::satisfies;
+        let vite = "^20.19.0 || >=22.12.0";
+        assert_eq!(satisfies("18.20.4", vite), Some(false));
+        assert_eq!(satisfies("20.18.0", vite), Some(false));
+        assert_eq!(satisfies("20.19.1", vite), Some(true));
+        assert_eq!(satisfies("22.11.0", vite), Some(false));
+        assert_eq!(satisfies("24.1.0", vite), Some(true));
+        assert_eq!(satisfies("20.5.0", ">=18"), Some(true));
+        assert_eq!(satisfies("16.0.0", "18.x || >=20"), Some(false));
+        assert_eq!(satisfies("18.3.0", "18.x || >=20"), Some(true));
+        assert_eq!(satisfies("21.0.0", "^20"), Some(false));
+        assert_eq!(satisfies("0.3.0", "^0.2.3"), Some(false));
+        assert_eq!(satisfies("3.9.7", ">=3.10"), Some(false));
+        assert_eq!(satisfies("3.12.1", ">= 3.10, <4"), Some(true));
+        assert_eq!(satisfies("3.11.0", "~=3.10"), Some(true));
+        assert_eq!(satisfies("3.11.0", "~=3.10.2"), Some(false));
+        assert_eq!(satisfies("3.10.4", "==3.10.*"), Some(true));
+        assert_eq!(satisfies("22.0.0", "*"), Some(true));
+        assert_eq!(satisfies("22.0.0", "1.0.0 - 2.0.0"), None);
+        assert_eq!(satisfies("22.0.0", "lts"), None);
+    }
+
+    /// Prawdziwy Node z PATH i wymaganie z biblioteki w node_modules.
+    #[test]
+    fn finds_a_node_too_old_for_a_library() {
+        let dir = std::env::temp_dir().join(format!("koordo-old-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("node_modules/future")).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"dependencies":{"future":"1.0.0"}}"#).unwrap();
+        std::fs::write(dir.join("node_modules/future/package.json"), r#"{"engines":{"node":">=999"}}"#).unwrap();
+        let found = super::outdated(&dir);
+        std::fs::write(dir.join("node_modules/future/package.json"), r#"{"engines":{"node":">=1"}}"#).unwrap();
+        let fine = super::outdated(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found[0]["by"], "future", "{found:?}");
+        assert!(fine.is_empty(), "{fine:?}");
+    }
+
     use super::*;
 
     #[test]

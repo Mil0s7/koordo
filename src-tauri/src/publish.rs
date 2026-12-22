@@ -374,11 +374,19 @@ pub fn publish(site: Site, folder: &Path, name: &str, private: bool, message: &s
     if let Some(bad) = staged.lines().chain(history.lines()).find(|path| forbidden(path) || crate::memory::local_document(folder, path)) {
         return Err(format!("{}: {bad}", tr("A private file is already staged or committed", "Prywatny plik jest już dodany albo w historii", "Ya hay un archivo privado preparado o con commit")));
     }
+    let address = format!("{id}{}{login}@users.noreply.{domain}", if site == Site::Github { '+' } else { '-' });
+    let (user, email) = (format!("user.name={login}"), format!("user.email={address}"));
     if !staged.is_empty() {
-        let user = format!("user.name={login}");
-        let email = format!("user.email={id}{}{login}@users.noreply.{domain}", if site == Site::Github { '+' } else { '-' });
         let message = if message.trim().is_empty() { "Update" } else { message.trim() };
         git(folder, &["-c", &user, "-c", &email, "commit", "-q", "-m", message])?;
+    }
+    // Vercel blokuje wdrożenie, gdy autor ostatniego commita nie jest kontem na GitHubie, a commity agentów mają adres donikąd.
+    // Od teraz agenci podpisują się adresem noreply tego konta, a ostatni niewysłany commit dostaje go przed wysyłką.
+    let _ = git(folder, &["config", "--local", "koordo.name", login.as_str()]);
+    let _ = git(folder, &["config", "--local", "koordo.email", &address]);
+    let unpushed = git(folder, &["rev-list", "-1", "HEAD", "--not", "--remotes"]).is_ok_and(|out| !out.trim().is_empty());
+    if unpushed && git(folder, &["log", "-1", "--format=%ae"]).is_ok_and(|author| author.trim() == crate::worktree::EMAIL) {
+        git(folder, &["-c", &user, "-c", &email, "commit", "--amend", "--no-edit", "--reset-author", "--no-verify", "-q"])?;
     }
     git(folder, &["rev-parse", "--verify", "-q", "HEAD"]).map_err(|_| tr("There is nothing to send.", "Nie ma czego wysłać.", "No hay nada que enviar.").to_string())?;
     let repo = match existing {

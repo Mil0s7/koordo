@@ -54,7 +54,8 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           setTimeout(close, 4000);
         }
       })
-      .catch((e) => (setError(String(e)), setBroke(step)))
+      // np. projekt założył się, ale połączenie nie wyszło: odświeżona lista pokazuje go do wybrania
+      .catch((e) => (setError(String(e)), setBroke(step), void read().catch(() => {})))
       .finally(() => setDoing(''));
   };
   // zamknięta karta kończy czekające CLI
