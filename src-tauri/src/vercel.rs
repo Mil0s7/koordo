@@ -39,7 +39,7 @@ pub fn refresh(folder: &Path) -> Option<String> {
 }
 
 /// Numer projektu z `.vercel/project.json`; trafia do adresu API, więc tylko bezpieczne znaki.
-fn project_id(folder: &Path) -> Option<String> {
+pub(crate) fn project_id(folder: &Path) -> Option<String> {
     let link: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join(".vercel/project.json")).ok()?).ok()?;
     link["projectId"].as_str().filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).map(String::from)
 }
@@ -53,7 +53,7 @@ fn live(folder: &Path) -> bool {
     project_id(folder).is_some_and(|id| has_deployment(&cli(folder, &["api", &format!("/v6/deployments?projectId={id}&target=production&state=READY&limit=1")], 60).output))
 }
 
-fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
+pub(crate) fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
     let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
     let mut all = vec!["--yes", "vercel"];
     all.extend(args);
@@ -85,7 +85,10 @@ pub fn login(folder: &Path, open: impl Fn(String)) -> Result<(), String> {
 pub fn connect_git(folder: &Path) -> Result<(), String> {
     let result = cli(folder, &["git", "connect", "--yes"], 120);
     // repozytorium już podpięte do projektu: CLI kończy się błędem, choć to właśnie to, o co prosimy; sprawdzamy w API, nie po treści błędu
-    (result.ok || git_linked(folder)).then_some(()).ok_or(result.output)
+    (result.ok || git_linked(folder)).then_some(()).ok_or(result.output)?;
+    // budowanie z GitHuba nie ma plików .env, więc publiczne klucze muszą być w ustawieniach projektu
+    crate::hostenv::sync_public(crate::hostenv::Host::Vercel, folder);
+    Ok(())
 }
 
 /// Czy projekt na Vercelu ma już podpięte repozytorium.
@@ -126,7 +129,13 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
         let why = tr("Not deployed, a check fails", "Nie wdrażam, nie przechodzi sprawdzenie", "No desplegado, una comprobación falla");
         return Ok(Deploy { ok: false, url: None, log: format!("{why}: {}\n{}", failed.name, failed.output) });
     }
-    let result = cli(folder, &["deploy", "--prod", "--yes"], 600);
+    // projekt już jest: publiczne klucze z .env trafiają do ustawień przed budowaniem (Vercel CLI pomija .env.local)
+    let before = crate::hostenv::sync_public(crate::hostenv::Host::Vercel, folder);
+    let mut result = cli(folder, &["deploy", "--prod", "--yes"], 600);
+    // pierwsze wdrożenie dopiero zakłada projekt, więc klucze dochodzą po nim i strona buduje się jeszcze raz
+    if result.ok && before == 0 && crate::hostenv::sync_public(crate::hostenv::Host::Vercel, folder) > 0 {
+        result = cli(folder, &["deploy", "--prod", "--yes"], 600);
+    }
     let url = urls(&result.output).into_iter().next().filter(|_| result.ok);
     // gdy nie da się ustalić domeny, zostaje adres wdrożenia (może wymagać logowania)
     let url = url.map(|one| domain(folder).unwrap_or(one));

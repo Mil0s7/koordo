@@ -8,6 +8,7 @@ import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
+import { HostSecrets } from './HostSecrets.tsx';
 import { Mark } from './Mark.tsx';
 
 type Deploy = { ok: boolean; url: string | null; log: string };
@@ -122,6 +123,7 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
             </Row>
           ))}
 
+          {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="netlify" title="Netlify" folder={folder} />}
           {loadError && <pre>{loadError}</pre>}
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}

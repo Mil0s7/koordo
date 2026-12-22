@@ -7,6 +7,7 @@ import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { McpLogin } from './McpLogin.tsx';
+import { HostSecrets } from './HostSecrets.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
@@ -166,6 +167,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
                 </button>
               </Row>
             ))}
+          {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="vercel" title="Vercel" folder={folder} />}
           {loggedIn && chosen && <McpLogin service="vercel" folder={folder} />}
           {/* najczęstsza przyczyna: aplikacja Vercela na GitHubie nie widzi tego (zwykle prywatnego) repozytorium */}
           {failed?.step === 'connect' && (

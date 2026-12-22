@@ -22,7 +22,7 @@ pub fn configured(folder: &Path) -> bool {
     folder.join(".netlify/state.json").is_file() || folder.join("netlify.toml").is_file()
 }
 
-fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
+pub(crate) fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
     let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
     let mut all = vec!["--yes", "netlify-cli"];
     all.extend(args);
@@ -105,6 +105,10 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     }
     let result = cli(folder, &args, 900);
     let url = address(&result.output).filter(|_| result.ok);
+    if url.is_some() {
+        // budowanie u Ciebie widzi .env, ale funkcje i budowanie na Netlify już nie
+        crate::hostenv::sync_public(crate::hostenv::Host::Netlify, folder);
+    }
     if let Some(url) = &url {
         let mut all = sites();
         all.insert(folder.to_string_lossy().into_owned(), url.clone());

@@ -155,7 +155,7 @@ fn address(output: &str) -> Option<String> {
 }
 
 /// Zmienne z plików `.env*` projektu (późniejszy plik wygrywa), tylko z niepustą wartością.
-fn local_env(dir: &Path) -> std::collections::BTreeMap<String, String> {
+pub(crate) fn local_env(dir: &Path) -> std::collections::BTreeMap<String, String> {
     let mut vars = std::collections::BTreeMap::new();
     for file in [".env", ".env.local", ".env.production", ".env.production.local"] {
         for line in std::fs::read_to_string(dir.join(file)).unwrap_or_default().lines() {
@@ -169,7 +169,13 @@ fn local_env(dir: &Path) -> std::collections::BTreeMap<String, String> {
     vars
 }
 
-fn is_public(name: &str) -> bool {
+/// Prywatna zmienna, która jest sekretem: nie publiczna, nie ustawienie narzędzi ani serwera.
+/// ponytail: lista przedrostków na oko; dopisać, gdy jakiś projekt wyśle coś, co nie jest sekretem
+pub(crate) fn is_secret(name: &str) -> bool {
+    !is_public(name) && !["NEXT_", "CLOUDFLARE_", "WRANGLER_", "NODE_", "VERCEL", "SENTRY_", "NETLIFY"].iter().any(|p| name.starts_with(p)) && !["PORT", "CI", "HOST"].contains(&name)
+}
+
+pub(crate) fn is_public(name: &str) -> bool {
     ["NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_", "NUXT_PUBLIC_"].iter().any(|p| name.starts_with(p))
 }
 
@@ -200,7 +206,7 @@ pub fn secret_names(folder: &Path) -> Vec<String> {
     let config = CONFIGS.iter().find_map(|file| std::fs::read_to_string(dir.join(file)).ok()).unwrap_or_default();
     let local: Vec<String> = local_env(&dir)
         .into_keys()
-        .filter(|n| !is_public(n) && !["NEXT_", "CLOUDFLARE_", "WRANGLER_", "NODE_", "VERCEL", "SENTRY_"].iter().any(|p| n.starts_with(p)) && !["PORT", "CI", "HOST"].contains(&n.as_str()) && !config.contains(&format!("\"{n}\"")))
+        .filter(|n| is_secret(n) && !config.contains(&format!("\"{n}\"")))
         .collect();
     if local.is_empty() {
         return local;
