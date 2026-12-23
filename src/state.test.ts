@@ -299,7 +299,7 @@ test('reply is sorted into channels', () => {
   let state = s.applyEvent(running(), { run: 1, kind: 'text', data: answer }, 5000);
   const [project] = state.projects;
   assert.deepEqual(project.notes.map((n) => [n.kind, n.text, n.by]), [['idea', 'motyw', 'Claude'], ['task', 'dodać przycisk', 'Claude'], ['decision', 'Kolor?', 'Claude']]);
-  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.\n\n❓ Kolor? (czarny / szary)', '#pomysły: 1 · #budowa: 1 · #decyzje: 1']);
+  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.\n\n❓ Kolor? (czarny / szary)', 'pomysły: 1 · budowa: 1 · decyzje: 1']);
   state = s.applyEvent(state, { run: 1, kind: 'text', data: answer }, 6000);
   assert.equal(state.projects[0].notes.length, 3, 'bez powtórek');
   assert.equal(s.sortOut('```koordo\nzepsute\n```', 'x', 0).text, '```koordo\nzepsute\n```');
@@ -409,6 +409,9 @@ test('prośba o włączenie projektu nie idzie do agenta', () => {
 test('agent dostaje ścieżki obrazów', () => {
   assert.equal(s.withImages('co tu widać', []), 'co tu widać');
   assert.match(s.withImages('', ['C:/p/.koordo/obrazy/1.png']), /^Załączone obrazy[^\n]*\nC:\/p\/\.koordo\/obrazy\/1\.png$/);
+  // plik z „+” idzie osobno: to nie obraz do obejrzenia
+  assert.equal(s.withImages('co to', ['C:\\p\\.koordo\\files\\17-umowa.pdf']), 'co to\n\nZałączone pliki, przeczytaj je przed odpowiedzią:\nC:\\p\\.koordo\\files\\17-umowa.pdf');
+  assert.match(s.withImages('co to', ['C:/p/.koordo/files/17-a.png', 'C:/p/.koordo/obrazy/1.png']), /obrazy, .*\n.*1\.png\n\n.*pliki, .*\n.*17-a\.png$/);
 });
 
 test('dowodzący z programistą nie pisze sam', () => {
@@ -1172,6 +1175,7 @@ test('powiadomienia: co czeka na Ciebie i czy zespół jeszcze pracuje', () => {
   assert.equal(s.look({ ...idle, chats: { Claude: { run: 1, steps: [], started: 0 } } }).busy, true);
   const asked = { ...idle, asking: { to: 'Claude' } as s.Order, notes: [{ id: 'd', kind: 'decision' as const, text: 'Który?' } as s.Note] };
   assert.equal(s.look(asked).waiting, 2);
+  assert.deepEqual(s.waitingFor({ ...asked, notes: [...asked.notes, { id: 'e', kind: 'decision', text: 'Stare', answer: 'tak' } as s.Note] }), ['Wybierz, jak sprawdzić zmianę', 'Który?']);
 });
 
 test('hiszpański: role i prośby o usługę są rozpoznawane', () => {
@@ -1326,10 +1330,10 @@ test('zadanie, które utknęło na gałęzi, scala się jednym kliknięciem, ale
   assert.equal(s.mergeNow(now, 'koordo/zrob-menu'), now, 'scalanie już trwa');
 });
 
-test('kolejna rozmowa projektu: własny folder, nazwa z numerem i praca oddana projektowi', () => {
+test('kolejna rozmowa projektu: własny folder i praca oddana projektowi', () => {
   const main = 'C:\\x\\sklep';
   const two = `${main}\\.koordo\\chats\\2`;
-  assert.deepEqual([s.mainOf(two), s.mainOf(main), s.folderName(two), s.folderName(main)], [main, main, 'sklep · 2', 'sklep']);
+  assert.deepEqual([s.mainOf(two), s.mainOf(main), s.folderName(two), s.folderName(main)], [main, main, 'sklep', 'sklep']);
   const config: s.Config = { folder: main, roles: [], agents: [{ name: 'Claude', tool: 'claude', model: '', effort: '', role: '' }], mcp: ['supabase'] };
   let state = s.addChat({ projects: [s.newProject({ ...config, folder: 'C:\\x\\inny' }), s.newProject(config)], current: 1 }, main, two, 0);
   assert.deepEqual([state.current, state.projects[2].config], [2, { ...config, folder: two }]);
@@ -1389,6 +1393,55 @@ test('dragging a chat swaps two windows and leaves other projects alone', () => 
   assert.deepEqual(order, ['b2', 'b', 'a3', 'a2', 'a']);
   assert.deepEqual(s.placeChats(order, [...chats, 'a4']), ['a3', 'a2', 'a', 'a4']);
   assert.deepEqual(s.placeChats(s.swapChats(order, chats, 'a3', 'a'), chats), chats);
+});
+
+test('a chat is named after its first real message until it gets its own name', () => {
+  const agents = ['Claude', 'Claude 2'].map((name): s.Agent => ({ name, tool: 'claude', model: '', effort: '', role: '' }));
+  const chat = s.newProject({ folder: 'C:\\x\\sklep\\.koordo\\chats\\2', roles: [], agents, mcp: [] });
+  const write = (p: s.Project, text: string) => s.say(p, s.ME, '', text, 0);
+  const empty = s.chatTitle(chat);
+  assert.equal(s.chatTitle(write(chat, '@Claude hej')), empty);
+  let named = write(write(chat, '@Claude hej'), '@Claude 2 dodaj podstronę z cennikiem');
+  assert.equal(s.chatTitle(named), 'Dodaj podstronę z cennikiem');
+  assert.equal(s.fullName(named), 'sklep · Dodaj podstronę z cennikiem');
+  named = write(named, '@Claude a teraz stopka');
+  assert.equal(s.chatTitle(named), 'Dodaj podstronę z cennikiem');
+  assert.equal(s.topicOf('popraw proszę formularz kontaktowy, bo nie wysyła wiadomości', agents), 'Popraw proszę formularz kontaktowy…');
+  const own = s.renameChat(named, '  Cennik ');
+  assert.equal(s.chatTitle(own), 'Cennik');
+  assert.equal(s.chatTitle(s.renameChat(own, ' ')), 'Dodaj podstronę z cennikiem');
+  assert.deepEqual([s.chatTitle(s.clearChat(own)), s.chatTitle(s.clearChat(named))], ['Cennik', empty]);
+  // zapis i starsza historia bez nazw
+  const { [chat.config.folder]: saved } = s.remember({}, [own]);
+  assert.equal(s.chatTitle(s.restore(chat, saved)), 'Cennik');
+  assert.equal(s.chatTitle(s.restore(chat, { ...saved, title: undefined, topic: undefined })), 'Dodaj podstronę z cennikiem');
+});
+
+test('the commit grid starts on a Monday, ends today and shades days by the busiest one', () => {
+  const days = s.commitDays(['2026-12-23', '2026-12-21', ...Array(4).fill('2026-12-22'), '2020-01-01'], '2026-12-23');
+  assert.deepEqual([days[0].day, days.length, new Date(days[0].day).getUTCDay()], ['2025-12-22', 367, 1]);
+  assert.deepEqual(days.slice(-3).map((d) => [d.day, d.count, d.level]), [['2026-12-21', 1, 1], ['2026-12-22', 4, 4], ['2026-12-23', 1, 1]]);
+  assert.ok(s.commitDays(['2020-01-01'], '2026-12-27').every((d) => d.level === 0));
+  assert.equal(s.commitDays(['2020-01-01'], '2026-12-27').length % 7, 0, 'niedziela domyka tydzień');
+  // młody projekt: 12 tygodni, a potem tabelka rośnie od tygodnia pierwszego commita
+  assert.equal(s.commitDays(['2026-12-20'], '2026-12-23')[0].day, '2026-09-28');
+  assert.equal(s.commitDays(['2026-06-03', '2026-12-20'], '2026-12-23')[0].day, '2026-06-01');
+  assert.equal(s.commitDays(['2026-06-01'], '2026-12-23')[0].day, '2026-06-01');
+});
+
+test('the rounded bottom left corner belongs to one chat in every layout', () => {
+  const corner = (layout: s.Layout, count: number) => Array.from({ length: count }, (_, i) => i).filter((i) => s.arrange(layout, count).pane(i).includes('bottom-left'));
+  assert.deepEqual([corner('auto', 1), corner('cols', 3), corner('main', 4), corner('rows', 3), corner('grid', 3), corner('grid', 4)], [[0], [0], [0], [2], [2], [2]]);
+});
+
+test('dragging an edge resizes only the two chats beside it', () => {
+  assert.deepEqual(s.evenSizes('auto', 3), { cols: [1, 1], rows: [1, 1] });
+  assert.deepEqual(s.evenSizes('main', 4), { cols: [2, 1], rows: [1, 1, 1] });
+  assert.deepEqual(s.evenSizes('grid', 3), { cols: [1, 1], rows: [1, 1] });
+  assert.deepEqual([s.evenSizes('main', 1), s.evenSizes('rows', 2)], [{ cols: [1], rows: [1] }, { cols: [1], rows: [1, 1] }]);
+  assert.deepEqual(s.slide([1, 1, 2], 0, 0.375, 0.1), [1.5, 0.5, 2]);
+  assert.deepEqual(s.slide([1, 1, 2], 1, 0, 0.125), [1, 0.5, 2.5]);
+  assert.deepEqual(s.slide([1, 1], 0, 0.9, 0.8), [1, 1], 'za ciasno na minimum: po połowie');
 });
 
 test('typos in the request or in 21st.dev still open the card', () => {

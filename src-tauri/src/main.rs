@@ -930,6 +930,11 @@ fn git_prepare(folder: PathBuf, create: bool) -> Result<bool, String> {
 }
 
 #[tauri::command(async)]
+fn commits(folder: PathBuf) -> Vec<(String, String)> {
+    worktree::commits(&folder)
+}
+
+#[tauri::command(async)]
 fn chat_open(folder: PathBuf) -> Result<PathBuf, String> {
     worktree::chat_open(&folder)
 }
@@ -1088,6 +1093,14 @@ mod tests {
         let path = super::save_image(dir.clone(), "png".into(), vec![1, 2]).unwrap();
         assert_eq!(super::read_image(path), Some(vec![1, 2]));
         assert!(super::save_image(dir.clone(), "exe".into(), vec![1]).is_err());
+        // pliki z „+”: obraz tam, gdzie wklejone, reszta pod własną nazwą
+        for name in ["Umowa 1.pdf", "Foto.JPEG"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let pdf = super::attach(&dir, &dir.join("Umowa 1.pdf")).unwrap();
+        assert!(pdf.parent().unwrap().ends_with(".koordo/files") && pdf.to_string_lossy().ends_with("-Umowa 1.pdf") && pdf.is_file());
+        assert_eq!(super::read_image(super::attach(&dir, &dir.join("Foto.JPEG")).unwrap()), Some(b"x".to_vec()));
+        assert!(super::attach(&dir, &dir.join("brak.pdf")).is_err());
         std::fs::write(dir.join("sekret.png"), "x").unwrap();
         assert_eq!(super::read_image(dir.join("sekret.png")), None);
         assert_eq!(super::read_image(dir.join(".koordo/obrazy/../../sekret.png")), None);
@@ -1184,6 +1197,38 @@ fn save_image(folder: PathBuf, ext: String, bytes: Vec<u8>) -> Result<PathBuf, S
         .and_then(|()| std::fs::write(&path, bytes))
         .map_err(|e| format!("{}: {e}", engine::tr("Could not save the image", "Nie udało się zapisać obrazu", "No se pudo guardar la imagen")))?;
     Ok(path)
+}
+
+/// Kopiuje wybrany plik do projektu, bo tylko tam wszystkie narzędzia mogą czytać. Obraz idzie tam, gdzie wklejone, więc ma miniaturę.
+fn attach(folder: &Path, file: &Path) -> Result<PathBuf, String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let failed = |e: std::io::Error| format!("{} {name}: {e}", engine::tr("Could not attach", "Nie udało się dołączyć", "No se pudo adjuntar"));
+    let size = file.metadata().map_err(failed)?.len();
+    let ext = file.extension().unwrap_or_default().to_string_lossy().to_lowercase().replace("jpeg", "jpg");
+    if IMAGES.contains(&ext.as_str()) && size <= 10_000_000 {
+        return save_image(folder.into(), ext, std::fs::read(file).map_err(failed)?);
+    }
+    if size > 50_000_000 {
+        return Err(format!("{name}: {}", engine::tr("files can have up to 50 MB.", "pliki mogą mieć do 50 MB.", "los archivos pueden tener hasta 50 MB.")));
+    }
+    let own = folder.join(".koordo");
+    let time = std::time::UNIX_EPOCH.elapsed().map_err(|e| e.to_string())?.as_micros();
+    let path = own.join("files").join(format!("{time}-{name}"));
+    std::fs::create_dir_all(own.join("files"))
+        // załączniki z czatu nie mają trafiać do repozytorium
+        .and_then(|()| std::fs::write(own.join(".gitignore"), "*\n"))
+        .and_then(|()| std::fs::copy(file, &path))
+        .map_err(failed)?;
+    Ok(path)
+}
+
+/// Pliki z „+” w czacie: ścieżki kopii i pierwszy błąd, jeśli któregoś nie dało się dołączyć.
+#[tauri::command(async)]
+fn pick_files(window: tauri::WebviewWindow, folder: PathBuf) -> (Vec<PathBuf>, Option<String>) {
+    let title = engine::tr("Add files to the message", "Dodaj pliki do wiadomości", "Añadir archivos al mensaje");
+    let picked = rfd::FileDialog::new().set_title(title).set_parent(&window).pick_files().unwrap_or_default();
+    let (done, failed): (Vec<_>, Vec<_>) = picked.iter().map(|file| attach(&folder, file)).partition(Result::is_ok);
+    (done.into_iter().flatten().collect(), failed.into_iter().find_map(Result::err))
 }
 
 /// Okno czyta tylko obrazy zapisane przez `save_image`.
@@ -1299,11 +1344,13 @@ fn stop(runs: State<Runs>, ids: Vec<u64>) {
     }
 }
 
-/// `parent`: wybierasz miejsce na nowy projekt, a nie sam projekt.
+/// `parent`: wybierasz miejsce na nowy projekt, a nie sam projekt; `share`: folder, który pokazujesz agentowi.
 #[tauri::command(async)]
-fn pick_folder(window: tauri::WebviewWindow, parent: Option<bool>) -> Option<PathBuf> {
+fn pick_folder(window: tauri::WebviewWindow, parent: Option<bool>, share: Option<bool>) -> Option<PathBuf> {
     let title = if parent == Some(true) {
         engine::tr("Where should the new project go?", "Gdzie założyć nowy projekt?", "¿Dónde crear el proyecto nuevo?")
+    } else if share == Some(true) {
+        engine::tr("Pick a folder to share with the agent", "Wybierz folder dla agenta", "Elige una carpeta para el agente")
     } else {
         engine::tr("Pick a project folder", "Wybierz folder projektu", "Elige la carpeta de un proyecto")
     };
@@ -1480,7 +1527,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, spending, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, spending, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

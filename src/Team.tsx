@@ -67,6 +67,8 @@ export function effortItems(accounts: s.Accounts, agent: s.Agent, pick: (effort:
 type Props = {
   /** nazwa rozmowy, gdy obok siebie jest ich kilka */
   chat?: string;
+  /** szerokość ustawiona przeciąganiem */
+  width?: number;
   project: s.Project;
   accounts: s.Accounts;
   change: (c: s.Config) => void;
@@ -79,7 +81,7 @@ type Props = {
   toggleServer: (running: boolean) => void;
 };
 
-export function Team({ chat, project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
+export function Team({ chat, width, project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
   const { config } = project;
   // menu zostaje otwarte po wyborze, więc jego pozycje czytają stan bieżący, a nie z chwili otwarcia
   const live = useRef({ project, accounts, change });
@@ -231,7 +233,7 @@ export function Team({ chat, project, accounts, change, select, openMenu, editRo
   // na telefonie zespołu się nie zmienia
   useEffect(() => void (web || invoke<s.Role[]>('default_roles').then(setStandard, () => {})), []);
   return (
-    <aside className="team">
+    <aside className="team" style={{ width }}>
       <div className="header">
         <span>{t('Team', 'Zespół', 'Equipo')}</span>
         {chat && <small>{chat}</small>}

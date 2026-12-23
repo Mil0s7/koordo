@@ -1874,7 +1874,7 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
 
 /// Jak odkładać rzeczy na kanały; blok czyta `sortOut` w state.ts.
 const CHANNELS_EN: &str = r#"
-The app has the channels #ideas, #build and #decisions. When the conversation brings up something new to put aside, end your answer with this block (leave out empty lists):
+The app has the channels ideas, build and decisions. When the conversation brings up something new to put aside, end your answer with this block (leave out empty lists):
 ```koordo
 {"pomysly":["a loose suggestion"],"zadania":["what the user asks for and you have not done yet"],"decyzje":[{"pytanie":"what you need the user to answer","opcje":["A","B"]}]}
 ```
@@ -1921,7 +1921,7 @@ Zawsze gdy zmieniłeś pliki, dodaj w bloku opis commita: {"commit": "..."}. Zaw
 Commit i scalenie gałęzi zadania (koordo/...) robi sam program, po sprawdzeniach i recenzji. Nie rób tego sam, nie proś o zapis do .git i nie odsyłaj z tym użytkownika do terminala. Gdy zadanie zostanie na swojej gałęzi, użytkownik scala je przyciskiem „Scal” nad polem pisania."#;
 
 const CHANNELS_PL: &str = r#"
-Program ma kanały #pomysły, #budowa i #decyzje. Gdy z rozmowy wynika coś nowego do odłożenia, zakończ odpowiedź takim blokiem (puste listy pomiń):
+Program ma kanały pomysły, budowa i decyzje. Gdy z rozmowy wynika coś nowego do odłożenia, zakończ odpowiedź takim blokiem (puste listy pomiń):
 ```koordo
 {"pomysly":["luźna propozycja"],"zadania":["to, o co prosi użytkownik, a czego jeszcze nie zrobiłeś"],"decyzje":[{"pytanie":"na co potrzebujesz jego odpowiedzi","opcje":["A","B"]}]}
 ```
@@ -1935,7 +1935,7 @@ Gdy użytkownik chce włączyć, uruchomić albo zobaczyć projekt lub stronę, 
 ```"#;
 
 const CHANNELS_ES: &str = r#"
-La app tiene los canales #ideas, #desarrollo y #decisiones. Cuando de la conversación salga algo nuevo que apartar, termina tu respuesta con este bloque (omite las listas vacías):
+La app tiene los canales ideas, desarrollo y decisiones. Cuando de la conversación salga algo nuevo que apartar, termina tu respuesta con este bloque (omite las listas vacías):
 ```koordo
 {"pomysly":["una propuesta suelta"],"zadania":["lo que pide el usuario y aún no has hecho"],"decyzje":[{"pytanie":"qué necesitas que responda el usuario","opcje":["A","B"]}]}
 ```
