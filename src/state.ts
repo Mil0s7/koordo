@@ -387,11 +387,68 @@ export const chatsOf = (projects: Project[], folder: string) =>
 /** Ile rozmów mieści się obok siebie. */
 export const MAX_CHATS = 4;
 
-/** Nowa rozmowa: ten sam zespół i zgody, ale czysta historia i własna kopia plików. */
+/** Układ rozmów obok siebie; `auto` dobiera go do ich liczby. */
+export const LAYOUTS = ['auto', 'rows', 'cols', 'grid', 'main'] as const;
+export type Layout = (typeof LAYOUTS)[number];
+/** Rozmowy w kolejności ustawionej przeciąganiem; nieprzestawiane zostają na końcu, po numerach. */
+export const placeChats = (order: string[], chats: string[]) => {
+  const rank = (dir: string) => (order.includes(dir) ? order.indexOf(dir) : order.length);
+  return [...chats].sort((a, b) => rank(a) - rank(b));
+};
+/** Zamienia miejscami dwie rozmowy projektu; kolejność w innych projektach zostaje. */
+export const swapChats = (order: string[], chats: string[], a: string, b: string) => [
+  ...order.filter((dir) => !chats.includes(dir)),
+  ...placeChats(order, chats).map((dir) => (dir === a ? b : dir === b ? a : dir)),
+];
+/** Klasy siatki i miejsca okien: które jest pierwsze i ostatnie, które dotyka lewej krawędzi, a które prawego górnego rogu z przyciskami. */
+export function arrange(layout: Layout, count: number) {
+  const shape = layout !== 'auto' ? layout : count < 3 ? 'cols' : count === 3 ? 'main' : 'grid';
+  const corner = shape === 'rows' || count < 2 ? 0 : shape === 'cols' ? count - 1 : 1;
+  const left = (i: number) => i === 0 || shape === 'rows' || (shape === 'grid' && i % 2 === 0);
+  return { grid: `${shape}${layout === 'auto' ? ' auto' : ''}`, pane: (i: number) => `${i === 0 ? ' first' : ''}${i === count - 1 ? ' last' : ''}${left(i) ? ' at-left' : ''}${i === corner ? ' top-right' : ''}` };
+}
+
+/** Tablice, pamięć i włączone MCP są wspólne; `pending` zostaje, bo to zadanie czekające na scalenie w tej jednej rozmowie. */
+const shareWith = (chat: Project, from: Project): Project => ({
+  ...chat,
+  notes: from.notes,
+  memory: from.memory && { ...from.memory, pending: chat.memory?.pending },
+  config: { ...chat.config, mcp: from.config.mcp },
+});
+
+/** Po każdej zmianie: to, co wspólne, trafia z rozmowy, w której się zmieniło, do pozostałych rozmów projektu. */
+export function shared(before: State | undefined, after: State | undefined): State | undefined {
+  if (!before || !after || before.projects === after.projects) return after;
+  const old = new Map(before.projects.map((p) => [p.config.folder, p]));
+  let projects = after.projects;
+  for (const p of after.projects) {
+    const { folder } = p.config;
+    const was = old.get(folder);
+    if (!was || (was.notes === p.notes && was.memory === p.memory && was.config.mcp === p.config.mcp)) continue;
+    projects = projects.map((x) => (x.config.folder === folder || mainOf(x.config.folder) !== mainOf(folder) ? x : shareWith(x, p)));
+  }
+  return projects === after.projects ? after : { ...after, projects };
+}
+
+/** Po wczytaniu: rozmowy sprzed wspólnych tablic oddają projektowi swoje wpisy i dostają jego resztę. */
+export function joined(projects: Project[]): Project[] {
+  const mains = new Map(projects.filter((p) => mainOf(p.config.folder) === p.config.folder).map((main) => {
+    const notes = [...main.notes];
+    for (const n of chatsOf(projects, main.config.folder).flatMap((p) => p.notes))
+      if (!notes.some((x) => x.id === n.id || (x.kind === n.kind && x.text === n.text))) notes.push(n);
+    return [main.config.folder, notes.length === main.notes.length ? main : { ...main, notes }];
+  }));
+  return projects.map((p) => {
+    const main = mains.get(mainOf(p.config.folder));
+    return !main ? p : p.config.folder === main.config.folder ? main : shareWith(p, main);
+  });
+}
+
+/** Nowa rozmowa: ten sam zespół, zgody, tablice i pamięć, ale czysta historia i własna kopia plików. */
 export function addChat(state: State, from: string, folder: string, now: number): State {
   const main = state.projects.find((p) => p.config.folder === mainOf(from));
   if (!main || state.projects.some((p) => p.config.folder === folder)) return state;
-  const chat = say(newProject({ ...main.config, folder }), 'koordo', MUTED, t(
+  const chat = say(shareWith(newProject({ ...main.config, folder }), main), 'koordo', MUTED, t(
     'This chat works on its own copy of the project from the last commit; uncommitted changes are not in it. Finished tasks are merged into the main branch.',
     'Ta rozmowa pracuje na własnej kopii projektu z ostatniego commita; niezacommitowanych zmian w niej nie ma. Skończone zadania trafiają do głównej gałęzi.',
     'Este chat trabaja en su propia copia del proyecto desde el último commit; los cambios sin commit no están en ella. Las tareas terminadas se fusionan en la rama principal.',
@@ -409,12 +466,16 @@ export function handUp(state: State, folder: string): State {
         : p) };
 }
 
+/** Z kim zaczyna się rozmowa: koordynator, a bez niego programista; kolejność na liście zespołu nic nie znaczy. */
+const starter = ({ agents }: Config): string =>
+  (agents.find((a) => isRole(a.role, 'coordinator')) ?? agents.find((a) => isRole(a.role, 'programmer')) ?? agents[0])?.name ?? '';
+
 export const newProject = (config: Config): Project => ({
   config,
   channel: 'general',
   posts: [],
   notes: [],
-  selected: config.agents[0]?.name ?? '',
+  selected: starter(config),
   chats: {},
   queue: [],
 });
@@ -1865,7 +1926,7 @@ export function changeConfig(project: Project, config: Config): Project {
   );
   // po usunięciu zaznaczonego piszesz do pierwszego z zespołu
   const picked = name(project.selected);
-  const selected = config.agents.some((a) => a.name === picked) ? picked : (config.agents[0]?.name ?? '');
+  const selected = config.agents.some((a) => a.name === picked) ? picked : starter(config);
   return {
     ...project,
     config,

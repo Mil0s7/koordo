@@ -17,6 +17,8 @@ const NAMES: Record<string, [string, string]> = { general: ['ogólny', 'general'
 export const channelName = (id: string) => t(id, ...NAMES[id]);
 
 type Props = {
+  /** nazwa kanału z listą do zmiany, wspólna dla wszystkich widoków okna */
+  title: React.ReactNode;
   project: Project;
   channel: string;
   change: (notes: Note[]) => void;
@@ -25,7 +27,7 @@ type Props = {
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
 };
 
-export function Board({ project, channel, change, answer, run, openMenu }: Props) {
+export function Board({ title, project, channel, change, answer, run, openMenu }: Props) {
   const board = BOARDS[channel];
   const all = project.notes.filter((n) => n.kind === board.kind);
   // pomysły i zadania mają stan „zrobione”; decyzje mają własny (odpowiedź)
@@ -68,8 +70,7 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
   return (
     <main>
       <div className="header">
-        <span className="hash">#</span>
-        {channelName(channel)}
+        {title}
         {track && all.length > 0 && (
           <div className="filter">
             {(['all', 'todo', 'done'] as const).map((k) => (

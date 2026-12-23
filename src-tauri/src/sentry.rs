@@ -82,7 +82,7 @@ fn targets(value: &str) -> Vec<(String, String)> {
 
 fn chosen(folder: &Path) -> Vec<(String, String)> {
     let all: Option<std::collections::HashMap<String, String>> = std::fs::read_to_string(CHOICES).ok().and_then(|text| serde_json::from_str(&text).ok());
-    all.and_then(|all| all.get(folder.to_string_lossy().as_ref()).map(|value| targets(value))).unwrap_or_default()
+    all.and_then(|all| all.get(&crate::worktree::key(folder)).map(|value| targets(value))).unwrap_or_default()
 }
 
 pub fn detect(folder: &Path) -> Option<Setup> {
@@ -504,7 +504,7 @@ pub fn choose(folder: &Path, projects: &[String]) -> Result<(), String> {
         return Err(tr("That is not a valid Sentry project.", "To nie jest poprawny projekt Sentry.", "Ese no es un proyecto de Sentry válido.").into());
     }
     let mut all: std::collections::HashMap<String, String> = std::fs::read_to_string(CHOICES).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    all.insert(folder.to_string_lossy().into_owned(), value);
+    all.insert(crate::worktree::key(folder), value);
     std::fs::write(CHOICES, serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| e.to_string())
 }
 

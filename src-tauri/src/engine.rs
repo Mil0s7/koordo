@@ -2010,7 +2010,7 @@ pub fn start(
         mcp::secrets(&mut all);
     }
     // kolejna rozmowa korzysta z logowań projektu, którego jest kopią
-    let owner = crate::worktree::home(folder).unwrap_or(folder);
+    let owner = crate::worktree::owner(folder);
     for service in crate::oauth::ALL {
         if let (true, Some(key)) = (enabled.iter().any(|n| n == service.id), service.token(owner)) {
             mcp::authorize(&mut all, service.id, service.url, &key);

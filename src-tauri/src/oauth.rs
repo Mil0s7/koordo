@@ -317,7 +317,7 @@ impl Service {
     pub fn connected(&self, folder: &Path) -> bool {
         let Ok(_held) = self.held.lock() else { return false };
         let Ok(all) = self.load() else { return false };
-        all.refresh.is_some() && all.folders.contains(folder.to_string_lossy().as_ref())
+        all.refresh.is_some() && all.folders.contains(&crate::worktree::key(folder))
     }
 
     /// Ten projekt korzysta z zalogowanego konta.
@@ -327,7 +327,7 @@ impl Service {
         if all.refresh.is_none() {
             return Err(self.failed(""));
         }
-        all.folders.insert(folder.to_string_lossy().into_owned());
+        all.folders.insert(crate::worktree::key(folder));
         self.store(&all)
     }
 
@@ -335,7 +335,7 @@ impl Service {
     pub fn disconnect(&self, folder: &Path) -> Result<(), String> {
         let _held = self.held.lock().map_err(|e| e.to_string())?;
         let mut all = self.load()?;
-        all.folders.remove(folder.to_string_lossy().as_ref());
+        all.folders.remove(&crate::worktree::key(folder));
         self.store(&all)
     }
 
@@ -361,7 +361,7 @@ impl Service {
     pub fn token(&self, folder: &Path) -> Option<String> {
         let _held = self.held.lock().ok()?;
         let mut all = self.load().ok()?;
-        if !all.folders.contains(folder.to_string_lossy().as_ref()) {
+        if !all.folders.contains(&crate::worktree::key(folder)) {
             return None;
         }
         if all.expires < now() + 600 {
@@ -474,7 +474,7 @@ impl Service {
         if self.one_login {
             all.folders.clear();
         }
-        all.folders.insert(folder.to_string_lossy().into_owned());
+        all.folders.insert(crate::worktree::key(folder));
         self.store(&all)
     }
 

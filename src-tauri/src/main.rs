@@ -354,7 +354,7 @@ fn project_icon(folder: PathBuf) -> Option<(&'static str, Vec<u8>)> {
 /// Czy projekt jest podpięty pod Vercel: nazwa z `.vercel/project.json`, a bez niej pusta. Tylko odczyt plików.
 #[tauri::command]
 fn vercel(folder: PathBuf) -> Option<String> {
-    let link = std::fs::read_to_string(folder.join(".vercel/project.json")).ok();
+    let link = std::fs::read_to_string(worktree::owner(&folder).join(".vercel/project.json")).ok();
     if link.is_none() && !folder.join("vercel.json").is_file() {
         return None;
     }

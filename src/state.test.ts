@@ -1339,9 +1339,56 @@ test('kolejna rozmowa projektu: własny folder, nazwa z numerem i praca oddana p
   const up = s.handUp(state, two);
   assert.deepEqual([up.projects[1].commits, up.projects[1].ready, up.projects[2].commits], [[{ task: 'x', text: 'Add x' }], ['github'], undefined]);
   assert.equal(s.handUp(state, main), state);
+  // tablice, pamięć i MCP są wspólne w obie strony, a obcy projekt zostaje nietknięty
+  const note = (id: string): s.Note => ({ id, kind: 'idea', text: id, by: 'Ty' });
+  const change = (st: s.State, i: number, next: Partial<s.Project>) => s.shared(st, { ...st, projects: st.projects.map((p, n) => (n === i ? { ...p, ...next } : p)) })!;
+  const memory = { enabled: true, links: [] };
+  let both = change(state, 1, { notes: [note('a')], memory, config: { ...config, mcp: ['supabase', 'neon'] } });
+  assert.deepEqual([both.projects[2].notes, both.projects[2].memory?.enabled, both.projects[2].config.mcp, both.projects[2].config.folder], [[note('a')], true, ['supabase', 'neon'], two]);
+  both = change(both, 2, { notes: [note('a'), note('b')], memory: { ...memory, pending: ['b'] } });
+  assert.deepEqual([both.projects[1].notes.length, both.projects[1].memory?.pending, both.projects[2].memory?.pending, both.projects[0].notes], [2, undefined, ['b'], []]);
+  both = change(both, 1, { notes: [note('b')] });
+  assert.deepEqual([both.projects[2].notes, both.projects[2].memory?.pending], [[note('b')], ['b']]);
+  assert.deepEqual(s.addChat(both, main, two.replace(/2$/, '3'), 0).projects[3].notes, [note('b')]);
+  const [, back, chat] = s.joined([both.projects[0], { ...both.projects[1], notes: [note('a')] }, { ...both.projects[2], notes: [note('a'), note('c')], memory: undefined }]);
+  assert.deepEqual([back.notes, chat.notes, chat.memory?.enabled], [[note('a'), note('c')], [note('a'), note('c')], true]);
   // zamknięta rozmowa oddaje miejsce projektowi, a usunięty projekt zabiera swoje rozmowy
   assert.deepEqual([s.removeProject(state, 2).current, s.removeProject(state, 2).projects.length], [1, 2]);
   assert.deepEqual([s.removeProject(state, 1).current, s.removeProject(state, 1).projects.length], [0, 1]);
+});
+
+test('a new project and a new chat start with the coordinator, not the first agent on the list', () => {
+  const agent = (name: string, role: string): s.Agent => ({ name, tool: 'claude', model: '', effort: '', role });
+  const team = (...agents: s.Agent[]) => s.newProject({ folder: 'C:\\x\\sklep', roles: [], mcp: [], agents });
+  const main = team(agent('Rec', 'Recenzent'), agent('Koder', 'Programista'), agent('Szef', 'Koordynator'));
+  assert.equal(main.selected, 'Szef');
+  assert.equal(s.addChat({ projects: [{ ...main, selected: 'Rec' }], current: 0 }, main.config.folder, 'C:\\x\\sklep\\.koordo\\chats\\2', 0).projects[1].selected, 'Szef');
+  assert.deepEqual([team(agent('Rec', 'Recenzent'), agent('Koder', 'Programista')).selected, team(agent('Rec', 'Recenzent')).selected, team().selected], ['Koder', 'Rec', '']);
+});
+
+test('every layout has one top right corner and knows its left edge', () => {
+  const look = (layout: s.Layout, count: number) => {
+    const { grid, pane } = s.arrange(layout, count);
+    const at = (name: string) => Array.from({ length: count }, (_, i) => i).filter((i) => pane(i).includes(name));
+    return [grid, at('top-right'), at('at-left')];
+  };
+  assert.deepEqual(look('auto', 1), ['cols auto', [0], [0]]);
+  assert.deepEqual(look('auto', 2), ['cols auto', [1], [0]]);
+  assert.deepEqual(look('auto', 3), ['main auto', [1], [0]]);
+  assert.deepEqual(look('auto', 4), ['grid auto', [1], [0, 2]]);
+  assert.deepEqual(look('rows', 3), ['rows', [0], [0, 1, 2]]);
+  assert.deepEqual(look('cols', 4), ['cols', [3], [0]]);
+  assert.deepEqual(look('grid', 3), ['grid', [1], [0, 2]]);
+  assert.deepEqual(look('main', 4), ['main', [1], [0]]);
+});
+
+test('dragging a chat swaps two windows and leaves other projects alone', () => {
+  const chats = ['a', 'a2', 'a3'];
+  assert.deepEqual(s.placeChats([], chats), chats);
+  const order = s.swapChats(['b2', 'b'], chats, 'a', 'a3');
+  assert.deepEqual(order, ['b2', 'b', 'a3', 'a2', 'a']);
+  assert.deepEqual(s.placeChats(order, [...chats, 'a4']), ['a3', 'a2', 'a', 'a4']);
+  assert.deepEqual(s.placeChats(s.swapChats(order, chats, 'a3', 'a'), chats), chats);
 });
 
 test('typos in the request or in 21st.dev still open the card', () => {

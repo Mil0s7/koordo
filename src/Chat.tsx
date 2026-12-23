@@ -214,9 +214,6 @@ type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
 export const Message = memo(function Message({ post, known, again, openMenu, after, swap, login }: { post: Post; known: Known; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
-  // wynik koordo (✓/✗) stoi po prawej stronie nagłówka, nie przed tekstem
-  const sign = post.author === 'koordo' && /^[✓✗] /.test(post.text) ? post.text[0] : undefined;
-  const body = sign ? post.text.slice(2) : post.text;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
   const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
@@ -246,7 +243,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             ),
           }}
         >
-          {decision ? decision[3] : to ? body.slice(to.name.length + 2) : body}
+          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : post.text}
         </Markdown>
       </div>
   );
@@ -276,7 +273,6 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             {post.time}
             {post.took !== undefined && ` · ${t('after', 'po', 'en')} ${duration(post.took)}`}
           </time>
-          {sign && <b className={`sign ${sign === '✓' ? 'ok' : 'fail'}`}>{sign}</b>}
         </header>}
         {decision && (
           <div className="quoted" title={decision[2]}>
@@ -452,7 +448,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
 }
 
 /** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
-type Props = { openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -509,7 +505,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
 
-export function Chat({ openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -726,10 +722,7 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
         attach(e.dataTransfer.files);
       }}
     >
-      <div className="header">
-        <span className="hash">#</span>
-        {t('general', 'ogólny', 'general')}
-      </div>
+      <div className="header">{title}</div>
       {unread > 0 && (
         <button
           className="new-messages"

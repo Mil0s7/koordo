@@ -116,6 +116,16 @@ pub fn home(folder: &Path) -> Option<&Path> {
     own.parent()?.parent()
 }
 
+/// Folder, na który zapisane są połączenia i adresy: kolejna rozmowa korzysta z tych, które ma jej projekt.
+pub fn owner(folder: &Path) -> &Path {
+    home(folder).unwrap_or(folder)
+}
+
+/// Klucz projektu w plikach programu (`supabase.json`, `cloudflare.json`…).
+pub fn key(folder: &Path) -> String {
+    owner(folder).to_string_lossy().into_owned()
+}
+
 /// Nowa rozmowa obok istniejących: osobna kopia plików z ostatniego commita, więc zespoły nie nadpisują sobie pracy.
 pub fn chat_open(root: &Path) -> Result<PathBuf, String> {
     let _one = TASK.lock().map_err(|e| e.to_string())?;
@@ -379,6 +389,16 @@ mod tests {
         assert!(two.ends_with(".koordo/chats/2") && three.ends_with(".koordo/chats/3"));
         assert_eq!((home(&two), home(&dir)), (Some(dir.as_path()), None));
         assert!(two.join("a.txt").exists() && two.join(".env").exists());
+        // połączenia projektu widać też w rozmowie, choć tych plików nie ma w jej kopii
+        assert_eq!((key(&two), key(&dir)), (key(&dir), dir.to_string_lossy().into_owned()));
+        git(&dir, &["remote", "add", "origin", "https://github.com/koordo-test/demo.git"]).unwrap();
+        std::fs::write(dir.join(".git/info/exclude"), ".mcp.json\nnode_modules\n.vercel\n").unwrap();
+        std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"moj":{"command":"x"}}}"#).unwrap();
+        std::fs::create_dir_all(dir.join(".vercel")).unwrap();
+        std::fs::write(dir.join(".vercel/project.json"), r#"{"projectId":"prj_1"}"#).unwrap();
+        assert!(crate::publish::has_repo(&two));
+        assert_eq!(crate::vercel::project_id(&two).as_deref(), Some("prj_1"));
+        assert!(crate::mcp::servers(&two).iter().any(|s| s.name == "moj"));
         assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "", "kopie są niewidoczne dla gita projektu");
         // projekt stoi na main: pliki pojawiają się w nim od razu
         task_start(&two, "Dwa").unwrap();

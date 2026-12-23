@@ -1,4 +1,4 @@
-import type { Kind, Note, Project } from './state.ts';
+import { mainOf, type Kind, type Note, type Project } from './state.ts';
 import { t } from './i18n.ts';
 
 export type Docs = Record<'ideas' | 'progress' | 'decisions' | 'status' | 'agents', string>;
@@ -174,9 +174,10 @@ export function reconcile(snapshot: Snapshot, input: Note[], memory: Memory, dat
   return {docs,notes:notes.filter(n=>!removed.has(n.id)),memory:{...memory,links,summary:undefined,lastStatus}};
 }
 
+// pliki pamięci leżą w folderze projektu i są jedne dla wszystkich jego rozmów
 type Call = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 export async function readMemory(call: Call, p: Project, preferFiles = false) {
-  const before = await call<Snapshot>('project_memory', { folder:p.config.folder, edit:null });
+  const before = await call<Snapshot>('project_memory', { folder:mainOf(p.config.folder), edit:null });
   const now = new Date();
   const date = new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
   return { before, ...reconcile(before, p.notes, p.memory!, date, preferFiles) };
@@ -192,7 +193,7 @@ export async function syncMemory(call: Call, p: Project, preferFiles = false, ac
   if (!active()) return;
   const {before,docs} = result;
   const after = Object.fromEntries((Object.keys(docs) as (keyof Docs)[]).filter(k=>docs[k]!==before[k]).map(k=>[k,docs[k]]));
-  if (Object.keys(after).length) await call('project_memory',{folder:p.config.folder,edit:{before,after}});
+  if (Object.keys(after).length) await call('project_memory',{folder:mainOf(p.config.folder),edit:{before,after}});
   return result;
 }
 
