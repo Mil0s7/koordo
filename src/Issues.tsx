@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import type { GithubIssue } from './state.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
 
 type Props = { folder: string; repo: string; fix: (issue: GithubIssue) => void; signIn: () => void };
 
@@ -25,7 +26,7 @@ export function Issues({ folder, repo, fix, signIn }: Props) {
   return (
     <main>
       <div className="header">
-        <span className="hash">#</span>
+        <ChannelIcon name="github" />
         github
         <div className="filter">
           <button disabled={!issues && !error} onClick={() => setRound(round + 1)}>{t('Refresh', 'Odśwież', 'Actualizar')}</button>

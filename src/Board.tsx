@@ -6,9 +6,10 @@ import { Answer } from './Answer.tsx';
 import { Message } from './Chat.tsx';
 import type { Known } from './mentions.ts';
 import { agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project, movedTo, ticked } from './state.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
 
 export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
-  ideas: { kind: 'idea', empty: t('Ideas from the #general chat land here.', 'Tu trafią pomysły z rozmowy na #ogólny.', 'Aquí llegan las ideas del chat #general.') },
+  ideas: { kind: 'idea', empty: t('Ideas from the general chat land here.', 'Tu trafią pomysły z rozmowy na ogólny.', 'Aquí llegan las ideas del chat general.') },
   build: { kind: 'task', empty: t('Tasks land here.', 'Tu trafią zadania.', 'Aquí llegan las tareas.') },
   decisions: { kind: 'decision', empty: t('The team asks here when it needs your answer.', 'Tu zespół zapyta, gdy będzie potrzebował Twojej odpowiedzi.', 'Aquí pregunta el equipo cuando necesita tu respuesta.') },
 };
@@ -59,8 +60,8 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
       onClick: () => change(movedTo(project.notes, note.id, kind)),
     });
     return [
-      ...(note.kind === 'idea' ? [move(t('Move to #build', 'Przenieś do #budowa', 'Mover a #desarrollo'), 'task')] : []),
-      ...(note.kind === 'task' ? [move(t('Move to #ideas', 'Przenieś do #pomysły', 'Mover a #ideas'), 'idea')] : []),
+      ...(note.kind === 'idea' ? [move(t('Move to build', 'Przenieś do budowa', 'Mover a desarrollo'), 'task')] : []),
+      ...(note.kind === 'task' ? [move(t('Move to ideas', 'Przenieś do pomysły', 'Mover a ideas'), 'idea')] : []),
       { label: t('Delete', 'Usuń', 'Eliminar'), color: RED, onClick: () => change(project.notes.filter((n) => n.id !== note.id)) },
     ];
   };
@@ -68,7 +69,7 @@ export function Board({ project, channel, change, answer, run, openMenu }: Props
   return (
     <main>
       <div className="header">
-        <span className="hash">#</span>
+        <ChannelIcon name={channel} />
         {channelName(channel)}
         {track && all.length > 0 && (
           <div className="filter">

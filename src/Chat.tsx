@@ -40,6 +40,7 @@ import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import cursor from './logos/cursor.svg';
 import { addressee, agentColor, duration, engineOf, isFailure, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -727,7 +728,7 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
       }}
     >
       <div className="header">
-        <span className="hash">#</span>
+        <ChannelIcon name="general" />
         {t('general', 'ogólny', 'general')}
       </div>
       {unread > 0 && (
@@ -755,8 +756,8 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
       >
         {project.posts.length === 0 && (
           <div className="welcome">
-            <span>#</span>
-            <h2>{t('Welcome to #general', 'Witaj na #ogólny', 'Te damos la bienvenida a #general')}</h2>
+            <span><ChannelIcon name="general" /></span>
+            <h2>{t('Welcome to general', 'Witaj na ogólny', 'Te damos la bienvenida a general')}</h2>
             <p>{t('Write anything. Ideas, tasks and questions find their own channels.', 'Pisz, co chcesz. Pomysły, zadania i pytania same trafią na swoje kanały.', 'Escribe lo que sea. Las ideas, las tareas y las preguntas encuentran su propio canal.')}</p>
           </div>
         )}
