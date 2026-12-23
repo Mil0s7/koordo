@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
-import { parseUsage, TITLES, until, windowName, type Limit, type Usage as Data } from './state.ts';
+import { parseUsage, TITLES, until, windowName, type Limit, type Tool, type Usage as Data } from './state.ts';
 
 const tone = (pct: number) => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--yellow)' : 'var(--green)');
 
@@ -19,7 +19,8 @@ export const Bars = ({ limits }: { limits: Limit[] }) =>
   limits.map((l) => (
     <div key={l.minutes}>
       <span>
-        {windowTitle(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}%</b>
+        {/* ile zużyto, nie ile zostało (ChatGPT pokazuje odwrotnie), więc słowo przy liczbie */}
+        {windowTitle(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}% {t('used', 'zużyte', 'usado')}</b>
       </span>
       <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
         <i style={{ width: `${Math.min(100, l.pct)}%`, background: tone(l.pct) }} />
@@ -42,9 +43,42 @@ export function useUsage(running: number) {
   return usage;
 }
 
+/** Agenci, których limity w ogóle znamy; reszta nigdy nie ma pierścienia. */
+const WITH_LIMITS: Tool[] = ['claude', 'codex', 'opencode', 'agy'];
+const HIDDEN = 'koordo.hiddenLimits';
+const hidden = (): string[] => (localStorage.getItem(HIDDEN) ?? '').split(',').filter(Boolean);
+
+/** Ukryte pierścienie, te same w pasku i w ustawieniach. */
+function useHidden() {
+  const [list, setList] = useState(hidden);
+  useEffect(() => {
+    const read = () => setList(hidden());
+    window.addEventListener('limits-shown', read);
+    return () => window.removeEventListener('limits-shown', read);
+  }, []);
+  return list;
+}
+
+/** Czy pierścień agenta stoi w lewym dolnym rogu okna. */
+export function LimitSwitch({ tool }: { tool: Tool }) {
+  const list = useHidden();
+  if (!WITH_LIMITS.includes(tool)) return null;
+  const change = (on: boolean) => {
+    localStorage.setItem(HIDDEN, [...list.filter((id) => id !== tool), ...(on ? [] : [tool])].join());
+    window.dispatchEvent(new Event('limits-shown'));
+  };
+  return (
+    <label className="mcp limit-switch">
+      {t('Show in the lower left corner', 'Pokaż w lewym dolnym rogu', 'Mostrar en la esquina inferior izquierda')}
+      <input type="checkbox" role="switch" checked={!list.includes(tool)} onChange={(e) => change(e.target.checked)} />
+    </label>
+  );
+}
+
 /** Limity w lewym dolnym rogu: pierścień pokazuje najpełniejsze okno, najechanie wszystkie. */
 export function Usage({ running }: { running: number }) {
-  const usage = useUsage(running);
+  const off = useHidden();
+  const usage = useUsage(running).filter((u) => !off.includes(u.tool));
 
   return (
     <div className="usage">

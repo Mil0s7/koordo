@@ -29,7 +29,7 @@
 | | |
 |---|---|
 | Category | Desktop app that coordinates AI coding agents |
-| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, Antigravity, Cursor CLI, and local Ollama or llama.cpp models (run through OpenCode), mixed in one team |
+| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, Antigravity, Cursor CLI, and local Ollama or llama.cpp models (run through OpenCode or Qwen Code, your choice per agent), mixed in one team |
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
 | Ship | One click to GitHub or GitLab and to Cloudflare, plus a Supabase card |
 | Remote | Work from your phone or another computer on the same network |
@@ -54,13 +54,17 @@
 - Pick a tool, model and effort for each agent; edit roles and their instructions.
 - Ideas, tasks and open questions are filed into `#ideas`, `#build` and `#decisions`.
 - Agents keep their conversation between messages, and you see the steps they take.
+- **Subagents**: turn them on for an agent in its right-click menu and it can start its own helpers. Each one shows up under the agent's steps with its name, what it is doing and how long it has worked. They are off by default because they use up more of your limit. Antigravity and Cursor have no switch for them, so there they are always on. In Qwen Code its own `auto` check decides whether a helper may start.
 - Starts your project's dev server inside the app, with its log and a stop button.
 - When work is done, **Ready to ship** cards send it to GitHub or GitLab (gitlab.com, through the official `glab` CLI) and deploy it to Cloudflare with one click. Once you are signed in to Cloudflare, the agents also get its MCP tools, which reach your whole account (switch them off in the sidebar). In projects with dependencies the agents also get **Context7** for current library documentation (their queries go to context7.com), and in web projects a browser. Both are on by default; turn them off under **⋯** next to MCP. A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project. A **Stripe** card signs you in through your browser. The agents can then do whatever you allow on the Stripe page, so choose a sandbox there. Signing in to Stripe again disconnects your other projects.
+- Recognizes **Firebase** projects (`firebase.json` or `.firebaserc`) and lets agents read and change Firestore and Data Connect data, and read security rules, function logs and Remote Config. Roles without write access can only read. Deploying, deleting databases, Auth users and push messages are left out. It uses your Firebase CLI sign-in (`npx firebase-tools login`), which covers your whole Google account: agents are told to stay in this project, but nothing enforces it.
 - Recognizes **Shopify** apps, themes and Hydrogen stores and gives the agents Shopify's own documentation and code validation tools. They need no sign-in and have no access to your store. Documentation searches go to shopify.dev; Koordo turns off the server's usage statistics.
+- Projects on GitHub get a `#github` channel with their open issues. **Fix** hands an issue to the team, and the change goes through the same checks and review.
 - Shows running GitHub Actions live in the chat, step by step, wherever they were started.
 - Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.
-- Shows the project's MCP servers, skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
+- **Usage and cost** in Settings: tokens per day and per model for the last 30 days, and what they would cost at public API prices. It is counted on your computer from the logs Claude Code, Codex, OpenCode and Qwen Code keep there; only the price list is downloaded, from models.dev.
+- Shows the project's MCP servers, skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, Firebase in Firebase projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
 - English, Polish and Spanish interface, with dark, plum and light themes.
 - Tells you when a new version is out. One click installs it and restarts the app; the Linux `.deb` asks for your password first.
 - Tells you when an agent CLI has an update and runs it for you.
@@ -120,7 +124,7 @@ The default team uses all three tools. If you only have one, right-click an agen
 ## Read this before you use it
 
 - Agents **read and change files** in your project folder and **run commands**.
-- **Antigravity runs with `--dangerously-skip-permissions`**: it executes any command without asking and is not sandboxed. Koordo has no window where it could ask you.
+- **Antigravity runs with `--dangerously-skip-permissions`**: it executes any command without asking and is not sandboxed. Koordo has no window where it could ask you. Roles without write access run it in plan mode with its file-writing tool blocked, because its subagents do not follow plan mode; a shell command run by such a subagent is not blocked.
 - **Cursor runs with `--force`** for the same reason: it executes commands without asking. Roles without write access, such as the Reviewer, run it in its read-only plan mode instead.
 - The automatic checks **run code the agents wrote, with your user permissions**. If an agent edits the scripts in `package.json`, Koordo does not run them.
 - Use it on projects under version control, so you can undo anything.

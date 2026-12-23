@@ -1,6 +1,7 @@
 // Powiadomienia w oknie: projekt czeka na Ciebie albo skończył pracę.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useRef, useState } from 'react';
 import { chime, notifyOn, soundOn } from './alerts.ts';
 import { Face } from './Face.tsx';
@@ -104,9 +105,23 @@ export function Notices({ projects, open }: { projects: Project[]; open: (folder
     return () => void off.then((stop) => stop());
   }, []);
 
+  // okno nieaktywne: powiadamia karta w rogu ekranu, a baner czeka na powrót, żeby nie było dwóch naraz
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    if (web) return;
+    const main = getCurrentWindow();
+    const focus = (on: boolean) => {
+      setAway(!on);
+      if (on) void invoke('card_close');
+    };
+    main.isFocused().then(focus, console.error);
+    const off = main.onFocusChanged(({ payload }) => focus(payload));
+    return () => void off.then((stop) => stop());
+  }, []);
+
   if (!list.length) return null;
   return (
-    <div className="notices" role="status">
+    <div className="notices" role="status" style={{ visibility: away ? 'hidden' : undefined }}>
       {list.map(({ folder, kind }) => (
         <Notice
           key={folder}

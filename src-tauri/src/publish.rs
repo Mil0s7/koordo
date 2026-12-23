@@ -532,6 +532,15 @@ pub fn runs(folder: &Path, follow: &[u64]) -> Result<Vec<serde_json::Value>, Str
     }).collect()
 }
 
+/// Otwarte zgłoszenia z repozytorium projektu dla kanału #github.
+// ponytail: 50 najnowszych; stronicowanie, gdy ktoś ma ich więcej
+pub fn issues(folder: &Path) -> Result<serde_json::Value, String> {
+    // repozytorium wprost: przy kilku zdalnych gh wybrałby „upstream”, a nie origin
+    let repo = Site::Github.repo(folder).ok_or("origin: github.com?")?;
+    let list = gh_text(folder, &["issue", "list", "--repo", &repo, "--state", "open", "--limit", "50", "--json", "number,title,body,url,author,labels,createdAt"])?;
+    serde_json::from_str(&list).map_err(|e| e.to_string())
+}
+
 pub fn ci(folder: &Path, sha: &str) -> Result<Ci, String> {
     let run = |args: &[&str]| gh_text(folder, args);
     let list = run(&["run", "list", "--commit", sha, "--json", "databaseId,status,conclusion,name,url"])?;

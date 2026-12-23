@@ -88,7 +88,9 @@ export function useTech(folder: string) {
   }, [folder]);
   const update = (names: string[]) =>
     requestUpdate(folder, names.filter((name) => newer[name]).map((name) => ({ name, from: stack.find((x) => x.name === name)?.version ?? null, to: newer[name] })));
-  return { stack, newer, outdated: Object.keys(newer), updating, update };
+  // po zadaniu program sam podnosi wersje, więc znaczek znika, gdy zainstalowana dogoniła rejestr
+  const left = Object.fromEntries(Object.entries(newer).filter(([name, to]) => stack.find((x) => x.name === name)?.version !== to));
+  return { stack, newer: left, outdated: Object.keys(left), updating, update };
 }
 export type TechState = ReturnType<typeof useTech>;
 

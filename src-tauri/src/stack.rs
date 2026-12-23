@@ -165,7 +165,7 @@ pub fn updates(folder: &Path) -> Vec<Update> {
 }
 
 /// Menedżer paczek projektu po pliku lockfile; bez niego npm. Inny menedżer niż ten, którego używa projekt, rozjechałby lockfile.
-fn manager(folder: &Path) -> &'static str {
+pub(crate) fn manager(folder: &Path) -> &'static str {
     let has = |file: &str| folder.join(file).is_file();
     if has("pnpm-lock.yaml") { "pnpm" } else if has("yarn.lock") { "yarn" } else if has("bun.lock") || has("bun.lockb") { "bun" } else { "npm" }
 }
@@ -215,6 +215,101 @@ pub fn update(folder: &Path, names: &[String]) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = crate::check::run(folder, &program, &args, true, std::time::Duration::from_secs(900));
     result.ok.then_some(result.output.clone()).ok_or(result.output)
+}
+
+/// Folder bez śladu technologii: agent dopiero wybierze, w czym pisać.
+pub fn fresh(folder: &Path) -> bool {
+    !folder.join("package.json").exists() && detect(folder).is_empty()
+}
+
+/// Aktualne wersje do instrukcji agenta w nowym projekcie; bez sieci pusty tekst. Model pamięta wersje z czasu swojego treningu.
+pub fn newest() -> String {
+    const START: [&str; 9] = ["next", "react", "vite", "astro", "nuxt", "vue", "svelte", "tailwindcss", "typescript"];
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = START.iter().map(|p| scope.spawn(move || latest(p).map(|v| format!("{p} {v}")))).collect();
+        jobs.into_iter().filter_map(|job| job.join().ok().flatten()).collect::<Vec<_>>().join(", ")
+    })
+}
+
+/// Pliki, które zmienia aktualizacja albo sam build (Next.js dopisuje się do tsconfig.json).
+const TOUCHED: [&str; 8] = ["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "tsconfig.json", "next-env.d.ts"];
+/// Wersje, z którymi ten projekt nie przeszedł sprawdzeń; próbujemy znowu dopiero przy następnej.
+const SKIPPED: &str = ".koordo/skipped-updates.json";
+
+fn skipped(folder: &Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(folder.join(SKIPPED)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Nowsze wersje, których jeszcze nie odrzuciliśmy.
+pub fn pending(folder: &Path) -> Vec<Update> {
+    let skipped = skipped(folder);
+    updates(folder).into_iter().filter(|u| skipped.get(u.name) != Some(&u.latest)).collect()
+}
+
+/// Podnosi technologie bez pytania, ale zostawia tylko to, z czym projekt przechodzi `check`; resztę cofa.
+/// Najpierw wszystko naraz, a gdy padnie, po jednej, żeby jedna niezgodna paczka nie blokowała pozostałych.
+pub fn refresh(folder: &Path, pending: &[Update], check: impl Fn() -> bool, cancelled: impl Fn() -> bool) -> String {
+    refresh_with(folder, pending, check, cancelled, update, |folder| {
+        let manager = manager(folder);
+        let program = if cfg!(windows) && manager != "bun" { format!("{manager}.cmd") } else { manager.to_string() };
+        crate::check::run(folder, &program, &["install"], true, std::time::Duration::from_secs(600)).ok
+    })
+}
+
+fn refresh_with(
+    folder: &Path,
+    pending: &[Update],
+    check: impl Fn() -> bool,
+    cancelled: impl Fn() -> bool,
+    update: impl Fn(&Path, &[String]) -> Result<String, String>,
+    install: impl Fn(&Path) -> bool,
+) -> String {
+    let (mut done, mut refused, mut broken) = (Vec::new(), Vec::new(), false);
+    let mut attempt = |group: &[Update]| -> bool {
+        let saved: Vec<_> = TOUCHED.iter().map(|name| (folder.join(name), std::fs::read(folder.join(name)).ok())).collect();
+        let names: Vec<String> = group.iter().map(|u| u.name.to_string()).collect();
+        let result = update(folder, &names);
+        if result.is_ok() && check() && !cancelled() {
+            done.extend(group.iter().map(|u| format!("{} {}", u.name, u.latest)));
+            return true;
+        }
+        for (path, old) in &saved {
+            let _ = match old {
+                Some(bytes) => std::fs::write(path, bytes),
+                None => std::fs::remove_file(path),
+            };
+        }
+        broken |= !install(folder);
+        // brak sieci czy zajęty plik nie świadczy przeciw wersji, a niezgodne zależności i nieudane sprawdzenia tak
+        if group.len() == 1 && !cancelled() && result.as_ref().map_or_else(|log| log.contains("ERESOLVE"), |_| true) {
+            refused.push((group[0].name.to_string(), group[0].latest.clone()));
+        }
+        false
+    };
+    if !attempt(pending) && pending.len() > 1 {
+        for one in pending {
+            if cancelled() {
+                break;
+            }
+            attempt(std::slice::from_ref(one));
+        }
+    }
+    let mut note = Vec::new();
+    if !done.is_empty() {
+        note.push(format!("{}: {}.", tr("Updated to the newest versions", "Zaktualizowano do najnowszych wersji", "Actualizado a las versiones más nuevas"), done.join(", ")));
+    }
+    if !refused.is_empty() {
+        let list: Vec<String> = refused.iter().map(|(name, version)| format!("{name} {version}")).collect();
+        note.push(format!("{}: {}.", tr("Does not work with this project yet, so I kept the previous version", "Jeszcze nie działa z tym projektem, więc zostaje poprzednia wersja", "Aún no funciona con este proyecto, así que conservo la versión anterior"), list.join(", ")));
+        let mut all = skipped(folder);
+        all.extend(refused);
+        // nieudany zapis oznacza tylko ponowną próbę po następnym zadaniu
+        let _ = serde_json::to_string(&all).map(|text| std::fs::write(folder.join(SKIPPED), text));
+    }
+    if broken {
+        note.push(tr("I could not reinstall the previous packages. Run npm install in the project.", "Nie udało się przywrócić poprzednich paczek. Uruchom w projekcie npm install.", "No pude reinstalar los paquetes anteriores. Ejecuta npm install en el proyecto.").into());
+    }
+    note.join(" ")
 }
 
 #[cfg(test)]
@@ -287,6 +382,47 @@ mod tests {
         assert_eq!(manager(&dir), "yarn");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(update(Path::new("."), &["Nie ma takiej".to_string()]).is_err());
+    }
+
+    #[test]
+    fn keeps_only_updates_that_pass_the_checks() {
+        let dir = std::env::temp_dir().join(format!("koordo-refresh-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".koordo")).unwrap();
+        assert!(fresh(&dir));
+        std::fs::write(dir.join("package.json"), "start").unwrap();
+        let read = || std::fs::read_to_string(dir.join("package.json")).unwrap();
+        let list = || vec![Update { name: "Next.js", latest: "16.0.0".into() }, Update { name: "TypeScript", latest: "7.0.0".into() }];
+        let update = |folder: &Path, names: &[String]| {
+            std::fs::write(folder.join("package.json"), format!("{} {}", read(), names.join(" "))).unwrap();
+            std::fs::write(folder.join("yarn.lock"), "nowy").unwrap();
+            Ok(String::new())
+        };
+        let note = refresh_with(&dir, &list(), || !read().contains("TypeScript"), || false, update, |_| true);
+        assert_eq!(read(), "start Next.js");
+        assert!(note.contains("Next.js 16.0.0") && note.contains("TypeScript 7.0.0"), "{note}");
+        assert_eq!(skipped(&dir).into_iter().collect::<Vec<_>>(), [("TypeScript".to_string(), "7.0.0".to_string())]);
+        // przerwane w trakcie: pliki wracają, a wersja nie jest uznana za złą
+        std::fs::remove_file(dir.join(SKIPPED)).unwrap();
+        std::fs::remove_file(dir.join("yarn.lock")).unwrap();
+        assert_eq!(refresh_with(&dir, &list(), || true, || true, update, |_| true), "");
+        assert!(read() == "start Next.js" && !dir.join("yarn.lock").exists() && skipped(&dir).is_empty());
+        // brak sieci też niczego nie przekreśla
+        refresh_with(&dir, &list(), || true, || false, |_, _| Err("ENOTFOUND".into()), |_| true);
+        assert!(skipped(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Na kopii prawdziwego projektu: `KOORDO_REFRESH=<folder> cargo test -- --ignored live_refresh --nocapture`
+    #[test]
+    #[ignore]
+    fn live_refresh() {
+        let dir = std::path::PathBuf::from(std::env::var("KOORDO_REFRESH").unwrap());
+        println!("nowe projekty: {}", newest());
+        let list = pending(&dir);
+        println!("do zrobienia: {:?}", list.iter().map(|u| format!("{} {}", u.name, u.latest)).collect::<Vec<_>>());
+        let check = || crate::check::all(&dir).iter().all(|c| { println!("{} {}\n{}", c.name, c.ok, c.output); c.ok });
+        println!("wynik: {}", refresh(&dir, &list, check, || false));
+        assert!(check() && pending(&dir).is_empty());
     }
 
     #[test]

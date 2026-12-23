@@ -77,7 +77,8 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - invariants:
   - I8 Wynik weryfikacji musi odpowiadać oczekującemu numerowi uruchomienia. Enforced: `src/state.ts` `checked`.
   - I9 Grupa ze zgłoszonym błędem nie przechodzi do wspólnej akceptacji. Enforced: `src/state.ts` `applyEvent` i `settle`.
-  - I10 Automatyczna weryfikacja po pracy agenta pomija uruchomienie zmienionych definicji skryptów npm. Enforced: `src-tauri/src/check.rs` `verify`.
+  - I10 Automatyczna weryfikacja po pracy agenta pomija uruchomienie zmienionych definicji skryptów npm, chyba że wszystkie zmiany to dokładne polecenia z listy `ORDINARY` (np. `next build`). Gdy agent zmienił zależności, `verify` sam je instaluje, ale z `--ignore-scripts`. Po udanych sprawdzeniach `src-tauri/src/stack.rs` `refresh` sam instaluje najnowsze wersje, ale tylko paczek z tablic w tym pliku, i cofa te, z którymi sprawdzenia nie przechodzą. Enforced: `src-tauri/src/check.rs` `verify`.
+  - I20 OpenCode poza projektem czyta tylko istniejące foldery, których ścieżki użytkownik sam wpisał i których nie wyłączył w panelu, i nie może w nich pisać. Wiadomości i zlecenia agentów nie otwierają folderów. Enforced: `src/state.ts` `mentionedFolders` i `sendArgs`, `src-tauri/src/engine.rs` `shared`, `src-tauri/src/mcp.rs` `opencode_config`.
 - sinks: procesy CLI, pliki projektu, stan zakończenia i kolejka poprawek
 
 ### S5 MCP i dostęp do kont

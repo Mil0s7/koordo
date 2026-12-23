@@ -51,6 +51,11 @@ impl Server {
     }
 }
 
+/// Projekt korzysta z 21st.dev: serwer zapisany w jego plikach albo rejestr komponentów shadcn.
+pub fn uses_21st(folder: &Path) -> bool {
+    [".mcp.json", "opencode.json", "components.json"].iter().any(|file| std::fs::read_to_string(folder.join(file)).is_ok_and(|text| text.contains("21st.dev")))
+}
+
 /// Serwery z `.mcp.json` i `opencode.json` projektu; przy tej samej nazwie wygrywa `.mcp.json`.
 pub fn servers(folder: &Path) -> Vec<Server> {
     let read = |file: &str| -> Value {
@@ -94,6 +99,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         // `@latest`: inaczej npx bierze starszy pakiet `sentry` z node_modules projektu, który miesza we wspólnej bazie CLI
         found.push(npx("sentry", &["sentry@latest", "mcp", "--skills", "inspect,triage"]));
     }
+    // Firebase: serwer korzysta z logowania ich CLI; `--dir`, bo Cursor i Antigravity pracują w folderze tymczasowym
+    if ["firebase.json", ".firebaserc"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != FIREBASE) {
+        found.push(npx(FIREBASE, &["firebase-tools@latest", "mcp", "--dir", &folder.to_string_lossy(), "--tools", &[FIREBASE_READ, FIREBASE_WRITE].concat().join(",")]));
+    }
     // GitHub tylko do odczytu: commit i wysyłka zostają Twoim kliknięciem
     if !cfg!(test) && crate::publish::has_repo(folder) && found.iter().all(|s| s.name != "github") {
         found.push(Server { name: "github".into(), url: Some(GITHUB_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
@@ -117,11 +126,28 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
         found.push(Server { name: BROWSER.into(), url: None, command, headers: Map::new(), env: own_env(), auto: false });
     }
-    // aktualna dokumentacja bibliotek, bez logowania; tylko tam, gdzie projekt ma jakieś zależności
-    if ["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != DOCS) {
+    // aktualna dokumentacja bibliotek, bez logowania; tam, gdzie projekt ma zależności albo dopiero je wybierze
+    if (["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod"].iter().any(|f| folder.join(f).is_file()) || crate::stack::fresh(folder)) && found.iter().all(|s| s.name != DOCS) {
         found.push(Server { name: DOCS.into(), url: Some(DOCS_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: false });
     }
     found
+}
+
+pub const FIREBASE: &str = "firebase";
+/// Serwer daje też wdrażanie, kasowanie baz i kopii, wysyłkę powiadomień, zmianę konta i listę wszystkich projektów.
+/// `--tools` wyłącza wszystko, czego tu nie ma, więc agent czyta i zmienia same dane, a resztę robi użytkownik.
+const FIREBASE_READ: &[&str] = &[
+    "firebase_get_project", "firebase_list_apps", "firebase_get_sdk_config", "firebase_get_security_rules", "firebase_validate_security_rules", "firebase_deploy_status",
+    "firestore_query_collection", "firestore_get_document", "firestore_list_documents", "firestore_list_collections", "firestore_list_databases", "firestore_list_indexes",
+    "storage_get_object_download_url", "functions_list_functions", "functions_get_logs", "remoteconfig_get_template", "dataconnect_list_services", "dataconnect_execute_graphql_read",
+];
+const FIREBASE_WRITE: &[&str] = &["firestore_add_document", "firestore_update_document", "firestore_delete_document", "dataconnect_execute_graphql"];
+
+/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania.
+pub fn firebase_read_only(all: &mut [Server]) {
+    for s in all.iter_mut().filter(|s| s.auto && s.name == FIREBASE) {
+        *s.command.last_mut().expect("lista narzędzi") = FIREBASE_READ.join(",");
+    }
 }
 
 const FIGMA_URL: &str = "http://127.0.0.1:3845/mcp";
@@ -174,11 +200,17 @@ fn built_in(s: &Server) -> bool {
     built_in_browser(s) || (s.url.as_deref() == Some(DOCS_URL) && s.headers.is_empty())
 }
 
+/// Wpis z plików projektu pod adresem usługi, którą podłączyło już Koordo. Zostaje na liście tylko po to, żeby go wyłączyć:
+/// OpenCode sam czyta `opencode.json`, więc pominięty wpis i tak by się uruchomił.
+pub fn duplicate(all: &[Server], server: &Server) -> bool {
+    !server.auto && server.url.is_some() && all.iter().any(|s| s.auto && s.url == server.url)
+}
+
 /// Włączone serwery: wybrane w projekcie, wbudowane i z podłączonych integracji, chyba że wyłączone wpisem „!nazwa”.
 pub fn enabled(all: &[Server], picked: &[String]) -> Vec<String> {
     let mut on = picked.to_vec();
     on.extend(all.iter().filter(|s| (s.auto || built_in(s)) && !picked.contains(&s.name)).map(|s| s.name.clone()));
-    on.retain(|name| !picked.contains(&format!("!{name}")));
+    on.retain(|name| !picked.contains(&format!("!{name}")) && !all.iter().any(|s| s.name == *name && duplicate(all, s)));
     on
 }
 
@@ -245,7 +277,9 @@ pub fn qwen_args(on: &[Server]) -> Vec<String> {
             (s.name.clone(), v)
         })
         .collect();
-    vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string()]
+    // bez zgody z góry Qwen bez okna odrzuca każde wywołanie serwera
+    let allowed: Vec<String> = on.iter().map(|s| format!("mcp__{}", s.name)).collect();
+    vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string(), "--allowed-tools".into(), allowed.join(",")]
 }
 
 /// Folder z serwerami dla Antigravity; znika razem z kluczami, które są w środku.
@@ -332,8 +366,8 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
 }
 
 /// Konfiguracja dla OpenCode (`OPENCODE_CONFIG_CONTENT`): wybrane włączone, reszta z projektu wyłączona.
-/// Pisać może, ale poleceń nie uruchamia i nie wychodzi poza projekt, bo nie ma piaskownicy ani kontroli.
-pub fn opencode_config(all: &[Server], on: &[String], read_only: bool) -> String {
+/// Pisać może, ale poleceń nie uruchamia, bo nie ma piaskownicy ani kontroli. Poza projektem tylko czyta foldery wskazane przez użytkownika.
+pub fn opencode_config(all: &[Server], on: &[String], read_only: bool, folder: &Path, dirs: &[PathBuf]) -> String {
     let list: Map<String, Value> = all
         .iter()
         .map(|s| {
@@ -350,8 +384,20 @@ pub fn opencode_config(all: &[Server], on: &[String], read_only: bool) -> String
         })
         .collect();
     // ta rola ma nie pisać (dowodzący i recenzent przy Programiście), więc edycję blokuje samo narzędzie, nie tylko instrukcja
-    let edit = if read_only { "deny" } else { "allow" };
-    json!({ "mcp": { "servers": list }, "permission": { "edit": edit, "bash": "deny", "external_directory": "deny" } }).to_string()
+    // wygrywa ostatni pasujący wzór: `*` jest pierwsze w kolejności kluczy, a projekt po folderze, który go obejmuje
+    let inside = |dir: &Path| format!("{}/*", dir.to_string_lossy().replace('\\', "/").trim_end_matches('/'));
+    let (mut edit, mut outside) = (json!({ "*": "allow" }), json!({ "*": "deny" }));
+    for dir in crate::engine::shared(dirs).filter(|dir| !dir.starts_with(folder)) {
+        outside[inside(dir)] = "allow".into();
+        edit[inside(dir)] = "deny".into();
+        if folder.starts_with(dir) {
+            edit[inside(folder)] = "allow".into();
+        }
+    }
+    if read_only {
+        edit = "deny".into();
+    }
+    json!({ "mcp": { "servers": list }, "permission": { "edit": edit, "bash": "deny", "external_directory": outside } }).to_string()
 }
 
 #[cfg(test)]
@@ -370,10 +416,10 @@ mod tests {
         all.retain(|s| s.name == BROWSER);
         assert_eq!(claude_args(&all), ["--chrome", "--allowedTools", "mcp__claude-in-chrome"]);
         assert!(codex_args(&all).iter().any(|a| a.contains(PLAYWRIGHT)));
-        let config: Value = serde_json::from_str(&opencode_config(&all, &[BROWSER.into()], false)).unwrap();
+        let config: Value = serde_json::from_str(&opencode_config(&all, &[BROWSER.into()], false, &dir, &[])).unwrap();
         assert_eq!(config["mcp"]["servers"][BROWSER]["timeout"]["execution"], 45_000);
         let off = enabled(&all, &["!browser".into()]);
-        let recovery: Value = serde_json::from_str(&opencode_config(&all, &off, false)).unwrap();
+        let recovery: Value = serde_json::from_str(&opencode_config(&all, &off, false, &dir, &[])).unwrap();
         assert_eq!(recovery["mcp"]["servers"][BROWSER]["enabled"], false);
     }
 
@@ -399,6 +445,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_21st_in_project_files() {
+        let dir = std::env::temp_dir().join(format!("koordo-21st-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("components.json"), r#"{"style":"new-york"}"#).unwrap();
+        assert!(!uses_21st(&dir));
+        std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"21st":{"type":"remote","url":"https://21st.dev/api/mcp"}}}"#).unwrap();
+        assert!(uses_21st(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn project_servers_reach_every_tool() {
         let dir = std::env::temp_dir().join(format!("koordo-mcp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -406,27 +463,43 @@ mod tests {
         std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"db":{"url":"https://inny"},"cli":{"type":"local","command":["npx","-y","srv"]}}}"#).unwrap();
         let all = servers(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(all.iter().map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into())]);
-
+        assert_eq!(all.iter().map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
+        let all = &all[..2]; // dalej tylko serwery z plików projektu
         assert!(claude_args(&[]) == ["--no-chrome"] && codex_args(&[]).is_empty());
         assert_eq!(claude_args(&all[1..])[4], "mcp__cli");
         assert!(codex_args(&all[1..]).contains(&r#"mcp_servers.koordo_cli.args=["-y","srv"]"#.to_string()));
         // Qwen: zdalny jako httpUrl, lokalny jako command/args
         assert!(qwen_args(&all[..1])[1].contains(r#""httpUrl":"https://x/mcp""#));
         assert!(qwen_args(&all[1..])[1].contains(r#""command":"npx""#));
+        assert_eq!(qwen_args(all)[2..], ["--allowed-tools", "mcp__db,mcp__cli"]);
         // Antigravity: plik w folderze tymczasowym, po pracy go nie ma
-        let dir = agy_dir(&all).unwrap().unwrap();
+        let dir = agy_dir(all).unwrap().unwrap();
         let path = dir.0.clone();
         let agy: Value = serde_json::from_str(&std::fs::read_to_string(path.join(".agents/mcp_config.json")).unwrap()).unwrap();
         assert_eq!((&agy["mcpServers"]["koordo_db"]["serverUrl"], &agy["mcpServers"]["koordo_cli"]["command"]), (&json!("https://x/mcp"), &json!("npx")));
         drop(dir);
         assert!(!path.exists() && agy_dir(&[]).unwrap().is_none());
-        let config: Value = serde_json::from_str(&opencode_config(&all, &["cli".into()], false)).unwrap();
+        let config: Value = serde_json::from_str(&opencode_config(all, &["cli".into()], false, Path::new("p"), &[])).unwrap();
         let servers = &config["mcp"]["servers"];
         assert_eq!((&servers["db"]["enabled"], &servers["cli"]["enabled"]), (&json!(false), &json!(true)));
         assert!(servers["cli"].get("timeout").is_none());
-        let locked: Value = serde_json::from_str(&opencode_config(&all, &[], true)).unwrap();
-        assert_eq!((&locked["permission"]["edit"], &config["permission"]["edit"]), (&json!("deny"), &json!("allow")));
+        let locked: Value = serde_json::from_str(&opencode_config(all, &[], true, Path::new("p"), &[])).unwrap();
+        assert_eq!((&locked["permission"]["edit"], &config["permission"]["edit"]), (&json!("deny"), &json!({ "*": "allow" })));
+    }
+
+    #[test]
+    fn opencode_reads_only_the_folders_you_named() {
+        let here = std::env::current_dir().unwrap();
+        let (project, other) = (here.join("projekt"), here.join("src"));
+        let rules = |read_only, dirs: &[PathBuf]| serde_json::from_str::<Value>(&opencode_config(&[], &[], read_only, &project, dirs)).unwrap()["permission"].take();
+        let key = |dir: &Path| format!("{}/*", dir.to_string_lossy().replace('\\', "/"));
+        assert_eq!(rules(false, &[here.join("nie-ma")])["external_directory"], json!({ "*": "deny" }));
+        let named = rules(false, &[other.clone()]);
+        assert_eq!(named["external_directory"], json!({ "*": "deny", key(&other): "allow" }));
+        assert_eq!(named["edit"], json!({ "*": "allow", key(&other): "deny" }));
+        assert_eq!(rules(true, &[other])["edit"], "deny");
+        // folder obejmujący projekt nie odbiera prawa pisania w samym projekcie
+        assert_eq!(rules(false, &[here.clone()])["edit"], json!({ "*": "allow", key(&here): "deny", key(&project): "allow" }));
     }
 }
 
@@ -435,10 +508,45 @@ mod integrations {
     use super::*;
 
     #[test]
+    fn connected_service_replaces_the_same_server_from_project_files() {
+        let own = Server::from_value("21st", &json!({ "url": crate::oauth::MAGIC.url, "headers": { "x-api-key": "{env:KEY}" } })).unwrap();
+        let picked = ["21st".to_string()];
+        assert_eq!(enabled(&[own.clone()], &picked), ["21st"]);
+        let ours = Server { name: "magic".into(), headers: Map::new(), auto: true, ..own.clone() };
+        let all = [own, ours];
+        assert!(duplicate(&all, &all[0]) && !duplicate(&all, &all[1]));
+        assert_eq!(enabled(&all, &picked), ["magic"]);
+        // wyłączenie usługi nie przywraca starego wpisu, a OpenCode dostaje go jako wyłączony
+        assert!(enabled(&all, &["21st".into(), "!magic".into()]).iter().all(|name| name != "21st" && name != "magic"));
+        let config: Value = serde_json::from_str(&opencode_config(&all, &enabled(&all, &picked), false, Path::new("."), &[])).unwrap();
+        assert_eq!((&config["mcp"]["servers"]["21st"]["enabled"], &config["mcp"]["servers"]["magic"]["enabled"]), (&json!(false), &json!(true)));
+    }
+
+    #[test]
     fn connected_integrations_are_on_until_switched_off() {
         let all = vec![npx("sentry", &["sentry", "mcp"])];
         assert_eq!(enabled(&all, &[]), ["sentry"]);
         assert!(!enabled(&all, &["!sentry".to_string()]).contains(&"sentry".to_string()));
+    }
+
+    #[test]
+    fn firebase_project_gets_data_tools_and_read_only_roles_only_read() {
+        let dir = std::env::temp_dir().join(format!("koordo-firebase-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(servers(&dir).iter().all(|s| s.name != FIREBASE));
+        std::fs::write(dir.join(".firebaserc"), "{}").unwrap();
+        let mut all = servers(&dir);
+        let tools = |all: &[Server]| all.iter().find(|s| s.name == FIREBASE).unwrap().command.last().unwrap().clone();
+        assert!(tools(&all).contains("firestore_update_document") && !tools(&all).contains("firebase_deploy,") && !tools(&all).contains("delete_database"));
+        firebase_read_only(&mut all);
+        assert!(tools(&all).contains("firestore_query_collection"));
+        assert!(FIREBASE_WRITE.iter().all(|name| !tools(&all).split(',').any(|t| t == *name)));
+        // własny serwer projektu o tej nazwie zostaje, jaki jest
+        std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"firebase":{"command":"moj"}}}"#).unwrap();
+        let mut own = servers(&dir);
+        firebase_read_only(&mut own);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(tools(&own), "moj");
     }
 
     #[test]

@@ -24,7 +24,9 @@ mod netlify;
 mod server;
 mod signin;
 mod skills;
+mod spending;
 mod stack;
+mod subagents;
 mod supabase;
 mod trace;
 mod vercel;
@@ -51,17 +53,14 @@ const SCRIPTS: &str = "scripts.json";
 #[derive(Default)]
 struct Runs(Mutex<HashMap<u64, engine::Run>>);
 
-/// Skrypty projektu sprzed każdego uruchomienia agenta (zob. `check::verify`).
-#[derive(Default)]
-struct Before(Mutex<HashMap<u64, serde_json::Value>>);
-
 /// Skrypty sprzed pracy agentów dla folderu, w pliku, żeby przetrwały zamknięcie programu. Wpis znika, gdy agent ich
 /// nie zmienił albo gdy sam uruchomisz projekt; inaczej kolejna poprawka uznałaby zmienione za swoje.
-struct Held(Mutex<HashMap<PathBuf, serde_json::Value>>);
+/// Drugie pole: skrypty sprzed każdego uruchomienia agenta (zob. `check::verify`).
+struct Held(Mutex<HashMap<PathBuf, serde_json::Value>>, Mutex<HashMap<u64, (PathBuf, serde_json::Value)>>);
 
 impl Default for Held {
     fn default() -> Self {
-        Held(Mutex::new(std::fs::read_to_string(SCRIPTS).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()))
+        Held(Mutex::new(std::fs::read_to_string(SCRIPTS).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()), Mutex::default())
     }
 }
 
@@ -84,12 +83,26 @@ impl Held {
     }
     fn settle(&self, folder: &std::path::Path) {
         if self.get(folder).is_some_and(|old| old == check::scripts(folder)) {
-            self.accept(folder);
+            self.change(|all| all.remove(folder));
         }
     }
-    /// Kliknąłeś coś, co uruchamia skrypty projektu, więc je przyjmujesz.
+    /// Kliknąłeś coś, co uruchamia skrypty projektu, więc je przyjmujesz. Także w trakcie pracy agenta:
+    /// jego sprawdzenie porówna skrypty z tymi, które przyjąłeś, a nie z tymi sprzed pracy.
     fn accept(&self, folder: &std::path::Path) {
+        if let Ok(mut runs) = self.1.lock() {
+            let now = check::scripts(folder);
+            runs.values_mut().filter(|(at, _)| at == folder).for_each(|(_, old)| *old = now.clone());
+        }
         self.change(|all| all.remove(folder));
+    }
+    fn begin(&self, run: u64, folder: &std::path::Path, scripts: serde_json::Value) {
+        if let Ok(mut runs) = self.1.lock() {
+            runs.insert(run, (folder.to_path_buf(), scripts));
+        }
+    }
+    /// Skrypty sprzed uruchomienia; po restarcie programu zostaje tylko kopia z pliku.
+    fn before(&self, run: u64, folder: &std::path::Path) -> Option<serde_json::Value> {
+        self.1.lock().ok().and_then(|mut runs| runs.remove(&run)).map(|(_, old)| old).or_else(|| self.get(folder))
     }
 }
 #[derive(Default)]
@@ -104,14 +117,26 @@ fn stop_verification(active: State<Verifications>, run: u64) {
 
 /// Sprawdzenia po pracy programisty: co zmienił od `since` (ms) i czy projekt nadal przechodzi.
 #[tauri::command(async)]
-fn verify(active: State<Verifications>, before: State<Before>, held: State<Held>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+fn verify(active: State<Verifications>, held: State<Held>, servers: State<Servers>, folder: PathBuf, run: u64, since: u64) -> check::Report {
     let cancelled = active.0.lock().unwrap().entry(run).or_default().clone();
-    // po restarcie programu zostaje tylko kopia z pliku
-    let scripts = before.0.lock().ok().and_then(|mut all| all.remove(&run)).or_else(|| held.get(&folder));
+    let scripts = held.before(run, &folder);
     if let Some(old) = scripts.as_ref().filter(|old| **old != check::scripts(&folder)) {
         held.keep(&folder, old);
     }
-    let report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, &cancelled);
+    let running = servers.running(&folder);
+    let mut report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, &cancelled, || servers.stop(&folder));
+    // projekt ma zostawać na najnowszych wersjach; robi to program, a nie agent, więc działa z każdym modelem
+    let pending = if report.proven() { stack::pending(&folder) } else { Vec::new() };
+    let stopped = || cancelled.load(Ordering::Relaxed);
+    if !pending.is_empty() && !stopped() {
+        // Windows nie podmieni plików, których używa działający serwer
+        servers.stop(&folder);
+        report.updated(stack::refresh(&folder, &pending, || check::run_checks(&folder, &cancelled).iter().all(|c| c.ok), stopped));
+    }
+    // instalacja albo aktualizacja zatrzymała serwer
+    if running && !servers.running(&folder) {
+        let _ = servers.start(&folder);
+    }
     active.0.lock().unwrap().remove(&run);
     trace::write(&folder, "verify", serde_json::json!({ "run": run, "report": report }));
     report
@@ -287,14 +312,26 @@ fn usage() -> (String, String, String, String) {
     engine::usage()
 }
 
+#[tauri::command(async)]
+fn spending() -> spending::Spending {
+    spending::read()
+}
+
 #[tauri::command]
 fn mcp_servers(folder: PathBuf) -> Vec<mcp::Entry> {
-    mcp::servers(&folder).iter().map(mcp::Server::entry).collect()
+    let all = mcp::servers(&folder);
+    all.iter().filter(|s| !mcp::duplicate(&all, s)).map(mcp::Server::entry).collect()
 }
 
 #[tauri::command(async)]
 fn project_skills(folder: PathBuf) -> Vec<skills::Skill> {
     skills::list(&folder, &engine::home(""))
+}
+
+/// Które ze ścieżek wpisanych na czacie to foldery udostępniane agentom (bez tych z samego projektu).
+#[tauri::command(async)]
+fn shared_folders(folder: PathBuf, dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    engine::shared(&dirs).filter(|dir| !dir.starts_with(&folder)).cloned().collect()
 }
 
 /// Ikona projektu z typowych miejsc: (typ, zawartość). Duże pliki pomijamy.
@@ -404,6 +441,11 @@ fn repo_publish(held: State<Held>, site: publish::Site, folder: PathBuf, name: S
 #[tauri::command(async)]
 fn github_runs(folder: PathBuf, follow: Vec<u64>) -> Result<Vec<serde_json::Value>, String> {
     publish::runs(&folder, &follow)
+}
+
+#[tauri::command(async)]
+fn github_issues(folder: PathBuf) -> Result<serde_json::Value, String> {
+    publish::issues(&folder)
 }
 
 #[tauri::command(async)]
@@ -577,7 +619,7 @@ fn neon_status(folder: PathBuf) -> StripeStatus {
 #[tauri::command]
 fn magic_status(folder: PathBuf) -> StripeStatus {
     let magic = &oauth::MAGIC;
-    StripeStatus { prepared: false, connected: magic.connected(&folder), logged_in: magic.logged_in() }
+    StripeStatus { prepared: mcp::uses_21st(&folder), connected: magic.connected(&folder), logged_in: magic.logged_in() }
 }
 
 #[tauri::command]
@@ -888,6 +930,18 @@ fn git_prepare(folder: PathBuf, create: bool) -> Result<bool, String> {
 }
 
 #[tauri::command(async)]
+fn chat_open(folder: PathBuf) -> Result<PathBuf, String> {
+    worktree::chat_open(&folder)
+}
+
+#[tauri::command(async)]
+fn chat_remove(servers: State<Servers>, folder: PathBuf) -> Result<(), String> {
+    // działający serwer trzyma pliki kopii
+    servers.stop(&folder);
+    worktree::chat_remove(&folder)
+}
+
+#[tauri::command(async)]
 fn task_start(folder: PathBuf, task: String) -> Result<Option<String>, String> {
     worktree::task_start(&folder, &task)
 }
@@ -1004,6 +1058,26 @@ mod tests {
         assert!(started());
         write("node zle.js");
         assert!(!started());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn starting_the_project_accepts_scripts_of_a_working_agent() {
+        let dir = std::env::temp_dir().join(format!("koordo-accept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |script: &str| std::fs::write(dir.join("package.json"), format!(r#"{{"scripts":{{"dev":"{script}"}}}}"#)).unwrap();
+        let held = super::Held(Default::default(), Default::default());
+        let other = std::path::Path::new("inny");
+        held.begin(1, &dir, serde_json::Value::Null);
+        held.begin(2, other, serde_json::Value::Null);
+        write("node moje.js");
+        held.accept(&dir);
+        let accepted = crate::check::scripts(&dir);
+        // zmiana po Twoim kliknięciu nadal różni się od przyjętych skryptów
+        write("node zle.js");
+        assert_eq!(held.before(1, &dir), Some(accepted.clone()));
+        assert_ne!(accepted, crate::check::scripts(&dir));
+        assert_eq!(held.before(2, other), Some(serde_json::Value::Null));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1144,7 +1218,6 @@ fn serve_unchanged(accepted: &serde_json::Value, folder: &Path, start: impl FnOn
 fn send(
     app: tauri::AppHandle,
     runs: State<Runs>,
-    before: State<Before>,
     held: State<Held>,
     servers: State<Servers>,
     run: u64,
@@ -1176,7 +1249,7 @@ fn send(
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
     let project = folder.clone();
-    let (read_only, removes) = limits(agent.tool, read_only, &instructions);
+    let (read_only, removes) = limits(agent.engine(), read_only, &instructions);
     let baseline = held.get(&folder).unwrap_or_else(|| check::scripts(&folder));
     let accepted = baseline.clone();
     held.keep(&folder, &baseline);
@@ -1212,9 +1285,7 @@ fn send(
             }
         }
     };
-    if let Ok(mut all) = before.0.lock() {
-        all.insert(run, baseline);
-    }
+    held.begin(run, &folder, baseline);
     trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
     let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
     running.insert(run, process);
@@ -1404,13 +1475,12 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Runs::default())
-        .manage(Before::default())
         .manage(Verifications::default())
         .manage(Held::default())
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, send, trace, stop, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_runs, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, spending, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

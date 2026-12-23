@@ -23,13 +23,54 @@ pub struct Report {
     note: Option<String>,
 }
 
+impl Report {
+    /// Projekt przeszedł coś, co wykryje zepsutą aktualizację; sam lint tego nie zrobi.
+    pub fn proven(&self) -> bool {
+        self.checks.iter().all(|c| c.ok) && self.checks.iter().any(|c| c.name != "lint")
+    }
+    pub fn updated(&mut self, note: String) {
+        if !note.is_empty() {
+            self.note = Some(note);
+        }
+        if !self.files.iter().any(|f| f == "package.json") {
+            self.files.push("package.json".into());
+        }
+    }
+}
+
 pub fn package(folder: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(folder.join("package.json")).unwrap_or_default();
     serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default()
 }
 
-/// Projekt ma zależności, których nikt jeszcze nie zainstalował.
+/// Paczek brakuje albo nie pasują do `package.json`.
 pub fn needs_install(folder: &Path) -> bool {
+    missing(folder) || stale(folder)
+}
+
+/// Paczki są zainstalowane, ale `package.json`, lockfile i `node_modules` się rozjechały, np. gdy agent bez powłoki zmienił wersję.
+/// ponytail: tylko npm i tylko paczki wpisane wprost; inne menedżery `verify` uruchamia po każdej zmianie `package.json`
+fn stale(folder: &Path) -> bool {
+    if crate::stack::manager(folder) != "npm" {
+        return false;
+    }
+    let read = |file: &str| std::fs::read_to_string(folder.join(file)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let (Some(lock), Some(installed)) = (read("package-lock.json"), read("node_modules/.package-lock.json")) else { return false };
+    // stary format lockfile (npm 6) nie ma tej listy
+    let Some(root) = lock["packages"].get("") else { return false };
+    let wanted = package(folder);
+    ["dependencies", "devDependencies"].iter().any(|key| {
+        let list = |v: &serde_json::Value| v[*key].as_object().cloned().unwrap_or_default();
+        let deps = list(&wanted);
+        deps != list(root) || deps.keys().any(|dep| {
+            let at = format!("node_modules/{dep}");
+            lock["packages"][&at]["version"] != installed["packages"][&at]["version"]
+        })
+    })
+}
+
+/// Projekt ma zależności, których nikt jeszcze nie zainstalował.
+fn missing(folder: &Path) -> bool {
     let v = package(folder);
     let wanted = ["dependencies", "devDependencies"].iter().any(|key| v[*key].as_object().is_some_and(|list| !list.is_empty()));
     // pusty folder zostaje po nieudanej instalacji, a nie jest zainstalowanymi paczkami
@@ -41,7 +82,24 @@ pub fn scripts(folder: &Path) -> serde_json::Value {
     package(folder)["scripts"].take()
 }
 
-const SKIP: [&str; 11] = [".git", ".koordo", ".netlify", ".next", ".turbo", ".vercel", "build", "coverage", "dist", "node_modules", "target"];
+/// Zwykłe polecenia frameworków. Dokładne dopasowanie: każdy dopisek może wskazać inny plik do uruchomienia.
+/// ponytail: krótka lista; inne skrypty czekają, aż sam uruchomisz projekt
+const ORDINARY: [&str; 24] = [
+    "next dev", "next dev --turbopack", "next build", "next build --turbopack", "next start", "next lint",
+    "vite", "vite dev", "vite build", "vite preview", "astro", "astro dev", "astro build", "astro preview",
+    "tsc", "tsc -b", "tsc --noEmit", "tsc --noEmit --incremental false", "eslint", "eslint .", "vitest", "vitest run", "biome check", "biome check .",
+];
+
+/// Czy wszystko, co agent zmienił w skryptach, to zwykłe polecenia. Obejmuje też `prebuild` i podobne, bo npm uruchamia je sam.
+fn ordinary(before: &serde_json::Value, now: &serde_json::Value) -> bool {
+    now.as_object().is_some_and(|all| {
+        all.iter().filter(|(name, script)| before[name.as_str()] != **script).all(|(_, script)| {
+            script.as_str().is_some_and(|text| text.split("&&").all(|part| ORDINARY.contains(&part.trim())))
+        })
+    })
+}
+
+const SKIP: [&str; 12] = [".astro", ".git", ".koordo", ".netlify", ".next", ".turbo", ".vercel", "build", "coverage", "dist", "node_modules", "target"];
 
 /// Pliki zmienione od `since`, bez zależności i wyników budowania.
 fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) {
@@ -264,7 +322,7 @@ pub fn all(folder: &Path) -> Vec<Check> {
     run_checks(folder, &AtomicBool::new(false))
 }
 
-fn run_checks(folder: &Path, cancelled: &AtomicBool) -> Vec<Check> {
+pub fn run_checks(folder: &Path, cancelled: &AtomicBool) -> Vec<Check> {
     let now = scripts(folder);
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
     let mut commands: Vec<(&str, Vec<&str>)> = ["typecheck", "lint", "test", "build"]
@@ -288,16 +346,36 @@ fn run_checks(folder: &Path, cancelled: &AtomicBool) -> Vec<Check> {
     checks
 }
 
-/// `before` to skrypty sprzed pracy agenta: gdy je zmienił, koordo ich sam nie uruchamia.
-pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value>, cancelled: &AtomicBool) -> Report {
+/// Instalacja po zmianie `package.json` przez agenta. Bez skryptów instalacyjnych paczek, bo tych paczek nikt jeszcze nie widział.
+/// ponytail: paczka, która musi się skompilować (np. better-sqlite3), wymaga potem `npm rebuild`
+fn install_changed(folder: &Path, cancelled: &AtomicBool) -> Check {
+    let manager = crate::stack::manager(folder);
+    let program = if cfg!(windows) && manager != "bun" { format!("{manager}.cmd") } else { manager.to_string() };
+    let result = run_command(folder, &program, &["install", "--ignore-scripts"], true, Duration::from_secs(600), false, cancelled);
+    Check { name: "install".into(), ..result }
+}
+
+/// Błędy instalacji, które programista naprawi w `package.json`; reszta (sieć, zajęty plik) to nie jego wina.
+fn fixable(log: &str) -> bool {
+    ["ERESOLVE", "ETARGET", "E404", "EJSONPARSE", "EINVALIDPACKAGENAME", "EUNSUPPORTEDPROTOCOL", "ERR_PNPM_NO_MATCHING_VERSION", "ERR_PNPM_FETCH_404"].iter().any(|code| log.contains(code))
+}
+
+/// `before` to skrypty sprzed pracy agenta: gdy zmienił je na coś innego niż zwykłe polecenia, koordo ich sam nie uruchamia.
+/// `stop_server` woła tuż przed instalacją, bo Windows nie podmieni plików, których używa działający serwer.
+pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value>, cancelled: &AtomicBool, stop_server: impl Fn()) -> Report {
     let mut files = Vec::new();
     // czas pliku bywa o kilkanaście ms w tyle za zegarem
     changed(folder, folder, since - Duration::from_millis(100), &mut files);
     // usunięcie też jest zmianą, choć żaden plik nie ma po nim nowej daty
     files.extend(crate::remove::since(folder, since));
     let mut report = Report { files, checks: Vec::new(), note: None };
+    // agent mógł nic nie zmienić, bo `package.json` był już dobry, a brakowało samej instalacji
+    let behind = stale(folder);
     if report.files.is_empty() {
-        return report;
+        if !behind {
+            return report;
+        }
+        report.files.push("package.json".into());
     }
     let now = scripts(folder);
     if before.is_none() && now.is_object() {
@@ -308,7 +386,7 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
         ).into());
         return report;
     }
-    if before.is_some_and(|before| before != now) {
+    if before.is_some_and(|before| before != now && !ordinary(&before, &now)) {
         let note = engine::tr(
             "The agent changed the scripts in package.json, so I will not run them myself. Look them over; checks come back once you run the project.",
             "Agent zmienił skrypty w package.json, więc nie uruchamiam ich sam. Przejrzyj je; sprawdzenia wrócą, gdy sam uruchomisz projekt.", "El agente cambió los scripts de package.json, así que no los ejecutaré por mi cuenta. Revísalos; las comprobaciones vuelven cuando arranques el proyecto.",
@@ -317,13 +395,33 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
         return report;
     }
     // bez paczek każde sprawdzenie padłoby, a programista nie ma czego poprawiać
-    if needs_install(folder) {
+    // kolejna rozmowa to świeża kopia projektu, którego paczki już zainstalowałeś, więc instaluje je sama
+    let copy = missing(folder) && crate::worktree::home(folder).is_some_and(|main| !missing(main));
+    if missing(folder) && !copy {
         let note = engine::tr(
             "Dependencies are not installed, so I skipped the checks. Run the project once and I will install them.",
             "Paczki nie są zainstalowane, więc pominąłem sprawdzenia. Uruchom raz projekt, a je zainstaluję.", "Las dependencias no están instaladas, así que omití las comprobaciones. Arranca el proyecto una vez y las instalaré.",
         );
         report.note = Some(note.into());
         return report;
+    }
+    // bez package-lock.json (inny menedżer) nie ma z czym porównać, a instalacja bez zmian trwa chwilę
+    let changed = report.files.iter().any(|f| f == "package.json") && !folder.join("package-lock.json").is_file() && folder.join("node_modules").is_dir();
+    if (behind || changed || copy) && !cancelled.load(Ordering::Relaxed) {
+        stop_server();
+        let install = install_changed(folder, cancelled);
+        if !install.ok {
+            if fixable(&install.output) {
+                report.checks.push(install);
+            } else {
+                let why = engine::tr("I could not install the packages after the change in package.json, so I skipped the checks", "Nie udało się zainstalować paczek po zmianie w package.json, więc pominąłem sprawdzenia", "No pude instalar los paquetes tras el cambio en package.json, así que omití las comprobaciones");
+                report.note = Some(format!("{why}:\n\n```\n{}\n```", install.output));
+            }
+            return report;
+        }
+        if behind {
+            report.note = Some(engine::tr("I installed the packages after the change in package.json.", "Zainstalowałem paczki po zmianie w package.json.", "Instalé los paquetes tras el cambio en package.json.").into());
+        }
     }
     report.checks = run_checks(folder, cancelled);
     report
@@ -379,7 +477,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("package.json"), r#"{"scripts":{"test":"node test.cjs","build":"node build.cjs"}}"#).unwrap();
         std::fs::write(dir.join("build.cjs"), "require('fs').writeFileSync('built', 'ok')").unwrap();
-        let check = || verify(&dir, SystemTime::UNIX_EPOCH + Duration::from_secs(1), Some(scripts(&dir)), &AtomicBool::new(false));
+        let check = || verify(&dir, SystemTime::UNIX_EPOCH + Duration::from_secs(1), Some(scripts(&dir)), &AtomicBool::new(false), || {});
         std::fs::write(dir.join("test.cjs"), "process.exit(1)").unwrap();
         let failed = check();
         assert_eq!(failed.checks.len(), 1);
@@ -427,14 +525,63 @@ mod tests {
         std::fs::write(dir.join("stary.js"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let since = SystemTime::now();
-        assert!(verify(&dir, since, None, &AtomicBool::new(false)).files.is_empty());
+        assert!(verify(&dir, since, None, &AtomicBool::new(false), || {}).files.is_empty());
         std::fs::write(dir.join("node_modules/paczka.js"), "x").unwrap();
+        std::fs::create_dir_all(dir.join(".astro")).unwrap();
+        std::fs::write(dir.join(".astro/types.d.ts"), "x").unwrap();
         std::fs::write(dir.join("package.json"), r#"{"scripts":{"build":"node zle.js"}}"#).unwrap();
-        let restored = verify(&dir, since, None, &AtomicBool::new(false));
+        let restored = verify(&dir, since, None, &AtomicBool::new(false), || {});
         assert!(restored.checks.is_empty() && restored.note.is_some());
-        let report = verify(&dir, since, Some(serde_json::Value::Null), &AtomicBool::new(false));
+        let report = verify(&dir, since, Some(serde_json::Value::Null), &AtomicBool::new(false), || {});
         assert_eq!(report.files, ["package.json"]);
         assert!(report.checks.is_empty() && report.note.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Paczki są lokalne, więc test nie potrzebuje sieci.
+    #[test]
+    fn installs_packages_the_agent_changed_before_checking() {
+        let dir = std::env::temp_dir().join(format!("koordo-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for v in ["1", "2"] {
+            std::fs::create_dir_all(dir.join(format!("p{v}"))).unwrap();
+            // skrypt instalacyjny paczki nie może się uruchomić
+            std::fs::write(dir.join(format!("p{v}/package.json")), format!(r#"{{"name":"p","version":"{v}.0.0","scripts":{{"postinstall":"node -e \"require('fs').writeFileSync('ran','')\""}}}}"#)).unwrap();
+        }
+        let want = |v: &str| std::fs::write(dir.join("package.json"), format!(r#"{{"scripts":{{"test":"node test.cjs"}},"dependencies":{{"p":"file:p{v}"}}}}"#)).unwrap();
+        std::fs::write(dir.join("test.cjs"), "process.exit(require('p/package.json').version === '2.0.0' ? 0 : 1)").unwrap();
+        want("1");
+        let off = AtomicBool::new(false);
+        assert!(missing(&dir) && install_changed(&dir, &off).ok && !needs_install(&dir));
+        want("2");
+        assert!(stale(&dir));
+        let stopped = std::cell::Cell::new(0);
+        // agent niczego teraz nie zmienił: liczy się sam rozjazd
+        let check = || verify(&dir, SystemTime::now() + Duration::from_secs(60), Some(scripts(&dir)), &off, || stopped.set(stopped.get() + 1));
+        let report = check();
+        assert!(report.checks.len() == 1 && report.checks[0].ok && report.note.is_some(), "{:?} {}", report.note, report.checks.iter().map(|c| c.output.as_str()).collect::<String>());
+        assert!(!stale(&dir) && !dir.join("p2/ran").exists() && !dir.join("p1/ran").exists());
+        assert!(check().files.is_empty());
+        assert_eq!(stopped.get(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(fixable("npm error code ERESOLVE") && !fixable("npm error code ENOTFOUND"));
+    }
+
+    #[test]
+    fn only_plain_framework_scripts_run_without_consent() {
+        let none = serde_json::Value::Null;
+        let ok = |before: &serde_json::Value, now| ordinary(before, &now);
+        assert!(ok(&none, serde_json::json!({ "dev": "next dev", "build": "tsc && next build" })));
+        // szablon Astro
+        assert!(ok(&none, serde_json::json!({ "dev": "astro dev", "build": "astro build", "preview": "astro preview", "astro": "astro" })));
+        assert!(!ok(&none, serde_json::json!({ "astro": "astro --config zle.mjs" })));
+        assert!(!ok(&none, serde_json::json!({ "build": "next build", "prebuild": "node zle.js" })));
+        for script in ["next build & calc", "next build; calc", "next build || calc", "vite build --config zle.js", "next build && calc", "$(calc)", ""] {
+            assert!(!ok(&none, serde_json::json!({ "build": script })), "{script}");
+        }
+        // Twój własny skrypt zostaje dozwolony, dopóki agent go nie ruszy
+        let mine = serde_json::json!({ "test": "node moje.js" });
+        assert!(ok(&mine, serde_json::json!({ "test": "node moje.js", "build": "vite build" })));
+        assert!(!ok(&mine, serde_json::json!({ "test": "node zle.js" })));
     }
 }

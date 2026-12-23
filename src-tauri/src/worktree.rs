@@ -106,6 +106,97 @@ fn slug(task: &str) -> String {
 /// Programiści z jednej paczki startują naraz, a git ma jeden HEAD.
 static TASK: Mutex<()> = Mutex::new(());
 
+/// Gałąź kolejnej rozmowy w tym samym projekcie. Nie zaczyna się od `koordo/`, bo to nie jest zadanie.
+const CHAT: &str = "koordo-chat/";
+
+/// Folder projektu, gdy `folder` to kopia robocza kolejnej rozmowy: `<projekt>/.koordo/chats/<numer>`.
+pub fn home(folder: &Path) -> Option<&Path> {
+    folder.file_name()?.to_str()?.parse::<u32>().ok()?;
+    let own = folder.parent().filter(|p| p.ends_with(".koordo/chats"))?;
+    own.parent()?.parent()
+}
+
+/// Nowa rozmowa obok istniejących: osobna kopia plików z ostatniego commita, więc zespoły nie nadpisują sobie pracy.
+pub fn chat_open(root: &Path) -> Result<PathBuf, String> {
+    let _one = TASK.lock().map_err(|e| e.to_string())?;
+    if !root.join(".git").exists() {
+        return Err(tr("Another chat needs git in this project. Enable it with the button above the message box.", "Kolejna rozmowa wymaga gita w tym projekcie. Włącz go przyciskiem nad polem wiadomości.", "Otro chat necesita git en este proyecto. Actívalo con el botón sobre el cuadro de mensaje.").into());
+    }
+    let detached = |_| tr("The project is not on any branch, so there is nothing to merge the new chat into.", "Projekt nie stoi na żadnej gałęzi, więc nowej rozmowy nie byłoby do czego scalać.", "El proyecto no está en ninguna rama, así que no habría dónde fusionar el nuevo chat.").to_string();
+    let mut main = git(root, &["symbolic-ref", "--short", "-q", "HEAD"]).map_err(detached)?;
+    // projekt w trakcie zadania: rozmowa wychodzi z gałęzi, do której to zadanie wróci
+    if main.starts_with("koordo/") {
+        main = git(root, &["config", &format!("branch.{main}.koordo-base")]).map_err(detached)?;
+    }
+    let own = root.join(".koordo");
+    std::fs::create_dir_all(own.join("chats")).and_then(|()| std::fs::write(own.join(".gitignore"), "*\n")).map_err(|e| e.to_string())?;
+    let taken = |n: &u32| own.join("chats").join(n.to_string()).exists() || git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{CHAT}{n}")]).is_ok();
+    let n = (2..).find(|n| !taken(n)).unwrap_or(2);
+    let (branch, dir) = (format!("{CHAT}{n}"), own.join("chats").join(n.to_string()));
+    git(root, &["worktree", "add", "-q", "-b", &branch, &dir.to_string_lossy(), &main])?;
+    git(root, &["config", &format!("branch.{branch}.koordo-base"), &main])?;
+    // pliki .env nie są w gicie, a bez nich projekt zwykle nie wstaje
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with(".env") && entry.path().is_file() && !dir.join(&name).exists() {
+            std::fs::copy(entry.path(), dir.join(&name)).map_err(|e| e.to_string())?;
+        }
+    }
+    let inner = dir.join(".koordo");
+    std::fs::create_dir_all(&inner).and_then(|()| std::fs::write(inner.join(".gitignore"), "*\n")).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Usuwa kopię roboczą rozmowy. Odmawia, gdy zginęłaby praca, której nie ma w głównej gałęzi.
+pub fn chat_remove(folder: &Path) -> Result<(), String> {
+    let _one = TASK.lock().map_err(|e| e.to_string())?;
+    let root = home(folder).ok_or("not a chat folder")?;
+    let kept = || tr("This chat has work that is not merged yet, so I kept it. Merge or discard it first.", "Ta rozmowa ma jeszcze niescaloną pracę, więc jej nie usunąłem. Najpierw ją scal albo wycofaj.", "Este chat tiene trabajo sin fusionar, así que lo conservé. Fusiónalo o descártalo primero.").to_string();
+    let branch = git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+    if !branch.starts_with(CHAT) || !git(folder, &["status", "--porcelain"])?.is_empty() || ahead(folder, &branch)?.is_some() {
+        return Err(kept());
+    }
+    git(root, &["worktree", "remove", &folder.to_string_lossy()])?;
+    git(root, &["branch", "-q", "-D", &branch]).map(drop)
+}
+
+/// Główna gałąź, gdy rozmowa ma commity, których w niej nie ma.
+fn ahead(folder: &Path, branch: &str) -> Result<Option<String>, String> {
+    let main = git(folder, &["config", &format!("branch.{branch}.koordo-base")])?;
+    Ok((git(folder, &["rev-list", "--count", &format!("{main}..{branch}")])? != "0").then_some(main))
+}
+
+/// Dociąga do rozmowy to, co w międzyczasie trafiło do głównej gałęzi. Przy konflikcie zostawia wszystko, jak było.
+fn catch_up(folder: &Path, main: &str) -> Result<(), String> {
+    commit(folder, &["merge", "-q", "--no-edit", "--no-verify", main]).map(drop).inspect_err(|_| {
+        let _ = git(folder, &["merge", "--abort"]);
+    })
+}
+
+/// Skończona praca rozmowy trafia do głównej gałęzi projektu. Zwraca jej nazwę, gdy było co przenieść.
+fn land(folder: &Path) -> Result<Option<String>, String> {
+    let Some(root) = home(folder) else { return Ok(None) };
+    let branch = git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+    if !branch.starts_with(CHAT) {
+        return Ok(None);
+    }
+    let Some(main) = ahead(folder, &branch)? else { return Ok(None) };
+    let failed = |problem: String| format!("{} {main}. {}\n{problem}", tr("Could not merge this chat into", "Nie udało się scalić tej rozmowy do", "No se pudo fusionar este chat en"), tr("The work is safe in this chat.", "Praca jest bezpieczna w tej rozmowie.", "El trabajo está a salvo en este chat."));
+    catch_up(folder, &main).map_err(failed)?;
+    let list = git(folder, &["worktree", "list", "--porcelain"])?;
+    if git(root, &["symbolic-ref", "--short", "-q", "HEAD"]).is_ok_and(|head| head == main) {
+        // git sam odmawia, gdy w projekcie leżą niezapisane zmiany w tych samych plikach
+        git(root, &["merge", "-q", "--ff-only", &branch]).map_err(failed)?;
+    } else if list.lines().any(|line| line == format!("branch refs/heads/{main}")) {
+        return Err(failed(tr("The branch is open in another folder.", "Gałąź jest otwarta w innym folderze.", "La rama está abierta en otra carpeta.").into()));
+    } else {
+        // projekt stoi teraz na gałęzi zadania, więc przesuwamy sam wskaźnik; stary numer chroni przed wyścigiem
+        let old = git(root, &["rev-parse", &format!("refs/heads/{main}")])?;
+        git(root, &["update-ref", &format!("refs/heads/{main}"), &format!("refs/heads/{branch}"), &old]).map_err(failed)?;
+    }
+    Ok(Some(main))
+}
+
 /// Początek zadania: nowy branch `koordo/…`. Gdy jakiś już trwa, praca idzie dalej na nim.
 /// Zwraca słowo do pokazania, gdy brancha celowo nie ma.
 pub fn task_start(folder: &Path, task: &str) -> Result<Option<String>, String> {
@@ -128,6 +219,12 @@ pub fn task_start(folder: &Path, task: &str) -> Result<Option<String>, String> {
         }
         stage_and_commit(folder, &dirty, "Project files from before task branches")?;
     }
+    if base.starts_with(CHAT) {
+        if let Ok(main) = git(folder, &["config", &format!("branch.{base}.koordo-base")]) {
+            // konflikt wyjdzie i zostanie opisany przy scalaniu; zadanie może ruszyć bez tych zmian
+            let _ = catch_up(folder, &main);
+        }
+    }
     let slug = slug(task);
     let mut name = format!("koordo/{slug}");
     let mut n = 1;
@@ -141,16 +238,30 @@ pub fn task_start(folder: &Path, task: &str) -> Result<Option<String>, String> {
 }
 
 /// Gałąź zadania, na której stoi projekt, i ta, do której wróci: dla paska „Scal” w oknie.
+/// W kolejnej rozmowie także jej własna gałąź, dopóki ma coś, czego nie ma w głównej.
 pub fn task_branch(folder: &Path) -> Option<(String, String)> {
-    let branch = folder.join(".git").exists().then(|| git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()).flatten().filter(|b| b.starts_with("koordo/"))?;
-    let base = git(folder, &["config", &format!("branch.{branch}.koordo-base")]).ok()?;
-    Some((branch, base))
+    let branch = folder.join(".git").exists().then(|| git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()).flatten()?;
+    let base = |branch: &str| git(folder, &["config", &format!("branch.{branch}.koordo-base")]).ok();
+    if branch.starts_with(CHAT) {
+        return ahead(folder, &branch).ok().flatten().map(|main| (branch, main));
+    }
+    let to = base(&branch).filter(|_| branch.starts_with("koordo/"))?;
+    let main = to.starts_with(CHAT).then(|| base(&to)).flatten();
+    Some((branch, main.unwrap_or(to)))
 }
 
 /// Koniec udanego zadania: commit, scalenie do brancha, z którego wyszło, i sprzątnięcie.
 /// `None`, gdy nie ma czego scalać. Przy konflikcie branch zostaje, a baza jest nietknięta.
 pub fn task_finish(folder: &Path, message: &str) -> Result<Option<String>, String> {
     let _one = TASK.lock().map_err(|e| e.to_string())?;
+    let said = finish(folder, message)?;
+    // w kolejnej rozmowie praca wraca najpierw na jej gałąź, a stamtąd do głównej
+    let Some(main) = land(folder)? else { return Ok(said) };
+    let what = message.lines().next().unwrap_or_default().trim();
+    Ok(Some(format!("✓ {} {main}{}{}", tr("Merged into", "Scalone do", "Fusionado en"), if what.is_empty() { "" } else { ": " }, what.chars().take(120).collect::<String>())))
+}
+
+fn finish(folder: &Path, message: &str) -> Result<Option<String>, String> {
     let Ok(branch) = git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]) else { return Ok(None) };
     if !branch.starts_with("koordo/") {
         return Ok(None);
@@ -247,6 +358,61 @@ mod tests {
         assert!(task_start(&dir, "Coś nowego").unwrap().is_some());
         assert_eq!(head(), "main");
         assert_eq!(std::fs::read_to_string(dir.join("index.html")).unwrap(), "my draft");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn another_chat_works_in_its_own_copy_and_lands_on_main() {
+        let dir = std::env::temp_dir().join(format!("koordo-chats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        assert!(chat_open(&dir).is_err(), "bez gita nie ma kopii");
+        prepare(&dir, false).unwrap();
+        git(&dir, &["config", "core.autocrlf", "false"]).unwrap();
+        std::fs::write(dir.join("a.txt"), "1").unwrap();
+        std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(dir.join(".env"), "SECRET=1").unwrap();
+        task_start(&dir, "start").unwrap();
+        task_finish(&dir, "Start").unwrap();
+        let show = |file: &str| git(&dir, &["show", &format!("main:{file}")]);
+        let (two, three) = (chat_open(&dir).unwrap(), chat_open(&dir).unwrap());
+        assert!(two.ends_with(".koordo/chats/2") && three.ends_with(".koordo/chats/3"));
+        assert_eq!((home(&two), home(&dir)), (Some(dir.as_path()), None));
+        assert!(two.join("a.txt").exists() && two.join(".env").exists());
+        assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "", "kopie są niewidoczne dla gita projektu");
+        // projekt stoi na main: pliki pojawiają się w nim od razu
+        task_start(&two, "Dwa").unwrap();
+        std::fs::write(two.join("b.txt"), "b").unwrap();
+        assert_eq!(task_branch(&two), Some(("koordo/dwa".into(), "main".into())));
+        assert!(chat_remove(&two).is_err(), "niescalona praca zostaje");
+        assert!(task_finish(&two, "Add b").unwrap().unwrap().contains("main: Add b"));
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        assert_eq!(task_branch(&two), None);
+        // projekt w trakcie własnego zadania: main idzie dalej, a jego pliki zostają nietknięte
+        task_start(&dir, "Glowne").unwrap();
+        std::fs::write(dir.join("d.txt"), "d").unwrap();
+        task_start(&three, "Trzy").unwrap();
+        assert!(three.join("b.txt").exists(), "zadanie zaczyna od świeżego main");
+        std::fs::write(three.join("c.txt"), "c").unwrap();
+        task_finish(&three, "Add c").unwrap();
+        assert!(show("c.txt").is_ok() && !dir.join("c.txt").exists());
+        task_finish(&dir, "Add d").unwrap();
+        assert!(show("d.txt").is_ok() && dir.join("c.txt").exists() && git(&dir, &["status", "--porcelain"]).unwrap().is_empty());
+        // konflikt: main nietknięty, praca zostaje w rozmowie i czeka na „Scal”
+        task_start(&two, "Konflikt").unwrap();
+        std::fs::write(two.join("a.txt"), "z rozmowy").unwrap();
+        task_start(&dir, "Inne").unwrap();
+        std::fs::write(dir.join("a.txt"), "z projektu").unwrap();
+        task_finish(&dir, "Project a").unwrap();
+        assert!(task_finish(&two, "Chat a").is_err());
+        assert_eq!(show("a.txt").unwrap(), "z projektu");
+        assert_eq!(std::fs::read_to_string(two.join("a.txt")).unwrap(), "z rozmowy");
+        assert_eq!(task_branch(&two), Some(("koordo-chat/2".into(), "main".into())));
+        assert!(chat_remove(&two).is_err());
+        // pusta rozmowa znika razem z gałęzią, a jej numer wraca do użycia
+        chat_remove(&three).unwrap();
+        assert!(!three.exists());
+        assert!(chat_open(&dir).unwrap().ends_with("3"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

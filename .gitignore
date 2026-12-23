@@ -15,6 +15,10 @@ sentry-projects.json
 supabase.json
 resend.json
 stripe-login.json
+magic-login.json
+neon-login.json
+vercel-mcp.json
+gitlab-mcp.json
 remote.json
 dist-site
 keld.json

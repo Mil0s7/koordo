@@ -13,7 +13,7 @@ export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
   decisions: { kind: 'decision', empty: t('The team asks here when it needs your answer.', 'Tu zespół zapyta, gdy będzie potrzebował Twojej odpowiedzi.', 'Aquí pregunta el equipo cuando necesita tu respuesta.') },
 };
 
-const NAMES: Record<string, [string, string]> = { general: ['ogólny', 'general'], ideas: ['pomysły', 'ideas'], build: ['budowa', 'desarrollo'], decisions: ['decyzje', 'decisiones'] };
+const NAMES: Record<string, [string, string]> = { general: ['ogólny', 'general'], ideas: ['pomysły', 'ideas'], build: ['budowa', 'desarrollo'], decisions: ['decyzje', 'decisiones'], github: ['github', 'github'] };
 export const channelName = (id: string) => t(id, ...NAMES[id]);
 
 type Props = {

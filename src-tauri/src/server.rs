@@ -135,6 +135,10 @@ impl Servers {
         }
     }
 
+    pub fn running(&self, folder: &Path) -> bool {
+        self.0.lock().is_ok_and(|mut list| list.get_mut(folder).is_some_and(|s| matches!(s.child.try_wait(), Ok(None))))
+    }
+
     pub fn clear(&self) {
         if let Ok(mut list) = self.0.lock() {
             list.clear();

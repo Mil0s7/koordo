@@ -21,6 +21,7 @@ test('Figma, Firebase i Neon w odpowiedzi dostają ikony', () => {
   const { split } = finder({ agents: [], projects: [] });
   const keys = split('Figma, Firebase i Neon są w pasku logo').filter((p) => p.hit).map((p) => p.hit!.key);
   assert.deepEqual(keys, ['figma', 'firebase', 'neon']);
+  assert.deepEqual(split('komponenty 21st.dev. Adres https://21st.dev/mcp').filter((p) => p.hit).map((p) => p.hit!.key), ['21st.dev']);
 });
 
 test('✓ i ✗ dostają kolor wyniku', () => {

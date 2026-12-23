@@ -1,6 +1,6 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
@@ -25,18 +25,43 @@ const pickable = (tool: s.Tool, account?: s.Account) => local(tool) || !!account
 const unavailable = (tool: s.Tool, account?: s.Account) =>
   local(tool) ? '' : account?.missing ? t(' (not installed)', ' (niezainstalowany)', ' (sin instalar)') : t(' (not signed in)', ' (niezalogowany)', ' (sin sesión)');
 
+/** Dopisek przy nazwie dostawcy na liście wyboru. */
+export const toolNote = (tool: s.Tool, account?: s.Account) =>
+  !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : unavailable(tool, account);
+
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
   return s.TOOLS.map((tool) => {
     const account = accounts[tool];
-    const note = !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : unavailable(tool, account);
     return {
-      label: s.TITLES[tool] + note,
+      label: s.TITLES[tool] + toolNote(tool, account),
       tool,
       disabled: !pickable(tool, account),
       onClick: () =>
         change({ ...config, agents: [...config.agents, { name: s.freeName(config, s.TITLES[tool]), tool, model: '', effort: '', role }] }),
     };
   });
+}
+
+/** Listy wyboru agenta: w jego menu i w oknie nowego projektu. */
+export const toolItems = (config: s.Config, accounts: s.Accounts, agent: s.Agent, change: (c: s.Config) => void): Item[] =>
+  s.TOOLS.map((tool) => ({
+    label: s.TITLES[tool] + toolNote(tool, accounts[tool]),
+    tool,
+    checked: agent.tool === tool,
+    disabled: agent.tool !== tool && !pickable(tool, accounts[tool]),
+    onClick: () => change(s.switchTool(config, agent, tool)),
+  }));
+
+export function modelItems(accounts: s.Accounts, agent: s.Agent, pick: (id: string) => void): Item[] {
+  const account = accounts[agent.tool];
+  if (!account) return [{ label: t('loading the list…', 'wczytuję listę…', 'cargando la lista…'), disabled: true }];
+  return [{ id: '', label: t('default', 'domyślny', 'predeterminado') }, ...account.models].map((m) => ({ label: m.label, checked: agent.model === m.id, onClick: () => pick(m.id) }));
+}
+
+export function effortItems(accounts: s.Accounts, agent: s.Agent, pick: (effort: string) => void): Item[] {
+  const efforts = s.effortsFor(accounts, agent.tool, agent.model);
+  // w Antigravity model z poziomami zawsze ma któryś wybrany
+  return [...(agent.tool === 'agy' && efforts.length ? [] : ['']), ...efforts].map((effort) => ({ label: effort || t('default', 'domyślny', 'predeterminado'), checked: agent.effort === effort, onClick: () => pick(effort) }));
 }
 
 type Props = {
@@ -54,25 +79,36 @@ type Props = {
 
 export function Team({ project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
   const { config } = project;
+  // menu zostaje otwarte po wyborze, więc jego pozycje czytają stan bieżący, a nie z chwili otwarcia
+  const live = useRef({ project, accounts, change });
+  live.current = { project, accounts, change };
 
   // wyłącza je checkbox na karcie recenzji, a tu można włączyć z powrotem
-  const askItems = (role: string): Item[] =>
+  const askItems = (role: string, { ask, config }: s.Project): Item[] =>
     s.isRole(role, 'reviewer')
-      ? [{ label: t('Automatic review', 'Automatyczna recenzja', 'Revisión automática'), checked: !project.ask, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !project.ask } })) }]
+      ? [{ label: t('Automatic review', 'Automatyczna recenzja', 'Revisión automática'), checked: !ask, keep: true, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !ask } })) }]
       : [];
 
-  const agentMenu = (agent: s.Agent) => (): Item[] => {
-    const set = (part: Partial<s.Agent>) => change({ ...config, agents: config.agents.map((a) => (a === agent ? { ...a, ...part } : a)) });
-    // wysiłek, którego nowy model nie zna, wraca do domyślnego
-    const model = (id: string) => {
-      const efforts = s.effortsFor(accounts, agent.tool, id);
-      set({ model: id, effort: efforts.includes(agent.effort) ? agent.effort : agent.tool === 'agy' && efforts.length ? s.defaultEffort(efforts) : '' });
+  const agentMenu = (opened: s.Agent) => {
+    let names = [opened.name];
+    return (): Item[] => {
+      const { project, accounts, change } = live.current;
+      // nowy dostawca zmienia nazwę agenta; stara zostaje na wypadek, gdyby zmiana nie przeszła
+      const agent = project.config.folder === config.folder && names.map((name) => project.config.agents.find((a) => a.name === name)).find(Boolean);
+      return agent ? agentItems(agent, project, accounts, change, (next) => (names = [next, agent.name])) : [];
     };
+  };
+
+  const agentItems = (agent: s.Agent, project: s.Project, accounts: s.Accounts, change: Props['change'], follow: (name: string) => void): Item[] => {
+    const { config } = project;
+    const stay = (items: Item[]) => items.map((item) => (item === 'sep' ? item : { ...item, keep: true }));
+    const set = (part: Partial<s.Agent>) => change({ ...config, agents: config.agents.map((a) => (a === agent ? { ...a, ...part } : a)) });
+    const model = (id: string) => set(s.switchModel(accounts, agent, id));
     const account = accounts[agent.tool];
     return [
       { label: t('Send a message', 'Wyślij wiadomość', 'Enviar un mensaje'), onClick: () => select(agent.name) },
       ...(!web && s.signedOut(agent.tool, account) ? [{ label: t('Sign in', 'Zaloguj się', 'Iniciar sesión'), onClick: () => void window.dispatchEvent(new CustomEvent('agent-login', { detail: agent.tool })) }] : []),
-      ...askItems(agent.role),
+      ...askItems(agent.role, project),
       'sep',
       {
         label: t('Role', 'Rola', 'Rol'),
@@ -81,6 +117,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
             label: s.roleLabel(role.name),
             color: s.ROLE_COLORS[i % s.ROLE_COLORS.length],
             checked: agent.role === role.name,
+            keep: true,
             onClick: () => set({ role: agent.role === role.name ? '' : role.name }),
           })),
           'sep',
@@ -89,38 +126,33 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
       },
       {
         label: t('Provider', 'Dostawca', 'Proveedor'),
-        children: s.TOOLS.map((tool) => {
-          const other = accounts[tool];
-          const note = !other ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : other.loggedIn ? '' : unavailable(tool, other);
-          return {
-            label: s.TITLES[tool] + note,
-            tool,
-            checked: agent.tool === tool,
-            disabled: agent.tool !== tool && !pickable(tool, other),
-            onClick: () => change(s.switchTool(config, agent, tool)),
-          };
-        }),
+        children: stay(
+          toolItems(config, accounts, agent, (next) => {
+            follow(next.agents[config.agents.indexOf(agent)].name);
+            change(next);
+          }),
+        ),
       },
       {
         label: 'Model',
         custom: model,
-        children: account
-          ? [{ id: '', label: t('default', 'domyślny', 'predeterminado') }, ...account.models].map((m) => ({
-              label: m.label,
-              checked: agent.model === m.id,
-              onClick: () => model(m.id),
-            }))
-          : [{ label: t('loading the list…', 'wczytuję listę…', 'cargando la lista…'), disabled: true }],
+        keep: true,
+        children: stay(modelItems(accounts, agent, model)),
       },
       {
         label: t('Effort', 'Wysiłek', 'Esfuerzo'),
-        // w Antigravity model z poziomami zawsze ma któryś wybrany
-        children: [...(agent.tool === 'agy' && s.effortsFor(accounts, agent.tool, agent.model).length ? [] : ['']), ...s.effortsFor(accounts, agent.tool, agent.model)].map((effort) => ({
-          label: effort || t('default', 'domyślny', 'predeterminado'),
-          checked: agent.effort === effort,
-          onClick: () => set({ effort }),
-        })),
+        children: stay(effortItems(accounts, agent, (effort) => set({ effort }))),
       },
+      ...(local(agent.tool) ? [{
+        label: t('Run with', 'Uruchamiaj przez', 'Ejecutar con'),
+        children: stay((['opencode', 'qwen'] as const).map((tool) => ({
+          label: s.TITLES[tool] + (accounts[tool]?.missing ? unavailable(tool, accounts[tool]) : ''),
+          tool,
+          checked: s.engineOf(agent) === tool,
+          onClick: () => set({ runner: tool === 'qwen' ? tool : undefined }),
+        }))),
+      }] : []),
+      ...(s.canSwitchSubagents(agent.tool) ? [{ label: t('Subagents', 'Podagenci', 'Subagentes'), checked: !!agent.subagents, keep: true, onClick: () => set({ subagents: !agent.subagents }) }] : []),
       'sep',
       {
         label: t('Add a copy (e.g. with another model)', 'Dodaj kopię (np. z innym modelem)', 'Añadir una copia (p. ej. con otro modelo)'),
@@ -131,7 +163,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
   };
 
   const roleMenu = (role: s.Role) => (): Item[] => [
-    ...askItems(role.name),
+    ...askItems(role.name, live.current.project),
     { label: t('Add agent', 'Dodaj agenta', 'Añadir agente'), children: addAgentItems(config, accounts, change, role.name) },
     { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję', 'Editar rol e instrucciones'), onClick: () => editRole({ original: role.name, ...role }) },
     {
@@ -166,7 +198,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
     const about = working
-      ? s.liveSteps(agent.tool, chat.steps, chat.live).now
+      ? s.stepLabel(s.liveSteps(s.engineOf(agent), chat.steps, chat.live).now)
       : account && !account.loggedIn
         ? unavailable(agent.tool, account).replace(/^ \(|\)$/g, '')
         : !account
@@ -222,6 +254,7 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
         </button>
       ))}
       <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openWorkflow={openWorkflow} dots={dots} />
+      <Folders project={project} change={change} />
       <Skills folder={config.folder} />
     </aside>
   );
@@ -505,7 +538,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
               <small>{state.connected ? what : t('not connected', 'niepołączone', 'sin conectar')}</small>
             </span>
           </span>
-          <Web url={url} />
+          {state.connected && <Web url={url} />}
           <Act label={state.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard(kind)} />
         </div>
       ))}
@@ -562,6 +595,43 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
       {tech}
       {mcp}
     </>
+  );
+}
+
+/** Foldery spoza projektu, których ścieżki wpisałeś na czacie. Wyłącznik odbiera je agentom od następnej wiadomości. */
+function Folders({ project: { config, posts }, change }: { project: s.Project; change: (c: s.Config) => void }) {
+  const named = useMemo(() => JSON.stringify(s.mentionedFolders(posts, '')), [posts]);
+  const [dirs, setDirs] = useState<string[]>([]);
+  useEffect(() => {
+    let current = true;
+    const got = (list: string[]) => current && setDirs(list);
+    setDirs([]);
+    if (named !== '[]') invoke<string[]>('shared_folders', { folder: config.folder, dirs: JSON.parse(named) }).then(got, () => got([]));
+    return () => void (current = false);
+  }, [config.folder, named]);
+
+  if (!dirs.length) return null;
+  const closed = config.closed ?? [];
+  return (
+    <section className="services">
+      <h3>{t('Shared folders', 'Udostępnione foldery', 'Carpetas compartidas')}</h3>
+      {dirs.map((dir) => {
+        const key = s.folderKey(dir);
+        const on = !closed.includes(key);
+        return (
+          <label className="mcp" key={key} title={`${dir}\n\n${t('On: agents get this folder to read. Write its full path in a message to add another one.', 'Włączony: agenci dostają ten folder do czytania. Kolejny dodasz, wpisując jego pełną ścieżkę w wiadomości.', 'Activada: los agentes reciben esta carpeta para leerla. Para añadir otra, escribe su ruta completa en un mensaje.')}`}>
+            <span className="service">
+              <svg className="globe" viewBox="0 0 16 16"><path d="M1.8 12.6V3.4h4.4l1.6 1.8h6.4v7.4z" /></svg>
+            </span>
+            <span className="who">
+              <b>{dir.split(/[\\/]/).filter(Boolean).at(-1)}</b>
+              <small>{dir}</small>
+            </span>
+            <input type="checkbox" role="switch" checked={on} onChange={() => change({ ...config, closed: on ? [...closed, key] : closed.filter((k) => k !== key) })} />
+          </label>
+        );
+      })}
+    </section>
   );
 }
 

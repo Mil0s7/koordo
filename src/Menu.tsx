@@ -11,7 +11,7 @@ export type Item =
       onClick?: () => void;
       color?: string;
       checked?: boolean;
-      /** można zaznaczyć kilka, więc kliknięcie nie zamyka menu */
+      /** kliknięcie nie zamyka menu; przy `custom` dotyczy też wpisanej wartości */
       keep?: boolean;
       /** logo narzędzia przed napisem */
       tool?: Tool;
@@ -21,11 +21,12 @@ export type Item =
       custom?: (typed: string) => void;
     };
 
-/** `anchor`: pole, pod którym lista się otwiera; gdy się nie mieści, idzie nad nie. */
-export type MenuState = { x: number; y: number; items: () => Item[]; anchor?: { top: number; width: number } };
+/** `anchor`: pole, pod którym lista się otwiera; gdy się nie mieści, idzie nad nie. `custom`: jak w pozycji menu, dodaje szukanie. */
+export type MenuState = { x: number; y: number; items: () => Item[]; anchor?: { top: number; width: number }; custom?: (typed: string) => void };
 
-function List({ items, close, custom }: { items: Item[]; close: () => void; custom?: (typed: string) => void }) {
-  const [open, setOpen] = useState<number>();
+function List({ items, close, custom, keep }: { items: Item[]; close: () => void; custom?: (typed: string) => void; keep?: boolean }) {
+  // po napisie, nie po numerze: w otwartym menu pozycji może przybyć lub ubyć
+  const [open, setOpen] = useState<string>();
   const [typed, setTyped] = useState('');
   const filter = typed.trim().toLowerCase();
   // ponytail: najwyżej 200 pozycji naraz; reszta wychodzi z szukania
@@ -40,13 +41,13 @@ function List({ items, close, custom }: { items: Item[]; close: () => void; cust
           item === 'sep' ? (
             <hr key={i} />
           ) : (
-            <div key={i} className="menu-row" onMouseEnter={() => setOpen(i)}>
+            <div key={i} className="menu-row" onMouseEnter={() => setOpen(item.label)}>
               <button
                 disabled={item.disabled}
                 className={item.color ? 'danger' : undefined}
                 style={{ color: item.color, '--danger': item.color } as React.CSSProperties}
                 onClick={() => {
-                  if (item.children) return setOpen(i);
+                  if (item.children) return setOpen(item.label);
                   item.onClick?.();
                   if (!item.keep) close();
                 }}
@@ -56,13 +57,13 @@ function List({ items, close, custom }: { items: Item[]; close: () => void; cust
                 <span className="label">{item.label}</span>
                 {item.children && <span className="arrow">›</span>}
               </button>
-              {item.children && open === i && <Sub item={item} close={close} />}
+              {item.children && open === item.label && <Sub item={item} close={close} />}
             </div>
           ),
         )}
       </div>
       {custom && typed.trim() && (
-        <button onClick={() => (custom(typed.trim()), close())}>{t('use', 'użyj', 'usar')} „{typed.trim()}”</button>
+        <button onClick={() => (custom(typed.trim()), keep ? setTyped('') : close())}>{t('use', 'użyj', 'usar')} „{typed.trim()}”</button>
       )}
     </>
   );
@@ -94,7 +95,7 @@ function Sub({ item, close }: { item: Exclude<Item, 'sep'>; close: () => void })
   useInside(ref);
   return (
     <div ref={ref} className={left ? 'menu sub left' : 'menu sub'}>
-      <List items={item.children!} close={close} custom={item.custom} />
+      <List items={item.children!} close={close} custom={item.custom} keep={item.keep} />
     </div>
   );
 }
@@ -114,7 +115,7 @@ export function Menu({ menu, close }: { menu: MenuState; close: () => void }) {
   }, [close]);
   return (
     <div ref={ref} className="menu" style={{ left: menu.x, top: menu.y, minWidth: menu.anchor?.width }}>
-      <List items={menu.items()} close={close} />
+      <List items={menu.items()} close={close} custom={menu.custom} />
     </div>
   );
 }

@@ -13,7 +13,7 @@ import { Railway } from './Railway.tsx';
 import { Review } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
-import { idle, isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
+import { clock, idle, isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
 import { web } from './web.ts';
 import { OAuthCard } from './OAuthCard.tsx';
 import { Sentry } from './Sentry.tsx';
@@ -25,6 +25,7 @@ import { Face } from './Face.tsx';
 import { GitHub, type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import type { MenuState } from './Menu.tsx';
 import { mentions, type Known } from './mentions.ts';
 import { dropPaths, hasFiles } from './drop.ts';
 import { isImage, saveImage, Shot } from './Shots.tsx';
@@ -37,9 +38,8 @@ import ollama from './logos/ollama.png';
 import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
-import firebase from './logos/firebase.svg';
 import cursor from './logos/cursor.svg';
-import { addressee, agentColor, duration, isFailure, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Tool } from './state.ts';
+import { addressee, agentColor, duration, engineOf, isFailure, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -105,13 +105,10 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
       {kind === 'program' &&
         (tool || name === 'koordo' ? (
           <Avatar name={name} color="" tool={tool} size={17} />
-        ) : name === 'firebase' ? (
-          // płomień ma kilka kolorów, a maska zostawiłaby z niego jeden kształt; Firebase nie jest usługą Koordo, ale agenci często o nim piszą
-          <img className="mark" src={firebase} alt="" title={name} />
         ) : PROGRAM_MARKS[name] ? (
           <i className="mark" title={name} style={{ background: PROGRAM_MARKS[name].color, maskImage: `url("${PROGRAM_MARKS[name].icon}")` }} />
         ) : (
-          name in SERVICES && <Mark service={name as keyof typeof SERVICES} />
+          name === '21st.dev' ? <Mark service="magic" /> : name in SERVICES && <Mark service={name as keyof typeof SERVICES} />
         ))}
       {children}
     </span>
@@ -144,21 +141,44 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
 
 const services = (steps: string[]) => [...new Set(steps.map(stepService).filter((x) => x !== undefined))];
 
-/** Wiersz kroku. Znak usługi zajmuje miejsce ptaszka lub kropek, więc teksty zaczynają się równo. */
+/** Wiersz kroku: z lewej ptaszek (skończony) albo kropki (trwa), a znak usługi przy jej nazwie. */
 function Step({ step, done }: { step: string; done?: boolean }) {
   const service = stepService(step);
   return (
     <div className={done ? 'step done' : 'step now'}>
-      {service ? (
-        <Mark service={service} />
-      ) : done ? (
+      {done ? (
         <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
       ) : (
         <span className="dots"><i /><i /><i /></span>
       )}
-      <span className={done ? undefined : 'shimmer'}>{step}</span>
+      {service && <Mark service={service} />}
+      <span className={done ? undefined : 'shimmer'}>{stepLabel(step)}</span>
     </div>
   );
+}
+
+/** Podagenci jako kroki: nazwa, co robi, rodzaj i czas pracy. */
+function Subagents({ list, now }: { list: Subagent[]; now: number }) {
+  return list.map((x) => {
+    const working = x.state === 'working';
+    const title = x.title || t('Subagent', 'Podagent', 'Subagente');
+    return (
+      <div key={x.id} className={working ? 'step now' : 'step done'}>
+        {working ? (
+          <span className="dots" role="img" aria-label={t('working', 'pracuje', 'trabajando')}><i /><i /><i /></span>
+        ) : x.state === 'done' ? (
+          <svg viewBox="0 0 16 16" role="img" aria-label={t('done', 'gotowe', 'listo')}><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+        ) : (
+          <svg viewBox="0 0 16 16" className="failed" role="img" aria-label={t('did not finish', 'nie skończył', 'no terminó')}><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+        )}
+        <span className="helper" title={[title, x.step].filter(Boolean).join(' · ')}>
+          <b className={working ? 'shimmer' : undefined}>{title}</b>
+          {working && x.step && <small>{x.step}</small>}
+        </span>
+        <small className="helper-meta">{[x.type, duration(Math.max(0, Math.floor(((x.ended ?? now) - x.started) / 1000)))].filter(Boolean).join(' · ')}</small>
+      </div>
+    );
+  });
 }
 
 /** Cytat w jednej linii: na co jest ta odpowiedź. */
@@ -187,10 +207,16 @@ function WorktreeBadge({ tree }: { tree?: Worktree }) {
   );
 }
 
-/** `swap`: imiona tych, którzy mogą przejąć zadanie po wyczerpanym limicie, po jednym w linii (napis, żeby memo działało). */
-export const Message = memo(function Message({ post, known, again, reply, after, swap, login }: { post: Post; known: Known; again?: boolean; reply?: boolean; after?: string; swap?: string; login?: Tool }) {
+type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
+
+/** `openMenu`: tylko na czacie, razem z nim przycisk odpowiedzi; musi być stałe, żeby memo działało.
+ * `swap`: imiona tych, którzy mogą przejąć zadanie po wyczerpanym limicie, po jednym w linii (napis, żeby memo działało). */
+export const Message = memo(function Message({ post, known, again, openMenu, after, swap, login }: { post: Post; known: Known; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
+  // wynik koordo (✓/✗) stoi po prawej stronie nagłówka, nie przed tekstem
+  const sign = post.author === 'koordo' && /^[✓✗] /.test(post.text) ? post.text[0] : undefined;
+  const body = sign ? post.text.slice(2) : post.text;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
   const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
@@ -220,14 +246,27 @@ export const Message = memo(function Message({ post, known, again, reply, after,
             ),
           }}
         >
-          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : post.text}
+          {decision ? decision[3] : to ? body.slice(to.name.length + 2) : body}
         </Markdown>
       </div>
   );
   // zlecenie zaraz pod słowami tego samego agenta to dalszy ciąg tej samej pracy: bez drugiego awatara i nagłówka
   const joined = !!to && after === post.author;
+  const send = (event: 'reply' | 'retry') => window.dispatchEvent(new CustomEvent(event, { detail: post }));
+  const urgent = post.resume || post.retry || isFailure(post);
+  const retryLabel = post.fix ? t('Fix', 'Napraw', 'Arreglar') : post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar');
+  const menu = (e: React.MouseEvent) => {
+    // przy zaznaczonym tekście zostaje systemowe menu; na telefonie przytrzymanie zaznacza tekst
+    const selection = window.getSelection();
+    if (!openMenu || web || (selection?.toString() && selection.containsNode(e.currentTarget, true))) return;
+    openMenu(e, () => [
+      { label: t('Reply', 'Odpowiedz', 'Responder'), onClick: () => send('reply') },
+      { label: t('Copy text', 'Kopiuj tekst', 'Copiar texto'), onClick: () => void navigator.clipboard?.writeText(post.text) },
+      ...(urgent || again ? ['sep' as const, { label: retryLabel, onClick: () => send('retry') }] : []),
+    ]);
+  };
   return (
-    <article className={joined ? 'message joined' : 'message'}>
+    <article className={joined ? 'message joined' : 'message'} onContextMenu={menu}>
       {joined ? <span className="indent" /> : <Avatar name={post.author} color={post.color} tool={post.tool} />}
       <div className="body">
         {!joined && <header>
@@ -237,6 +276,7 @@ export const Message = memo(function Message({ post, known, again, reply, after,
             {post.time}
             {post.took !== undefined && ` · ${t('after', 'po', 'en')} ${duration(post.took)}`}
           </time>
+          {sign && <b className={`sign ${sign === '✓' ? 'ok' : 'fail'}`}>{sign}</b>}
         </header>}
         {decision && (
           <div className="quoted" title={decision[2]}>
@@ -245,7 +285,7 @@ export const Message = memo(function Message({ post, known, again, reply, after,
           </div>
         )}
         {post.reply && <Quote reply={post.reply} known={known} />}
-        <div className={post.review && post.steps ? 'card work' : 'contents'}>
+        <div className={post.review && (post.steps || post.subagents) ? 'card work' : 'contents'}>
         {post.review && <ReviewSteps report={post.review} />}
         {post.steps && (
           // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
@@ -263,6 +303,14 @@ export const Message = memo(function Message({ post, known, again, reply, after,
             </div>
           </details>
         )}
+        {!!post.subagents?.length && (
+          <details className="card steps">
+            <summary>{t('Subagents', 'Podagenci', 'Subagentes')}: {post.subagents.length}</summary>
+            <div>
+              <Subagents list={post.subagents} now={0} />
+            </div>
+          </details>
+        )}
         </div>
         {to ? (
           // zlecenie bywa długie, a jego sens mówi już zdanie nad nim, więc czeka zwinięte
@@ -276,9 +324,9 @@ export const Message = memo(function Message({ post, known, again, reply, after,
           text
         )}
         {post.images?.map((path) => <Shot key={path} path={path} />)}
-        {!web && (post.resume || post.retry || isFailure(post) || again) && (
-          <button className={post.resume || post.retry || isFailure(post) ? 'retry' : 'retry soft'} onClick={() => window.dispatchEvent(new CustomEvent('retry', { detail: post }))}>
-            {post.fix ? t('Fix', 'Napraw', 'Arreglar') : <>↻ {post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar')}</>}
+        {!web && (urgent || again) && (
+          <button className={urgent ? 'retry' : 'retry soft'} onClick={() => send('retry')}>
+            {post.fix ? retryLabel : `↻ ${retryLabel}`}
           </button>
         )}
         {!web && login && (
@@ -296,9 +344,11 @@ export const Message = memo(function Message({ post, known, again, reply, after,
             ))}
           </div>
         )}
-        {reply && (
-          <button className="reply" title={t('Reply', 'Odpowiedz', 'Responder')} aria-label={t('Reply', 'Odpowiedz', 'Responder')} onClick={() => window.dispatchEvent(new CustomEvent('reply', { detail: post }))}>
-            ↩
+        {openMenu && (
+          <button className="reply-button" title={t('Reply', 'Odpowiedz', 'Responder')} aria-label={t('Reply', 'Odpowiedz', 'Responder')} onClick={() => send('reply')}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 5 3.5 10.5 9 16M4 10.5h9.5a7 7 0 0 1 7 7V19" />
+            </svg>
           </button>
         )}
         {post.filed && <small className="filed">{t('Saved', 'Zapisano', 'Guardado')} → {post.filed}</small>}
@@ -308,13 +358,13 @@ export const Message = memo(function Message({ post, known, again, reply, after,
 });
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
-function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool; color: string; chat: AgentChat; queued: number }) {
+function Pending({ name, tool, engine, color, chat, queued }: { name: string; tool: Tool; engine: Tool; color: string; chat: AgentChat; queued: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
-  const live = liveSteps(tool, chat.steps, chat.live);
+  const live = liveSteps(engine, chat.steps, chat.live);
   const done = live.done.slice(-4);
   return (
     <article className="message pending" style={{ '--role': color } as React.CSSProperties}>
@@ -337,6 +387,12 @@ function Pending({ name, tool, color, chat, queued }: { name: string; tool: Tool
             <Step key={live.done.length - done.length + i} step={step} done />
           ))}
           <Step step={live.now} />
+          {!!chat.subagents?.length && (
+            <div className="subagents">
+              <small>{t('Subagents', 'Podagenci', 'Subagentes')}: {chat.subagents.filter((x) => x.state !== 'working').length}/{chat.subagents.length}</small>
+              <Subagents list={chat.subagents} now={now} />
+            </div>
+          )}
           {isSilent(chat, now) && (
             <div className="silent-agent" role="status">
               <span>{t('No agent updates for', 'Brak wiadomości i kroków od', 'Sin novedades desde hace')} {duration(Math.floor((now - (chat.lastProgressAt ?? chat.started)) / 1000))}</span>
@@ -395,7 +451,8 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   );
 }
 
-type Props = { accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+/** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
+type Props = { openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -449,7 +506,10 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
   );
 }
 
-export function Chat({ accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+/** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
+const unsent: Record<string, string> = {};
+
+export function Chat({ openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -463,18 +523,19 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
     projects: folders.map((folder, i) => ({ folder, color: ROLE_COLORS[i % ROLE_COLORS.length] })),
   });
   const known = useMemo(() => JSON.parse(key) as Known, [key]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => ({ ...unsent }));
   const draft = drafts[project.config.folder] ?? '';
+  useEffect(() => void (unsent[project.config.folder] = draft), [project.config.folder, draft]);
   // ścieżka folderu upuszczonego na czat (ze spacjami w cudzysłowie, jak rozpoznaje je `mentionedFolders`)
   useEffect(() => {
-    if (web) return;
+    if (web || !active) return;
     const unlisten = listen<string>('path-dropped', (e) => {
       dropped.current = true;
       const path = /\s/.test(e.payload) ? `"${e.payload}"` : e.payload;
       setDrafts((d) => ({ ...d, [project.config.folder]: `${d[project.config.folder] ?? ''}${d[project.config.folder]?.trim() ? ' ' : ''}${path} ` }));
     });
     return () => void unlisten.then((stop) => stop());
-  }, [project.config.folder]);
+  }, [project.config.folder, active]);
   const dropped = useRef(false);
   const setDraft = (text: string) => setDrafts((d) => ({ ...d, [project.config.folder]: text }));
   const [attached, setAttached] = useState<Record<string, string[]>>({});
@@ -530,6 +591,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
   useEffect(() => {
     const start = (e: Event) => {
       const post = (e as CustomEvent<Post>).detail;
+      if (!project.posts.includes(post)) return;
       // ponytail: długa wiadomość idzie do agenta ucięta; podnieść, gdy zacznie brakować
       setReplying({ author: post.author, text: post.text.slice(0, 4000) });
       if (project.config.agents.some((a) => a.name === post.author)) select(post.author);
@@ -580,7 +642,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
     // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
     const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
     const inserts: [number, React.ReactNode][] = [
-      ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map((a) => a.tool)} />] as [number, React.ReactNode]]),
+      ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} />] as [number, React.ReactNode]]),
       [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
     for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
@@ -588,7 +650,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
     for (const a of working) {
       const chat = project.chats[a.name];
       inserts.push([pendingIndex(project.posts, chat),
-        <Pending key={chat.run} name={a.name} tool={a.tool} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
+        <Pending key={chat.run} name={a.name} tool={a.tool} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
       ]);
     }
     // Od końca, żeby wstawienie jednej karty nie przesunęło miejsca następnej.
@@ -631,7 +693,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
     mirror.current!.scrollTop = box.scrollTop;
   }, [draft, to]);
   // na telefonie samo skupienie wysuwa klawiaturę
-  useEffect(() => void (matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder]);
+  useEffect(() => void (active && matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder, active]);
   const submit = () => {
     bottom.current = true;
     if (!send(draft.trim(), images, replying)) return;
@@ -706,7 +768,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
         {withCards(project.posts.slice(hidden).map((post, i) => (
           // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
           <Fragment key={hidden + i}>
-            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} reply />
+            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
             {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
             {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
               <div className="ask" key={note.id}>
@@ -722,6 +784,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
             <div className="body">
               <header>
                 <strong>koordo</strong>
+                <time>{clock(project.ci.since)}</time>
               </header>
               <div className="card cloud">
                 <div className="title">
@@ -748,6 +811,7 @@ export function Chat({ accounts, countLogins, openCard, dismissReady, cards, clo
             <div className="body">
               <header>
                 <strong>koordo</strong>
+                <time>{clock(project.checking.since)}</time>
               </header>
               <div className="card cloud">
                 <Row state="now" text={<>{t('Checking the work of', 'Sprawdzam pracę:', 'Comprobando el trabajo de')} <strong style={{ color: agentColor(project.config, project.checking.job.author) }}>{project.checking.job.author}</strong></>} />

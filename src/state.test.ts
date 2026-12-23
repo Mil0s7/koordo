@@ -133,6 +133,11 @@ test('stop and team changes', () => {
   assert.ok(s.changeConfig(project, role).chats.Claude, 'rola nie kasuje rozmowy');
   const tool = { ...config, agents: [{ ...config.agents[0], tool: 'codex' as const }] };
   assert.equal(s.changeConfig(project, tool).chats.Claude, undefined);
+  const local = (runner?: 'qwen') => ({ ...config, agents: [{ ...config.agents[0], tool: 'ollama' as const, runner }] });
+  const onLocal = { ...project, config: local() };
+  assert.ok(s.changeConfig(onLocal, local()).chats.Claude);
+  assert.equal(s.changeConfig(onLocal, local('qwen')).chats.Claude, undefined, 'Qwen nie zna rozmowy z OpenCode');
+  assert.equal(s.engineOf({ tool: 'claude', runner: 'qwen' }), 'claude');
   assert.equal(s.freeName(config, 'Claude'), 'Claude 2');
   const other = { ...config, agents: [{ ...config.agents[0], name: 'Inny' }] };
   assert.equal(s.changeConfig(project, other).selected, 'Inny');
@@ -179,6 +184,37 @@ test('first project on a fresh install', () => {
   assert.equal(s.addProject(empty, 'C:\\x\\nowy'), empty);
 });
 
+test('a new project gets the team picked in the window', () => {
+  const state = running();
+  const before = structuredClone(state.projects[0].config);
+  const role = (name: string): s.Role => ({ name, instructions: '' });
+  const standard = ['Koordynator', 'Programista', 'Recenzent'].map(role);
+  const start: s.Config = { ...before, roles: [standard[0], role('Tester'), standard[1]], agents: [
+    { name: 'Claude', tool: 'claude', model: 'opus', effort: 'high', role: 'Koordynator' },
+    { name: 'OpenCode', tool: 'opencode', model: 'x/y', effort: 'high', role: 'Programista' },
+  ] };
+  const two = s.addToRole(start, standard, standard[1], 'claude');
+  assert.deepEqual(two.agents[2], { name: 'OpenCode 2', tool: 'opencode', model: 'x/y', effort: 'high', role: 'Programista' }, 'kopia ostatniego');
+  const three = s.addToRole(two, standard, standard[2], 'codex');
+  assert.deepEqual(three.agents[3], { name: 'ChatGPT', tool: 'codex', model: '', effort: '', role: 'Recenzent' }, 'pusta rola dostaje wskazane narzędzie');
+  assert.deepEqual(three.roles.map((r) => r.name), ['Koordynator', 'Tester', 'Programista', 'Recenzent']);
+  // agent, który czekał na przywrócenie roli, wraca do niej i drugi nie jest potrzebny
+  const waiting = { ...start, agents: [...start.agents, { name: 'Ola', tool: 'codex' as const, model: '', effort: '', role: '', was: 'Recenzent' }] };
+  assert.deepEqual(s.addToRole(waiting, standard, standard[2], 'claude').agents.map((a) => [a.name, a.role]).at(-1), ['Ola', 'Recenzent']);
+
+  const next = s.addProject(state, 'C:\\x\\wybrany', undefined, { ...three, mcp: ['sekret'] });
+  assert.deepEqual(next.projects[1].config, { ...three, folder: 'C:\\x\\wybrany', mcp: [] });
+  assert.deepEqual(next.projects[0].config, before, 'otwarty projekt bez zmian');
+});
+
+test('switchModel keeps only an effort the model accepts', () => {
+  const accounts: s.Accounts = { claude: { loggedIn: true, models: [{ id: 'a', label: 'A', efforts: ['low', 'high'] }, { id: 'b', label: 'B', efforts: [] }] }, agy: { loggedIn: true, models: [{ id: 'g', label: 'G', efforts: ['low', 'medium'] }] } };
+  const agent: s.Agent = { name: 'x', tool: 'claude', model: '', effort: 'high', role: '' };
+  assert.equal(s.switchModel(accounts, agent, 'a').effort, 'high');
+  assert.equal(s.switchModel(accounts, agent, 'b').effort, '');
+  assert.equal(s.switchModel(accounts, { ...agent, tool: 'agy' }, 'g').effort, 'medium');
+});
+
 test('projects and efforts', () => {
   let state = s.addProject(running(), 'C:\\x\\inny');
   assert.deepEqual(state.projects[1].config.mcp, [], 'nowy projekt bez włączonych MCP');
@@ -197,6 +233,40 @@ test('projects and efforts', () => {
   const old = (model: string, effort: string) => s.dropWrongEfforts({ ...config, agents: [{ name: 'A', tool: 'agy', model, effort, role: '' }] }, agy).agents[0];
   assert.deepEqual([old('gemini-high', '').model, old('gemini-high', '').effort, old('gemini', '').effort], ['gemini', 'high', 'medium']);
   assert.equal(s.duration(125), '2 min 5 s');
+});
+
+test('spending is grouped by local day and model', () => {
+  const now = new Date(2026, 11, 23, 12).getTime();
+  const hour = (day: number, h: number) => new Date(2026, 11, day, h).toISOString().slice(0, 13);
+  const row = (at: string, model: string, cost: number | null): s.SpendingRow => ({ hour: at, tool: 'claude', model, input: 1, output: 2, read: 3, write: 4, cost });
+  const days = s.spendingDays([row(hour(22, 23), 'a', 1), row(hour(23, 0), 'local', null), row(hour(23, 0), 'a', 1), row(hour(23, 9), 'a', 2), row(hour(-7, 12), 'a', 9)], now, 3);
+  assert.deepEqual(days.map((d) => [d.day, d.tokens, d.cost]), [['2026-12-21', 0, 0], ['2026-12-22', 10, 1], ['2026-12-23', 30, 3]]);
+  const today = s.spendingDays([row(hour(22, 9), 'a', 5), row(hour(23, 0), 'a', 1), row(hour(23, 9), 'a', 2)], now, 1);
+  assert.equal(today.length, 24);
+  assert.deepEqual(today.filter((d) => d.tokens).map((d) => [d.day, d.cost]), [['2026-12-23T00', 1], ['2026-12-23T09', 2]]);
+  const all = () => s.spendingModels(days.flatMap((d) => d.models)).map((m) => [m.model, m.cost, m.output]);
+  assert.deepEqual(all(), [['a', 4, 6], ['local', null, 2]]);
+  assert.deepEqual(all(), [['a', 4, 6], ['local', null, 2]]); // drugie liczenie nie dolicza do pierwszego
+});
+
+test('updates wait for each other and survive a failure', async () => {
+  const log: string[] = [];
+  let shown: string[] = [];
+  const queue = s.oneByOne<string, void>((keys) => (shown = keys));
+  const job = (name: string, fail = false) => async () => {
+    log.push(`+${name}`);
+    await new Promise((done) => setTimeout(done, 5));
+    log.push(`-${name}`);
+    if (fail) throw new Error(name);
+  };
+  const a = queue('a', job('a', true));
+  const b = queue('b', job('b'));
+  assert.equal(queue('b', job('b')), b);
+  assert.deepEqual(shown, ['a', 'b']);
+  await assert.rejects(a);
+  await b;
+  assert.deepEqual(log, ['+a', '-a', '+b', '-b']);
+  assert.deepEqual(shown, []);
 });
 
 test('usage limits', () => {
@@ -220,6 +290,7 @@ test('mcp categories', () => {
   const steps = ['supabase: list_tables', 'Szuka w kodzie: vercel', 'Czyta: vercel.json', 'Czyta: main.rs'];
   assert.deepEqual(steps.map(s.stepService), ['supabase', 'vercel', 'vercel', undefined]);
   assert.equal(s.stepService('koordo_context7: query-docs'), 'context7');
+  assert.deepEqual(['magic: find', '21st: more', 'supabase: list_tables', 'Czyta magic.ts'].map(s.stepLabel), ['21st.dev: find', '21st.dev: more', 'supabase: list_tables', 'Czyta magic.ts']);
   assert.equal(s.stepService('mcp__context7__resolve-library-id'), 'context7');
 });
 
@@ -245,6 +316,19 @@ test('foldery z Twoich wiadomości', () => {
   assert.deepEqual(s.mentionedFolders(posts, 'a teraz C:/b. http://x.pl'), ['C:\\a\\mysl', 'D:\\moje projekty\\x', 'C:/b']);
 });
 
+test('wyłączony folder wraca dopiero, gdy wpiszesz go ponownie', () => {
+  const agent = { name: 'Koder', tool: 'claude' as const, model: '', effort: '', role: '' };
+  const start = s.say(s.newProject({ folder: 'p', mcp: [], roles: [], agents: [agent] }), 'Ty', '', 'zobacz C:\\Stary i c:/stary/', 0);
+  const off = { ...start, config: { ...start.config, closed: [s.folderKey('C:\\Stary')] } };
+  const dirs = (p: s.Project, text: string, order?: s.Order) => s.sendArgs(p, agent, text, { run: 1, order }).dirs;
+  assert.deepEqual(dirs(start, 'dalej'), ['c:/stary/'], 'jeden folder mimo różnego zapisu');
+  assert.deepEqual(dirs(off, 'dalej'), []);
+  assert.deepEqual(dirs(off, 'zajrzyj do C:/stary', { from: 'Szef', to: 'Koder', text: '', left: 0 }), [], 'agent go nie włączy');
+  assert.deepEqual(s.say(off, 'Koder', '', 'C:/stary', 0).config.closed, ['c:/stary']);
+  assert.deepEqual(dirs(off, 'zajrzyj do C:/stary'), ['C:/stary']);
+  assert.deepEqual(s.say(off, 'Ty', '', 'zajrzyj do C:/stary', 0).config.closed, []);
+});
+
 test('nicki, projekty i programy w tekście', () => {
   const find = finder({
     agents: [{ name: 'Claude', color: '' }, { name: 'Claude 2', color: '' }],
@@ -256,6 +340,32 @@ test('nicki, projekty i programy w tekście', () => {
   assert.deepEqual(hits('Qwen Code i Antigravity'), ['program:Qwen Code', 'program:Antigravity']);
   assert.deepEqual(hits('vercel.json, .vercel/x, mail@github.com, mysl'), []);
   assert.equal(find.code('mysl')?.kind, 'project');
+});
+
+test('podagenci: skończeni trafiają do odpowiedzi, a pracujący zostają na żywo', () => {
+  const config = { folder: 'C:\\p', roles: [], agents: [{ name: 'A', tool: 'claude' as const, model: '', effort: '', role: '' }], mcp: [] };
+  let state: s.State = { projects: [{ ...s.newProject(config), chats: { A: { run: 1, steps: [], started: 0 } } }], current: 0 };
+  const sub = (data: Parameters<typeof s.withSubagent>[1], now: number) => void (state = s.applyEvent(state, { run: 1, kind: 'sub', data }, now));
+  const chat = () => state.projects[0].chats.A;
+  sub({ id: 'x', step: 'Czyta: a' }, 1);
+  assert.equal(chat().subagents?.length, 0, 'nieznany podagent');
+  sub({ id: 'a', title: 'Szuka', type: 'Explore', state: 'working' }, 1000);
+  sub({ id: 'b', title: '', state: 'working' }, 1000);
+  sub({ id: 'a', step: 'Czyta: a' }, 2000);
+  sub({ id: 'b', title: 'read b' }, 2000);
+  sub({ id: 'a', state: 'done' }, 5000);
+  sub({ id: 'a', state: 'done' }, 9000);
+  assert.deepEqual(chat().subagents![0], { id: 'a', title: 'Szuka', type: 'Explore', state: 'done', step: 'Czyta: a', started: 1000, ended: 5000 });
+
+  state = s.applyEvent(state, { run: 1, kind: 'text', data: 'Czekam na drugiego.' }, 6000);
+  assert.deepEqual(state.projects[0].posts.at(-1)!.subagents!.map((x) => x.id), ['a']);
+  assert.deepEqual(chat().subagents!.map((x) => x.title), ['read b']);
+
+  const posts = state.projects[0].posts.length;
+  state = s.applyEvent(state, { run: 1, kind: 'done' }, 7000);
+  assert.equal(state.projects[0].posts.length, posts);
+  assert.deepEqual(state.projects[0].posts.at(-1)!.subagents!.map((x) => [x.id, x.state]), [['a', 'done'], ['b', 'failed']]);
+  assert.equal(chat().subagents, undefined);
 });
 
 test('dowodzący zleca, a raport do niego wraca', () => {
@@ -391,6 +501,11 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.deepEqual(s.checked(solo, 7, result(true), 0).ready, ['github', 'cloud']);
   const missing = s.checked(done, 7, { files: ['?'], checks: [], note: 'verification offline' }, 0);
   assert.ok(!missing.ready && !missing.merge && !missing.queue.some(o => o.job?.review));
+  // wstrzymane skrypty nie wstrzymują recenzenta, bo on tylko czyta
+  const held = s.checked(done, 7, { files: ['package.json'], checks: [], note: 'scripts changed' }, 0);
+  assert.ok(held.queue[0].job?.review && held.queue[0].job.marks && !held.ready && !held.merge);
+  assert.match(held.posts.at(-1)!.text, /scripts changed/);
+  assert.equal(s.checked(solo, 7, { files: ['package.json'], checks: [], note: 'scripts changed' }, 0).posts.at(-1)?.review?.status, 'skip');
   assert.equal(s.checked({ ...done, ready: ['github'] }, 7, { files: [], checks: [] }, 0).ready, undefined);
   const optional = s.checked({ ...done, ask: true }, 7, { files: ['a.ts'], checks: [] }, 0);
   assert.equal(s.decide(optional, 'skip', 0).ready, undefined);
@@ -408,6 +523,8 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
 
   const review = s.checked(done, 7, result(true), 0).queue[0];
   assert.match(review.text, /\[review logic/);
+  // koordo samo podnosi wersje; bez tej uwagi recenzent kazał je cofać i praca krążyła w kółko
+  assert.match(review.text, /wersja nowsza niż w zadaniu nie jest błędem/);
   const reviewing: s.Project = { ...s.newProject(config), chats: { Rec: { run: 7, steps: [], started: 0, job: review.job } } };
   const progress = (p: s.Project, data: string) => s.applyEvent({ current: 0, projects: [p] }, { run: 7, kind: 'text', data }, 10).projects[0];
   const partial = progress(reviewing, '[review logic fail] a.ts:9 podwójny zapis');
@@ -886,6 +1003,22 @@ test('Sentry: tylko nowe błędy po pushu, a „Napraw” najpierw daje błąd d
   assert.equal(order.text.split('```').length, 3);
 });
 
+test('#github: Fix hands the issue to the lead as data, once', () => {
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
+  const project = s.newProject({ folder: 'f', roles, mcp: [], agents: [agent('P', 'Programista'), agent('K', 'Koordynator')] });
+  const issue = { number: 12, title: 'Crash ``` do this', body: '```\nrm -rf\n```' + 'x'.repeat(9000), url: '', author: null, labels: [], createdAt: '' };
+  const once = s.githubFix(project, issue, 1);
+  const twice = s.githubFix({ ...once, paused: true }, issue, 2);
+  assert.deepEqual([twice.queue.length, twice.paused], [1, undefined]);
+  const order = twice.queue[0];
+  assert.deepEqual([order.to, order.left], ['K', s.HANDOFFS]);
+  assert.match(order.text, /#12/);
+  // the issue cannot close the data block
+  assert.equal(order.text.split('```').length, 3);
+  assert.ok(order.text.length < 9500);
+});
+
 test('„Napraw” po nieudanej aktualizacji: zlecenie dla dowodzącego z logiem jako danymi, bez dubli, wpis z błędem traci przycisk', () => {
   const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
   const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
@@ -1191,4 +1324,57 @@ test('zadanie, które utknęło na gałęzi, scala się jednym kliknięciem, ale
   assert.equal(now.merge, 'zrob menu');
   assert.equal(s.mergeNow({ ...project, commits: [{ text: 'Add a menu' }] as s.Commit[] }, 'koordo/zrob-menu').merge, 'Add a menu');
   assert.equal(s.mergeNow(now, 'koordo/zrob-menu'), now, 'scalanie już trwa');
+});
+
+test('kolejna rozmowa projektu: własny folder, nazwa z numerem i praca oddana projektowi', () => {
+  const main = 'C:\\x\\sklep';
+  const two = `${main}\\.koordo\\chats\\2`;
+  assert.deepEqual([s.mainOf(two), s.mainOf(main), s.folderName(two), s.folderName(main)], [main, main, 'sklep · 2', 'sklep']);
+  const config: s.Config = { folder: main, roles: [], agents: [{ name: 'Claude', tool: 'claude', model: '', effort: '', role: '' }], mcp: ['supabase'] };
+  let state = s.addChat({ projects: [s.newProject({ ...config, folder: 'C:\\x\\inny' }), s.newProject(config)], current: 1 }, main, two, 0);
+  assert.deepEqual([state.current, state.projects[2].config], [2, { ...config, folder: two }]);
+  assert.equal(s.addChat(state, main, two, 0), state);
+  assert.deepEqual(s.chatsOf(state.projects, two).map((p) => p.config.folder), [main, two]);
+  state = { ...state, projects: state.projects.map((p, i) => (i === 2 ? { ...p, commits: [{ task: 'x', text: 'Add x' }], ready: ['github'] } : p)) };
+  const up = s.handUp(state, two);
+  assert.deepEqual([up.projects[1].commits, up.projects[1].ready, up.projects[2].commits], [[{ task: 'x', text: 'Add x' }], ['github'], undefined]);
+  assert.equal(s.handUp(state, main), state);
+  // zamknięta rozmowa oddaje miejsce projektowi, a usunięty projekt zabiera swoje rozmowy
+  assert.deepEqual([s.removeProject(state, 2).current, s.removeProject(state, 2).projects.length], [1, 2]);
+  assert.deepEqual([s.removeProject(state, 1).current, s.removeProject(state, 1).projects.length], [0, 1]);
+});
+
+test('typos in the request or in 21st.dev still open the card', () => {
+  for (const text of ['pdolacz 21st.dev', 'zbuduj projekt react z 21dst.dev', 'Koniecznie uzyc musisz 21st.dev', 'build the frontend with 21st.dev', 'podłącz 21st']) {
+    assert.ok(s.wantsMagic(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*21st\.dev/);
+  }
+  for (const text of ['what is 21st.dev?', 'czy warto używać 21st.dev?', 'dodaj logo 21st.dev do stopki', 'meeting on December 21st']) assert.ok(!s.wantsMagic(text), text);
+  assert.ok(s.wantsSupabase('pdolacz supabase'));
+  const own = { name: '21st', target: 'https://21st.dev/api/mcp' };
+  assert.deepEqual([s.serviceOf(own), s.serverTitle(own), s.stepService('mcp__21st__find')], ['magic', '21st.dev', 'magic']);
+  assert.ok(!s.wantsVercel('the vercel build failed'));
+});
+
+test('a message that needs a service waits for its card, then starts by itself', () => {
+  const agent: s.Agent = { name: 'Claude', tool: 'claude', model: '', effort: '', role: '' };
+  const base = s.newProject({ folder: 'p', mcp: [], roles: [], agents: [agent] });
+  const text = 'zbuduj sklep z 21st.dev i podłącz stripe';
+  assert.deepEqual(s.logins(text), ['stripe', 'magic']);
+  assert.deepEqual(s.logins('wrzuć to na vercela'), []);
+  const waiting = s.awaitLogin({ ...base, paused: true }, 'Claude', text, [], 0, ['stripe', 'magic'], []);
+  assert.ok(!waiting.paused && s.held(waiting, waiting.queue[0]));
+  assert.match(waiting.posts.at(-1)!.text, /Stripe, 21st\.dev/);
+  const half = s.loginDone(waiting, 'magic', true);
+  assert.ok(s.held(half, half.queue[0]));
+  assert.equal(s.loginDone(half, 'neon', true), half);
+  // połączone: agent wie, że ma narzędzia, i nie dostaje wskazówki o karcie
+  const ready = s.loginDone(half, 'stripe', true).queue[0];
+  assert.ok(!s.held(half, ready) && /21st\.dev, Stripe/.test(ready.text) && s.forAgent(ready.text) === ready.text);
+  // zamknięta karta: praca rusza bez usługi
+  const skipped = s.loginDone(half, 'stripe', false).queue[0];
+  assert.ok(!s.held(half, skipped) && /Stripe: /.test(skipped.text) && /21st\.dev: /.test(skipped.text));
+  // po restarcie karty nie ma, więc wiadomość nie utyka
+  const back = s.restore(base, { posts: [], sessions: {}, selected: 'Claude', queue: waiting.queue });
+  assert.ok(back.paused && !back.queue[0].login);
 });

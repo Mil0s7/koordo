@@ -17,6 +17,7 @@ import { Notices } from './Notices.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
+import { Issues } from './Issues.tsx';
 import { Usage } from './Usage.tsx';
 import { act, watch, web } from './web.ts';
 
@@ -28,6 +29,8 @@ let lastRun = Date.now();
 
 /** Flow log in the project folder (`.koordo/log.jsonl`); never allowed to disturb the work. */
 const trace = (folder: string, kind: string, data: unknown) => void invoke('trace', { folder, kind, data }).catch(() => {});
+
+const noLogins = () => {};
 
 export function App() {
   const [state, setState] = useState<s.State>();
@@ -69,8 +72,10 @@ export function App() {
   const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
-  const card = (dir: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon', open: boolean) => {
+  const card = (from: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon', open: boolean) => {
     if (web) return;
+    // wysyłka i konta należą do projektu, a nie do jego kolejnej rozmowy; tylko paczki aktualizuje się w jej kopii
+    const dir = kind === 'update' ? from : s.mainOf(from);
     const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
     if (open && cardsNow.current[dir]?.[kind]) {
@@ -79,6 +84,9 @@ export function App() {
     } else set(open);
     if (open) setTimeout(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
   };
+  // logowanie należy do projektu, więc rusza też to, co czeka w jego innych rozmowach
+  const loginDone = useCallback((from: string, service: string, connected: boolean) =>
+    setState((st) => st && { ...st, projects: st.projects.map((p) => (s.mainOf(p.config.folder) === s.mainOf(from) ? s.loginDone(p, service, connected) : p)) }), []);
   // panel „Technologie” zleca aktualizację; kroki pokazuje karta w czacie
   useEffect(() => {
     const open = (e: Event) => card((e as CustomEvent<{ folder: string }>).detail.folder, 'update', true);
@@ -86,6 +94,9 @@ export function App() {
     return () => window.removeEventListener('tech-update', open);
   });
   const [width, setWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
+  // panele schowane przyciskami w rogach czatu
+  const [hidden, setHidden] = useState<string[]>(() => JSON.parse(localStorage.getItem('hidden-sides') ?? '[]') as string[]);
+  useEffect(() => localStorage.setItem('hidden-sides', JSON.stringify(hidden)), [hidden]);
   const broken = useRef(false);
   const saved = useRef('');
   const running = useRef<number[]>([]);
@@ -96,7 +107,31 @@ export function App() {
   const latest = useRef<s.State | undefined>(undefined);
   const seen = useRef(new WeakSet<object>());
   const primed = useRef(false);
+  // repozytorium otwartego projektu na GitHubie: z nim pojawia się kanał #github (tylko na komputerze)
+  const openProject = state?.projects[state.current];
+  const repoFolder = openProject && !web ? s.mainOf(openProject.config.folder) : undefined;
+  const [origin, setOrigin] = useState<{ folder: string; repo: string }>();
+  useEffect(() => {
+    if (!repoFolder) return;
+    let gone = false;
+    const read = () => void invoke<string | null>('github', { folder: repoFolder }).then((repo) => !gone && setOrigin(repo ? { folder: repoFolder, repo } : undefined), () => {});
+    read();
+    // pierwsza wysyłka zakłada repozytorium
+    window.addEventListener('pushed', read);
+    return () => {
+      gone = true;
+      window.removeEventListener('pushed', read);
+    };
+  }, [repoFolder]);
+  const repo = origin && origin.folder === repoFolder ? origin.repo : undefined;
+  /** Kanał, który da się pokazać: #github znika bez repozytorium i w przeglądarce, a zapisany wybór zostaje. */
+  const channelOf = (p: s.Project) => (BOARDS[p.channel] || (p.channel === 'github' && repo) ? p.channel : 'general');
   const closeMenu = useCallback(() => setMenu(undefined), []);
+  // rozmowy schowane krzyżykiem: pracują dalej, ale nie zajmują miejsca
+  const [folded, setFolded] = useState<string[]>(() => JSON.parse(localStorage.getItem('folded-chats') ?? '[]') as string[]);
+  useEffect(() => localStorage.setItem('folded-chats', JSON.stringify(folded)), [folded]);
+  const openingChat = useRef(false);
+  const chatsMenuNow = useRef<() => Item[]>(() => []);
 
   /** Zmienia projekt wskazany folderem (bieżący może się zmienić w międzyczasie). */
   const update = useCallback((folder: string, change: (p: s.Project) => s.Project) => {
@@ -235,24 +270,22 @@ export function App() {
     return () => clearInterval(timer);
   }, [checkClis]);
   const installing = useRef<s.CliUpdate | undefined>(undefined);
-  const [updating, setUpdating] = useState<s.Tool>();
+  // pierwszy się instaluje, reszta czeka w kolejce
+  const [updating, setUpdating] = useState<s.Tool[]>([]);
+  const [install] = useState(() => s.oneByOne<s.Tool, void>(setUpdating));
   const pendingStarts = useRef(new Set<number>());
-  const updateCli = (tool: s.Tool) => {
-    if (installing.current) return installing.current.finished;
-    setUpdating(tool);
-    const finished = invoke<s.Cli>('cli_update', { tool }).then((done) => {
-      // Skan rozpoczęty przed instalacją może jeszcze zwrócić starą wersję.
-      cliScan.current++;
-      setClis((list) => list?.map((c) => (c.tool === tool ? done : c)));
-      // nowsza wersja może mieć nowe modele
-      invoke<s.Account>('account', { tool }).then((account) => setAccounts((a) => ({ ...a, [tool]: account })));
-    }).finally(() => {
-      installing.current = undefined;
-      setUpdating(undefined);
+  const updateCli = (tool: s.Tool) =>
+    install(tool, () => {
+      const finished = invoke<s.Cli>('cli_update', { tool }).then((done) => {
+        // Skan rozpoczęty przed instalacją może jeszcze zwrócić starą wersję.
+        cliScan.current++;
+        setClis((list) => list?.map((c) => (c.tool === tool ? done : c)));
+        // nowsza wersja może mieć nowe modele
+        invoke<s.Account>('account', { tool }).then((account) => setAccounts((a) => ({ ...a, [tool]: account })));
+      }).finally(() => (installing.current = undefined));
+      installing.current = { tool, finished };
+      return finished;
     });
-    installing.current = { tool, finished };
-    return finished;
-  };
 
   // zapis ustawień po każdej zmianie i zatrzymanie agentów, którzy zniknęli ze stanu
   useEffect(() => {
@@ -462,6 +495,7 @@ export function App() {
         .then((result) => {
           merging.current.delete(folder);
           update(folder, (now) => s.merged(now, p.merge!, result, Date.now()));
+          if ('said' in result && result.said) setState((st) => st && s.handUp(st, folder));
         });
     }
   }, [state, update]);
@@ -586,6 +620,7 @@ export function App() {
         ...s.say(p, 'koordo', s.YELLOW, `✓ Supabase: ${created ? t('created and connected', 'założono i połączono', 'creado y conectado') : t('connected', 'połączono', 'conectado')} “${name}”`, Date.now()),
         config: { ...p.config, mcp: [...new Set([...p.config.mcp, 'supabase'])] },
       }));
+      loginDone(folder, 'supabase', true);
     };
     window.addEventListener('supabase-linked', linked);
     const actions = (event: Event) => {
@@ -599,6 +634,7 @@ export function App() {
         ...s.say(p, 'koordo', s.YELLOW, `✓ ${title}: ${t('connected', 'połączono', 'conectado')}`, Date.now()),
         config: { ...p.config, mcp: [...new Set([...p.config.mcp, service])] },
       }));
+      loginDone(folder, service, true);
     };
     window.addEventListener('oauth-linked', signedIn);
     const cloud = (event: Event) => {
@@ -715,15 +751,16 @@ export function App() {
     return () => clearInterval(timer);
   }, [readServers]);
 
-  if (!state) return web ? <p className="offline">{offline || t('Connecting…', 'Łączę…', 'Conectando…')}</p> : null;
-  const project = state.projects[state.current];
-  const folder = project?.config.folder;
-
-  const openMenu = (e: React.MouseEvent, items: MenuState['items']) => {
+  // stałe, bo trafia do każdej wiadomości na czacie; przed wczesnym wyjściem, jak każdy hook
+  const openMenu = useCallback((e: React.MouseEvent, items: MenuState['items']) => {
     e.preventDefault();
     setTip(undefined);
     setMenu({ x: e.clientX, y: e.clientY, items });
-  };
+  }, []);
+
+  if (!state) return web ? <p className="offline">{offline || t('Connecting…', 'Łączę…', 'Conectando…')}</p> : null;
+  const project = state.projects[state.current];
+  const folder = project?.config.folder;
 
   const desktopOnly = () => alert(t('This works only on the computer.', 'To działa tylko na komputerze.', 'Esto solo funciona en el equipo.'));
 
@@ -747,12 +784,6 @@ export function App() {
     if (s.wantsRailway(text)) card(folder, 'railway', true);
     if (s.wantsGithub(text)) card(folder, 'github', true);
     if (s.wantsGitlab(text)) card(folder, 'gitlab', true);
-    // połączonej usługi agent po prostu używa, więc karta nie wyskakuje przy każdej wzmiance
-    if (s.wantsSupabase(text)) void invoke<{ linked: unknown }>('supabase_linked', { folder }).then((x) => (!x.linked || s.aboutConnection(text)) && card(folder, 'supabase', true));
-    if (s.wantsResend(text)) void invoke<{ connected: boolean }>('resend_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'resend', true));
-    if (s.wantsStripe(text)) void invoke<{ connected: boolean }>('stripe_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'stripe', true));
-    if (s.wantsMagic(text)) void invoke<{ connected: boolean }>('magic_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'magic', true));
-    if (s.wantsNeon(text)) void invoke<{ connected: boolean }>('neon_status', { folder }).then((x) => (!x.connected || s.aboutConnection(text)) && card(folder, 'neon', true));
     // z przeglądarki wiadomość idzie do komputera; karty otwierają się też tutaj
     if (web) {
       if (images.length) {
@@ -779,19 +810,34 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.RED, t('Pick who you are writing to on the right.', 'Wybierz po prawej, do kogo piszesz.', 'Elige a quién escribes a la derecha.'), Date.now()));
       return false;
     }
-    const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
-    if (waits || owed || project.chats[agent.name]?.run !== undefined) {
-      update(folder, (p) => {
-        const queued = s.queueMine(p, agent.name, text, images, Date.now(), note, reply);
-        return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`, `@${agent.name} empezará cuando el cambio actual pase la revisión.`), Date.now()) : queued;
-      });
+    const deliver = (prompt: string) => {
+      const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
+      if (waits || owed || project.chats[agent.name]?.run !== undefined) {
+        update(folder, (p) => {
+          const queued = s.asked(s.queueMine(p, agent.name, text, images, Date.now(), note, reply), p, prompt);
+          return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`, `@${agent.name} empezará cuando el cambio actual pase la revisión.`), Date.now()) : queued;
+        });
+        return;
+      }
+      launch(project, agent, prompt, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
+    };
+    const wanted = s.logins(text);
+    if (!wanted.length) {
+      deliver(text);
       return true;
     }
-    launch(project, agent, text, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
+    // praca z usługą, której nie połączono, czeka na kartę; połączonej agent po prostu używa
+    const connected = (service: s.Login) =>
+      invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => true);
+    void Promise.all(wanted.map(connected)).then((ok) => {
+      const missing = wanted.filter((_, i) => !ok[i]);
+      const linked = wanted.filter((_, i) => ok[i]);
+      if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply));
+      else deliver(s.withLogins(text, linked));
+      for (const service of wanted) if (missing.includes(service) || s.aboutConnection(text)) card(folder, service, true);
+    });
     return true;
   };
-
-  const send = (typed: string, images?: string[], chosen?: string, note?: string, reply?: s.Reply) => sendTo(project, typed, images, chosen, note, reply);
 
   /** Odpowiedź na pytanie idzie do tego, kto pytał; gdy go już nie ma, do wybranego. */
   const answerIn = (project: s.Project, note: s.Note, text: string) => {
@@ -803,9 +849,7 @@ export function App() {
     return true;
   };
 
-  const answer = (note: s.Note, text: string) => answerIn(project, note, text);
-
-  const stopAll = () => (web ? void act('stop', folder) : update(folder, (p) => s.stopAll(p, Date.now())));
+  const stopAll = (target: string) => (web ? void act('stop', target) : update(target, (p) => s.stopAll(p, Date.now())));
   const applyNotes = (target: string, change: s.NoteChange) => {
     const apply = (p: s.Project) => ({ ...p, notes: s.changeNotes(p.notes, change) });
     if (web) return desktopOnly();
@@ -817,14 +861,15 @@ export function App() {
   const move = (from: number, to: number) => (web ? desktopOnly() : setState((st) => st && s.moveProject(st, from, to)));
 
   // „Uruchom” przy pomyśle lub zadaniu: zadanie idzie prosto do programisty (wtedy zostaje tym samym wpisem), pomysł do koordynatora
-  const runNote = (note: s.Note) => {
+  const runNote = (project: s.Project, note: s.Note) => {
+    const { folder } = project.config;
     const agents = project.config.agents;
     const find = (kind: 'programmer' | 'coordinator') => agents.find((a) => s.isRole(a.role, kind));
     const target = (note.kind === 'task' ? find('programmer') : undefined) ?? find('coordinator') ?? agents.find((a) => a.name === project.selected) ?? agents[0];
     if (!target) return;
     const text = note.kind === 'idea' ? t(`Implement this idea: ${note.text}`, `Zrealizuj ten pomysł: ${note.text}`, `Implementa esta idea: ${note.text}`) : note.text;
     // pomysł zostaje w #pomysły ze statusem „w toku”; do #budowa przejdzie po zakończeniu pracy
-    if (send(text, [], target.name, note.id)) update(folder, (p) => ({ ...p, channel: 'general', selected: target.name }));
+    if (sendTo(project, text, [], target.name, note.id)) update(folder, (p) => ({ ...p, channel: 'general', selected: target.name }));
   };
 
   const projectMenu = (index: number) => (): Item[] => {
@@ -839,18 +884,18 @@ export function App() {
       {
         label: t('Remove from the list (files stay)', 'Usuń z listy (pliki zostają)', 'Quitar de la lista (los archivos se quedan)'),
         color: s.RED,
-        disabled: state.projects.length < 2,
+        disabled: state.projects.every((p) => s.mainOf(p.config.folder) === s.mainOf(target.folder)),
         onClick: () => remove(index),
       },
     ];
   };
 
-  const addFolder = async (picked: string) => {
+  const addFolder = async (picked: string, chosen?: s.Config) => {
     // pierwszy projekt nie ma z czego skopiować zespołu: układa go zaplecze z programów, które tu są
     const [team, none] = state?.projects.length ? [] : await invoke<[s.Config, boolean]>('first_team');
     setState((st) => {
       if (!st) return st;
-      const next = s.addProject(st, picked, team);
+      const next = s.addProject(st, picked, team, chosen);
       if (next.projects.length === st.projects.length) return next;
       // projekt dodany ponownie dostaje swoją dawną rozmowę
       const hint = t('I found no agent program on this computer. Install at least one of them (Claude Code, Codex, OpenCode, Antigravity or Qwen Code), sign in and start Koordo again.', 'Nie znalazłem na tym komputerze żadnego programu agenta. Zainstaluj przynajmniej jeden (Claude Code, Codex, OpenCode, Antigravity albo Qwen Code), zaloguj się i uruchom Koordo ponownie.', 'No encontré ningún programa de agentes en este equipo. Instala al menos uno (Claude Code, Codex, OpenCode, Antigravity o Qwen Code), inicia sesión y vuelve a abrir Koordo.');
@@ -862,7 +907,7 @@ export function App() {
     });
   };
 
-  const addWindow = adding && <AddProject near={state.projects[state.current]?.config.folder} add={(picked) => void addFolder(picked)} close={() => setAdding(false)} />;
+  const addWindow = adding && <AddProject current={project && { ...project.config, folder: s.mainOf(folder) }} accounts={accounts} add={(picked, chosen) => void addFolder(picked, chosen)} close={() => setAdding(false)} />;
 
   // kliknięcia z przeglądarki idą tymi samymi drogami co kliknięcia w oknie (JSON zamienia „brak” na null)
   onCall.current = (name, raw) => {
@@ -880,11 +925,92 @@ export function App() {
     else if (name === 'stop') update(first, (p) => s.stopAll(p, Date.now()));
   };
 
+  // rozmowy obok siebie: główna zawsze, kolejne, dopóki ich nie schowasz; telefon mieści jedną
+  const chats = project ? s.chatsOf(state.projects, folder) : [];
+  const isMain = (dir: string) => s.mainOf(dir) === dir;
+  const shown = web ? [project] : chats.filter((p) => isMain(p.config.folder) || p === project || !folded.includes(p.config.folder));
+  const focusOn = (dir: string) => setState((st) => {
+    const index = st ? st.projects.findIndex((p) => p.config.folder === dir) : -1;
+    return st && index >= 0 && index !== st.current ? { ...st, current: index } : st;
+  });
+  const fold = (dir: string) => {
+    setFolded((all) => [...all.filter((x) => x !== dir), dir]);
+    if (dir === folder) focusOn(s.mainOf(dir));
+  };
+  const problemHere = (error: unknown) => update(folder, (p) => ({ ...s.say(p, 'koordo', s.RED, String(error), Date.now()), channel: 'general' }));
+  const newChat = () => {
+    if (openingChat.current) return;
+    openingChat.current = true;
+    const from = s.mainOf(folder);
+    invoke<string>('chat_open', { folder: from })
+      .then((dir) => {
+        // numer mógł należeć do usuniętej rozmowy
+        delete history.current[dir];
+        setFolded((all) => all.filter((x) => x !== dir));
+        setState((st) => st && s.addChat(st, from, dir, Date.now()));
+      })
+      .catch(problemHere)
+      .finally(() => (openingChat.current = false));
+  };
+  const deleteChat = (dir: string) =>
+    void invoke('chat_remove', { folder: dir })
+      .then(() => {
+        setFolded((all) => all.filter((x) => x !== dir));
+        setState((st) => {
+          const index = st ? st.projects.findIndex((p) => p.config.folder === dir) : -1;
+          return st && index >= 0 ? s.removeProject(st, index) : st;
+        });
+      })
+      .catch(problemHere);
+  const chatName = (dir: string) => `${t('Chat', 'Rozmowa', 'Chat')} ${s.chatNumber(dir)}`;
+  const chatsMenu = (): Item[] => {
+    const extra = chats.filter((p) => !isMain(p.config.folder));
+    const full = shown.length >= s.MAX_CHATS;
+    return [
+      { label: t('+ New chat beside this one', '+ Nowa rozmowa obok', '+ Nuevo chat al lado'), disabled: full, onClick: newChat },
+      ...(extra.length ? ['sep' as const] : []),
+      ...extra.map((p): Item => {
+        const dir = p.config.folder;
+        const visible = shown.includes(p);
+        return {
+          label: `${chatName(dir)}${s.look(p).busy ? ` · ${t('working', 'pracuje', 'trabajando')}` : ''}`,
+          checked: visible,
+          keep: true,
+          disabled: !visible && full,
+          onClick: () => (visible ? fold(dir) : setFolded((all) => all.filter((x) => x !== dir))),
+        };
+      }),
+      ...(extra.length
+        ? ['sep' as const, {
+            label: t('Delete a chat', 'Usuń rozmowę', 'Eliminar un chat'),
+            children: extra.map((p): Item => ({ label: chatName(p.config.folder), color: s.RED, disabled: s.look(p).busy, onClick: () => deleteChat(p.config.folder) })),
+          }]
+        : []),
+    ];
+  };
+  // menu zostaje otwarte po kliknięciu, więc jego pozycje czytają bieżący stan
+  chatsMenuNow.current = chatsMenu;
+
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const next = Math.min(420, Math.max(180, e.clientX - 72));
     setWidth(next);
     localStorage.setItem('channels', String(next));
+  };
+
+  const sideButton = (side: 'left' | 'right') => {
+    const off = hidden.includes(side);
+    const label = side === 'left'
+      ? off ? t('Show channels', 'Pokaż kanały', 'Mostrar canales') : t('Hide channels', 'Schowaj kanały', 'Ocultar canales')
+      : off ? t('Show team', 'Pokaż zespół', 'Mostrar equipo') : t('Hide team', 'Schowaj zespół', 'Ocultar equipo');
+    return (
+      <button className={`split side-${side}`} title={label} aria-label={label} aria-expanded={!off} onClick={() => setHidden((all) => (off ? all.filter((x) => x !== side) : [...all, side]))}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2.5" />
+          <path d={side === 'left' ? 'M9 4v16' : 'M15 4v16'} />
+        </svg>
+      </button>
+    );
   };
 
   // podpowiedź nie ma sensu pod otwartym menu, które otwiera się w tym samym miejscu
@@ -901,12 +1027,16 @@ export function App() {
         dropPaths(e.dataTransfer.files, false);
       }}
     >
-      {state.projects.map((p, i) => (
-        <button
+      {state.projects.map((p, i) => {
+        // kolejne rozmowy nie mają własnej ikony; ich stan pokazuje ikona projektu
+        if (!web && !isMain(p.config.folder)) return null;
+        const all = web ? [p] : s.chatsOf(state.projects, p.config.folder);
+        const waiting = all.some((x) => s.look(x).waiting > 0);
+        return <button
           key={p.config.folder}
-          className={i === state.current ? 'server active' : 'server'}
+          className={all.includes(project) ? 'server active' : 'server'}
           style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
-          aria-label={s.look(p).waiting ? `${s.folderName(p.config.folder)}: ${t('waiting for you', 'czeka na Ciebie', 'te está esperando')}` : s.folderName(p.config.folder)}
+          aria-label={waiting ? `${s.folderName(p.config.folder)}: ${t('waiting for you', 'czeka na Ciebie', 'te está esperando')}` : s.folderName(p.config.folder)}
           onMouseEnter={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
             setTip({ i, x: box.right + 14, y: box.top });
@@ -916,18 +1046,18 @@ export function App() {
           onDragStart={() => { dragged.current = i; setTip(undefined); }}
           onDragOver={(e) => dragged.current !== undefined && e.preventDefault()}
           onDrop={() => { const from = dragged.current; dragged.current = undefined; if (from !== undefined) move(from, i); }}
-          onClick={() => setState({ ...state, current: i })}
+          onClick={() => !all.includes(project) && setState({ ...state, current: i })}
           onContextMenu={(e) => !web && openMenu(e, projectMenu(i))}
         >
           <span><Face folder={p.config.folder} /></span>
-          {s.look(p).waiting > 0 && <i className="dot ask" />}
-          {s.runningIds({ projects: [p], current: 0 }).length > 0 ? (
+          {waiting && <i className="dot ask" />}
+          {s.runningIds({ projects: all, current: 0 }).length > 0 ? (
             <i className="dot busy" />
           ) : (
             servers.some((x) => x.running && x.folder === p.config.folder) && <i className="dot on" />
           )}
-        </button>
-      ))}
+        </button>;
+      })}
       {!web && <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={() => setAdding(true)}>
         <span>+</span>
       </button>}
@@ -1054,7 +1184,7 @@ export function App() {
   const open = project.notes.filter((n) => n.kind === 'decision' && !n.answer).length;
   return (
     <div
-      className={web ? `app phone-view on-${screen}` : 'app'}
+      className={`app${web ? ` phone-view on-${screen}` : ''}${hidden.map((side) => ` no-${side}`).join('')}`}
       // plik upuszczony obok czatu otworzyłby się zamiast aplikacji
       onDragOver={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
       onDrop={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
@@ -1078,10 +1208,10 @@ export function App() {
             </svg>
           </span>
         </button>
-        {CHANNELS.map((name) => (
+        {[...CHANNELS, ...(repo ? ['github'] : [])].map((name) => (
           <div key={name} className="channel-row">
             <button
-              className={project.channel === name ? 'channel active' : 'channel'}
+              className={channelOf(project) === name ? 'channel active' : 'channel'}
               onClick={() => (setScreen('chat'), update(folder, (p) => ({ ...p, channel: name })))}
             >
               <span className="hash">#</span>
@@ -1116,24 +1246,76 @@ export function App() {
         )}
         <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
       </div>
-      {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-      <Chat accounts={accounts} countLogins={setLogins} openCard={(kind) => card(folder, kind, true)} dismissReady={() => dismiss(folder)} cards={cards[folder] ?? {}} closeCard={(kind) => card(folder, kind, false)} server={servers.find((x) => x.folder === folder)} stopServer={() => invoke('server_stop', { folder }).finally(readServers)} project={project} folders={state.projects.map((p) => p.config.folder)} hidden={project.channel !== 'general'} send={(text, images, reply) => send(text, images, undefined, undefined, reply)} select={(name) => update(folder, (p) => ({ ...p, selected: name }))} stopAll={stopAll} answer={answer} />
-      {project.channel !== 'general' && (
-        <Board
-          project={project}
-          channel={project.channel}
-          change={(notes) => setNotes(folder, notes)}
-          answer={answer}
-          run={runNote}
-          openMenu={openMenu}
-        />
-      )}
+      <div className={`panes n${shown.length}`}>
+        {sideButton('left')}
+        {shown.map((p, i) => {
+          const dir = p.config.folder;
+          return (
+            <div
+              // główne okno jest jedno dla wszystkich projektów i pamięta wpisany tekst każdego z nich
+              key={web || isMain(dir) ? 'main' : dir}
+              className={`pane${p === project ? ' active' : ''}${i === 0 ? ' top-left' : i === 1 ? ' top-right' : ''}`}
+              onPointerDownCapture={() => focusOn(dir)}
+              onFocusCapture={() => focusOn(dir)}
+            >
+              {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
+              <Chat openMenu={openMenu} active={p === project} accounts={accounts} countLogins={isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} server={servers.find((x) => x.folder === dir)} stopServer={() => invoke('server_stop', { folder: dir }).finally(readServers)} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text) => answerIn(p, note, text)} />
+              {channelOf(p) === 'github' && repo && (
+                <Issues
+                  folder={s.mainOf(dir)}
+                  repo={repo}
+                  fix={(issue) => update(dir, (now) => ({ ...s.githubFix(now, issue, Date.now()), channel: 'general' }))}
+                  signIn={() => {
+                    card(dir, 'github', true);
+                    update(s.mainOf(dir), (now) => ({ ...now, channel: 'general' }));
+                  }}
+                />
+              )}
+              {BOARDS[p.channel] && (
+                <Board
+                  project={p}
+                  channel={p.channel}
+                  change={(notes) => setNotes(dir, notes)}
+                  answer={(note, text) => answerIn(p, note, text)}
+                  run={(note) => runNote(p, note)}
+                  openMenu={openMenu}
+                />
+              )}
+              {shown.length > 1 && (
+                <div className="pane-tools">
+                  <span>{chatName(dir)}</span>
+                  {!isMain(dir) && (
+                    <button title={t('Hide (the chat and its work stay)', 'Schowaj (rozmowa i jej praca zostają)', 'Ocultar (el chat y su trabajo se conservan)')} aria-label={`${t('Hide', 'Schowaj', 'Ocultar')}: ${chatName(dir)}`} onClick={() => fold(dir)}>
+                      ✕
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {!web && (
+          <button
+            className="split"
+            title={t('Chats side by side', 'Rozmowy obok siebie', 'Chats en paralelo')}
+            aria-label={t('Chats side by side', 'Rozmowy obok siebie', 'Chats en paralelo')}
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const { right, bottom } = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: right, y: bottom + 4, items: () => chatsMenuNow.current() });
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M12 4v16" /></svg>
+          </button>
+        )}
+        {sideButton('right')}
+      </div>
       <Team
         openCard={(kind) => {
           if (web) return desktopOnly();
           card(folder, kind, true);
-          // karta mieszka w #ogólny
-          update(folder, (p) => ({ ...p, channel: 'general' }));
+          // karta mieszka w #ogólny; konta i wysyłka zawsze w głównej rozmowie
+          update(s.mainOf(folder), (p) => ({ ...p, channel: 'general' }));
         }}
         project={project}
         server={servers.find((x) => x.folder === folder)}

@@ -2,7 +2,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
-import { Bars, useUsage } from './Usage.tsx';
+import { Bars, LimitSwitch, useUsage } from './Usage.tsx';
+import { Pick, Spending } from './Spending.tsx';
 import { LANGS, lang, switchLang, t, type Lang } from './i18n.ts';
 import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, type Tone } from './alerts.ts';
 import { setTheme, theme, type Theme } from './theme.ts';
@@ -174,14 +175,7 @@ function Appearance() {
         <b>{t('Theme', 'Motyw', 'Tema')}</b>
         <small>{t('Colors of the window.', 'Kolory okna.', 'Colores de la ventana.')}</small>
       </div>
-      <div className="radios" role="radiogroup" aria-label={t('Theme', 'Motyw', 'Tema')}>
-        {(Object.keys(names) as Theme[]).map((id) => (
-          <label key={id}>
-            <input type="radio" name="theme" checked={id === picked} onChange={() => (setTheme(id), setPicked(id))} />
-            {names[id]}
-          </label>
-        ))}
-      </div>
+      <Pick label={t('Theme', 'Motyw', 'Tema')} value={picked} set={(id) => (setTheme(id), setPicked(id))} options={Object.entries(names) as [Theme, string][]} />
     </div>
   );
 }
@@ -213,14 +207,7 @@ function Alerts() {
           <b>{t('Which sound', 'Jaki dźwięk', 'Qué sonido')}</b>
           <small>{t('Pick one to hear it.', 'Wybierz, żeby usłyszeć.', 'Elige uno para escucharlo.')}</small>
         </div>
-        <div className="radios" role="radiogroup" aria-label={t('Which sound', 'Jaki dźwięk', 'Qué sonido')}>
-          {(Object.keys(TONES) as Tone[]).map((id) => (
-            <label key={id}>
-              <input type="radio" name="tone" disabled={!on || !sound} checked={id === picked} onChange={() => {}} onClick={() => (setTone(id), setPicked(id), chime())} />
-              {names[id]}
-            </label>
-          ))}
-        </div>
+        <Pick label={t('Which sound', 'Jaki dźwięk', 'Qué sonido')} disabled={!on || !sound} value={picked} set={(id) => (setTone(id), setPicked(id), chime())} options={(Object.keys(TONES) as Tone[]).map((id) => [id, names[id]])} />
       </div>
     </>
   );
@@ -236,12 +223,12 @@ function updateHint(restart: boolean) {
 }
 
 /** Jeden panel w prawym górnym rogu: po wierszu na Koordo i na każdego agenta z nowszą wersją. */
-export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolean; clis?: Cli[]; updating?: Tool; updateCli: (tool: Tool) => Promise<void> }) {
+export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolean; clis?: Cli[]; updating: Tool[]; updateCli: (tool: Tool) => Promise<void> }) {
   const [app, setApp] = useState<Update>();
   const [closed, setClosed] = useState<string[]>(() => JSON.parse(localStorage.getItem(CLOSED) ?? '[]'));
   const [done, setDone] = useState<Tool[]>([]);
   const [working, setWorking] = useState('');
-  const [error, setError] = useState<{ key: string; text: string }>();
+  const [errors, setErrors] = useState<Record<string, string>>({});
   useEffect(() => {
     const check = () => invoke<Update>('update_check').then(setApp).catch((e) => console.error(e));
     void check();
@@ -301,18 +288,21 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
     setDone([]);
   };
 
-  const run = (key: string, apply: () => Promise<unknown>) => {
-    setWorking(key);
-    setError(undefined);
+  const run = ({ key, tool, apply }: (typeof rows)[number]) => {
+    // agenci mają własną kolejkę, `working` blokuje tylko aktualizacja samego Koordo
+    if (!tool) setWorking(key);
+    setErrors(({ [key]: _, ...rest }) => rest);
     apply()
-      .catch((e) => setError({ key, text: String(e) }))
-      .finally(() => setWorking(''));
+      .catch((e) => setErrors((all) => ({ ...all, [key]: String(e) })))
+      .finally(() => !tool && setWorking(''));
   };
+  const now = (row: (typeof rows)[number]) => (row.tool ? updating[0] === row.tool : working === row.key);
+  const waits = (row: (typeof rows)[number]) => !!row.tool && updating.indexOf(row.tool) > 0;
   return (
     <div className="toasts" role="status">
       <header>
         {t('Updates', 'Aktualizacje', 'Actualizaciones')}
-        {!working && !updating && (
+        {!working && !updating.length && (
           <button className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
             <svg viewBox="0 0 24 24">
               <path d="M6 6l12 12M18 6L6 18" />
@@ -322,15 +312,17 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
       </header>
       {busy && <p>{updateHint(!!app?.news.length)}</p>}
       {rows.map((row) => (
-        <div className={(working === row.key || (!!updating && updating === row.tool)) ? 'update working' : 'update'} key={row.key}>
+        <div className={now(row) ? 'update working' : 'update'} key={row.key}>
           {row.icon}
           <div>
             <b>{row.name}</b>
             <small>
               {row.done ? (
                 row.from
-              ) : (working === row.key || (!!updating && updating === row.tool)) ? (
+              ) : now(row) ? (
                 t('Updating…', 'Aktualizuję…', 'Actualizando…')
+              ) : waits(row) ? (
+                t('Waiting in line', 'Czeka w kolejce', 'En cola')
               ) : row.to ? (
                 <>
                   {row.from} → <strong>{row.to}</strong>
@@ -343,11 +335,11 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
           {row.done ? (
             <span className="ok">✓ {t('Done', 'Gotowe', 'Hecho')}</span>
           ) : (
-            <button className="go" disabled={!!working || !!updating || (busy && !row.tool)} onClick={() => run(row.key, row.apply)}>
-              {error?.key === row.key ? t('Try again', 'Ponów', 'Reintentar') : row.button}
+            <button className="go" disabled={!!working || now(row) || waits(row) || (!row.tool && (busy || updating.length > 0))} onClick={() => run(row)}>
+              {errors[row.key] ? t('Try again', 'Ponów', 'Reintentar') : row.button}
             </button>
           )}
-          {error?.key === row.key && <em>{error.text}</em>}
+          {errors[row.key] && <em>{errors[row.key]}</em>}
         </div>
       ))}
     </div>
@@ -355,7 +347,7 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
 }
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ start, busy, clis, checkClis, updating, updateCli, close }: { start: 'account' | 'general'; busy: boolean; clis?: Cli[]; updating?: Tool; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
+export function Settings({ start, busy, clis, checkClis, updating, updateCli, close }: { start: 'account' | 'general'; busy: boolean; clis?: Cli[]; updating: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
@@ -363,7 +355,7 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
   const usage = useUsage(0);
   // postęp widać w wierszu tego, co się aktualizuje
   const [done, setDone] = useState<Tool[]>([]);
-  const [failed, setFailed] = useState<{ tool: Tool; text: string }>();
+  const [failed, setFailed] = useState<Partial<Record<Tool, string>>>({});
   const [checking, setChecking] = useState(false);
   const recheck = () => {
     setWorking(true);
@@ -374,14 +366,12 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
       .finally(() => (setWorking(false), setChecking(false)));
   };
   const updateAgent = (tool: Tool) => {
-    setWorking(true);
-    setFailed(undefined);
+    setFailed((all) => ({ ...all, [tool]: undefined }));
     updateCli(tool)
       .then(() => setDone((list) => [...list, tool]))
-      .catch((error) => setFailed({ tool, text: String(error) }))
-      .finally(() => setWorking(false));
+      .catch((error) => setFailed((all) => ({ ...all, [tool]: String(error) })));
   };
-  const [page, setPage] = useState<'account' | 'general' | 'theme' | 'alerts' | 'updates'>(web ? 'general' : start);
+  const [page, setPage] = useState<'account' | 'general' | 'theme' | 'alerts' | 'spending' | 'updates'>(web ? 'general' : start);
   const { email } = remote.useRemote();
 
   const run = (message: string, action: () => Promise<void>) => {
@@ -411,6 +401,7 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
     ['general', t('Language & time', 'Język i czas', 'Idioma y hora'), <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>],
     ['theme', t('Appearance', 'Wygląd', 'Apariencia'), <><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" /></>],
     ['alerts', t('Notifications', 'Powiadomienia', 'Notificaciones'), <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4" />],
+    ['spending', t('Usage and cost', 'Zużycie i koszt', 'Uso y coste'), <path d="M4 20h16M7 16v-5m5 5V5m5 11V9" />],
     ['updates', t('Updates', 'Aktualizacje', 'Actualizaciones'), <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />],
   ] as const;
   return (
@@ -425,7 +416,7 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
             </span>
           </button>}
           <h3>{t('Settings', 'Ustawienia', 'Ajustes')}</h3>
-          {pages.filter(([id]) => !web || id !== 'account').map(([id, label, icon]) => (
+          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'spending')).map(([id, label, icon]) => (
             <button key={id} className={id === page ? 'on' : ''} onClick={() => setPage(id)}>
               <svg viewBox="0 0 24 24">{icon}</svg>
               {label}
@@ -459,7 +450,7 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                     </summary>
                     <div className="options">
                       {LANGS.map((id) => (
-                        <button key={id} type="button" disabled={(busy || !!updating) && id !== lang} onClick={() => id !== lang && (web ? void act('lang', id) : switchLang(id))}>
+                        <button key={id} type="button" disabled={(busy || updating.length > 0) && id !== lang} onClick={() => id !== lang && (web ? void act('lang', id) : switchLang(id))}>
                           <LangFlag id={id} />
                           <span>{LANG_NAMES[id]}</span>
                           {id === lang && <span className="checkmark">✓</span>}
@@ -473,27 +464,21 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                     <b>{t('Time format', 'Format czasu', 'Formato de hora')}</b>
                     <small>{t('How times are shown in messages.', 'Jak pokazywać godziny w wiadomościach.', 'Cómo se muestran las horas en los mensajes.')}</small>
                   </div>
-                  <div className="radios" role="radiogroup" aria-label={t('Time format', 'Format czasu', 'Formato de hora')}>
-                    {([['auto', t('Automatic', 'Automatyczny', 'Automático')], ['12', t('12-hour', '12-godzinny', '12 horas')], ['24', t('24-hour', '24-godzinny', '24 horas')]] as [HourFormat, string][]).map(([id, label]) => (
-                      <label key={id}>
-                        <input
-                          type="radio"
-                          name="hour-format"
-                          checked={id === format}
-                          onChange={() => {
-                            setHourFormat(id);
-                            setFormat(id);
-                          }}
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
+                  <Pick
+                    label={t('Time format', 'Format czasu', 'Formato de hora')}
+                    value={format}
+                    set={(id) => {
+                      setHourFormat(id);
+                      setFormat(id);
+                    }}
+                    options={[['auto', t('Automatic', 'Automatyczny', 'Automático')], ['12', '12 h'], ['24', '24 h']]}
+                  />
                 </div>
                 </>
               )}
               {page === 'theme' && <Appearance />}
               {page === 'alerts' && <Alerts />}
+              {page === 'spending' && <Spending />}
               {page === 'updates' && (
                 <>
                   <div className="row">
@@ -502,11 +487,11 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                       <small>{update?.current ?? '…'}</small>
                     </div>
                     {update?.news.length ? (
-                      <button className="act primary" disabled={busy || !!updating || working} onClick={apply}>
+                      <button className="act primary" disabled={busy || updating.length > 0 || working} onClick={apply}>
                         {t('Update and restart', 'Zaktualizuj i uruchom ponownie', 'Actualizar y reiniciar')}
                       </button>
                     ) : (
-                      <button className="act" disabled={working || !!updating} onClick={() => check(true)}>
+                      <button className="act" disabled={working || updating.length > 0} onClick={() => check(true)}>
                         {t('Check for updates', 'Sprawdź aktualizacje', 'Buscar actualizaciones')}
                       </button>
                     )}
@@ -525,7 +510,7 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                   <h4 className="with-icon">
                     {t('Agents', 'Agenci', 'Agentes')}
                     {clis && (
-                      <button className={checking ? 'reload spin' : 'reload'} disabled={working || !!updating} title={t('Check agents again', 'Sprawdź agentów ponownie', 'Comprobar agentes de nuevo')} aria-label={t('Check agents again', 'Sprawdź agentów ponownie', 'Comprobar agentes de nuevo')} onClick={recheck}>
+                      <button className={checking ? 'reload spin' : 'reload'} disabled={working || updating.length > 0} title={t('Check agents again', 'Sprawdź agentów ponownie', 'Comprobar agentes de nuevo')} aria-label={t('Check agents again', 'Sprawdź agentów ponownie', 'Comprobar agentes de nuevo')} onClick={recheck}>
                         <svg viewBox="0 0 24 24">
                           <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
                         </svg>
@@ -534,21 +519,22 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                   </h4>
                   {!clis && <p className="note">{t('Checking…', 'Sprawdzam…', 'Comprobando…')}</p>}
                   {clis?.map((c) => (
-                    <div className={updating === c.tool ? 'row agent working' : 'row agent'} key={c.tool}>
+                    <div className={updating[0] === c.tool ? 'row agent working' : 'row agent'} key={c.tool}>
                       <Avatar name={TITLES[c.tool]} color="" tool={c.tool} size={32} />
                       <div>
                         <b>{TITLES[c.tool]}</b>
-                        <small>{updating === c.tool ? t('Updating… this can take a minute', 'Aktualizuję… to może potrwać minutę', 'Actualizando… puede tardar un minuto') : c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
-                        {failed?.tool === c.tool && <em>{failed.text}</em>}
+                        <small>{updating[0] === c.tool ? t('Updating… this can take a minute', 'Aktualizuję… to może potrwać minutę', 'Actualizando… puede tardar un minuto') : updating.includes(c.tool) ? t('Waiting in line', 'Czeka w kolejce', 'En cola') : c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
+                        {failed[c.tool] && <em>{failed[c.tool]}</em>}
                       </div>
                       <div className="limits">
                         <Bars limits={usage.find((u) => u.tool === c.tool)?.limits ?? []} />
                       </div>
-                      {updating === c.tool ? (
+                      {!web && <LimitSwitch tool={c.tool} />}
+                      {updating[0] === c.tool ? (
                         <span className="dots"><i /><i /><i /></span>
                       ) : c.newer ? (
-                        <button className="act primary" disabled={!!updating || working} onClick={() => updateAgent(c.tool)}>
-                          {failed?.tool === c.tool ? t('Try again', 'Ponów', 'Reintentar') : t('Update', 'Zaktualizuj', 'Actualizar')}
+                        <button className="act primary" disabled={updating.includes(c.tool) || working} onClick={() => updateAgent(c.tool)}>
+                          {failed[c.tool] ? t('Try again', 'Ponów', 'Reintentar') : t('Update', 'Zaktualizuj', 'Actualizar')}
                         </button>
                       ) : (
                         done.includes(c.tool) && <span className="ok">✓ {t('Done', 'Gotowe', 'Hecho')}</span>

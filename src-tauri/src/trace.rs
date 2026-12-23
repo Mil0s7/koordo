@@ -14,7 +14,7 @@ pub fn write(folder: &Path, kind: &str, data: Value) {
             metadata[key] = data[key].clone();
         }
     }
-    if let Some(event) = data["event"]["kind"].as_str().filter(|s| matches!(*s, "session" | "text" | "activity" | "error" | "done")) {
+    if let Some(event) = data["event"]["kind"].as_str().filter(|s| matches!(*s, "session" | "text" | "activity" | "sub" | "error" | "done")) {
         metadata["event"] = json!(event);
     }
     if let Some(checks) = data["report"]["checks"].as_array() {
