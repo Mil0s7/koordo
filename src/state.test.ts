@@ -299,7 +299,7 @@ test('reply is sorted into channels', () => {
   let state = s.applyEvent(running(), { run: 1, kind: 'text', data: answer }, 5000);
   const [project] = state.projects;
   assert.deepEqual(project.notes.map((n) => [n.kind, n.text, n.by]), [['idea', 'motyw', 'Claude'], ['task', 'dodać przycisk', 'Claude'], ['decision', 'Kolor?', 'Claude']]);
-  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.\n\n❓ Kolor? (czarny / szary)', '#pomysły: 1 · #budowa: 1 · #decyzje: 1']);
+  assert.deepEqual([project.posts[0].text, project.posts[0].filed], ['Jasne.\n\n❓ Kolor? (czarny / szary)', 'pomysły: 1 · budowa: 1 · decyzje: 1']);
   state = s.applyEvent(state, { run: 1, kind: 'text', data: answer }, 6000);
   assert.equal(state.projects[0].notes.length, 3, 'bez powtórek');
   assert.equal(s.sortOut('```koordo\nzepsute\n```', 'x', 0).text, '```koordo\nzepsute\n```');

@@ -1289,7 +1289,7 @@ function reply(project: Project, name: string, raw: string, now: number): Projec
   const { text, notes } = sortOut(raw, name, now);
   const fresh = notes.filter((n) => !project.notes.some((old) => old.kind === n.kind && old.text === n.text));
   const count = (kind: Kind) => fresh.filter((n) => n.kind === kind).length;
-  const filed = ([['idea', t('#ideas', '#pomysły', '#ideas')], ['task', t('#build', '#budowa', '#desarrollo')], ['decision', t('#decisions', '#decyzje', '#decisiones')]] as const)
+  const filed = ([['idea', t('ideas', 'pomysły', 'ideas')], ['task', t('build', 'budowa', 'desarrollo')], ['decision', t('decisions', 'decyzje', 'decisiones')]] as const)
     .flatMap(([kind, channel]) => (count(kind) ? [`${channel}: ${count(kind)}`] : []))
     .join(' · ');
   // decyzja zostaje też w rozmowie, żeby można było odpowiedzieć od razu; #decyzje to historia budowy
