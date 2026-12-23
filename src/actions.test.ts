@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, dismiss, FRESH, placeOf, rows, summary, system, type Job, type Phase, type Run } from './actions.ts';
+import { advance, dismiss, FRESH, placeOf, rows, summary, system, took, type Job, type Phase, type Run } from './actions.ts';
 
 const run = (id: number, state: Phase, more: Partial<Run> = {}): Run => ({
   id, state, name: 'test', title: 'Add x', branch: 'main', sha: `sha${id}`, url: 'u', started: '2026-12-20T02:00:00Z', updated: '2026-12-20T02:03:40Z', jobs: [], ...more,
@@ -94,4 +94,16 @@ test('kilka trwających zadań: jeden wiersz na zadanie z bieżącym krokiem', (
     ['windows', 'Windows', false], ['macos (x64) · Build DMG', 'macOS', false], ['linux · Build deb', 'Linux', false],
     ['docs', undefined, false], ['Set up job', undefined, true], ['Build', undefined, true], ['deploy', undefined, false],
   ]);
+});
+
+test('czas zadania i kroku: trwający liczy się na żywo, czekający i stary zapis bez czasu', () => {
+  const started = '2026-12-23T03:26:48Z';
+  const now = Date.parse('2026-12-23T03:27:31Z');
+  assert.equal(took({ name: 'a', state: 'now', started }, now), '43 s');
+  assert.equal(took({ name: 'a', state: 'done', started, ended: '2026-12-23T03:31:53Z' }, now), '5 min 5 s');
+  assert.equal(took({ name: 'a', state: 'now', started }, now - 60_000), '0 s', 'zegar komputera się spóźnia');
+  assert.equal(took({ name: 'a', state: 'wait', started }, now), undefined);
+  assert.equal(took({ name: 'a', state: 'done' }, now), undefined);
+  const job = (name: string, state: Phase): Job => ({ name, state, steps: [{ name: 'Set up job', state: 'done' }, { name: 'Build', state }] });
+  assert.deepEqual(rows(run(1, 'now', { jobs: [job('linux', 'now'), job('macos', 'done')] })).map((r) => r.count), ['1/2', undefined, undefined, undefined]);
 });

@@ -451,9 +451,9 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                     <div className="options">
                       {LANGS.map((id) => (
                         <button key={id} type="button" disabled={(busy || updating.length > 0) && id !== lang} onClick={() => id !== lang && (web ? void act('lang', id) : switchLang(id))}>
+                          <span className="checkmark">{id === lang && '✓'}</span>
                           <LangFlag id={id} />
                           <span>{LANG_NAMES[id]}</span>
-                          {id === lang && <span className="checkmark">✓</span>}
                         </button>
                       ))}
                     </div>

@@ -28,7 +28,8 @@ import { Mark } from './Mark.tsx';
 import type { MenuState } from './Menu.tsx';
 import { mentions, type Known } from './mentions.ts';
 import { dropPaths, hasFiles } from './drop.ts';
-import { isImage, saveImage, Shot } from './Shots.tsx';
+import { Commits } from './Commits.tsx';
+import { Attachment, isImage, saveImage } from './Shots.tsx';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
@@ -39,7 +40,7 @@ import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import cursor from './logos/cursor.svg';
-import { addressee, agentColor, duration, engineOf, isFailure, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
+import { addressee, agentColor, duration, engineOf, isFailure, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -214,9 +215,6 @@ type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
 export const Message = memo(function Message({ post, known, again, openMenu, after, swap, login }: { post: Post; known: Known; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
-  // wynik koordo (✓/✗) stoi po prawej stronie nagłówka, nie przed tekstem
-  const sign = post.author === 'koordo' && /^[✓✗] /.test(post.text) ? post.text[0] : undefined;
-  const body = sign ? post.text.slice(2) : post.text;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
   const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
@@ -246,7 +244,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             ),
           }}
         >
-          {decision ? decision[3] : to ? body.slice(to.name.length + 2) : body}
+          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : post.text}
         </Markdown>
       </div>
   );
@@ -276,7 +274,6 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             {post.time}
             {post.took !== undefined && ` · ${t('after', 'po', 'en')} ${duration(post.took)}`}
           </time>
-          {sign && <b className={`sign ${sign === '✓' ? 'ok' : 'fail'}`}>{sign}</b>}
         </header>}
         {decision && (
           <div className="quoted" title={decision[2]}>
@@ -323,7 +320,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
         ) : (
           text
         )}
-        {post.images?.map((path) => <Shot key={path} path={path} />)}
+        {post.images?.map((path) => <Attachment key={path} path={path} />)}
         {!web && (urgent || again) && (
           <button className={urgent ? 'retry' : 'retry soft'} onClick={() => send('retry')}>
             {post.fix ? retryLabel : `↻ ${retryLabel}`}
@@ -351,7 +348,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             </svg>
           </button>
         )}
-        {post.filed && <small className="filed">{t('Saved', 'Zapisano', 'Guardado')} → {post.filed}</small>}
+        {post.filed && <small className="filed">{t('Saved', 'Zapisano', 'Guardado')} → {/* starsze wpisy mają w historii znak # przed kanałem */ post.filed.replaceAll('#', '')}</small>}
       </div>
     </article>
   );
@@ -452,7 +449,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
 }
 
 /** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
-type Props = { openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; dismissReady: () => void; cards: { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean }; closeCard: (kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon') => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -509,7 +506,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
 
-export function Chat({ openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -527,12 +524,15 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
   const draft = drafts[project.config.folder] ?? '';
   useEffect(() => void (unsent[project.config.folder] = draft), [project.config.folder, draft]);
   // ścieżka folderu upuszczonego na czat (ze spacjami w cudzysłowie, jak rozpoznaje je `mentionedFolders`)
+  const addPath = (chat: string, added: string) => {
+    const path = /\s/.test(added) ? `"${added}"` : added;
+    setDrafts((d) => ({ ...d, [chat]: `${d[chat] ?? ''}${d[chat]?.trim() ? ' ' : ''}${path} ` }));
+  };
   useEffect(() => {
     if (web || !active) return;
     const unlisten = listen<string>('path-dropped', (e) => {
       dropped.current = true;
-      const path = /\s/.test(e.payload) ? `"${e.payload}"` : e.payload;
-      setDrafts((d) => ({ ...d, [project.config.folder]: `${d[project.config.folder] ?? ''}${d[project.config.folder]?.trim() ? ' ' : ''}${path} ` }));
+      addPath(project.config.folder, e.payload);
     });
     return () => void unlisten.then((stop) => stop());
   }, [project.config.folder, active]);
@@ -574,6 +574,23 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
       saveImage(folder, file).then((path) => setImages(folder, (old) => [...old, path]), (error) => setProblem(String(error)));
     }
     input.current?.focus();
+  };
+  // „+” przed adresatem; okno wyboru może wisieć, gdy zmienisz projekt, więc pamiętamy, dla kogo je otwarto
+  const addItems = () => {
+    const folder = project.config.folder;
+    const done = () => input.current?.focus();
+    return [
+      { label: t('Images, PDFs and other files', 'Obrazy, PDF-y i inne pliki', 'Imágenes, PDF y otros archivos'), onClick: () => {
+        setProblem('');
+        invoke<[string[], string | null]>('pick_files', { folder })
+          .then(([paths, failed]) => (setImages(folder, (old) => [...old, ...paths]), setProblem(failed ?? '')), (error) => setProblem(String(error)))
+          .finally(done);
+      } },
+      { label: t('Folder', 'Folder', 'Carpeta'), onClick: () => {
+        setProblem('');
+        invoke<string | null>('pick_folder', { share: true }).then((path) => path && addPath(folder, path), (error) => setProblem(String(error))).finally(done);
+      } },
+    ];
   };
   const [limits, setLimits] = useState<Record<string, number>>({});
   const limit = limits[project.config.folder] ?? PAGE;
@@ -683,7 +700,7 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
   });
   const chip = useRef<HTMLSpanElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
+  const fit = () => {
     const box = input.current!;
     // adresat stoi w pierwszej linijce, a dalsze zawijają się pod nim
     box.style.textIndent = mirror.current!.style.textIndent = `${(chip.current?.offsetWidth ?? 0) + 10}px`;
@@ -691,7 +708,19 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
     // schowany czat (telefon na liście kanałów) mierzy 0 i pole zostałoby bez wysokości
     if (box.scrollHeight) box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
     mirror.current!.scrollTop = box.scrollTop;
-  }, [draft, to]);
+  };
+  useLayoutEffect(fit, [draft, to]);
+  // w węższym oknie tekst zawija się inaczej; sama zmiana wysokości pochodzi stąd, więc jej nie słuchamy
+  useEffect(() => {
+    let width = 0;
+    const watch = new ResizeObserver(([{ contentRect }]) => {
+      if (contentRect.width === width) return;
+      width = contentRect.width;
+      fit();
+    });
+    watch.observe(input.current!);
+    return () => watch.disconnect();
+  }, []);
   // na telefonie samo skupienie wysuwa klawiaturę
   useEffect(() => void (active && matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder, active]);
   const submit = () => {
@@ -726,10 +755,7 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
         attach(e.dataTransfer.files);
       }}
     >
-      <div className="header">
-        <span className="hash">#</span>
-        {t('general', 'ogólny', 'general')}
-      </div>
+      <div className="header">{title}</div>
       {unread > 0 && (
         <button
           className="new-messages"
@@ -755,8 +781,8 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
       >
         {project.posts.length === 0 && (
           <div className="welcome">
-            <span>#</span>
-            <h2>{t('Welcome to #general', 'Witaj na #ogólny', 'Te damos la bienvenida a #general')}</h2>
+            {!web && mainOf(project.config.folder) === project.config.folder && <Commits folder={project.config.folder} />}
+            <h2>{t('Welcome', 'Witaj', 'Te damos la bienvenida')}</h2>
             <p>{t('Write anything. Ideas, tasks and questions find their own channels.', 'Pisz, co chcesz. Pomysły, zadania i pytania same trafią na swoje kanały.', 'Escribe lo que sea. Las ideas, las tareas y las preguntas encuentran su propio canal.')}</p>
           </div>
         )}
@@ -832,8 +858,8 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
           <div className="attached">
             {images.map((path) => (
               <div key={path}>
-                <Shot path={path} />
-                <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove image', 'Usuń obraz', 'Quitar imagen')} onClick={() => setImages(project.config.folder, (old) => old.filter((x) => x !== path))}>
+                <Attachment path={path} />
+                <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove attachment', 'Usuń załącznik', 'Quitar adjunto')} onClick={() => setImages(project.config.folder, (old) => old.filter((x) => x !== path))}>
                   ✕
                 </button>
               </div>
@@ -860,6 +886,11 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
             ))}
           </div>
         )}
+        {!web && (
+          <button className="add" title={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-label={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-haspopup="menu" onClick={(e) => openMenu(e, addItems)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+        )}
         {/* adresat jest widoczny cały czas, także gdy piszesz; wpisane z ręki „@Imię ” go zmienia */}
         <div className="field">
           {/* tekst rysuje podkładka, żeby „@Nick” miał kolor i tło; pole nad nią jest przezroczyste */}
@@ -874,10 +905,11 @@ export function Chat({ openMenu, active, accounts, countLogins, openCard, dismis
           ref={input}
           rows={1}
           value={draft}
+          title={t('Enter: send, Shift+Enter: new line', 'Enter: wyślij, Shift+Enter: nowa linia', 'Enter: enviar, Shift+Enter: nueva línea')}
           placeholder={
             busy
-              ? t('is working… write anyway, it will get this next', 'pracuje… pisz śmiało, dostanie to zaraz po', 'está trabajando… escribe igualmente, lo recibirá después')
-              : t('Message… (Shift+Enter: new line)', 'Napisz… (Shift+Enter: nowa linia)', 'Mensaje… (Shift+Enter: nueva línea)')
+              ? t('working… reads it next', 'pracuje… odczyta potem', 'trabajando… lo leerá después')
+              : t('Message…', 'Napisz…', 'Mensaje…')
           }
           onChange={(e) => (setDraft(e.target.value), watch(e.target.value, e.target.selectionStart))}
           onBlur={() => setAt(null)}

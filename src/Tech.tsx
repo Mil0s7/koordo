@@ -29,7 +29,6 @@ export const useStack = (folder: string) => {
   useEffect(() => {
     let stale = false;
     const read = () => void invoke<Tech[]>('project_stack', { folder }).then((list) => !stale && setStack(list), () => {});
-    setStack([]);
     read();
     window.addEventListener('focus', read);
     window.addEventListener('project-changed', read);
@@ -70,7 +69,8 @@ export function useTech(folder: string) {
   const [updating, setUpdating] = useState('');
   useEffect(() => {
     let stale = false;
-    setNewer({});
+    // koniec aktualizacji w poprzedniej rozmowie już tu nie dotrze
+    setUpdating('');
     invoke<{ name: string; latest: string }[]>('project_updates', { folder })
       .then((list) => !stale && setNewer(Object.fromEntries(list.map((u) => [u.name, u.latest]))))
       .catch(() => {});

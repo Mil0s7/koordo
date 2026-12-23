@@ -5,9 +5,9 @@ import { Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import type { GithubIssue } from './state.ts';
 
-type Props = { folder: string; repo: string; fix: (issue: GithubIssue) => void; signIn: () => void };
+type Props = { title: React.ReactNode; folder: string; repo: string; fix: (issue: GithubIssue) => void; signIn: () => void };
 
-export function Issues({ folder, repo, fix, signIn }: Props) {
+export function Issues({ title, folder, repo, fix, signIn }: Props) {
   const [issues, setIssues] = useState<GithubIssue[]>();
   const [error, setError] = useState('');
   const [round, setRound] = useState(0);
@@ -25,8 +25,7 @@ export function Issues({ folder, repo, fix, signIn }: Props) {
   return (
     <main>
       <div className="header">
-        <span className="hash">#</span>
-        github
+        {title}
         <div className="filter">
           <button disabled={!issues && !error} onClick={() => setRound(round + 1)}>{t('Refresh', 'Odśwież', 'Actualizar')}</button>
         </div>

@@ -3,7 +3,8 @@ import { t } from './i18n.ts';
 import { duration } from './state.ts';
 
 export type Phase = 'wait' | 'now' | 'done' | 'skipped' | 'failed';
-export type Step = { name: string; state: Phase };
+/** Czasów nie mają kroki, które nie ruszyły, ani karty zapisane przez starszą wersję. */
+export type Step = { name: string; state: Phase; started?: string | null; ended?: string | null };
 export type Job = Step & { steps: Step[] };
 /** To, co oddaje `github_runs` w publish.rs. */
 export type Run = { id: number; name: string; title: string; branch: string; sha: string; url: string; started: string; updated: string; state: Phase; jobs: Job[] };
@@ -55,17 +56,25 @@ export const system = (job: string) =>
  * Wiersze karty: jedno zadanie to same kroki, kilka zadań to ich lista z krokami tego, które trwa albo padło.
  * Gdy trwa kilka naraz, każde ma jeden wiersz z bieżącym krokiem, bo pełne listy nie mieszczą się na karcie.
  */
-export function rows(run: Run): (Step & { inner?: boolean; os?: string })[] {
+export function rows(run: Run): (Step & { inner?: boolean; os?: string; count?: string })[] {
   const steps = (job: Job) => job.steps.filter((step) => !/^(Post |Complete job$)/.test(step.name) || step.state === 'failed');
   const [only] = run.jobs;
   if (!only) return [{ name: t('Waiting for a machine…', 'Czeka na maszynę…', 'Esperando una máquina…'), state: run.state }];
   if (run.jobs.length === 1 && only.steps.length) return steps(only);
   const several = run.jobs.filter((job) => job.state === 'now').length > 1;
   const current = (job: Job) => (several && job.state === 'now' && job.steps.find((step) => step.state === 'now')?.name) || '';
+  const count = (job: Job) => (job.state === 'now' && job.steps.length ? `${steps(job).filter((step) => step.state !== 'wait' && step.state !== 'now').length}/${steps(job).length}` : undefined);
   return run.jobs.flatMap((job) => [
-    { name: [job.name, current(job)].filter(Boolean).join(' · '), state: job.state, os: system(job.name) },
+    { ...job, name: [job.name, current(job)].filter(Boolean).join(' · '), os: system(job.name), count: count(job) },
     ...((job.state === 'now' && !several) || job.state === 'failed' ? steps(job).map((step) => ({ ...step, inner: true })) : []),
   ]);
+}
+
+/** Ile trwa albo trwało zadanie lub krok; dla czekających i pominiętych nic. */
+export function took(step: Step, now: number): string | undefined {
+  const end = step.state === 'now' ? now : step.state === 'done' || step.state === 'failed' ? Date.parse(step.ended ?? '') : NaN;
+  const seconds = Math.floor((end - Date.parse(step.started ?? '')) / 1000);
+  return Number.isNaN(seconds) ? undefined : duration(Math.max(0, seconds));
 }
 
 export const lasted = (run: Run, now = Date.parse(run.updated)) => duration(Math.max(0, Math.floor((now - Date.parse(run.started)) / 1000)));

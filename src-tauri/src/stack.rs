@@ -73,7 +73,9 @@ fn category(name: &str) -> &'static str {
 
 /// Wersja z `node_modules` (to, co naprawdę zainstalowano), a bez niej z zapisu w `package.json`, o ile to zwykły numer.
 fn version_of(folder: &Path, package: &serde_json::Value, dep: &str) -> Option<String> {
-    let installed = std::fs::read_to_string(folder.join("node_modules").join(dep).join("package.json")).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    // kopia rozmowy nie ma `node_modules`, dopóki nic w niej nie instalowano
+    let home = if folder.join("node_modules").is_dir() { folder } else { crate::worktree::owner(folder) };
+    let installed = std::fs::read_to_string(home.join("node_modules").join(dep).join("package.json")).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     let installed = installed.and_then(|v| v["version"].as_str().map(String::from));
     let declared = ["dependencies", "devDependencies"].iter().find_map(|key| package[*key][dep].as_str()).map(|v| v.trim_start_matches(['^', '~', '=', 'v', ' ']).to_string());
     installed.or(declared).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))

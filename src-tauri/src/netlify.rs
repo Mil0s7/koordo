@@ -14,12 +14,12 @@ fn sites() -> HashMap<String, String> {
 }
 
 pub fn site(folder: &Path) -> Option<String> {
-    sites().remove(folder.to_string_lossy().as_ref())
+    sites().remove(&crate::worktree::key(folder))
 }
 
 /// Projekt podpięty pod Netlify: powiązanie CLI (`.netlify/state.json`) albo konfiguracja. Tylko nazwy plików.
 pub fn configured(folder: &Path) -> bool {
-    folder.join(".netlify/state.json").is_file() || folder.join("netlify.toml").is_file()
+    crate::worktree::owner(folder).join(".netlify/state.json").is_file() || folder.join("netlify.toml").is_file()
 }
 
 pub(crate) fn cli(dir: &Path, args: &[&str], limit: u64) -> check::Check {
@@ -111,7 +111,7 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     }
     if let Some(url) = &url {
         let mut all = sites();
-        all.insert(folder.to_string_lossy().into_owned(), url.clone());
+        all.insert(crate::worktree::key(folder), url.clone());
         // nieudany zapis kosztuje tylko etykietę „wdrożone”
         let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
     }

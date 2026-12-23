@@ -65,6 +65,10 @@ export function effortItems(accounts: s.Accounts, agent: s.Agent, pick: (effort:
 }
 
 type Props = {
+  /** nazwa rozmowy, gdy obok siebie jest ich kilka */
+  chat?: string;
+  /** szerokość ustawiona przeciąganiem */
+  width?: number;
   project: s.Project;
   accounts: s.Accounts;
   change: (c: s.Config) => void;
@@ -77,7 +81,7 @@ type Props = {
   toggleServer: (running: boolean) => void;
 };
 
-export function Team({ project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
+export function Team({ chat, width, project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
   const { config } = project;
   // menu zostaje otwarte po wyborze, więc jego pozycje czytają stan bieżący, a nie z chwili otwarcia
   const live = useRef({ project, accounts, change });
@@ -229,7 +233,11 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
   // na telefonie zespołu się nie zmienia
   useEffect(() => void (web || invoke<s.Role[]>('default_roles').then(setStandard, () => {})), []);
   return (
-    <aside className="team">
+    <aside className="team" style={{ width }}>
+      <div className="header">
+        <span>{t('Team', 'Zespół', 'Equipo')}</span>
+        {chat && <small>{chat}</small>}
+      </div>
       {config.roles.map((role) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
@@ -253,9 +261,10 @@ export function Team({ project, accounts, change, select, openMenu, editRole, op
           ↺ {t('Restore role', 'Przywróć rolę', 'Restaurar rol')}: {s.roleLabel(role.name)}
         </button>
       ))}
-      <Mcp config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openWorkflow={openWorkflow} dots={dots} />
+      {/* klucz to projekt, nie rozmowa: przy zmianie rozmowy wiersze zostają, a świeże dane je podmieniają */}
+      <Mcp key={`mcp ${s.mainOf(config.folder)}`} config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openWorkflow={openWorkflow} dots={dots} />
       <Folders project={project} change={change} />
-      <Skills folder={config.folder} />
+      <Skills key={`skills ${s.mainOf(config.folder)}`} folder={config.folder} />
     </aside>
   );
 }
@@ -328,19 +337,6 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         setDb(db);
         setBase(base);
       });
-    setServers([]);
-    setRepo(null);
-    setHosted(null);
-    setVercelUrl(null);
-    setNetlify(null);
-    setRailway(null);
-    setSentry(null);
-    setSite({ config: false, url: null });
-    setBase({ prepared: false, linked: null });
-    setMail({ prepared: false, connected: false });
-    setPay({ prepared: false, connected: false });
-    setUi({ prepared: false, connected: false });
-    setDb({ prepared: false, connected: false });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -640,7 +636,6 @@ function Skills({ folder }: { folder: string }) {
   const [skills, setSkills] = useState<s.Skill[]>([]);
   useEffect(() => {
     const read = () => invoke<s.Skill[]>('project_skills', { folder }).then(setSkills, () => setSkills([]));
-    setSkills([]);
     read();
     window.addEventListener('focus', read);
     return () => window.removeEventListener('focus', read);

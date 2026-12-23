@@ -213,7 +213,7 @@ pub fn prepared(folder: &Path) -> bool {
 }
 
 pub fn linked(folder: &Path) -> Option<Project> {
-    links().remove(folder.to_string_lossy().as_ref())
+    links().remove(&crate::worktree::key(folder))
 }
 
 /// Zapamiętuje projekt tylko z listy konta, więc do pliku nie trafi nic wpisanego z ręki.
@@ -225,7 +225,7 @@ pub fn connect(folder: &Path, id: &str) -> Result<Project, String> {
 /// Zapisuje wybrany projekt dla tego folderu.
 fn keep(folder: &Path, project: Project) -> Result<Project, String> {
     let mut all = links();
-    all.insert(folder.to_string_lossy().into_owned(), project.clone());
+    all.insert(crate::worktree::key(folder), project.clone());
     std::fs::write(LINKS, serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| e.to_string())?;
     Ok(project)
 }

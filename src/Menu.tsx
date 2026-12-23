@@ -17,6 +17,8 @@ export type Item =
       tool?: Tool;
       disabled?: boolean;
       children?: Item[];
+      /** rząd obrazków zamiast napisu, np. układ okien; `label` opisuje cały rząd */
+      choices?: { label: string; icon: React.ReactNode; on: boolean; onClick: () => void }[];
       /** podmenu z polem szukania; wartość to „użyj tego, co wpisane” */
       custom?: (typed: string) => void;
     };
@@ -40,6 +42,14 @@ function List({ items, close, custom, keep }: { items: Item[]; close: () => void
         {shown.map((item, i) =>
           item === 'sep' ? (
             <hr key={i} />
+          ) : item.choices ? (
+            <div key={i} className="menu-choices" role="group" aria-label={item.label} onMouseEnter={() => setOpen(undefined)}>
+              {item.choices.map((c) => (
+                <button key={c.label} className={c.on ? 'on' : undefined} title={c.label} aria-label={c.label} aria-pressed={c.on} onClick={c.onClick}>
+                  {c.icon}
+                </button>
+              ))}
+            </div>
           ) : (
             <div key={i} className="menu-row" onMouseEnter={() => setOpen(item.label)}>
               <button

@@ -59,7 +59,8 @@ pub fn uses_21st(folder: &Path) -> bool {
 /// Serwery z `.mcp.json` i `opencode.json` projektu; przy tej samej nazwie wygrywa `.mcp.json`.
 pub fn servers(folder: &Path) -> Vec<Server> {
     let read = |file: &str| -> Value {
-        let text = std::fs::read_to_string(folder.join(file)).unwrap_or_default();
+        // plik poza gitem nie trafia do kopii rozmowy, więc czytamy go z projektu
+        let text = std::fs::read_to_string(folder.join(file)).or_else(|_| std::fs::read_to_string(crate::worktree::owner(folder).join(file))).unwrap_or_default();
         serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default()
     };
     let mut found: Vec<Server> = Vec::new();

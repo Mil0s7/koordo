@@ -177,7 +177,12 @@ export type Order = { from: string; to: string; text: string; left: number; repo
   role?: string; batch?: number;
   /** wznowiona po przerwaniu: ma już dopisek „kontynuuj” i jest na czacie */
   resumed?: boolean };
-export type Project = { memory?: Memory; config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
+export type Project = { memory?: Memory;
+  /** nazwa rozmowy wpisana ręcznie */
+  title?: string;
+  /** nazwa rozmowy z jej pierwszej wiadomości */
+  topic?: string;
+  config: Config; channel: string; posts: Post[]; notes: Note[]; selected: string; chats: Record<string, Chat>; queue: Order[];
   /** po ponownym uruchomieniu nic nie rusza samo, dopóki nie klikniesz „Wznów” */
   paused?: boolean;
   /** zadanie się skończyło i jego branch czeka na scalenie; wartość to opis commita */
@@ -208,7 +213,7 @@ export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, st
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order>;
   /** karta recenzji czekająca na Twój wybór */
-  asking?: Order } & Partial<Pick<Project, 'memory' | 'merge' | 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
+  asking?: Order } & Partial<Pick<Project, 'title' | 'topic' | 'memory' | 'merge' | 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
 export type History = Record<string, Saved>;
 export type AgentEvent =
   | { run: number; kind: 'worktree'; data: Worktree }
@@ -374,24 +379,140 @@ export function parentOf(folder: string): string {
 const CHAT_FOLDER = /^(.+)[\\/]\.koordo[\\/]chats[\\/](\d+)$/;
 /** Folder projektu, do którego należy rozmowa; dla samego projektu on sam. */
 export const mainOf = (folder: string) => CHAT_FOLDER.exec(folder)?.[1] ?? folder;
-/** Numer rozmowy; główna ma 1. */
-export const chatNumber = (folder: string) => Number(CHAT_FOLDER.exec(folder)?.[2] ?? 1);
+/** Numer kopii plików rozmowy, tylko do kolejności; główna ma 1. */
+const chatNumber = (folder: string) => Number(CHAT_FOLDER.exec(folder)?.[2] ?? 1);
 export const folderName = (folder: string): string => {
   const main = mainOf(folder);
-  const name = main.split(/[\\/]/).filter(Boolean).pop() ?? main;
-  return main === folder ? name : `${name} · ${chatNumber(folder)}`;
+  return main.split(/[\\/]/).filter(Boolean).pop() ?? main;
 };
+/** Nazwa rozmowy: wpisana ręcznie, a bez niej z pierwszej wiadomości. */
+export const chatTitle = (p: Project): string =>
+  p.title ?? (mainOf(p.config.folder) === p.config.folder ? t('Main chat', 'Główna rozmowa', 'Chat principal') : (p.topic ?? t('New chat', 'Nowa rozmowa', 'Chat nuevo')));
+/** Projekt razem z rozmową, tam gdzie nie widać, o którą chodzi: powiadomienia i telefon. */
+export const fullName = (p: Project): string =>
+  mainOf(p.config.folder) === p.config.folder ? folderName(p.config.folder) : `${folderName(p.config.folder)} · ${chatTitle(p)}`;
+/** Krótka nazwa z treści wiadomości; samo „hej” jeszcze o niczym nie mówi. */
+export function topicOf(text: string, agents: Agent[]): string | undefined {
+  const to = agents.map((a) => `@${a.name} `).filter((at) => text.startsWith(at)).sort((a, b) => b.length - a.length)[0] ?? '';
+  const line = text.slice(to.length).split('\n').map((l) => l.replace(/[*`#]/g, '').trim()).find(Boolean) ?? '';
+  const words = line.split(/\s+/);
+  if (words.length < 2) return undefined;
+  let name = words[0].slice(0, 36);
+  for (const word of words.slice(1)) {
+    if (name.length + word.length > 35) { name = `${name.replace(/[,.:;]$/, '')}…`; break; }
+    name += ` ${word}`;
+  }
+  return name[0].toUpperCase() + name.slice(1);
+}
+/** Pusta nazwa przywraca tę z pierwszej wiadomości. */
+export const renameChat = (p: Project, name: string): Project => ({ ...p, title: name.trim().slice(0, 60) || undefined });
 /** Wszystkie rozmowy projektu, od głównej. */
 export const chatsOf = (projects: Project[], folder: string) =>
   projects.filter((p) => mainOf(p.config.folder) === mainOf(folder)).sort((a, b) => chatNumber(a.config.folder) - chatNumber(b.config.folder));
 /** Ile rozmów mieści się obok siebie. */
 export const MAX_CHATS = 4;
 
-/** Nowa rozmowa: ten sam zespół i zgody, ale czysta historia i własna kopia plików. */
+/** Układ rozmów obok siebie; `auto` dobiera go do ich liczby. */
+export const LAYOUTS = ['auto', 'rows', 'cols', 'grid', 'main'] as const;
+export type Layout = (typeof LAYOUTS)[number];
+/** Rozmowy w kolejności ustawionej przeciąganiem; nieprzestawiane zostają na końcu, po numerach. */
+export const placeChats = (order: string[], chats: string[]) => {
+  const rank = (dir: string) => (order.includes(dir) ? order.indexOf(dir) : order.length);
+  return [...chats].sort((a, b) => rank(a) - rank(b));
+};
+/** Zamienia miejscami dwie rozmowy projektu; kolejność w innych projektach zostaje. */
+export const swapChats = (order: string[], chats: string[], a: string, b: string) => [
+  ...order.filter((dir) => !chats.includes(dir)),
+  ...placeChats(order, chats).map((dir) => (dir === a ? b : dir === b ? a : dir)),
+];
+/** Klasy siatki i miejsca okien: które jest pierwsze i ostatnie, które dotyka lewej krawędzi, które zaokrąglonego lewego dolnego rogu, a które prawego górnego z przyciskami. */
+export function arrange(layout: Layout, count: number) {
+  const shape = layout !== 'auto' ? layout : count < 3 ? 'cols' : count === 3 ? 'main' : 'grid';
+  const corner = shape === 'rows' || count < 2 ? 0 : shape === 'cols' ? count - 1 : 1;
+  const left = (i: number) => i === 0 || shape === 'rows' || (shape === 'grid' && i % 2 === 0);
+  const bottom = shape === 'rows' ? count - 1 : shape === 'grid' ? (count - 1) - ((count - 1) % 2) : 0;
+  return { grid: `${shape}${layout === 'auto' ? ' auto' : ''}`, pane: (i: number) => `${i === 0 ? ' first' : ''}${i === count - 1 ? ' last' : ''}${left(i) ? ' at-left' : ''}${i === bottom ? ' bottom-left' : ''}${i === corner ? ' top-right' : ''}` };
+}
+
+/** Dni od poniedziałku w tygodniu pierwszego commita (12–52 tygodnie temu) do dziś z liczbą commitów; `level` 0–4 to odcień względem najbardziej pracowitego dnia. */
+export function commitDays(commits: string[], today: string) {
+  const counts = new Map<string, number>();
+  for (const day of commits) counts.set(day, (counts.get(day) ?? 0) + 1);
+  const end = new Date(today);
+  const week = ((end.getUTCDay() + 6) % 7) + 1;
+  const first = Math.min(...commits.map((day) => Date.parse(day)));
+  const weeks = Math.ceil(((end.getTime() - first) / 86_400_000 + 1 - week) / 7);
+  const length = Math.min(52, Math.max(12, weeks)) * 7 + week;
+  const days = Array.from({ length }, (_, i) => {
+    const day = new Date(end.getTime() - (length - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+    return { day, count: counts.get(day) ?? 0 };
+  });
+  const most = Math.max(...days.map((d) => d.count));
+  return days.map((d) => ({ ...d, level: most && Math.ceil((4 * d.count) / most) }));
+}
+
+/** Udziały kolumn i wierszy siatki rozmów; w układzie z dużym oknem wiersze dzielą tylko prawą kolumnę. */
+export type Sizes = { cols: number[]; rows: number[] };
+export function evenSizes(layout: Layout, count: number): Sizes {
+  const { grid } = arrange(layout, count);
+  const same = (n: number) => Array<number>(n).fill(1);
+  if (count < 2) return { cols: [1], rows: [1] };
+  if (grid.startsWith('cols')) return { cols: same(count), rows: [1] };
+  if (grid.startsWith('rows')) return { cols: [1], rows: same(count) };
+  if (grid.startsWith('grid')) return { cols: same(2), rows: same(Math.ceil(count / 2)) };
+  return { cols: layout === 'auto' ? [1, 1] : [2, 1], rows: same(count - 1) };
+}
+/** Przesuwa granicę za `index` do miejsca `at` (0–1 całości); obaj sąsiedzi zachowują co najmniej `min` całości, a reszta się nie rusza. */
+export function slide(sizes: number[], index: number, at: number, min: number): number[] {
+  const whole = sizes.reduce((a, b) => a + b, 0);
+  const before = sizes.slice(0, index).reduce((a, b) => a + b, 0);
+  const pair = sizes[index] + sizes[index + 1];
+  const least = Math.min(min * whole, pair / 2);
+  const first = Math.min(pair - least, Math.max(least, at * whole - before));
+  return sizes.map((size, i) => (i === index ? first : i === index + 1 ? pair - first : size));
+}
+
+/** Tablice, pamięć i włączone MCP są wspólne; `pending` zostaje, bo to zadanie czekające na scalenie w tej jednej rozmowie. */
+const shareWith = (chat: Project, from: Project): Project => ({
+  ...chat,
+  notes: from.notes,
+  memory: from.memory && { ...from.memory, pending: chat.memory?.pending },
+  config: { ...chat.config, mcp: from.config.mcp },
+});
+
+/** Po każdej zmianie: to, co wspólne, trafia z rozmowy, w której się zmieniło, do pozostałych rozmów projektu. */
+export function shared(before: State | undefined, after: State | undefined): State | undefined {
+  if (!before || !after || before.projects === after.projects) return after;
+  const old = new Map(before.projects.map((p) => [p.config.folder, p]));
+  let projects = after.projects;
+  for (const p of after.projects) {
+    const { folder } = p.config;
+    const was = old.get(folder);
+    if (!was || (was.notes === p.notes && was.memory === p.memory && was.config.mcp === p.config.mcp)) continue;
+    projects = projects.map((x) => (x.config.folder === folder || mainOf(x.config.folder) !== mainOf(folder) ? x : shareWith(x, p)));
+  }
+  return projects === after.projects ? after : { ...after, projects };
+}
+
+/** Po wczytaniu: rozmowy sprzed wspólnych tablic oddają projektowi swoje wpisy i dostają jego resztę. */
+export function joined(projects: Project[]): Project[] {
+  const mains = new Map(projects.filter((p) => mainOf(p.config.folder) === p.config.folder).map((main) => {
+    const notes = [...main.notes];
+    for (const n of chatsOf(projects, main.config.folder).flatMap((p) => p.notes))
+      if (!notes.some((x) => x.id === n.id || (x.kind === n.kind && x.text === n.text))) notes.push(n);
+    return [main.config.folder, notes.length === main.notes.length ? main : { ...main, notes }];
+  }));
+  return projects.map((p) => {
+    const main = mains.get(mainOf(p.config.folder));
+    return !main ? p : p.config.folder === main.config.folder ? main : shareWith(p, main);
+  });
+}
+
+/** Nowa rozmowa: ten sam zespół, zgody, tablice i pamięć, ale czysta historia i własna kopia plików. */
 export function addChat(state: State, from: string, folder: string, now: number): State {
   const main = state.projects.find((p) => p.config.folder === mainOf(from));
   if (!main || state.projects.some((p) => p.config.folder === folder)) return state;
-  const chat = say(newProject({ ...main.config, folder }), 'koordo', MUTED, t(
+  const chat = say(shareWith(newProject({ ...main.config, folder }), main), 'koordo', MUTED, t(
     'This chat works on its own copy of the project from the last commit; uncommitted changes are not in it. Finished tasks are merged into the main branch.',
     'Ta rozmowa pracuje na własnej kopii projektu z ostatniego commita; niezacommitowanych zmian w niej nie ma. Skończone zadania trafiają do głównej gałęzi.',
     'Este chat trabaja en su propia copia del proyecto desde el último commit; los cambios sin commit no están en ella. Las tareas terminadas se fusionan en la rama principal.',
@@ -409,12 +530,16 @@ export function handUp(state: State, folder: string): State {
         : p) };
 }
 
+/** Z kim zaczyna się rozmowa: koordynator, a bez niego programista; kolejność na liście zespołu nic nie znaczy. */
+const starter = ({ agents }: Config): string =>
+  (agents.find((a) => isRole(a.role, 'coordinator')) ?? agents.find((a) => isRole(a.role, 'programmer')) ?? agents[0])?.name ?? '';
+
 export const newProject = (config: Config): Project => ({
   config,
   channel: 'general',
   posts: [],
   notes: [],
-  selected: config.agents[0]?.name ?? '',
+  selected: starter(config),
   chats: {},
   queue: [],
 });
@@ -429,7 +554,10 @@ export function restore(project: Project, saved: Saved | undefined): Project {
       .map(([name, session]) => [name, { session, steps: [], started: 0 }]),
   );
   const selected = agents.includes(saved.selected) ? saved.selected : project.selected;
-  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, commits: saved.commits, auto: saved.auto === true ? 'Cloudflare' : saved.auto || undefined, ask: saved.ask, asking: saved.asking };
+  const back: Project = { ...project, posts: saved.posts, notes: saved.notes ?? [], chats, selected, title: saved.title,
+    // rozmowy sprzed nazw biorą ją ze starych wiadomości
+    topic: saved.topic ?? saved.posts.filter((p) => p.author === ME).map((p) => topicOf(p.text, project.config.agents)).find(Boolean),
+    commits: saved.commits, auto: saved.auto === true ? 'Cloudflare' : saved.auto || undefined, ask: saved.ask, asking: saved.asking };
   // przerwane prace idą na początek kolejki, a całość czeka na „Wznów”
   const cut = Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).map(([, order]) => order);
   // karty po restarcie nie ma, więc wiadomość nie może na nią dalej czekać
@@ -511,7 +639,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -561,7 +689,7 @@ export function say(project: Project, author: string, color: string, text: strin
   const tool = project.config.agents.find((a) => a.name === author)?.tool;
   const chat = project.chats[author];
   const took = chat ? Math.floor((now - chat.started) / 1000) : undefined;
-  return { ...project, config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
+  return { ...project, topic: project.topic ?? (author === ME ? topicOf(text, project.config.agents) : undefined), config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
 }
 
 /** Błąd agenta od programu: „Nazwa: komunikat”. */
@@ -1048,7 +1176,14 @@ export function forAgent(text: string): string {
   return `${text}\n\n[koordo: ${note}]`;
 }
 
-export const withImages = (prompt: string, images: string[]) =>
+/** Obraz zapisany z czatu (`save_image`); pozostałe załączniki leżą w `.koordo/files`. */
+export const isShot = (path: string) => /[\\/]obrazy[\\/][^\\/]+$/.test(path);
+export const withImages = (prompt: string, attached: string[]): string => {
+  const files = attached.filter((path) => !isShot(path));
+  const all = withShots(prompt, attached.filter(isShot));
+  return files.length ? `${all}\n\n${t('Attached files, read them before you answer:', 'Załączone pliki, przeczytaj je przed odpowiedzią:', 'Archivos adjuntos, léelos antes de responder:')}\n${files.join('\n')}`.trim() : all;
+};
+const withShots = (prompt: string, images: string[]) =>
   images.length ? `${prompt}\n\n${t('Attached images, look at them before you answer:', 'Załączone obrazy, obejrzyj je przed odpowiedzią:', 'Imágenes adjuntas, míralas antes de responder:')}\n${images.join('\n')}`.trim() : prompt;
 
 /** Odpowiadasz na konkretną wiadomość: agent dostaje jej treść, bo cudzych wiadomości sam nie widzi. */
@@ -1289,7 +1424,7 @@ function reply(project: Project, name: string, raw: string, now: number): Projec
   const { text, notes } = sortOut(raw, name, now);
   const fresh = notes.filter((n) => !project.notes.some((old) => old.kind === n.kind && old.text === n.text));
   const count = (kind: Kind) => fresh.filter((n) => n.kind === kind).length;
-  const filed = ([['idea', t('#ideas', '#pomysły', '#ideas')], ['task', t('#build', '#budowa', '#desarrollo')], ['decision', t('#decisions', '#decyzje', '#decisiones')]] as const)
+  const filed = ([['idea', t('ideas', 'pomysły', 'ideas')], ['task', t('build', 'budowa', 'desarrollo')], ['decision', t('decisions', 'decyzje', 'decisiones')]] as const)
     .flatMap(([kind, channel]) => (count(kind) ? [`${channel}: ${count(kind)}`] : []))
     .join(' · ');
   // decyzja zostaje też w rozmowie, żeby można było odpowiedzieć od razu; #decyzje to historia budowy
@@ -1632,14 +1767,20 @@ function reviewed(project: Project, job: Job, verdict: string, now: number, revi
 export const runningIds = (state: State) =>
   state.projects.flatMap((p) => Object.values(p.chats).flatMap((c) => (c.run === undefined ? [] : [c.run])));
 
+/** Na co zespół czeka: wybór recenzji i pytania bez odpowiedzi. */
+export const waitingFor = (p: Project) => [
+  ...(p.asking ? [t('Choose how to review the change', 'Wybierz, jak sprawdzić zmianę', 'Elige cómo revisar el cambio')] : []),
+  ...p.notes.filter((n) => n.kind === 'decision' && !n.answer).map((n) => n.text),
+];
+
 /** To, o czym warto Cię powiadomić: ile rzeczy czeka na Twoją odpowiedź i czy zespół jeszcze pracuje. */
 export const look = (p: Project) => ({
-  waiting: (p.asking ? 1 : 0) + p.notes.filter((n) => n.kind === 'decision' && !n.answer).length,
+  waiting: waitingFor(p).length,
   busy: Object.values(p.chats).some((c) => c.run !== undefined) || (!p.paused && (!!p.checking || p.queue.length > 0)),
 });
 
 /** Kosz przy „# ogólny”: znikają wiadomości, a tablice i pamięć agentów zostają. Przerwanej pracy nie dałoby się już wznowić (przycisk jest wiadomością), więc ją odwołuje; trwającej nie rusza. */
-export const clearChat = (p: Project): Project => ({ ...(p.paused ? stopAll(p, 0) : p), posts: [] });
+export const clearChat = (p: Project): Project => ({ ...(p.paused ? stopAll(p, 0) : p), posts: [], topic: undefined });
 
 export const isSilent = (chat: Chat, now: number) =>
   chat.run !== undefined && now - (chat.lastProgressAt ?? chat.started) >= 300_000;
@@ -1865,7 +2006,7 @@ export function changeConfig(project: Project, config: Config): Project {
   );
   // po usunięciu zaznaczonego piszesz do pierwszego z zespołu
   const picked = name(project.selected);
-  const selected = config.agents.some((a) => a.name === picked) ? picked : (config.agents[0]?.name ?? '');
+  const selected = config.agents.some((a) => a.name === picked) ? picked : starter(config);
   return {
     ...project,
     config,

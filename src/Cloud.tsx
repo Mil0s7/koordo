@@ -12,7 +12,7 @@ type Status = { config: boolean; turnstile: boolean; loggedIn: boolean; email: s
 type Deploy = { ok: boolean; url: string | null; log: string };
 type State = 'done' | 'now' | 'wait' | 'failed';
 
-export function Row({ state, text, children }: { state: State; text: React.ReactNode; children?: React.ReactNode }) {
+export function Row({ state, text, time, children }: { state: State; text: React.ReactNode; time?: string; children?: React.ReactNode }) {
   return (
     <div className="row">
       {/* długi napis bywa ucięty, całość widać po najechaniu */}
@@ -26,6 +26,7 @@ export function Row({ state, text, children }: { state: State; text: React.React
         ) : (
           <i className="todo" />
         )}
+        {time && <time>{time}</time>}
         <span className={state === 'now' ? 'shimmer' : undefined}>{text}</span>
       </div>
       {children}

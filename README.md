@@ -52,14 +52,14 @@
 ## What else it does
 
 - Pick a tool, model and effort for each agent; edit roles and their instructions.
-- Ideas, tasks and open questions are filed into `#ideas`, `#build` and `#decisions`.
+- Ideas, tasks and open questions are filed into the ideas, build and decisions channels.
 - Agents keep their conversation between messages, and you see the steps they take.
 - **Subagents**: turn them on for an agent in its right-click menu and it can start its own helpers. Each one shows up under the agent's steps with its name, what it is doing and how long it has worked. They are off by default because they use up more of your limit. Antigravity and Cursor have no switch for them, so there they are always on. In Qwen Code its own `auto` check decides whether a helper may start.
 - Starts your project's dev server inside the app, with its log and a stop button.
 - When work is done, **Ready to ship** cards send it to GitHub or GitLab (gitlab.com, through the official `glab` CLI) and deploy it to Cloudflare with one click. Once you are signed in to Cloudflare, the agents also get its MCP tools, which reach your whole account (switch them off in the sidebar). In projects with dependencies the agents also get **Context7** for current library documentation (their queries go to context7.com), and in web projects a browser. Both are on by default; turn them off under **⋯** next to MCP. A **Supabase** card signs you in, connects a project or creates a new one, and gives the agents Supabase tools for that one project. A **Stripe** card signs you in through your browser. The agents can then do whatever you allow on the Stripe page, so choose a sandbox there. Signing in to Stripe again disconnects your other projects.
 - Recognizes **Firebase** projects (`firebase.json` or `.firebaserc`) and lets agents read and change Firestore and Data Connect data, and read security rules, function logs and Remote Config. Roles without write access can only read. Deploying, deleting databases, Auth users and push messages are left out. It uses your Firebase CLI sign-in (`npx firebase-tools login`), which covers your whole Google account: agents are told to stay in this project, but nothing enforces it.
 - Recognizes **Shopify** apps, themes and Hydrogen stores and gives the agents Shopify's own documentation and code validation tools. They need no sign-in and have no access to your store. Documentation searches go to shopify.dev; Koordo turns off the server's usage statistics.
-- Projects on GitHub get a `#github` channel with their open issues. **Fix** hands an issue to the team, and the change goes through the same checks and review.
+- Projects on GitHub get a github channel with their open issues. **Fix** hands an issue to the team, and the change goes through the same checks and review.
 - Shows running GitHub Actions live in the chat, step by step, wherever they were started.
 - Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.

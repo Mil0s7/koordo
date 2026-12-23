@@ -1,7 +1,7 @@
 // Trwające przebiegi GitHub Actions na czacie: zadania i kroki na żywo, skądkolwiek ruszyły.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { advance, dismiss, FRESH, lasted, live, rows, summary, type Run, type Watch } from './actions.ts';
+import { advance, dismiss, FRESH, lasted, live, rows, summary, took, type Run, type Watch } from './actions.ts';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
@@ -90,7 +90,7 @@ export function Actions({ run, close }: { run: Run; close: () => void }) {
           <div className="run-rows">
             {rows(run).map((row, i) => (
               <div key={i} className={row.inner ? 'inner' : undefined}>
-                <Row state={row.state === 'skipped' ? 'wait' : row.state} text={row.os ? <><TechMark name={row.os} />{row.name}</> : row.name} />
+                <Row state={row.state === 'skipped' ? 'wait' : row.state} time={[row.count, took(row, now)].filter(Boolean).join(' · ')} text={row.os ? <><TechMark name={row.os} />{row.name}</> : row.name} />
               </div>
             ))}
           </div>

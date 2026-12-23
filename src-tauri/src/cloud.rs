@@ -16,7 +16,7 @@ fn sites() -> HashMap<String, String> {
 }
 
 pub fn site(folder: &Path) -> Option<String> {
-    sites().remove(folder.to_string_lossy().as_ref())
+    sites().remove(&crate::worktree::key(folder))
 }
 
 const CONFIGS: [&str; 3] = ["wrangler.toml", "wrangler.json", "wrangler.jsonc"];
@@ -291,7 +291,7 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     let url = address(&result.output).filter(|_| result.ok);
     if result.ok {
         let mut all = sites();
-        all.insert(folder.to_string_lossy().into_owned(), url.clone().unwrap_or_default());
+        all.insert(crate::worktree::key(folder), url.clone().unwrap_or_default());
         // nieudany zapis kosztuje tylko etykietę „wdrożone”
         let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
     }

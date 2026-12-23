@@ -14,12 +14,12 @@ fn sites() -> HashMap<String, String> {
 }
 
 pub fn site(folder: &Path) -> Option<String> {
-    sites().remove(folder.to_string_lossy().as_ref())
+    sites().remove(&crate::worktree::key(folder))
 }
 
 fn remember(folder: &Path, url: &str) {
     let mut all = sites();
-    all.insert(folder.to_string_lossy().into_owned(), url.to_string());
+    all.insert(crate::worktree::key(folder), url.to_string());
     // nieudany zapis kosztuje tylko etykietę „wdrożone”
     let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
 }
@@ -40,7 +40,7 @@ pub fn refresh(folder: &Path) -> Option<String> {
 
 /// Numer projektu z `.vercel/project.json`; trafia do adresu API, więc tylko bezpieczne znaki.
 pub(crate) fn project_id(folder: &Path) -> Option<String> {
-    let link: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join(".vercel/project.json")).ok()?).ok()?;
+    let link: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::worktree::owner(folder).join(".vercel/project.json")).ok()?).ok()?;
     link["projectId"].as_str().filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).map(String::from)
 }
 

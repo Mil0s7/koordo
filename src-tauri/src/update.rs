@@ -16,6 +16,11 @@ pub struct Update {
 }
 
 pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    // system powiedziałby tylko „Nazwa katalogu jest nieprawidłowa (os error 267)”
+    if !root.is_dir() {
+        let (before, after) = (crate::engine::tr("The folder", "Nie ma już folderu", "La carpeta"), crate::engine::tr(" no longer exists.", ".", " ya no existe."));
+        return Err(format!("{before} „{}”{after}", root.display()));
+    }
     let mut command = Command::new("git");
     // publiczne repozytorium nie wymaga hasła; bez okna nie ma gdzie o nie pytać
     command.args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
