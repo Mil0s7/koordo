@@ -20,6 +20,7 @@ import * as s from './state.ts';
 import { Issues } from './Issues.tsx';
 import { Usage } from './Usage.tsx';
 import { act, watch, web } from './web.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
 /** Zdarzenia z kart w czacie, które zmieniają stan; z przeglądarki idą do komputera. */
@@ -1113,6 +1114,7 @@ export function App() {
         setMenu({ x: left, y: bottom + 4, items: () => channels.map((name) => ({ label: channelName(name), checked: channelOf(p) === name, onClick: () => update(p.config.folder, (now) => ({ ...now, channel: name })) })) });
       }}
     >
+      <ChannelIcon name={channelOf(p)} />
       {channelName(channelOf(p))}
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
     </button>
@@ -1365,6 +1367,7 @@ export function App() {
               className={channelOf(project) === name ? 'channel active' : 'channel'}
               onClick={() => (setScreen('chat'), update(folder, (p) => ({ ...p, channel: name })))}
             >
+              <ChannelIcon name={name} />
               {channelName(name)}
               {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
               {name === 'general' && logins > 0 && <i className="count" title={t('Sign-ins needed', 'Trzeba się zalogować', 'Hay que iniciar sesión')}>{logins}</i>}

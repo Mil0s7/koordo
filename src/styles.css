@@ -107,6 +107,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .wipe:hover, .wipe:focus-visible { opacity: 1; }
 .channel:has(.count) + .wipe { right: 42px; }
 .wipe:hover { background: var(--hover); color: var(--text); }
+.channel-icon { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .channels { z-index: 2; }
 .project-memory { margin: 12px 10px; padding: 10px 6px; border-top: 1px solid var(--line); font-size: 13px; overflow: auto; overflow-wrap: anywhere; color: var(--muted); }
 .project-memory summary { cursor: pointer; color: var(--text); }
