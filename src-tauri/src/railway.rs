@@ -14,7 +14,7 @@ fn sites() -> HashMap<String, String> {
 }
 
 pub fn site(folder: &Path) -> Option<String> {
-    sites().remove(folder.to_string_lossy().as_ref())
+    sites().remove(&crate::worktree::key(folder))
 }
 
 /// Konfiguracja Railwaya w projekcie. Tylko nazwy plików.
@@ -172,7 +172,7 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
     let url = address(&domain.output).or_else(|| site(folder));
     if let Some(url) = &url {
         let mut all = sites();
-        all.insert(folder.to_string_lossy().into_owned(), url.clone());
+        all.insert(crate::worktree::key(folder), url.clone());
         // nieudany zapis kosztuje tylko etykietę „wdrożone”
         let _ = std::fs::write(SITES, serde_json::to_string_pretty(&all).unwrap_or_default());
     }

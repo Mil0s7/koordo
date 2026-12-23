@@ -7,11 +7,13 @@ import type { Project } from './state.ts';
 const filenames: Record<string,string> = { general:'STATUS.md', ideas:'IDEAS.md', build:'PROGRESS.md', decisions:'DECISIONS.md' };
 type Props = {
   project: Project;
+  /** kanał otwartej rozmowy; pamięć ma jedną dla całego projektu */
+  channel: string;
   visible: boolean;
   update: (folder: string, change: (p: Project) => Project) => void;
 };
 
-export function ProjectMemory({project, visible, update}: Props) {
+export function ProjectMemory({project, channel, visible, update}: Props) {
   const {config:{folder}, notes, memory} = project;
   const enabled = !!memory?.enabled;
   const busy = memoryBusy(project);
@@ -53,10 +55,10 @@ export function ProjectMemory({project, visible, update}: Props) {
   return <details className="project-memory">
     <summary>Memory Keeper <b>{!enabled ? t('Off','Wył.','No') : error ? '⚠' : busy ? '…' : preview ? '✓' : '…'}</b></summary>
     {enabled ? <>
-      <strong>{filenames[project.channel]}</strong>
+      <strong>{filenames[channel]}</strong>
       {error ? <p role="alert">{error==='conflict' ? t('Conflict. Check both versions before retrying.', 'Konflikt. Sprawdź obie wersje przed ponowieniem.', 'Conflicto. Revisa ambas versiones antes de reintentar.') : error}</p> :
         busy ? <p>{t('Sync after work finishes','Synchronizacja po zakończeniu pracy','Se sincronizará al terminar')}</p> :
-        project.channel==='general' && <p>{preview}</p>}
+        channel==='general' && <p>{preview}</p>}
       <button disabled={busy} onClick={()=>refresh(x=>x+1)}>{t('Sync now','Synchronizuj','Sincronizar')}</button>
       {error==='conflict' && <button disabled={busy} onClick={()=>{prefer.current={notes,memory}; refresh(x=>x+1);}}>
         {t('Discard conflicting channel edits','Odrzuć sprzeczne zmiany w kanałach','Descartar cambios en conflicto en canales')}</button>}

@@ -32,8 +32,57 @@ const trace = (folder: string, kind: string, data: unknown) => void invoke('trac
 
 const noLogins = () => {};
 
+const LAYOUT_NAMES: Record<s.Layout, () => string> = {
+  auto: () => t('Automatic', 'Automatycznie', 'Automática'),
+  rows: () => t('One below another', 'Jedno pod drugim', 'Uno debajo de otro'),
+  cols: () => t('Side by side', 'Obok siebie', 'Uno al lado del otro'),
+  grid: () => t('Grid', 'Siatka', 'Cuadrícula'),
+  main: () => t('One large, the rest beside it', 'Jedno duże, reszta obok', 'Uno grande y el resto al lado'),
+};
+const tiles = (...boxes: [number, number, number, number][]) => (
+  <svg viewBox="0 0 30 20" aria-hidden="true">{boxes.map(([x, y, w, h]) => <rect key={`${x} ${y}`} x={x} y={y} width={w} height={h} rx="1.5" />)}</svg>
+);
+const LAYOUT_ICONS: Partial<Record<s.Layout, React.ReactNode>> = {
+  rows: tiles([0, 0, 30, 9], [0, 11, 30, 9]),
+  cols: tiles([0, 0, 8.7, 20], [10.7, 0, 8.7, 20], [21.3, 0, 8.7, 20]),
+  grid: tiles([0, 0, 14, 9], [16, 0, 14, 9], [0, 11, 14, 9], [16, 11, 14, 9]),
+  main: tiles([0, 0, 19, 20], [21, 0, 9, 9], [21, 11, 9, 9]),
+};
+
+/** Nazwa rozmowy w nagłówku okna; kliknięcie zamienia ją w pole. */
+function ChatName({ name, set }: { name: string; set: (name: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  if (!editing)
+    return (
+      <button className="chat-name" title={`${name}\n${t('Click to rename', 'Kliknij, aby zmienić nazwę', 'Haz clic para cambiar el nombre')}`} onClick={() => setEditing(true)}>
+        {name}
+      </button>
+    );
+  return (
+    <input
+      className="chat-name"
+      autoFocus
+      maxLength={60}
+      defaultValue={name}
+      aria-label={t('Chat name', 'Nazwa rozmowy', 'Nombre del chat')}
+      onFocus={(e) => e.currentTarget.select()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.currentTarget.value = name;
+        if (e.key === 'Escape' || (e.key === 'Enter' && !e.nativeEvent.isComposing)) e.currentTarget.blur();
+      }}
+      onBlur={(e) => {
+        if (e.currentTarget.value.trim() !== name) set(e.currentTarget.value);
+        setEditing(false);
+      }}
+    />
+  );
+}
+
 export function App() {
-  const [state, setState] = useState<s.State>();
+  const [state, setRaw] = useState<s.State>();
+  // jedyne wejście do stanu, więc rozmowy jednego projektu nie rozjadą się z tablicami, pamięcią i MCP
+  const setState = useCallback((next: s.State | ((st: s.State | undefined) => s.State | undefined)) =>
+    setRaw((st) => s.shared(st, typeof next === 'function' ? next(st) : next)), []);
   // projekt przeciągany na pasku (indeks)
   const dragged = useRef<number | undefined>(undefined);
   const account = remote.useRemote();
@@ -130,6 +179,25 @@ export function App() {
   // rozmowy schowane krzyżykiem: pracują dalej, ale nie zajmują miejsca
   const [folded, setFolded] = useState<string[]>(() => JSON.parse(localStorage.getItem('folded-chats') ?? '[]') as string[]);
   useEffect(() => localStorage.setItem('folded-chats', JSON.stringify(folded)), [folded]);
+  const [layout, setLayout] = useState<s.Layout>(() => s.LAYOUTS.find((x) => x === localStorage.getItem('chat-layout')) ?? 'auto');
+  useEffect(() => localStorage.setItem('chat-layout', layout), [layout]);
+  // miejsca okien ustawione przeciąganiem (foldery rozmów)
+  const [order, setOrder] = useState<string[]>(() => JSON.parse(localStorage.getItem('chat-order') ?? '[]') as string[]);
+  useEffect(() => localStorage.setItem('chat-order', JSON.stringify(order)), [order]);
+  // okno niesione za nagłówek i to, nad którym teraz jest
+  const [carried, setCarried] = useState<{ from: string; over?: string }>();
+  // rozmiary okien po przeciągnięciu granicy, osobno dla układu i liczby okien, oraz szerokość panelu zespołu
+  const [sizes, setSizes] = useState<Record<string, s.Sizes>>(() => JSON.parse(localStorage.getItem('chat-sizes') ?? '{}') as Record<string, s.Sizes>);
+  useEffect(() => localStorage.setItem('chat-sizes', JSON.stringify(sizes)), [sizes]);
+  const [teamWidth, setTeamWidth] = useState(() => Number(localStorage.getItem('team-width')) || undefined);
+  useEffect(() => localStorage.setItem('team-width', String(teamWidth ?? '')), [teamWidth]);
+  // rozmowy, które skończyły pracę, gdy patrzyłeś na inny projekt; znak znika po wejściu do projektu
+  const [fresh, setFresh] = useState<string[]>([]);
+  const here = state?.projects[state.current]?.config.folder;
+  useEffect(() => {
+    const same = (dir: string) => dir === here || (!web && !!here && s.mainOf(dir) === s.mainOf(here));
+    if (fresh.some(same)) setFresh(fresh.filter((dir) => !same(dir)));
+  }, [here, fresh]);
   const openingChat = useRef(false);
   const chatsMenuNow = useRef<() => Item[]>(() => []);
 
@@ -226,7 +294,7 @@ export function App() {
         problem = t(`Could not load the history (${e}). Fix or delete historia.json; I will not overwrite it.`, `Nie wczytałem historii (${e}). Popraw lub usuń historia.json; nie nadpiszę go.`, `No se pudo cargar el historial (${e}). Arregla o borra historia.json; no lo voy a sobrescribir.`);
       }
       // przerwana praca rusza sama od miejsca, w którym stanęła (sesje agentów, nie od zera); ślad zostaje w czacie jako wpis bez przycisku
-      let first = projects.map((c) => s.unpause(s.restore(s.newProject(c), history.current[c.folder])));
+      let first = s.joined(projects.map((c) => s.unpause(s.restore(s.newProject(c), history.current[c.folder]))));
       if (problem && first.length) first = [s.say(first[0], 'koordo', s.RED, problem, Date.now()), ...first.slice(1)];
       if (error) first = [s.say(first[0], 'koordo', s.RED, `${error}\n\n${t('Fix the file and start again; I will not overwrite it.', 'Popraw plik i uruchom ponownie; nie nadpiszę go.', 'Arregla el archivo y vuelve a empezar; no lo voy a sobrescribir.')}`, Date.now()), ...first.slice(1)];
       // wczytana historia nie jest nowa: po przeładowaniu w trybie deweloperskim trafiała do logu jeszcze raz
@@ -297,7 +365,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -956,24 +1024,26 @@ export function App() {
     void invoke('chat_remove', { folder: dir })
       .then(() => {
         setFolded((all) => all.filter((x) => x !== dir));
+        setOrder((all) => all.filter((x) => x !== dir));
         setState((st) => {
           const index = st ? st.projects.findIndex((p) => p.config.folder === dir) : -1;
           return st && index >= 0 ? s.removeProject(st, index) : st;
         });
       })
       .catch(problemHere);
-  const chatName = (dir: string) => `${t('Chat', 'Rozmowa', 'Chat')} ${s.chatNumber(dir)}`;
   const chatsMenu = (): Item[] => {
     const extra = chats.filter((p) => !isMain(p.config.folder));
     const full = shown.length >= s.MAX_CHATS;
     return [
+      // przy jednym oknie nie ma czego układać
+      ...(shown.length > 1 ? [{ label: t('Layout', 'Układ okien', 'Disposición'), choices: s.LAYOUTS.map((id) => ({ label: LAYOUT_NAMES[id](), icon: LAYOUT_ICONS[id] ?? 'Auto', on: id === layout, onClick: () => setLayout(id) })) }, 'sep' as const] : []),
       { label: t('+ New chat beside this one', '+ Nowa rozmowa obok', '+ Nuevo chat al lado'), disabled: full, onClick: newChat },
       ...(extra.length ? ['sep' as const] : []),
       ...extra.map((p): Item => {
         const dir = p.config.folder;
         const visible = shown.includes(p);
         return {
-          label: `${chatName(dir)}${s.look(p).busy ? ` · ${t('working', 'pracuje', 'trabajando')}` : ''}`,
+          label: `${s.chatTitle(p)}${s.look(p).busy ? ` · ${t('working', 'pracuje', 'trabajando')}` : ''}`,
           checked: visible,
           keep: true,
           disabled: !visible && full,
@@ -983,11 +1053,77 @@ export function App() {
       ...(extra.length
         ? ['sep' as const, {
             label: t('Delete a chat', 'Usuń rozmowę', 'Eliminar un chat'),
-            children: extra.map((p): Item => ({ label: chatName(p.config.folder), color: s.RED, disabled: s.look(p).busy, onClick: () => deleteChat(p.config.folder) })),
+            children: extra.map((p): Item => ({ label: s.chatTitle(p), color: s.RED, disabled: s.look(p).busy, onClick: () => deleteChat(p.config.folder) })),
           }]
         : []),
     ];
   };
+  const placed = s.arrange(layout, shown.length);
+  const sizeKey = `${layout} ${shown.length}`;
+  const even = s.evenSizes(layout, shown.length);
+  const size = sizes[sizeKey] ?? even;
+  /** Granice między oknami: pionowe zmieniają szerokość, poziome wysokość. */
+  const dividers = (['cols', 'rows'] as const).flatMap((axis) => size[axis].slice(1).map((_, i) => {
+    const share = (list: number[], n: number) => `${(100 * list.slice(0, n).reduce((a, b) => a + b, 0)) / list.reduce((a, b) => a + b, 0)}%`;
+    const wide = axis === 'cols';
+    const style: React.CSSProperties = wide
+      // w siatce trzech okien dolne zajmuje całą szerokość
+      ? { left: share(size.cols, i + 1), height: placed.grid.startsWith('grid') && shown.length === 3 ? share(size.rows, 1) : '100%' }
+      : { top: share(size.rows, i + 1), left: placed.grid.startsWith('main') ? share(size.cols, 1) : 0 };
+    return (
+      <div
+        key={`${axis} ${i}`}
+        className={`divider ${axis}`}
+        style={style}
+        title={t('Drag to resize, double-click to even out', 'Przeciągnij, aby zmienić rozmiar; dwuklik wyrównuje', 'Arrastra para cambiar el tamaño; doble clic para igualar')}
+        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const box = e.currentTarget.parentElement!.getBoundingClientRect();
+          const [at, min] = wide ? [(e.clientX - box.left) / box.width, 260 / box.width] : [(e.clientY - box.top) / box.height, 170 / box.height];
+          setSizes((all) => ({ ...all, [sizeKey]: { ...(all[sizeKey] ?? even), [axis]: s.slide(size[axis], i, at, min) } }));
+        }}
+        onDoubleClick={() => setSizes((all) => ({ ...all, [sizeKey]: { ...(all[sizeKey] ?? even), [axis]: even[axis] } }))}
+      />
+    );
+  }));
+  const tracks = (list: number[]) => list.map((n) => `minmax(0, ${n}fr)`).join(' ');
+  const places = s.placeChats(order, shown.map((p) => p.config.folder));
+  /** Uchwyt okna: nagłówek z kanałem i nazwą rozmowy. */
+  const grip = (dir: string) => shown.length > 1 ? {
+    draggable: true,
+    title: t('Drag onto another chat to swap their places', 'Przeciągnij na inną rozmowę, aby zamienić je miejscami', 'Arrastra sobre otro chat para intercambiarlos'),
+    onDragStart: (e: React.DragEvent) => {
+      // własny typ, żeby upuszczenie nad polem wiadomości nic tam nie wpisało
+      e.dataTransfer.setData('application/x-koordo-chat', dir);
+      e.dataTransfer.effectAllowed = 'move';
+      setCarried({ from: dir });
+    },
+    onDragEnd: () => setCarried(undefined),
+  } : {};
+  const channels = [...CHANNELS, ...(repo ? ['github'] : [])];
+  const channelTitle = (p: s.Project) => (
+    <div className="grip" {...grip(p.config.folder)}>
+    <button
+      className="channel-title"
+      title={t('Change the channel in this chat', 'Zmień kanał w tej rozmowie', 'Cambiar el canal de este chat')}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        const { left, bottom } = e.currentTarget.getBoundingClientRect();
+        setMenu({ x: left, y: bottom + 4, items: () => channels.map((name) => ({ label: channelName(name), checked: channelOf(p) === name, onClick: () => update(p.config.folder, (now) => ({ ...now, channel: name })) })) });
+      }}
+    >
+      {channelName(channelOf(p))}
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+    </button>
+    {shown.length > 1 && (
+      <>
+        <span className="slash" aria-hidden="true">/</span>
+        <ChatName name={s.chatTitle(p)} set={(name) => update(p.config.folder, (now) => s.renameChat(now, name))} />
+      </>
+    )}
+    </div>
+  );
   // menu zostaje otwarte po kliknięciu, więc jego pozycje czytają bieżący stan
   chatsMenuNow.current = chatsMenu;
 
@@ -1015,6 +1151,8 @@ export function App() {
 
   // podpowiedź nie ma sensu pod otwartym menu, które otwiera się w tym samym miejscu
   const tipped = !menu && tip && state.projects[tip.i];
+  const tippedChats = !tipped ? [] : web ? [tipped] : s.chatsOf(state.projects, tipped.config.folder);
+  const questions = tippedChats.flatMap(s.waitingFor);
   const agentsBusy = state.projects.some((p) => s.look(p).busy);
   const rail = (
     <nav
@@ -1032,11 +1170,12 @@ export function App() {
         if (!web && !isMain(p.config.folder)) return null;
         const all = web ? [p] : s.chatsOf(state.projects, p.config.folder);
         const waiting = all.some((x) => s.look(x).waiting > 0);
+        const done = !waiting && !all.includes(project) && all.some((x) => fresh.includes(x.config.folder)) && !all.some((x) => s.look(x).busy);
         return <button
           key={p.config.folder}
           className={all.includes(project) ? 'server active' : 'server'}
           style={{ '--color': s.ROLE_COLORS[i % s.ROLE_COLORS.length] } as React.CSSProperties}
-          aria-label={waiting ? `${s.folderName(p.config.folder)}: ${t('waiting for you', 'czeka na Ciebie', 'te está esperando')}` : s.folderName(p.config.folder)}
+          aria-label={waiting ? `${s.fullName(p)}: ${t('waiting for you', 'czeka na Ciebie', 'te está esperando')}` : done ? `${s.fullName(p)}: ${t('work is finished', 'praca skończona', 'el trabajo ha terminado')}` : s.fullName(p)}
           onMouseEnter={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
             setTip({ i, x: box.right + 14, y: box.top });
@@ -1050,7 +1189,8 @@ export function App() {
           onContextMenu={(e) => !web && openMenu(e, projectMenu(i))}
         >
           <span><Face folder={p.config.folder} /></span>
-          {waiting && <i className="dot ask" />}
+          {waiting && <i className="dot needs-you" />}
+          {done && <i className="dot all-done"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8.5l2.8 2.8L12 5.5" /></svg></i>}
           {s.runningIds({ projects: all, current: 0 }).length > 0 ? (
             <i className="dot busy" />
           ) : (
@@ -1063,14 +1203,24 @@ export function App() {
       </button>}
       {tipped && (
         <div className="tip" style={{ left: tip.x, top: tip.y }}>
-          <b>{s.folderName(tipped.config.folder)}</b>
+          <b>{s.fullName(tipped)}</b>
           <small>{tipped.config.folder}</small>
-          {tipped.config.agents.filter((a) => tipped.chats[a.name]?.run !== undefined).map((a) => (
-            <span key={a.name} className="working">
-              <Avatar name={a.name} color={s.agentColor(tipped.config, a.name)} tool={a.tool} size={20} />
+          {tippedChats.flatMap((p) => p.config.agents.filter((a) => p.chats[a.name]?.run !== undefined).map((a) => (
+            <span key={`${p.config.folder} ${a.name}`} className="working">
+              <Avatar name={a.name} color={s.agentColor(p.config, a.name)} tool={a.tool} size={20} />
               {a.name} <em>{t('is working', 'pracuje', 'está trabajando')}</em>
             </span>
-          ))}
+          )))}
+          {questions.length > 0 && (
+            <div className="asks">
+              <em>{t('Waiting for you', 'Czeka na Ciebie', 'Te está esperando')}</em>
+              {questions.slice(0, 3).map((text, i) => <span key={i}>{text}</span>)}
+              {questions.length > 3 && <small>{t(`and ${questions.length - 3} more`, `i jeszcze ${questions.length - 3}`, `y ${questions.length - 3} más`)}</small>}
+            </div>
+          )}
+          {!questions.length && tippedChats.some((p) => fresh.includes(p.config.folder)) && !tippedChats.some((p) => s.look(p).busy) && (
+            <span className="finished">{t('Work is finished', 'Praca skończona', 'El trabajo ha terminado')}</span>
+          )}
         </div>
       )}
       {!web && <Usage running={s.runningIds(state).length} />}
@@ -1132,6 +1282,7 @@ export function App() {
       )}
       <Notices
         projects={state.projects}
+        finished={(dir) => setFresh((all) => [...all.filter((x) => x !== dir), dir])}
         open={(folder, channel) => {
           setScreen('chat');
           setState((st) => st && { ...st, current: Math.max(0, st.projects.findIndex((p) => p.config.folder === folder)) });
@@ -1199,7 +1350,7 @@ export function App() {
           <i className="tile" style={{ '--color': s.ROLE_COLORS[state.current % s.ROLE_COLORS.length] } as React.CSSProperties}>
             <Face folder={folder} />
           </i>
-          <span className="name">{s.folderName(folder)}</span>
+          <span className="name">{web ? s.fullName(project) : s.folderName(folder)}</span>
           <span className="dots-menu">
             <svg viewBox="0 0 24 24">
               <circle cx="5" cy="12" r="2" />
@@ -1208,13 +1359,12 @@ export function App() {
             </svg>
           </span>
         </button>
-        {[...CHANNELS, ...(repo ? ['github'] : [])].map((name) => (
+        {channels.map((name) => (
           <div key={name} className="channel-row">
             <button
               className={channelOf(project) === name ? 'channel active' : 'channel'}
               onClick={() => (setScreen('chat'), update(folder, (p) => ({ ...p, channel: name })))}
             >
-              <span className="hash">#</span>
               {channelName(name)}
               {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
               {name === 'general' && logins > 0 && <i className="count" title={t('Sign-ins needed', 'Trzeba się zalogować', 'Hay que iniciar sesión')}>{logins}</i>}
@@ -1234,7 +1384,7 @@ export function App() {
             )}
           </div>
         ))}
-        {!web && state.projects.map(p => <ProjectMemory key={p.config.folder} project={p} visible={p===project} update={update} />)}
+        {!web && state.projects.filter(p => isMain(p.config.folder)).map(p => <ProjectMemory key={p.config.folder} project={p} channel={project.channel} visible={p.config.folder===s.mainOf(folder)} update={update} />)}
         {web && (
           <div className="me">
             <span className="account online">{(host ?? t('Guest', 'Gość', 'Invitado'))[0].toUpperCase()}</span>
@@ -1244,24 +1394,39 @@ export function App() {
             </div>
           </div>
         )}
-        <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />
+        <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} onDoubleClick={() => (setWidth(240), localStorage.setItem('channels', '240'))} title={t('Drag to resize, double-click to reset', 'Przeciągnij, aby zmienić szerokość; dwuklik przywraca zwykłą', 'Arrastra para cambiar el ancho; doble clic para restablecer')} />
       </div>
-      <div className={`panes n${shown.length}`}>
+      <div className={`panes n${shown.length} ${placed.grid}`} style={{ gridTemplateColumns: tracks(size.cols), gridTemplateRows: tracks(size.rows) }}>
         {sideButton('left')}
-        {shown.map((p, i) => {
+        {shown.map((p) => {
           const dir = p.config.folder;
+          const place = places.indexOf(dir);
           return (
             <div
               // główne okno jest jedno dla wszystkich projektów i pamięta wpisany tekst każdego z nich
               key={web || isMain(dir) ? 'main' : dir}
-              className={`pane${p === project ? ' active' : ''}${i === 0 ? ' top-left' : i === 1 ? ' top-right' : ''}`}
+              className={`pane${p === project ? ' active' : ''}${placed.pane(place)}${carried?.from === dir ? ' carried' : carried?.over === dir ? ' target' : ''}`}
+              // miejsce daje CSS: przestawianie elementów na stronie gubiłoby przewinięcie rozmów
+              style={{ order: place }}
+              onDragOver={(e) => {
+                if (!carried) return;
+                e.preventDefault();
+                if (carried.over !== dir) setCarried({ ...carried, over: dir });
+              }}
+              onDrop={(e) => {
+                if (!carried) return;
+                e.preventDefault();
+                setCarried(undefined);
+                if (carried.from !== dir) setOrder((all) => s.swapChats(all, chats.map((x) => x.config.folder), carried.from, dir));
+              }}
               onPointerDownCapture={() => focusOn(dir)}
               onFocusCapture={() => focusOn(dir)}
             >
               {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-              <Chat openMenu={openMenu} active={p === project} accounts={accounts} countLogins={isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} server={servers.find((x) => x.folder === dir)} stopServer={() => invoke('server_stop', { folder: dir }).finally(readServers)} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text) => answerIn(p, note, text)} />
+              <Chat title={channelTitle(p)} openMenu={openMenu} active={p === project} accounts={accounts} countLogins={isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} server={servers.find((x) => x.folder === dir)} stopServer={() => invoke('server_stop', { folder: dir }).finally(readServers)} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text) => answerIn(p, note, text)} />
               {channelOf(p) === 'github' && repo && (
                 <Issues
+                  title={channelTitle(p)}
                   folder={s.mainOf(dir)}
                   repo={repo}
                   fix={(issue) => update(dir, (now) => ({ ...s.githubFix(now, issue, Date.now()), channel: 'general' }))}
@@ -1273,6 +1438,7 @@ export function App() {
               )}
               {BOARDS[p.channel] && (
                 <Board
+                  title={channelTitle(p)}
                   project={p}
                   channel={p.channel}
                   change={(notes) => setNotes(dir, notes)}
@@ -1281,14 +1447,11 @@ export function App() {
                   openMenu={openMenu}
                 />
               )}
-              {shown.length > 1 && (
+              {shown.length > 1 && !isMain(dir) && (
                 <div className="pane-tools">
-                  <span>{chatName(dir)}</span>
-                  {!isMain(dir) && (
-                    <button title={t('Hide (the chat and its work stay)', 'Schowaj (rozmowa i jej praca zostają)', 'Ocultar (el chat y su trabajo se conservan)')} aria-label={`${t('Hide', 'Schowaj', 'Ocultar')}: ${chatName(dir)}`} onClick={() => fold(dir)}>
+                    <button title={t('Hide (the chat and its work stay)', 'Schowaj (rozmowa i jej praca zostają)', 'Ocultar (el chat y su trabajo se conservan)')} aria-label={`${t('Hide', 'Schowaj', 'Ocultar')}: ${s.chatTitle(p)}`} onClick={() => fold(dir)}>
                       ✕
                     </button>
-                  )}
                 </div>
               )}
             </div>
@@ -1309,8 +1472,22 @@ export function App() {
           </button>
         )}
         {sideButton('right')}
+        {dividers}
       </div>
+      {!web && !hidden.includes('right') && (
+        <div className="edge">
+          <div
+            className="resize"
+            title={t('Drag to resize, double-click to reset', 'Przeciągnij, aby zmienić szerokość; dwuklik przywraca zwykłą', 'Arrastra para cambiar el ancho; doble clic para restablecer')}
+            onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && setTeamWidth(Math.min(480, Math.max(180, window.innerWidth - e.clientX)))}
+            onDoubleClick={() => setTeamWidth(undefined)}
+          />
+        </div>
+      )}
       <Team
+        width={web ? undefined : teamWidth}
+        chat={shown.length > 1 ? s.chatTitle(project) : undefined}
         openCard={(kind) => {
           if (web) return desktopOnly();
           card(folder, kind, true);
