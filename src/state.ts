@@ -105,12 +105,12 @@ export type Account = { loggedIn: boolean; missing?: boolean; models: Model[] };
 export type Accounts = Partial<Record<Tool, Account>>;
 
 /** Programy, których szuka Koordo. Ollama i llama.cpp działają przez OpenCode. */
-export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | Exclude<Tool, 'ollama' | 'llamacpp'>;
+export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | Exclude<Tool, 'ollama' | 'llamacpp'>;
 /** Których brakujących programów potrzebuje ten zespół; git przydaje się każdemu, a GitHub CLI każdemu poza projektami z GitLaba. */
 export function needed(missing: Program[], tools: Tool[], gitlab = false): Program[] {
   const used = tools.map((tool) => (tool === 'ollama' || tool === 'llamacpp' ? 'opencode' : tool));
-  // Node i Pythona zaplecze zgłasza tylko wtedy, gdy projekt ich potrzebuje
-  return missing.filter((program) => program === 'git' || program === 'node' || program === 'python' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
+  // Node, Pythona i Rusta zaplecze zgłasza tylko wtedy, gdy projekt ich potrzebuje
+  return missing.filter((program) => program === 'git' || program === 'node' || program === 'python' || program === 'rust' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
 }
 
 /** Pomocnik, którego agent uruchomił sam w swojej turze. */
@@ -205,7 +205,8 @@ export type Project = { memory?: Memory;
   ready?: ('github' | 'cloud')[];
   /** opisy niewysłanych zmian, po jednym na zadanie */
   commits?: Commit[] };
-export type Server = { folder: string; script: string; running: boolean; installing: boolean; url: string | null; error: string | null; log: string };
+/** `script`: całe polecenie; `ready`: strona ma adres albo okno aplikacji już wstało. */
+export type Server = { folder: string; kind: 'site' | 'app' | 'console'; script: string; running: boolean; installing: boolean; ready: boolean; url: string | null; error: string | null; log: string };
 export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Commit = { task: string; text: string };
@@ -720,6 +721,33 @@ export function signInFor(project: Project, post: Post, accounts: Accounts): Too
 
 /** Zainstalowany, ale bez logowania; lokalne modele się nie logują. */
 export const signedOut = (tool: Tool, account?: Account) => tool !== 'ollama' && tool !== 'llamacpp' && !!account && !account.loggedIn && !account.missing;
+
+/** Model wybrany dla agenta OpenCode, do którego żaden połączony dostawca nie daje dostępu; praca z nim skończy się błędem. */
+export const modelGone = (agent: Agent, account?: Account) =>
+  agent.tool === 'opencode' && !!agent.model && !!account?.loggedIn && account.models.length > 0 && !account.models.some((m) => m.id === agent.model);
+
+/** Pole formularza dostawcy OpenCode, takie jak podaje je jego serwer. */
+export type Field = { key: string; type: string; title?: string; description?: string; placeholder?: string; required?: boolean; hidden?: boolean; custom?: boolean; default?: unknown;
+  options?: { value: string; label: string }[]; when?: { key: string; op: 'eq' | 'neq'; value: unknown }[] };
+export type FormValues = Record<string, string>;
+
+const activeFields = (form: Field[], values: FormValues) =>
+  form.filter((f) => (f.when ?? []).every((w) => {
+    const now = values[w.key] ?? form.find((x) => x.key === w.key)?.default;
+    return (String(now ?? '') === String(w.value)) === (w.op === 'eq');
+  }));
+export const shownFields = (form: Field[], values: FormValues) => activeFields(form, values).filter((f) => !f.hidden);
+
+/** Odpowiedź dla serwera OpenCode: także ukryte pola z wartością domyślną; puste zostają pominięte. */
+export function formAnswer(form: Field[], values: FormValues): Record<string, unknown> | null {
+  const answer: Record<string, unknown> = {};
+  for (const f of activeFields(form, values)) {
+    const value = values[f.key]?.trim() ?? f.default ?? (f.type === 'boolean' ? false : '');
+    if (value === '') continue;
+    answer[f.key] = f.type === 'number' || f.type === 'integer' ? Number(value) : f.type === 'boolean' ? String(value) === 'true' : value;
+  }
+  return form.length ? answer : null;
+}
 
 export function retryOrder(project: Project, post: Post): Order | undefined {
   if (post.retry) return post.retry;
@@ -1743,7 +1771,9 @@ function reviewed(project: Project, job: Job, verdict: string, now: number, revi
   const details = (status: string) => Object.values(findings).filter((f) => f.status === status).map((f) => f.detail).join('\n');
   const errors = details('fail');
   const warnings = details('warn');
-  const ok = !errors && /^\W*OK\b/i.test(verdict);
+  // „OK” bez ani jednej wykonanej kontroli to nie recenzja
+  const unseen = Object.keys(findings).length > 0 && Object.values(findings).every((f) => f.status === 'skip');
+  const ok = !errors && !unseen && /^\W*OK\b/i.test(verdict);
   const blocked = !!errors || /^\W*(FIX|POPRAW)\b/i.test(verdict);
   const report: ReviewReport = {
     status: ok ? (warnings ? 'warn' : 'pass') : blocked ? 'fail' : 'skip',
@@ -1751,7 +1781,7 @@ function reviewed(project: Project, job: Job, verdict: string, now: number, revi
   };
   const attach = (p: Project) => attachReport(p, report, worktree);
   if (!ok && !blocked) {
-    const pending = say(project, 'koordo', YELLOW, t('Missing review verdict. Choose how to proceed.', 'Brak werdyktu recenzenta. Wybierz, co dalej.', 'Falta el veredicto. Elige cómo continuar.'), now);
+    const pending = say(project, 'koordo', YELLOW, unseen ? t('The reviewer could not check anything, so this is not a passed review. Choose how to proceed.', 'Recenzent niczego nie zdołał sprawdzić, więc recenzja nie jest zaliczona. Wybierz, co dalej.', 'El revisor no pudo comprobar nada, así que la revisión no cuenta. Elige cómo continuar.') : t('Missing review verdict. Choose how to proceed.', 'Brak werdyktu recenzenta. Wybierz, co dalej.', 'Falta el veredicto. Elige cómo continuar.'), now);
     if (!last) return attach(pending);
     const asking = { ...last, text: last.text.split(instructions(!!job.light))[0] };
     return attach({ ...pending, asking });
@@ -2126,11 +2156,15 @@ export function notesFor(body: string, lang: 'en' | 'pl' | 'es'): string {
   return /^#{2,3} /m.test(notes) ? notes : '';
 }
 
+/** Treść myśli z wiersza na żywo; `undefined`, gdy agent robi coś innego. */
+export const thought = (step: string) => /^(?:Thinks|Myśli|Piensa): ([\s\S]+)$/.exec(step)?.[1];
+
 /** Co agent już zrobił i co robi teraz. OpenCode (a przez niego modele lokalne) zgłasza narzędzie dopiero po jego zakończeniu. */
 export function liveSteps(tool: Tool, steps: string[], live?: string): { done: string[]; now: string } {
   // `live` to słowo z serwera OpenCode; pusty napis: właśnie zaczął krok, który jest ostatni na liście
   if (live) return { done: steps, now: live };
-  if (live === '') return { done: steps.slice(0, -1), now: steps.at(-1)! };
+  // bez kroków: agent już odpowiedział, a jeszcze nie zgłosił końca
+  if (live === '' && steps.length) return { done: steps.slice(0, -1), now: steps.at(-1)! };
   const after = tool === 'opencode' || tool === 'ollama' || tool === 'llamacpp';
   if (after && steps.length) return { done: steps, now: t('Thinking or writing code…', 'Myśli albo pisze kod…', 'Pensando o escribiendo código…') };
   return { done: steps.slice(0, -1), now: steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…') };

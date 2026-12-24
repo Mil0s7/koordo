@@ -13,7 +13,7 @@ import { Railway } from './Railway.tsx';
 import { Review } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
-import { clock, idle, isSilent, liveSteps, pendingIndex, pendingSince, type Worktree } from './state.ts';
+import { clock, idle, isSilent, liveSteps, pendingIndex, pendingSince, thought, type Worktree } from './state.ts';
 import { web } from './web.ts';
 import { OAuthCard } from './OAuthCard.tsx';
 import { Sentry } from './Sentry.tsx';
@@ -362,7 +362,12 @@ function Pending({ name, tool, engine, color, chat, queued }: { name: string; to
     return () => clearInterval(timer);
   }, []);
   const live = liveSteps(engine, chat.steps, chat.live);
-  const done = live.done.slice(-4);
+  const done = live.done.slice(-8);
+  // od kiedy trwa ta myśl; następny krok zaczyna liczenie od nowa
+  const mind = thought(live.now);
+  const thinking = useRef({ key: '', at: 0 });
+  const key = mind === undefined ? '' : `m${live.done.length}`;
+  if (thinking.current.key !== key) thinking.current = { key, at: Date.now() };
   return (
     <article className="message pending" style={{ '--role': color } as React.CSSProperties}>
       <span className="pulse">
@@ -383,7 +388,14 @@ function Pending({ name, tool, engine, color, chat, queued }: { name: string; to
           {done.map((step, i) => (
             <Step key={live.done.length - done.length + i} step={step} done />
           ))}
-          <Step step={live.now} />
+          {mind === undefined ? <Step step={live.now} /> : (
+            <details className="mind">
+              <summary title={t('Show the thoughts', 'Pokaż treść myśli', 'Mostrar lo que piensa')}>
+                <Step step={`${t('Thinking…', 'Myśli…', 'Pensando…')} ${duration(Math.max(0, Math.floor((now - thinking.current.at) / 1000)))}`} />
+              </summary>
+              <p>{mind}</p>
+            </details>
+          )}
           {!!chat.subagents?.length && (
             <div className="subagents">
               <small>{t('Subagents', 'Podagenci', 'Subagentes')}: {chat.subagents.filter((x) => x.state !== 'working').length}/{chat.subagents.length}</small>
@@ -426,14 +438,15 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
   useLayoutEffect(() => {
     out.current!.scrollTop = out.current!.scrollHeight;
   });
-  const [light, status] = server.url ? ['on', t('running', 'działa', 'en marcha')] : server.installing ? ['busy', t('installing packages…', 'instaluję paczki…', 'instalando paquetes…')] : server.running ? ['busy', t('starting…', 'startuje…', 'arrancando…')] : ['off', t('did not start', 'nie wstała', 'no arrancó')];
+  const app = server.kind !== 'site';
+  const [light, status] = server.ready ? ['on', t('running', 'działa', 'en marcha')] : server.installing ? ['busy', t('installing packages…', 'instaluję paczki…', 'instalando paquetes…')] : server.running ? ['busy', app ? t('compiling…', 'kompiluje…', 'compilando…') : t('starting…', 'startuje…', 'arrancando…')] : ['off', app ? t('closed', 'zamknięta', 'cerrada') : t('did not start', 'nie wstała', 'no arrancó')];
   return (
     <div className="console">
       {/* przy instalacji widać postęp, a gdy nie wstał, dlaczego */}
       <details className="card steps terminal" open={light === 'off' || server.installing} onToggle={() => (out.current!.scrollTop = out.current!.scrollHeight)}>
         <summary>
           <i className={`light ${light}`} title={status} />
-          npm run {server.script}
+          {server.script}
           {light !== 'on' && ` · ${status}`}
         </summary>
         <pre ref={out}>{server.log}</pre>
@@ -659,7 +672,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
     // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
     const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
     const inserts: [number, React.ReactNode][] = [
-      ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} />] as [number, React.ReactNode]]),
+      ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} working={working.map((a) => a.name).join()} />] as [number, React.ReactNode]]),
       [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
     for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
@@ -852,7 +865,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
         {!web && project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}
-      {server && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
+      {server && server.kind !== 'console' && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
         {(images.length > 0 || problem) && (
           <div className="attached">
