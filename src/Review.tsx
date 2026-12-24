@@ -51,3 +51,27 @@ export function Review({ folder, order, known }: { folder: string; order: Order;
     </article>
   );
 }
+
+/** Praca, której kodu nikt nie uruchomił. Kliknięcie uruchamia skrypty projektu, także te napisane przez agenta. */
+export function Unproven({ folder, author, known }: { folder: string; author: string; known: Known }) {
+  return (
+    <article className="message" data-card="unproven">
+      <Avatar name="koordo" color="" />
+      <div className="body">
+        <header>
+          <strong>koordo</strong>
+        </header>
+        <div className="card cloud">
+          <div className="title">{t('Does this code work?', 'Czy ten kod działa?', '¿Funciona este código?')}</div>
+          <Row state="wait" text={<>{t('Nobody has run it yet. Written by', 'Nikt go jeszcze nie uruchomił. Autor:', 'Nadie lo ha ejecutado todavía. Autor:')} <Nick name={author} known={known} /></>} />
+          <p className="note">{t('Koordo will install the packages and run the checks from the project, with your permissions.', 'Koordo zainstaluje paczki i uruchomi sprawdzenia z projektu, z Twoimi uprawnieniami.', 'Koordo instalará los paquetes y ejecutará las comprobaciones del proyecto, con tus permisos.')}</p>
+          <div className="fields">
+            <button className="action" onClick={() => window.dispatchEvent(new CustomEvent('prove', { detail: folder }))}>
+              {t('Check now', 'Sprawdź teraz', 'Comprobar ahora')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}

@@ -127,7 +127,7 @@ The default team uses all three tools. If you only have one, right-click an agen
 - Agents **read and change files** in your project folder and **run commands**.
 - **Antigravity runs with `--dangerously-skip-permissions`**: it executes any command without asking and is not sandboxed. Koordo has no window where it could ask you. Roles without write access run it in plan mode with its file-writing tool blocked, because its subagents do not follow plan mode; a shell command run by such a subagent is not blocked.
 - **Cursor runs with `--force`** for the same reason: it executes commands without asking. Roles without write access, such as the Reviewer, run it in its read-only plan mode instead.
-- The automatic checks **run code the agents wrote, with your user permissions**. If an agent edits the scripts in `package.json`, Koordo does not run them.
+- The automatic checks **run code the agents wrote, with your user permissions**. If an agent writes scripts in `package.json` other than plain framework commands, Koordo runs them only after you click **Check now**. Work whose code was not checked is never merged by itself.
 - Use it on projects under version control, so you can undo anything.
 
 ## Development

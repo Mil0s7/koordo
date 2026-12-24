@@ -595,6 +595,27 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.equal(s.checked({ ...again, ask: false }, 7, result(true), 0).queue[0].job?.light, true);
   assert.equal(s.stopAll(asked, 0).asking, undefined);
 
+  // kod, którego nikt nie uruchomił, nie scala się sam, nawet gdy recenzent powie OK
+  const unrun = s.checked(done, 7, { files: ['a.ts'], checks: [], note: 'brak paczek' }, 0);
+  assert.equal(unrun.queue[0].job?.unchecked, 5);
+  const waits = finish({ ...unrun, queue: [] }, 'Rec', unrun.queue[0].job!, 'OK\n- drobiazg');
+  assert.deepEqual([waits.merge, waits.ready, waits.unproven?.approved], [undefined, undefined, 'drobiazg']);
+  assert.match(waits.queue[0].text, /Sprawdź teraz/);
+  assert.ok(s.restore(s.newProject(config), s.remember({}, [waits]).p).unproven, 'zostaje po restarcie');
+  assert.equal(s.proveNow(waits, 9), waits, 'koordynator jeszcze odpowiada');
+  const proving = s.proveNow({ ...waits, queue: [] }, 9);
+  assert.deepEqual([proving.unproven, proving.checking?.since, proving.checking?.trusted], [undefined, 5, true]);
+  const proved = s.checked(proving, 9, result(true), 0);
+  assert.ok(proved.merge && proved.ready && !proved.unproven, 'bez drugiej recenzji');
+  assert.match(proved.queue[0].text, /drobiazg/);
+  const fails = s.checked(proving, 9, result(false), 0);
+  assert.deepEqual([fails.merge, fails.queue[0].to, fails.queue[0].job?.approved], [undefined, 'Koder', undefined]);
+  assert.ok(s.checked(proving, 9, { files: ['a.ts'], checks: [], note: 'brak Pythona' }, 0).unproven, 'nadal nie ma czym sprawdzić');
+  assert.ok(s.mergeNow({ ...waits, queue: [] }, 'koordo/x').merge, 'scalisz też mimo to');
+  // projekt, w którym nie ma czego uruchomić (np. sam HTML), idzie jak dotąd
+  const plain = s.checked(done, 7, { files: ['index.html'], checks: [] }, 0);
+  assert.ok(finish({ ...plain, queue: [] }, 'Rec', plain.queue[0].job!, 'OK').merge);
+
   const nothing = s.checked(done, 7, { files: [], checks: [] }, 0).queue[0];
   assert.deepEqual([nothing.to, nothing.report], ['Szef', true]);
 });
