@@ -542,6 +542,12 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.deepEqual(stopped.queue.map((order) => order.to), ['Szef']);
   assert.match(stopped.posts.at(-1)!.text, /zatrzymuję/);
   assert.equal(stopped.posts.at(-1)?.review?.status, 'fail');
+  // „OK” od recenzenta, który niczego nie mógł odczytać, nie zalicza recenzji
+  const blind = progress(reviewing, 'OK\n[review logic skip] brak dostępu do pliku\n[review quality skip] brak dostępu');
+  const unseen = finish(blind, 'Rec', blind.chats.Rec.job!, blind.chats.Rec.said!);
+  assert.equal(unseen.queue.length, 0);
+  assert.equal(unseen.posts.findLast((p) => p.review)?.review?.status, 'skip');
+  assert.ok(unseen.posts.some((p) => /niczego nie zdołał sprawdzić/.test(p.text)));
   const advice = progress(reviewing, 'OK\n[review quality warn] a.ts:3 uprość');
   const accepted = finish(advice, 'Rec', advice.chats.Rec.job!, advice.chats.Rec.said!);
   assert.equal(accepted.posts.at(-1)?.review?.status, 'warn');
@@ -1272,6 +1278,10 @@ test('OpenCode reports a tool only after it finished', () => {
 test('live OpenCode status replaces the guess', () => {
   assert.deepEqual(s.liveSteps('opencode', ['a'], 'Thinks: x'), { done: ['a'], now: 'Thinks: x' });
   assert.deepEqual(s.liveSteps('opencode', ['a', 'b'], ''), { done: ['a'], now: 'b' });
+  // odpowiedź zabrała kroki do swojej wiadomości, a agent jeszcze nie zgłosił końca
+  const answered = s.liveSteps('opencode', [], '');
+  assert.deepEqual(answered.done, []);
+  assert.equal(typeof answered.now, 'string');
 });
 
 test('a waiting merge holds the next programmer task', () => {
@@ -1477,4 +1487,33 @@ test('a message that needs a service waits for its card, then starts by itself',
   // po restarcie karty nie ma, więc wiadomość nie utyka
   const back = s.restore(base, { posts: [], sessions: {}, selected: 'Claude', queue: waiting.queue });
   assert.ok(back.paused && !back.queue[0].login);
+});
+
+test('provider form: conditions, hidden defaults and types', () => {
+  const form: s.Field[] = [
+    { key: 'type', type: 'string', required: true, options: [{ value: 'cloud', label: 'Cloud' }, { value: 'own', label: 'Own' }] },
+    { key: 'url', type: 'string', when: [{ key: 'type', op: 'eq', value: 'own' }] },
+    { key: 'server', type: 'string', hidden: true, default: 'https://x' },
+    { key: 'port', type: 'integer' },
+  ];
+  assert.deepEqual(s.shownFields(form, { type: 'cloud' }).map((f) => f.key), ['type', 'port']);
+  assert.deepEqual(s.formAnswer(form, { type: 'cloud', url: 'left over', port: '' }), { type: 'cloud', server: 'https://x' });
+  assert.deepEqual(s.formAnswer(form, { type: 'own', url: ' https://y ', port: '80' }), { type: 'own', url: 'https://y', server: 'https://x', port: 80 });
+  assert.equal(s.formAnswer([], {}), null);
+});
+
+test('an OpenCode agent whose model no connected provider offers is marked', () => {
+  const agent: s.Agent = { name: 'O', tool: 'opencode', model: 'opencode-go/flash', effort: '', role: '' };
+  const account = (id: string): s.Account => ({ loggedIn: true, models: [{ id, label: id, efforts: [] }] });
+  assert.equal(s.modelGone(agent, account('opencode/free')), true);
+  assert.equal(s.modelGone(agent, account('opencode-go/flash')), false);
+  assert.equal(s.modelGone({ ...agent, model: '' }, account('opencode/free')), false);
+  assert.equal(s.modelGone(agent, undefined), false);
+});
+
+test('thoughts are recognised in every language and other steps are not', () => {
+  assert.equal(s.thought('Myśli: 9(2) 8(3)'), '9(2) 8(3)');
+  assert.equal(s.thought('Thinks: a: b'), 'a: b');
+  assert.equal(s.thought('Myśli…'), undefined);
+  assert.equal(s.thought('Pisze: calc.rs'), undefined);
 });

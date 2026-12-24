@@ -68,6 +68,7 @@
 - English, Polish and Spanish interface, with dark, plum and light themes.
 - Tells you when a new version is out. One click installs it and restarts the app; the Linux `.deb` asks for your password first.
 - Tells you when an agent CLI has an update and runs it for you.
+- **Settings → Agents** installs any supported agent and signs you in to it. Each agent runs its own sign-in and keeps its keys in its own files; Koordo does not store them. Qwen Code finishes its sign-in in a terminal window.
 
 ## Shared project memory
 

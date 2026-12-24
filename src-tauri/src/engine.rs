@@ -311,42 +311,9 @@ pub enum Event {
 #[derive(Default)]
 struct Heard {
     thought: String,
-    /// dokąd rozumowanie jest już rozliczone na kroki i kiedy padł ostatni taki krok
-    told: usize,
-    stepped: Option<Instant>,
     tools: std::collections::HashMap<String, String>,
     /// sesje podagentów; ich zdarzenia idą tym samym strumieniem co szefa
     children: std::collections::HashSet<String>,
-}
-
-/// Co ile rozumowanie zostawia po sobie krok; częściej zalałoby listę.
-const THOUGHT_EVERY: std::time::Duration = std::time::Duration::from_secs(12);
-
-impl Heard {
-    /// Zdanie z rozumowania na listę kroków. `end`: myśl się skończyła, więc nie czekamy na swoją kolej.
-    fn thought_step(&mut self, end: bool) -> Option<Event> {
-        if !end && self.stepped.is_some_and(|at| at.elapsed() < THOUGHT_EVERY) {
-            return None;
-        }
-        let fresh = &self.thought[self.told..];
-        // tylko całe zdania, dopóki model jeszcze pisze
-        // kropka kończy zdanie tylko przed odstępem, inaczej cięłaby „poem.txt” i „2.5rem”
-        let bytes = fresh.as_bytes();
-        let ends: Vec<usize> = (0..bytes.len())
-            .filter(|&i| bytes[i] == b'\n' || (b".!?".contains(&bytes[i]) && bytes.get(i + 1).is_some_and(u8::is_ascii_whitespace)))
-            .map(|i| i + 1)
-            .collect();
-        let ready = if end { fresh.len() } else { ends.last().copied().unwrap_or(0) };
-        let mut from = 0;
-        let sentence = ends.iter().copied().filter(|&to| to < ready).chain([ready])
-            .map(|to| &fresh[std::mem::replace(&mut from, to)..to])
-            .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
-            // bez urywków i bez kodu, który model sobie szkicuje
-            .find(|part| (25..=200).contains(&part.chars().count()) && !part.contains(['{', '}', ';', '`', '<', '>', '=']))?;
-        self.told += ready;
-        self.stepped = Some(Instant::now());
-        Some(Event::Activity(format!("{}: {}", tr("Thinks", "Myśli", "Piensa"), sentence.trim_end_matches(['.', ':']))))
-    }
 }
 
 /// Jedno zdarzenie z serwera OpenCode (`/api/event`) na to, co pokazać.
@@ -377,18 +344,14 @@ fn opencode_live(line: &str, heard: &mut Heard) -> Option<Event> {
     Some(match v["type"].as_str()? {
         "session.step.started" | "session.reasoning.started" => {
             heard.thought.clear();
-            heard.told = 0;
             thinking()
         }
-        "session.reasoning.ended" => return heard.thought_step(true),
-        "session.tool.success" | "session.tool.failed" => thinking(),
+        "session.reasoning.ended" | "session.tool.success" | "session.tool.failed" => thinking(),
         "session.reasoning.delta" => {
             heard.thought.push_str(data["delta"].as_str()?);
-            if let Some(step) = heard.thought_step(false) {
-                return Some(step);
-            }
+            // myśl nie jest krokiem: okno pokazuje „Myśli…”, a treść dopiero po rozwinięciu
             let flat = heard.thought.split_whitespace().collect::<Vec<_>>().join(" ");
-            let skip = flat.chars().count().saturating_sub(120);
+            let skip = flat.chars().count().saturating_sub(600);
             let tail: String = flat.chars().skip(skip).collect();
             Event::Live(format!("{}: {}{tail}", tr("Thinks", "Myśli", "Piensa"), if skip > 0 { "…" } else { "" }))
         }
@@ -799,7 +762,8 @@ fn npm_update(tool: Tool) -> Option<Command> {
         _ => return None,
     };
     let mut npm = hidden(if cfg!(windows) { "npm.cmd" } else { "npm" });
-    npm.args(["install", "-g", &format!("{package}@latest")]).env("npm_config_prefix", npm_prefix(&path, package)?);
+    // bez zgody na skrypt instalacyjny nowy npm zostawia w miejscu `opencode` atrapę, która nie działa w terminalu
+    npm.args(["install", "-g", &format!("--allow-scripts={package}"), &format!("{package}@latest")]).env("npm_config_prefix", npm_prefix(&path, package)?);
     Some(npm)
 }
 
@@ -819,6 +783,11 @@ fn without_colors(text: &str) -> String {
 
 /// Aktualizuje program jego własnym poleceniem albo przez npm.
 pub fn cli_update(tool: Tool) -> Result<Cli, String> {
+    // zainstalowane przez Koordo (get-opencode.ps1): `opencode upgrade` nie zna tej instalacji na Windowsie
+    if cfg!(windows) && tool == Tool::OpenCode && program(tool).starts_with(home(".opencode/bin")) {
+        crate::install::run(tool.name(), true)?;
+        return cli(tool).ok_or_else(|| format!("{} {}", tr("Could not update", "Nie udało się zaktualizować", "No se pudo actualizar"), tool.title()));
+    }
     let mut update = npm_update(tool).unwrap_or_else(|| {
         let mut own = command(tool);
         own.arg(if tool == Tool::OpenCode { "upgrade" } else { "update" });
@@ -962,7 +931,11 @@ pub fn missing(folder: Option<&Path>) -> Vec<Value> {
     let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     let found = |name: &str| dirs.iter().any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
     let others = ["git", "gh", "glab"].into_iter().filter(|name| !found(name));
-    let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| if *name == "node" { !(found("node") && npm()) } else { !python(&dirs) });
+    let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| match *name {
+        "node" => !(found("node") && npm()),
+        "rust" => !cargo(),
+        _ => python(&dirs).is_none(),
+    });
     let agents = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor].into_iter().filter(|tool| !present(*tool));
     others.chain(runtimes).map(Value::from).chain(agents.map(|tool| serde_json::json!(tool))).collect()
 }
@@ -973,26 +946,53 @@ pub fn npm() -> bool {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(name).is_file())
 }
 
-/// Na czym działa projekt: Node.js (package.json) albo Python.
+fn path_dirs() -> Vec<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect()
+}
+
+/// Prawdziwy Python na tym komputerze.
+pub fn python_exe() -> Option<PathBuf> {
+    python(&path_dirs())
+}
+
+/// Tauri i inne projekty w Ruście kompiluje `cargo`.
+pub fn cargo() -> bool {
+    path_dirs().iter().any(|dir| dir.join(format!("cargo{}", std::env::consts::EXE_SUFFIX)).is_file())
+}
+
+/// Zdanie dla agenta o tym, czego nie ma na komputerze, żeby nie kazał tego uruchamiać.
+pub fn absent() -> String {
+    let absent: Vec<&str> = [("Node.js", npm()), ("Python", python_exe().is_some()), ("Rust", cargo())].into_iter().filter(|(_, there)| !there).map(|(name, _)| name).collect();
+    if absent.is_empty() {
+        return String::new();
+    }
+    format!("\n{}: {}. {}", tr("Not installed on this computer", "Na tym komputerze nie ma", "No está instalado en este equipo"), absent.join(", "), tr(
+        "If the project needs it, tell the user to click Install on the card in the chat before running the project.",
+        "Jeśli projekt tego potrzebuje, napisz użytkownikowi, żeby przed uruchomieniem kliknął „Zainstaluj” na karcie w czacie.",
+        "Si el proyecto lo necesita, dile al usuario que pulse Instalar en la tarjeta del chat antes de ejecutarlo.",
+    ))
+}
+
+/// Na czym działa projekt: Node.js (package.json), Python albo Rust.
 fn runs_on(folder: &Path) -> Vec<&'static str> {
     let has = |name: &str| folder.join(name).is_file();
     let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f))
         || std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "py"));
-    [("node", has("package.json")), ("python", py)].into_iter().filter(|(_, yes)| *yes).map(|(name, _)| name).collect()
+    let rust = has("Cargo.toml") || has("src-tauri/Cargo.toml");
+    [("node", has("package.json")), ("python", py), ("rust", rust)].into_iter().filter(|(_, yes)| *yes).map(|(name, _)| name).collect()
 }
 
 /// Windows ma w WindowsApps zaślepkę `python.exe`, która tylko otwiera Sklep. Prawdziwy Python ze Sklepu
 /// zostawia tam też `python3.X.exe`, Python Install Manager `py.exe`, a instalator z python.org daje `py` albo `python` gdzie indziej.
-fn python(dirs: &[PathBuf]) -> bool {
-    let exe = |dir: &Path, name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file();
-    dirs.iter().any(|dir| {
+fn python(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find_map(|dir| {
         if dir.ends_with("WindowsApps") {
-            return std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            return std::fs::read_dir(dir).into_iter().flatten().flatten().find_map(|e| {
                 let name = e.file_name().to_string_lossy().to_lowercase();
-                name.starts_with("python3.") || name == "py.exe" || name == "pymanager.exe"
+                (name.starts_with("python3.") && name != "python3.exe" || name == "py.exe" || name == "pymanager.exe").then(|| e.path())
             });
         }
-        ["py", "python", "python3"].iter().any(|name| exe(dir, name))
+        ["py", "python", "python3"].iter().map(|name| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).find(|exe| exe.is_file())
     })
 }
 
@@ -1179,12 +1179,21 @@ pub struct Account {
 pub fn account(tool: Tool) -> Account {
     let models = match tool {
         Tool::Claude => claude_models(&ask_claude().unwrap_or_default()),
-        Tool::Codex => codex_models(&home_file(".codex/models_cache.json")),
-        Tool::OpenCode => {
+        Tool::Codex => {
+            let cached = codex_models(&home_file(".codex/models_cache.json"));
+            // tuż po pierwszym logowaniu Codex nie ma jeszcze tego pliku; to samo podaje jego polecenie
+            if cached.is_empty() {
+                let output = crate::check::output(command(tool).args(["debug", "models"]), 30);
+                codex_models(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
+            } else {
+                cached
+            }
+        }
+        Tool::OpenCode => crate::opencode::models().map(|list| opencode_listed(&list)).unwrap_or_else(|| {
             let output = crate::check::output(command(tool).args(["models", "--standalone"]), 60);
             let list = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
             opencode_models(&list, &home_file(".cache/opencode/models.json"))
-        }
+        }),
         Tool::Agy => {
             let output = crate::check::output(command(tool).arg("models"), 60);
             agy_models(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
@@ -1452,7 +1461,23 @@ fn codex_models(cache: &str) -> Vec<Model> {
         .collect()
 }
 
-/// `list` to wynik `opencode models`, `cache` to jego plik z opisami modeli (stąd poziomy wysiłku).
+/// Odpowiedź `GET /api/model` serwera OpenCode; `variants` to poziomy, które przyjmie `-m model#poziom`.
+fn opencode_listed(list: &Value) -> Vec<Model> {
+    let mut models: Vec<Model> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["enabled"] != false)
+        .filter_map(|m| {
+            let id = format!("{}/{}", m["providerID"].as_str()?, m["id"].as_str()?);
+            Some(Model { label: readable(&id), id, efforts: strings(&m["variants"], Some("id")) })
+        })
+        .collect();
+    models.sort_by_key(|m| !m.id.starts_with("opencode-go/"));
+    models
+}
+
+/// Zapas dla starszego OpenCode: `list` to wynik `opencode models`, `cache` to jego plik z opisami modeli (stąd poziomy wysiłku).
 fn opencode_models(list: &str, cache: &str) -> Vec<Model> {
     let cache: Value = serde_json::from_str(cache).unwrap_or_default();
     let mut models: Vec<Model> = list
@@ -2585,16 +2610,13 @@ mod tests {
     }
 
     #[test]
-    fn thinking_leaves_steps() {
+    fn thinking_is_not_a_step() {
         let mut heard = Heard::default();
-        let mut say = |text: &str| opencode_live(&format!("data: {}", json!({"type": "session.reasoning.delta", "data": {"delta": text}})), &mut heard);
-        assert!(matches!(say("I will start with the layout"), Some(Event::Live(_))), "zdanie jeszcze trwa");
-        assert!(matches!(say(" and the hero section. "), Some(Event::Activity(a)) if a.ends_with(": I will start with the layout and the hero section")));
-        assert!(matches!(say("Then the pricing table needs three columns. "), Some(Event::Live(_))), "za wcześnie na kolejny krok");
-        let ended = opencode_live(r#"data: {"type":"session.reasoning.ended","data":{}}"#, &mut heard);
-        assert!(matches!(ended, Some(Event::Activity(a)) if a.ends_with("three columns")));
-        heard.thought.push_str(" --gutter: clamp(1rem, 4vw, 2.5rem); }");
-        assert_eq!(heard.thought_step(true), None, "kod to nie krok");
+        let mut one = |kind: &str, text: &str| opencode_live(&format!("data: {}", json!({"type": kind, "data": {"delta": text}})), &mut heard);
+        for text in ["I will start with the layout. ", "Then the pricing table needs three columns. ", "9(2) 8(3) 8(4)\n"] {
+            assert!(matches!(one("session.reasoning.delta", text), Some(Event::Live(_))));
+        }
+        assert!(matches!(one("session.reasoning.ended", ""), Some(Event::Live(_))));
     }
 
     #[test]
@@ -2702,6 +2724,14 @@ mod tests {
         let models = opencode_models("go/flash\ngo/inny\n", cache);
         assert_eq!(models[0].efforts, ["low", "max"]);
         assert!(models[1].efforts.is_empty());
+        let listed = serde_json::json!([
+            { "providerID": "opencode", "id": "free", "enabled": true, "variants": [{ "id": "low" }, { "id": "max" }] },
+            { "providerID": "opencode-go", "id": "flash", "enabled": true, "variants": [] },
+            { "providerID": "x", "id": "off", "enabled": false },
+        ]);
+        let models = opencode_listed(&listed);
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opencode-go/flash", "opencode/free"]);
+        assert_eq!(models[1].efforts, ["low", "max"]);
         let qwen = r#"{"modelProviders":{"openai":[{"models":[{"id":"qwen3-coder-plus","name":"Qwen3 Coder Plus"},{"id":"qwen3-coder-plus"}]}]},"model":{"name":"local"}}"#;
         let models = qwen_models(qwen);
         assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (1, "qwen3-coder-plus", "Qwen3 Coder Plus"));
@@ -2758,11 +2788,15 @@ mod tests {
         let exe = |dir: &Path, name: &str| std::fs::write(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
         // sama zaślepka ze Sklepu to brak Pythona
         exe(&store, "python");
-        assert!(!python(std::slice::from_ref(&store)));
+        exe(&store, "python3");
+        assert!(python(std::slice::from_ref(&store)).is_none());
         exe(&store, "python3.13");
-        assert!(python(std::slice::from_ref(&store)));
+        assert!(python(std::slice::from_ref(&store)).is_some());
         exe(&real, "python");
-        assert!(python(std::slice::from_ref(&real)));
+        assert!(python(std::slice::from_ref(&real)).is_some());
+        std::fs::create_dir_all(project.join("src-tauri")).unwrap();
+        std::fs::write(project.join("src-tauri/Cargo.toml"), "").unwrap();
+        assert_eq!(runs_on(&project), ["node", "python", "rust"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

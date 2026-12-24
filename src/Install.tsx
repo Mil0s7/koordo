@@ -15,6 +15,7 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
   glab: { name: 'GitLab CLI', url: 'https://gitlab.com/gitlab-org/cli/#installation' },
   node: { name: 'Node.js', url: 'https://nodejs.org/en/download' },
   python: { name: 'Python', url: 'https://www.python.org/downloads/' },
+  rust: { name: 'Rust', url: 'https://rustup.rs/' },
   claude: { name: 'Claude Code', url: 'https://code.claude.com/docs/en/setup' },
   codex: { name: 'Codex (ChatGPT)', url: 'https://developers.openai.com/codex/cli' },
   opencode: { name: 'OpenCode', url: 'https://opencode.ai/docs/' },
@@ -63,13 +64,19 @@ const why = (program: Program) =>
           ? t('runs this project (npm)', 'uruchamia ten projekt (npm)', 'ejecuta este proyecto (npm)')
           : program === 'python'
             ? t('runs the Python code of this project', 'uruchamia kod w Pythonie z tego projektu', 'ejecuta el código Python de este proyecto')
+            : program === 'rust'
+            ? t('compiles this app', 'kompiluje tę aplikację', 'compila esta aplicación')
             : t('for an agent on this team', 'dla agenta z zespołu', 'para un agente del equipo');
 
 // zamknięta karta wraca po ponownym uruchomieniu; zamknięta na zawsze chowała programy, o które potem nikt już nie pytał
 const CLOSED = 'install-closed';
 const closedOnes = (): string[] => JSON.parse(sessionStorage.getItem(CLOSED) ?? '[]');
 
-export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
+/** czego brakowało przy ostatnim sprawdzeniu, także zanim przełączyłeś projekt */
+const lacked = new Map<string, Program[]>();
+
+/** `working`: kto teraz pracuje; po każdej zmianie sprawdzamy od nowa, bo agent mógł dodać kod w innym języku. */
+export function Install({ folder, tools, working }: { folder: string; tools: Tool[]; working: string }) {
   const [missing, setMissing] = useState<Program[]>([]);
   const [gitlab, setGitlab] = useState(false);
   const [closed, setClosed] = useState(closedOnes);
@@ -80,14 +87,22 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
   // aktualizacja: 'now' w toku, 'done' gotowe, inny napis to błąd
   const [updates, setUpdates] = useState<Partial<Record<Program, string>>>({});
   useEffect(() => {
-    const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder }), oldPrograms(folder)]).then(([found, lab, stale]) => (setMissing(found), setGitlab(!!lab), setOld(stale)), () => {});
+    const read = () => void Promise.all([missingPrograms(folder), invoke<string | null>('gitlab', { folder }), oldPrograms(folder)]).then(([found, lab, stale]) => {
+      setMissing(found);
+      setGitlab(!!lab);
+      setOld(stale);
+      const before = lacked.get(folder);
+      lacked.set(folder, found);
+      // dopiero teraz czegoś zabrakło: karta przeskakuje na dół czatu
+      if (before && needed(found, tools, !!lab).some((program) => !before.includes(program))) window.dispatchEvent(new Event('programs-needed'));
+    }, () => {});
     read();
     // bez tych programów coś właśnie nie ruszyło, więc zamknięta karta wraca
     const reopen = () => (sessionStorage.removeItem(CLOSED), setClosed([]), read());
     window.addEventListener('focus', read);
     window.addEventListener('programs-needed', reopen);
     return () => (window.removeEventListener('focus', read), window.removeEventListener('programs-needed', reopen));
-  }, [folder]);
+  }, [folder, working]);
 
   const wanted = needed(missing, tools, gitlab).filter((program) => !closed.includes(program));
   const stale = old.filter((o) => !closed.includes(`old:${o.program}`) && !missing.includes(o.program));
@@ -165,7 +180,7 @@ export function Install({ folder, tools }: { folder: string; tools: Tool[] }) {
               state={state === 'now' ? 'now' : state === 'done' || state === 'restart' ? 'done' : failed ? 'failed' : 'wait'}
               text={
                 <>
-                  {program === 'git' || program === 'python' ? <TechMark name={program === 'git' ? 'Git' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' ? <Mark service={program === 'gh' ? 'github' : 'gitlab'} /> : <Avatar name={program} color="" tool={program} size={17} />}
+                  {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' ? <Mark service={program === 'gh' ? 'github' : 'gitlab'} /> : <Avatar name={program} color="" tool={program} size={17} />}
                   {PROGRAMS[program].name}
                   <small title={plans[program] ?? undefined}>
                     {state === 'now'
