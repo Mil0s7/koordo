@@ -10,7 +10,7 @@ import { Netlify } from './Netlify.tsx';
 import { TechMark } from './Tech.tsx';
 import { Update } from './Update.tsx';
 import { Railway } from './Railway.tsx';
-import { Review } from './Review.tsx';
+import { Review, Unproven } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
 import { clock, idle, isSilent, liveSteps, pendingIndex, pendingSince, thought, type Worktree } from './state.ts';
@@ -862,6 +862,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
           <Ready key={`ready ${project.config.folder}`} folder={project.config.folder} left={project.ready} auto={project.auto} open={openCard} close={dismissReady} />
         )}
         {web && project.asking && <p>{t('Choose the review on the computer.', 'Wybierz recenzję na komputerze.', 'Elige la revisión en el equipo.')}</p>}
+        {!web && project.unproven && idle(project) && <Unproven folder={project.config.folder} author={project.unproven.author} known={known} />}
         {!web && project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}

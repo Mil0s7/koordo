@@ -164,7 +164,11 @@ export type Job = { task: string; author: string; boss?: string; left: number; r
   /** od kiedy liczyć zmiany, gdy to wznowiona praca: także te sprzed przerwania */
   since?: number;
   /** zlecenia z jednej odpowiedzi koordynatora: programiści pracują naraz, a sprawdzenia idą raz */
-  batch?: number; notes?: string[] };
+  batch?: number; notes?: string[];
+  /** sprawdzenia nie ruszyły: od kiedy liczyć zmiany, gdy klikniesz „Sprawdź teraz” */
+  unchecked?: number;
+  /** recenzja już przeszła i praca czeka tylko na sprawdzenia; uwagi z niej */
+  approved?: string };
 export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null };
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
@@ -188,7 +192,11 @@ export type Project = { memory?: Memory;
   /** zadanie się skończyło i jego branch czeka na scalenie; wartość to opis commita */
   merge?: string;
   /** koordo właśnie sprawdza pracę programisty */
-  checking?: { run: number; since: number; job: Job };
+  checking?: { run: number; since: number; job: Job;
+    /** sprawdzenie włączyłeś Ty, więc skrypty projektu wolno uruchomić */
+    trusted?: boolean };
+  /** praca, której kodu nikt nie uruchomił: nie scala się sama, czeka na „Sprawdź teraz” albo „Scal” */
+  unproven?: Job;
   /** praca równoległa w toku: od kiedy liczyć zmiany i co już skończone */
   batch?: { id: number; since: number; run: number; failed?: boolean; jobs: Job[] };
   /** recenzja czekająca, aż wybierzesz jej głębokość (tryb „pytaj”) */
@@ -214,7 +222,7 @@ export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, st
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order>;
   /** karta recenzji czekająca na Twój wybór */
-  asking?: Order } & Partial<Pick<Project, 'title' | 'topic' | 'memory' | 'merge' | 'queue' | 'checking' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
+  asking?: Order } & Partial<Pick<Project, 'title' | 'topic' | 'memory' | 'merge' | 'queue' | 'checking' | 'unproven' | 'batch' | 'ci' | 'ciFails' | 'ready'>>;
 export type History = Record<string, Saved>;
 export type AgentEvent =
   | { run: number; kind: 'worktree'; data: Worktree }
@@ -564,7 +572,7 @@ export function restore(project: Project, saved: Saved | undefined): Project {
   // karty po restarcie nie ma, więc wiadomość nie może na nią dalej czekać
   const queue = [...cut, ...(saved.queue ?? []).map(({ login, linked, ...order }) => order)];
   const ci = saved.ci && { ...saved.ci, restored: true };
-  const kept: Project = { ...back, memory: saved.memory, queue, checking: saved.checking, merge: saved.merge, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
+  const kept: Project = { ...back, memory: saved.memory, queue, checking: saved.checking, unproven: saved.unproven, merge: saved.merge, batch: saved.batch, ci, ciFails: saved.ciFails, ready: saved.ready };
   if (!queue.length && !saved.checking && !saved.batch && saved.merge === undefined) return kept;
   const waiting = [...new Set(queue.map((o) => o.to))];
   if (saved.merge !== undefined) waiting.push(t('task branch', 'gałąź zadania', 'rama de tarea'));
@@ -640,7 +648,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.unproven && { unproven: p.unproven }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
@@ -1372,7 +1380,14 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
 export const idle = (p: Project) => p.merge === undefined && !p.checking && !p.asking && !p.batch && !p.queue.length && !Object.values(p.chats).some((c) => c.run !== undefined);
 
 /** „Scal” po Twoim kliknięciu, gdy zadanie nie przeszło całej drogi. Resztę robi to samo co po udanej recenzji. */
-export const mergeNow = (p: Project, branch: string): Project => (idle(p) ? { ...p, paused: undefined, ready: ['github', 'cloud'], merge: p.commits?.at(-1)?.text || branch.replace('koordo/', '').replaceAll('-', ' ') } : p);
+export const mergeNow = (p: Project, branch: string): Project => (idle(p) ? { ...p, paused: undefined, unproven: undefined, ready: ['github', 'cloud'], merge: p.commits?.at(-1)?.text || branch.replace('koordo/', '').replaceAll('-', ' ') } : p);
+
+/** „Sprawdź teraz” po Twoim kliknięciu: te same sprawdzenia, ale skryptom projektu już ufasz. */
+export const proveNow = (p: Project, run: number): Project => {
+  if (!p.unproven || !idle(p)) return p;
+  const { unchecked, ...job } = p.unproven;
+  return { ...p, paused: undefined, unproven: undefined, checking: { run, since: unchecked ?? run, job, trusted: true } };
+};
 
 /** Koniec scalania gałęzi zadania. Wynik innego scalenia niż oczekiwane niczego nie zmienia. */
 export function merged(project: Project, merge: string, { said, error }: { said?: string | null; error?: string }, now: number): Project {
@@ -1656,7 +1671,7 @@ const sendBack = (project: Project, job: Job, why: string, text: string, now: nu
     ) + `\n\n${job.task}\n${why}\n${text}`;
     return { ...stopped, queue: [...stopped.queue, { from: job.author, to: job.boss, text: ask, left: job.left, report: true }] };
   }
-  const order = { from: 'koordo', to: job.author, left: job.left, job: { ...job, findings: undefined, checks: undefined, review: false, round: job.round + 1 } };
+  const order = { from: 'koordo', to: job.author, left: job.left, job: { ...job, findings: undefined, checks: undefined, unchecked: undefined, approved: undefined, review: false, round: job.round + 1 } };
   const sent = say(project, 'koordo', RED, `${why} · ${t('Queued for fixes', 'W kolejce do poprawy', 'En cola para corregir')} → @${job.author} (${job.round + 1}/${ROUNDS})`, now);
   return { ...sent, queue: [...project.queue, { ...order, text: `${text}\n\n${t('Fix this. The task was:', 'Popraw to. Zadanie było takie:', 'Corrige esto. La tarea era:')}\n${job.task}` }] };
 };
@@ -1684,9 +1699,24 @@ const finish = (project: Project, job: Job): Project => {
 
 function unverified(project: Project, job: Job, now: number, reason: string): Project {
   const text = t('Unverified', 'Nie zweryfikowano', 'Sin verificar') + ' — ' + reason;
-  const next = say({ ...project, ready: undefined, merge: undefined }, 'koordo', YELLOW, text, now);
+  const next = say({ ...project, ready: undefined, merge: undefined, unproven: job.unchecked === undefined ? undefined : { ...job, review: false } }, 'koordo', YELLOW, text, now);
   if (job.boss) next.queue = [...next.queue, { from: job.author, to: job.boss, text: report(job.author, text), left: job.left, report: true }];
   return attachReport(next, { status: 'skip', automatedOnly: true, task: job.task.slice(0, 140), round: job.round, findings: {}, checks: [] });
+}
+
+/** Recenzja przeszła, ale kodu nikt nie uruchomił: praca nie scala się sama, a koordynator wie, że to jeszcze nie koniec. */
+function waitForProof(project: Project, job: Job, remarks: string, now: number): Project {
+  const text = t(
+    'The review passed, but nobody has run this code yet, so I am not merging it.',
+    'Recenzja przeszła, ale nikt jeszcze nie uruchomił tego kodu, więc go nie scalam.',
+    'La revisión pasó, pero nadie ha ejecutado este código todavía, así que no lo fusiono.');
+  const next = say({ ...project, ready: undefined, merge: undefined, unproven: { ...job, review: false, approved: remarks } }, 'koordo', YELLOW, text, now);
+  if (!job.boss) return next;
+  const said = `${report(job.author, job.said || '')}\n\n${text} ${t(
+    'Do not call the work finished. Tell the user in one sentence to click “Check now” in the chat. Do not delegate anything new for this.',
+    'Nie nazywaj pracy skończoną. Napisz użytkownikowi jednym zdaniem, żeby kliknął „Sprawdź teraz” w czacie. Nie zlecaj z tego powodu nic nowego.',
+    'No des el trabajo por terminado. Di al usuario en una frase que pulse «Comprobar ahora» en el chat. No encargues nada nuevo por esto.')}`;
+  return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text: said, left: job.left, report: true }] };
 }
 
 /** Praca przeszła: podsumowanie dla Ciebie i raport do tego, kto zlecał. */
@@ -1706,8 +1736,10 @@ function attachReport(project: Project, review: ReviewReport, worktree?: Worktre
 /** Wynik sprawdzeń. Spóźniony (po „Stop wszystko”) jest ignorowany. */
 export function checked(project: Project, run: number, result: Verified, now: number): Project {
   if (project.checking?.run !== run) return project;
-  const { job } = project.checking;
-  const next: Project = { ...project, checking: undefined, ready: undefined };
+  const { since } = project.checking;
+  const next: Project = { ...project, checking: undefined, unproven: undefined, ready: undefined };
+  // jest co sprawdzać, a nic się nie sprawdziło
+  const job: Job = { ...project.checking.job, unchecked: result.note && !result.checks.length ? since : undefined };
   // samo sprawdzanie padło, więc nie wiadomo nawet, które pliki się zmieniły
   if (result.note && result.files[0] === '?') return unverified(next, job, now, result.note);
   // bez zmian w plikach nie ma czego sprawdzać
@@ -1727,6 +1759,11 @@ export function checked(project: Project, run: number, result: Verified, now: nu
       status: 'fail', automatedOnly: true, task: job.task.slice(0, 140), round: job.round, findings: {},
       checks: result.checks.map(({ name, ok, output }) => ({ name, ok, output: ok ? undefined : output })),
     });
+  }
+  // recenzja przeszła wcześniej i brakowało tylko tego
+  if (job.approved !== undefined) {
+    if (job.unchecked !== undefined) return { ...noted, unproven: job };
+    return passed(noted, job, [marks, `✓ ${t('review', 'recenzja', 'revisión')}`].filter(Boolean).join(' '), now, job.approved);
   }
   const reviewer = project.config.agents.find((a) => isRole(a.role, 'reviewer') && a.name !== job.author);
   if (!reviewer) return marks ? passed(noted, job, marks, now) : unverified(next, job, now,
@@ -1789,7 +1826,8 @@ function reviewed(project: Project, job: Job, verdict: string, now: number, revi
   const marks = [job.marks, `${ok ? '✓' : '✗'} ${t('review', 'recenzja', 'revisión')}`].filter(Boolean).join(' ');
   // po OK zostają uwagi o jakości: idą do koordynatora (albo do Ciebie), a nie od razu do programisty
   const notes = verdict.replace(/^\W*OK\b[\s.:,;!-]*/i, '').trim();
-  if (ok) return attach(passed(project, job, marks, now, [/^(bez uwag|no (remarks|notes|issues|comments))\W*$/i.test(notes) ? '' : notes, warnings].filter(Boolean).join('\n')));
+  const remarks = [/^(bez uwag|no (remarks|notes|issues|comments))\W*$/i.test(notes) ? '' : notes, warnings].filter(Boolean).join('\n');
+  if (ok) return attach(job.unchecked === undefined ? passed(project, job, marks, now, remarks) : waitForProof(project, job, remarks, now));
   const issues = [errors, blocked && /^\W*OK\b/i.test(verdict) ? '' : verdict].filter(Boolean).join('\n');
   return attach(sendBack(project, job, marks, `${t('Reviewer remarks:', 'Uwagi recenzenta:', 'Observaciones del revisor:')}\n${issues}`, now));
 }
@@ -1800,6 +1838,7 @@ export const runningIds = (state: State) =>
 /** Na co zespół czeka: wybór recenzji i pytania bez odpowiedzi. */
 export const waitingFor = (p: Project) => [
   ...(p.asking ? [t('Choose how to review the change', 'Wybierz, jak sprawdzić zmianę', 'Elige cómo revisar el cambio')] : []),
+  ...(p.unproven ? [t('Check the code nobody has run yet', 'Sprawdź kod, którego nikt jeszcze nie uruchomił', 'Comprueba el código que nadie ha ejecutado')] : []),
   ...p.notes.filter((n) => n.kind === 'decision' && !n.answer).map((n) => n.text),
 ];
 
@@ -1836,7 +1875,7 @@ export function stopAll(project: Project, now: number): Project {
   );
   const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0) + (project.paused ? project.queue.length : 0);
   const posts = project.paused ? project.posts.map((p) => (p.resume ? { ...p, resume: undefined } : p)) : project.posts;
-  const next = { ...mergedMemory(project, false), posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
+  const next = { ...mergedMemory(project, false), posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, unproven: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki', 'Mensajes en cola cancelados')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano', 'Parado')}: ${stopped}.${note}`, now) : next;
@@ -2047,6 +2086,7 @@ export function changeConfig(project: Project, config: Config): Project {
       queue: [...cut, ...project.queue.map(order)],
       posts: project.posts.map((p) => (p.retry ? { ...p, retry: order(p.retry) } : p)),
       asking: project.asking && order(project.asking),
+      unproven: project.unproven && work(project.unproven),
       checking: project.checking && { ...project.checking, job: work(project.checking.job) },
       batch: project.batch && { ...project.batch, jobs: project.batch.jobs.map(work) },
     }),

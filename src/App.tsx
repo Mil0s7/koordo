@@ -380,7 +380,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.unproven, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -557,10 +557,13 @@ export function App() {
       const { folder, branch } = (e as CustomEvent<{ folder: string; branch: string }>).detail;
       update(folder, (p) => s.mergeNow(p, branch));
     };
+    const prove = (e: Event) => update((e as CustomEvent<string>).detail, (p) => s.proveNow(p, Date.now()));
+    window.addEventListener('prove', prove);
     window.addEventListener('task-merge', merge);
     window.addEventListener('review', choose);
     window.addEventListener('review-mode', mode);
     return () => {
+      window.removeEventListener('prove', prove);
       window.removeEventListener('task-merge', merge);
       window.removeEventListener('review', choose);
       window.removeEventListener('review-mode', mode);
@@ -796,7 +799,7 @@ export function App() {
       const check = p.checking;
       if (p.paused || !check || verifying.current.has(check.run)) continue;
       verifying.current.add(check.run);
-      invoke<s.Verified>('verify', { folder, run: check.run, since: check.since })
+      invoke<s.Verified>('verify', { folder, run: check.run, since: check.since, trusted: check.trusted })
         .catch((error) => ({ files: ['?'], checks: [], note: String(error) }))
         .then((result) => {
           verifying.current.delete(check.run);

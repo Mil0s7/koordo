@@ -118,14 +118,18 @@ fn stop_verification(active: State<Verifications>, run: u64) {
 
 /// Sprawdzenia po pracy programisty: co zmienił od `since` (ms) i czy projekt nadal przechodzi.
 #[tauri::command(async)]
-fn verify(active: State<Verifications>, held: State<Held>, servers: State<Servers>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+fn verify(active: State<Verifications>, held: State<Held>, servers: State<Servers>, folder: PathBuf, run: u64, since: u64, trusted: Option<bool>) -> check::Report {
     let cancelled = active.0.lock().unwrap().entry(run).or_default().clone();
+    let trusted = trusted == Some(true);
+    if trusted {
+        held.accept(&folder);
+    }
     let scripts = held.before(run, &folder);
     if let Some(old) = scripts.as_ref().filter(|old| **old != check::scripts(&folder)) {
         held.keep(&folder, old);
     }
     let running = servers.running(&folder);
-    let mut report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, &cancelled, || servers.stop(&folder));
+    let mut report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, trusted, &cancelled, || servers.stop(&folder));
     // projekt ma zostawać na najnowszych wersjach; robi to program, a nie agent, więc działa z każdym modelem
     let pending = if report.proven() { stack::pending(&folder) } else { Vec::new() };
     let stopped = || cancelled.load(Ordering::Relaxed);

@@ -146,7 +146,7 @@ fn python(folder: &Path) -> Option<Launch> {
 }
 
 /// Python projektu (`.venv`), a bez niego ten z komputera.
-fn interpreter(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn interpreter(folder: &Path) -> Option<PathBuf> {
     let own = folder.join(if cfg!(windows) { ".venv/Scripts/python.exe" } else { ".venv/bin/python" });
     if own.is_file() { Some(own) } else { engine::python_exe() }
 }
