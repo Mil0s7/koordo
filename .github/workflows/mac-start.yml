@@ -1,0 +1,51 @@
+name: mac-start
+
+# Tymczasowe: sprawdza start.sh na prawdziwym macOS. Do usunięcia razem z gałęzią.
+on:
+  push:
+    branches: [test/mac-start-sh]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - name: First start (builds)
+        run: |
+          ./start.sh
+          sleep 15
+          pgrep -f 'release/koordo$'
+      - name: Second start (must not build)
+        run: |
+          pkill -f 'release/koordo$'; sleep 2
+          ./start.sh | tee second.log
+          ! grep -q Building second.log
+          sleep 10
+          pgrep -f 'release/koordo$'
+      - name: Rebuild while the app closes, like after an update
+        run: |
+          pkill -f 'release/koordo$'; sleep 2
+          sleep 3 & old=$!
+          touch src/main.tsx
+          ./start.sh -Wait $old
+          grep -q 'Built application' src-tauri/target/update.log
+          sleep 10
+          pgrep -f 'release/koordo$'
+      - name: Broken build reopens the previous version
+        run: |
+          pkill -f 'release/koordo$'; sleep 2
+          echo 'const x: number = "a";' >> src/main.tsx
+          ./start.sh -Wait 999999
+          sleep 10
+          pgrep -f 'release/koordo$'
+      - name: Build log
+        if: always()
+        run: cat src-tauri/target/update.log || true
