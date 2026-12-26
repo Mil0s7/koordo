@@ -1213,6 +1213,14 @@ const leads = (config: Config, name: string) => {
 export const handsOff = () => t('You do not write files', 'Nie piszesz plików', 'Tú no escribes archivos');
 
 const ROLES = { coordinator: /^(coordinator|koordynator|coordinador)$/i, programmer: /^(programmer|programista|programador)$/i, reviewer: /^(reviewer|recenzent|revisor)$/i };
+/** Opcjonalna rola „strażnik danych”: lokalny model, który jako jedyny czyta `private/` (private.rs). */
+const DATA_ROLE = /^(data|dane|datos)$/i;
+export const guardianOf = (config: Config) => config.agents.find((a) => DATA_ROLE.test(a.role.trim()) && (a.tool === 'ollama' || a.tool === 'llamacpp'));
+/** Znacznik dla main.rs w liście MCP. Sam strażnik (i nikt, gdy go nie ma) go nie dostaje. */
+const guardianMark = (config: Config, name: string) => {
+  const guardian = guardianOf(config);
+  return guardian && guardian.name !== name ? [`!private=${guardian.tool}|${guardian.model}`] : [];
+};
 /** Po nazwie roli, w obu językach. */
 export const isRole = (role: string, kind: keyof typeof ROLES) => ROLES[kind].test(role.trim());
 /** Nazwa roli do pokazania: domyślne role są w języku programu, własne bez zmian. */
@@ -1295,7 +1303,7 @@ export function readOnly(config: Config, name: string, job?: Job): boolean {
 
 /** Dopisek do instrukcji dowodzącego: kogo ma i jak mu zlecać. */
 export function briefing(config: Config, name: string): string {
-  const team = config.agents.filter((a) => a.name !== name);
+  const team = config.agents.filter((a) => a.name !== name && a !== guardianOf(config));
   const role = config.agents.find((a) => a.name === name)?.role ?? '';
   const noWrites = readOnly(config, name);
   if (isRole(role, 'reviewer') && noWrites) return `\n\n${handsOff()}${t(': you only read and judge.', ': tylko czytasz i oceniasz.', ': tú solo lees y valoras.')}`;
@@ -1335,7 +1343,7 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
     readOnly: readOnly(config, agent.name, job),
     instructions: (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + briefing(config, agent.name) + recovery,
     prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + remind(config, agent.name),
-    mcp: withoutBrowser ? [...config.mcp, '!browser'] : config.mcp,
+    mcp: [...config.mcp, ...(withoutBrowser ? ['!browser'] : []), ...guardianMark(config, agent.name)],
     dirs: mentionedFolders(p.posts, mine ? text : '').filter((dir) => !(mine ? reopened(config, text) : config).closed?.includes(folderKey(dir))),
   };
 }
