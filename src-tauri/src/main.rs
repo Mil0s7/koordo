@@ -11,6 +11,7 @@ mod lan;
 #[cfg(test)]
 mod live;
 mod memory;
+mod private;
 mod publish;
 mod railway;
 mod sentry;
@@ -1487,6 +1488,14 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--guard") {
         engine::set_lang(std::env::args().nth(2).as_deref().unwrap_or_default());
         std::process::exit(engine::guard());
+    }
+    // ten sam program jest też serwerem MCP strażnika danych
+    let cli: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, tool, model, folder] = cli.as_slice() {
+        if flag == "--private-data" {
+            private::serve(tool, model, std::path::Path::new(folder));
+            return;
+        }
     }
     // cmd szuka programów najpierw w bieżącym folderze, więc `npx.bat` albo `node.exe` z obcego projektu zastąpiłby
     // prawdziwe. Ta zmienna to wyłącza, a dziedziczą ją wszyscy uruchamiani stąd agenci i ich serwery MCP.

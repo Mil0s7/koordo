@@ -1046,7 +1046,7 @@ pub(crate) fn command(tool: Tool) -> Command {
 
 /// Własna nazwa dostawcy w OpenCode: działa także wtedy, gdy w Twojej konfiguracji „ollama” jest wyłączona.
 const OLLAMA: &str = "koordo-ollama";
-const OLLAMA_URL: &str = "http://127.0.0.1:11434";
+pub(crate) const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 /// Kopie modeli z większym oknem, które tworzy Koordo.
 const OLLAMA_COPY: &str = "koordo-";
 /// ponytail: stałe okno 32k; brać z `/api/show` i pamięci karty, gdy na słabszym sprzęcie będzie za wolno
@@ -1113,6 +1113,17 @@ fn llama_models(list: &str) -> Vec<Model> {
 /// Pierwszy działający llama-server: adres i jego modele.
 fn llama_server() -> Option<(&'static str, Vec<Model>)> {
     LLAMA_URLS.into_iter().map(|url| (url, llama_models(&get(&format!("{url}/v1/models"))))).find(|(_, models)| !models.is_empty())
+}
+
+/// Modele dla strażnika danych (private.rs): nazwy takie, jakie zna sam serwer.
+pub(crate) fn first_ollama() -> Option<String> {
+    ollama_installed().into_iter().next().and_then(|m| m.id.strip_prefix(OLLAMA).map(|id| id.trim_start_matches('/').to_string()))
+}
+
+pub(crate) fn first_llama() -> Option<(&'static str, String)> {
+    let (url, models) = llama_server()?;
+    let id = models.into_iter().next()?.id;
+    Some((url, id.strip_prefix(LLAMA)?.trim_start_matches('/').to_string()))
 }
 
 /// Okno, z jakim serwer załadował model (`-c`); gdy go nie podaje (tryb wielu modeli), zakładamy 32k.
@@ -1615,6 +1626,22 @@ fn reads_only(command: &str) -> bool {
 
 /// Hak Claude przed każdym poleceniem (`koordo --guard <język> [ro]`): sama instrukcja nie wystarczała, bo agent
 /// powtarzał to, co robił wcześniej w rozmowie. Kod 2 blokuje polecenie, a stderr czyta agent.
+/// Hook strażnika dziedziczy tę zmienną po agencie.
+const PRIVATE_ENV: &str = "KOORDO_PRIVATE";
+
+/// Zakaz czytania private/ w konfiguracji OpenCode (powłoki i tak tam nie ma).
+fn without_private(config: String) -> String {
+    let mut v: Value = serde_json::from_str(&config).unwrap_or_default();
+    v["permission"]["read"] = serde_json::json!({ "*": "allow", "*private/*": "deny" });
+    v.to_string()
+}
+
+/// Proste dopasowanie po napisie; to próg zwalniający, nie zabezpieczenie (da się je obejść).
+fn touches_private(command: &str) -> bool {
+    let command = command.replace('\\', "/");
+    command.contains("private/") || command.split_whitespace().any(|word| word == "private")
+}
+
 pub fn guard() -> i32 {
     let input: Value = serde_json::from_reader(std::io::stdin()).unwrap_or_default();
     let command = input["tool_input"]["command"].as_str().unwrap_or_default();
@@ -1624,6 +1651,15 @@ pub fn guard() -> i32 {
             crate::trace::write(&folder, "blocked", serde_json::json!({ "command": command, "why": why }));
         }
     };
+    if std::env::var_os(PRIVATE_ENV).is_some() && touches_private(command) {
+        blocked("local data guardian");
+        eprintln!("{}", tr(
+            "Blocked by koordo: private/ is read only by the local model. Use the MCP tool ask_private_data.",
+            "Zablokowane przez koordo: private/ czyta tylko lokalny model. Użyj narzędzia MCP ask_private_data.",
+            "Bloqueado por koordo: private/ solo lo lee el modelo local. Usa la herramienta MCP ask_private_data.",
+        ));
+        return 2;
+    }
     if std::env::args().nth(3).as_deref() == Some("ro") && !reads_only(command) {
         blocked("read-only role");
         eprintln!(
@@ -1957,6 +1993,11 @@ const COMMIT_ES: &str = r#"
 Siempre que hayas cambiado archivos, pon en el bloque un mensaje de commit: {"commit": "..."}. Siempre en inglés, en imperativo, de 72 caracteres como máximo, y que diga en concreto qué ha cambiado para el usuario del proyecto, p. ej. "Add a navbar with the logo and a GitHub link". Nunca solo nombres de archivos ni palabras como "update" o "changes".
 La propia app hace el commit y fusiona las ramas de tarea (koordo/...), tras las comprobaciones y la revisión. No lo hagas tú, no pidas acceso de escritura a .git y no mandes al usuario a la terminal para eso. Si una tarea se queda en su rama, el usuario la fusiona con el botón "Fusionar" sobre el campo de mensaje."#;
 
+/// Pliki z `private/` są poza gitem, więc leżą w projekcie, nie w jego kopii roboczej.
+fn owner_of(folder: &Path) -> &Path {
+    crate::worktree::owner(folder)
+}
+
 /// `on_event` dostaje zdarzenia z wątku w tle; ostatnie to zawsze `Done`.
 pub fn start(
     folder: &Path,
@@ -2002,6 +2043,13 @@ pub fn start(
     let mut all = mcp::servers(folder);
     if read_only {
         mcp::firebase_read_only(&mut all);
+    }
+    // strażnik danych: rola opcjonalna, więc serwer jest tylko wtedy, gdy przyszedł znacznik
+    let guardian = enabled.iter().find_map(|n| n.strip_prefix(crate::private::MARK)).and_then(|m| m.split_once('|'));
+    if let Some((tool, model)) = guardian {
+        let model = model.strip_prefix(OLLAMA).or_else(|| model.strip_prefix(LLAMA)).map_or(model, |m| m.trim_start_matches('/'));
+        all.retain(|s| s.name != crate::private::SERVER);
+        all.push(mcp::private(tool, model, owner_of(folder))?);
     }
     // nazwy liczymy przed dołożeniem tokenów, bo po nim serwer nie wygląda już jak nasz
     let enabled = &mcp::enabled(&all, enabled);
@@ -2062,6 +2110,17 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.", "Pide permiso antes de cambiar nada con ellas.")
         );
     }
+    if guardian.is_some() {
+        system += &format!(
+            " {} {}",
+            tr(
+                "This project has a local data guardian. Files with customer or user data are in private/. Never read, print, copy or search them yourself, not with file tools and not with commands. Use the MCP tools list_private_files and ask_private_data: a model on this computer reads the data and returns only summaries. Files there:",
+                "Ten projekt ma lokalnego strażnika danych. Pliki z danymi klientów i użytkowników są w private/. Nigdy sam ich nie czytaj, nie wypisuj, nie kopiuj i nie przeszukuj, ani narzędziami do plików, ani poleceniami. Używaj narzędzi MCP list_private_files i ask_private_data: dane czyta model na tym komputerze i zwraca tylko podsumowania. Pliki leżą w:",
+                "Este proyecto tiene un guardián de datos local. Los archivos con datos de clientes o usuarios están en private/. No los leas, imprimas, copies ni busques en ellos tú mismo, ni con herramientas de archivos ni con comandos. Usa las herramientas MCP list_private_files y ask_private_data: un modelo en este equipo lee los datos y solo devuelve resúmenes. Los archivos están en:",
+            ),
+            owner_of(folder).join(crate::private::DIR).display()
+        );
+    }
     if on.iter().any(|s| s.name == mcp::BROWSER) {
         system += tr(
             " Never read the system clipboard or wait for browser permissions. Test copying by intercepting writeText in the test page before clicking, verify its argument and UI feedback, then restore it. Report this as a simulation. If a browser call times out, do not repeat it. Continue with static checks and report what is unverified.",
@@ -2119,6 +2178,14 @@ pub fn start(
         let defaults = local.qwen_defaults().map_err(|e| format!("{}: {e}", tr("Could not prepare Qwen Code", "Nie udało się przygotować Qwen Code", "No se pudo preparar Qwen Code")))?;
         process.env("QWEN_CODE_SYSTEM_DEFAULTS_PATH", defaults);
     }
+    // strażnik danych: tam, gdzie narzędzie na to pozwala, private/ blokuje ono samo, nie tylko instrukcja
+    if guardian.is_some() {
+        process.env(PRIVATE_ENV, "1");
+        if tool == Tool::Claude {
+            let rule = rule_path(&owner_of(folder).join(crate::private::DIR));
+            arguments.extend(["--disallowedTools".into(), format!("Read({rule}),Edit({rule})")]);
+        }
+    }
     // folder roboczy Cursora to tymczasowy z serwerami, więc bez podpowiedzi szuka plików nie tam, gdzie trzeba
     let prompt = if tool == Tool::Cursor && agy.is_some() {
         format!("{}: {}\n\n{prompt}", tr("The project folder (your current directory) is", "Folder projektu (Twój bieżący katalog) to", "La carpeta del proyecto (tu directorio actual) es"), folder.display())
@@ -2135,6 +2202,7 @@ pub fn start(
             Some(local) => with_local(config, &agent.model, local),
             None => config,
         };
+        let config = if guardian.is_some() { without_private(config) } else { config };
         let config = if agent.subagents { config } else { without_subagents(config) };
         watcher = if cfg!(test) && std::env::var_os("KOORDO_NO_WATCHER").is_some() { None } else { Watcher::start(folder, &config) };
         if let (Some(w), Some(at)) = (&watcher, arguments.iter().position(|a| a == "--standalone")) {
@@ -2285,6 +2353,14 @@ fn ending(tool: Tool, success: bool, said: bool, stderr: &str, last: &str) -> Op
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guardian_blocks_the_obvious_ways_in() {
+        assert!(super::touches_private("cat private/clients.csv") && super::touches_private("type .\\private\\a.csv") && super::touches_private("cd private && cat a"));
+        assert!(!super::touches_private("grep -r privateKey src"));
+        let config: serde_json::Value = serde_json::from_str(&super::without_private("{}".into())).unwrap();
+        assert_eq!(config["permission"]["read"]["*private/*"], "deny");
+    }
+
     use super::*;
 
     #[test]

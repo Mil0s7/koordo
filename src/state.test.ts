@@ -1478,3 +1478,12 @@ test('a message that needs a service waits for its card, then starts by itself',
   const back = s.restore(base, { posts: [], sessions: {}, selected: 'Claude', queue: waiting.queue });
   assert.ok(back.paused && !back.queue[0].login);
 });
+
+test('the local data guardian is marked for everyone but itself', () => {
+  const config: s.Config = { folder: '/p', roles: [], mcp: [], agents: [
+    { name: 'Claude', tool: 'claude', model: '', effort: '', role: 'Coordinator' },
+    { name: 'Ollama', tool: 'ollama', model: 'koordo-ollama/qwen3:8b', effort: '', role: 'Dane' },
+  ] };
+  assert.equal(s.guardianOf(config)?.name, 'Ollama');
+  assert.ok(!s.briefing(config, 'Claude').includes('Ollama'));
+});
