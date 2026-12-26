@@ -117,7 +117,9 @@ cd koordo
 start.bat
 ```
 
-The first build takes a few minutes. After that the app opens right away.
+On macOS and Linux (experimental) run `./start.sh` instead of `start.bat`. It needs the [Tauri system libraries](https://tauri.app/start/prerequisites/) instead of the MSVC build tools.
+
+The first build takes a few minutes. After that the app opens right away. When the branch you cloned gets new commits, the app offers to update: it pulls them and rebuilds itself.
 
 The default team uses all three tools. If you only have one, right-click an agent to remove it, or right-click the project icon to add another.
 
