@@ -1283,11 +1283,61 @@ fn home_file(path: &str) -> String {
     std::fs::read_to_string(home(path)).unwrap_or_default()
 }
 
-/// Limity: cache Claude (pisze go linia statusu Claude Code) i ostatni wpis z logów Codex leżą na dysku,
-/// a OpenCode Go i Antigravity podają je tylko przez sieć.
+/// Limity: Codex zapisuje je w swoich logach, a Claude, OpenCode Go i Antigravity podają je przez sieć.
+/// `usage_cache.json` tworzą tylko niektóre skrypty linii statusu, więc to zapas, gdy Anthropic nie odpowie.
 pub fn usage() -> (String, String, String, String) {
     let codex = codex_usage(&home(".codex/sessions"));
-    (home_file(".claude/usage_cache.json"), codex, opencode_usage().unwrap_or_default(), agy_usage().unwrap_or_default())
+    let claude = claude_usage().unwrap_or_else(|| home_file(".claude/usage_cache.json"));
+    (claude, codex, opencode_usage().unwrap_or_default(), agy_usage().unwrap_or_default())
+}
+
+/// Token logowania Claude Code, o ile jest ważny. Wygasłego nie odświeżamy: to unieważniłoby logowanie samego Claude Code.
+// ponytail: na macOS token leży w pęku kluczy, a nie w pliku, więc tam limitów na razie nie ma
+fn claude_token(credentials: &str, now_ms: u64) -> Option<String> {
+    let login = &serde_json::from_str::<Value>(credentials).ok()?["claudeAiOauth"];
+    let token = login["accessToken"].as_str()?;
+    // token trafia do ustawień curl, więc nie może zawierać nic, co je rozbije
+    let safe = !token.is_empty() && token.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\');
+    (safe && login["expiresAt"].as_u64()? > now_ms).then(|| token.to_string())
+}
+
+/// Limity planu Claude, najwyżej jedno pytanie na 5 minut, także po błędzie. Gdy nie ma odpowiedzi, zostaje ostatnia dobra.
+fn claude_usage() -> Option<String> {
+    static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+    let credentials = home_file(".claude/.credentials.json");
+    // blokada trwa przez całe pytanie, żeby pasek i ustawienia nie pytały naraz
+    let mut cache = CACHE.lock().ok()?;
+    if !credentials.contains("claudeAiOauth") {
+        *cache = None; // wylogowany: nie pokazujemy limitów poprzedniego konta
+        return None;
+    }
+    let last = match &*cache {
+        Some((at, text)) if at.elapsed() < Duration::from_secs(300) => return text.clone(),
+        Some((_, text)) => text.clone(),
+        None => None,
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+    // bez ważnego tokenu nie było pytania, więc próbujemy znowu, gdy tylko Claude Code go odświeży
+    let Some(token) = claude_token(&credentials, now) else { return last };
+    let text = claude_ask(&token).or(last);
+    *cache = Some((Instant::now(), text.clone()));
+    text
+}
+
+/// Token idzie przez stdin, żeby nie było go widać na liście procesów, i tylko do api.anthropic.com.
+fn claude_ask(token: &str) -> Option<String> {
+    let mut child = hidden("curl")
+        .args(["-sf", "--max-time", "5", "-K", "-", "https://api.anthropic.com/api/oauth/usage"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let config = format!("header = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\n");
+    child.stdin.take()?.write_all(config.as_bytes()).ok()?;
+    let text = String::from_utf8(child.wait_with_output().ok()?.stdout).ok()?;
+    serde_json::from_str::<Value>(&text).ok()?.get("five_hour")?;
+    Some(text)
 }
 
 /// `agy usage --json` trwa kilka sekund (sieć), a panel pyta co pół minuty, więc wynik trzymamy 2 minuty.
@@ -2601,6 +2651,29 @@ mod tests {
         assert_eq!(super::version("rust-v0.180.0").as_deref(), Some("0.180.0"));
         assert!(super::version("brak").is_none());
         assert!(super::newer("2.10.0", "2.9.9") && !super::newer("1.5.30", "1.5.30"));
+    }
+
+    #[test]
+    fn claude_token_must_be_valid() {
+        let file = |token: &str| json!({"claudeAiOauth": {"accessToken": token, "expiresAt": 2000}}).to_string();
+        assert_eq!(claude_token(&file("abc-1"), 1000).as_deref(), Some("abc-1"));
+        assert_eq!(claude_token(&file("abc-1"), 2000), None); // wygasł
+        for bad in ["", "a\"b", "a\nb", "a\\b"] {
+            assert_eq!(claude_token(&file(bad), 1000), None);
+        }
+        assert_eq!(claude_token("", 0), None);
+        assert_eq!(claude_token(r#"{"mcpOAuth":{}}"#, 0), None);
+    }
+
+    #[test]
+    #[ignore] // pyta Anthropic prawdziwym tokenem
+    fn claude_usage_live() {
+        let text = claude_usage().expect("brak limitów Claude");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        println!("5h: {} 7d: {}", v["five_hour"]["utilization"], v["seven_day"]["utilization"]);
+        let start = Instant::now();
+        assert_eq!(claude_usage(), Some(text));
+        assert!(start.elapsed() < Duration::from_millis(50), "drugi odczyt ma być z pamięci");
     }
 
     #[test]

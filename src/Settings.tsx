@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Agents } from './Agents.tsx';
 import { Avatar } from './Chat.tsx';
-import { Bars, LimitSwitch, useUsage } from './Usage.tsx';
+import { AgentLimits, LimitSwitch, useUsage } from './Usage.tsx';
 import { Pick, Spending } from './Spending.tsx';
 import { LANGS, lang, switchLang, t, type Lang } from './i18n.ts';
 import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, type Tone } from './alerts.ts';
@@ -530,7 +530,7 @@ export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis,
                         {failed[c.tool] && <em>{failed[c.tool]}</em>}
                       </div>
                       <div className="limits">
-                        <Bars limits={usage.find((u) => u.tool === c.tool)?.limits ?? []} />
+                        <AgentLimits tool={c.tool} usage={usage} />
                       </div>
                       {!web && <LimitSwitch tool={c.tool} />}
                       {updating[0] === c.tool ? (
