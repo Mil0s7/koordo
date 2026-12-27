@@ -1542,3 +1542,12 @@ test('thoughts are recognised in every language and other steps are not', () => 
   assert.equal(s.thought('Myśli…'), undefined);
   assert.equal(s.thought('Pisze: calc.rs'), undefined);
 });
+
+test('the local data guardian is marked for everyone but itself', () => {
+  const config: s.Config = { folder: '/p', roles: [], mcp: [], agents: [
+    { name: 'Claude', tool: 'claude', model: '', effort: '', role: 'Coordinator' },
+    { name: 'Ollama', tool: 'ollama', model: 'koordo-ollama/qwen3:8b', effort: '', role: 'Dane' },
+  ] };
+  assert.equal(s.guardianOf(config)?.name, 'Ollama');
+  assert.ok(!s.briefing(config, 'Claude').includes('Ollama'));
+});

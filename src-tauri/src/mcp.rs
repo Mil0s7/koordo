@@ -56,6 +56,13 @@ pub fn uses_21st(folder: &Path) -> bool {
     [".mcp.json", "opencode.json", "components.json"].iter().any(|file| std::fs::read_to_string(folder.join(file)).is_ok_and(|text| text.contains("21st.dev")))
 }
 
+/// Strażnik danych to ten sam program uruchomiony z `--private-data` (private.rs).
+pub fn private(tool: &str, model: &str, folder: &Path) -> Result<Server, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+    let command = [exe, "--private-data".into(), tool.into(), model.into(), folder.to_string_lossy().into_owned()].into();
+    Ok(Server { name: crate::private::SERVER.into(), url: None, command, headers: Map::new(), env: Map::new(), auto: true })
+}
+
 /// Serwery z `.mcp.json` i `opencode.json` projektu; przy tej samej nazwie wygrywa `.mcp.json`.
 pub fn servers(folder: &Path) -> Vec<Server> {
     let read = |file: &str| -> Value {
@@ -362,6 +369,10 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
             }
         }
         set("default_tools_approval_mode", "\"approve\"".into());
+        // mały model na procesorze potrafi myśleć kilka minut
+        if s.name == crate::private::SERVER {
+            set("tool_timeout_sec", "600".into());
+        }
     }
     args
 }
