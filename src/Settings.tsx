@@ -11,6 +11,7 @@ import logo from './logos/logo.png';
 import * as remote from './remote.ts';
 import { act, web } from './web.ts';
 import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Cli, type HourFormat, type Tool } from './state.ts';
+import { updateAllLabel } from './Tech.tsx';
 
 type Update = { current: string; news: string[] };
 
@@ -223,12 +224,13 @@ function updateHint(restart: boolean) {
 }
 
 /** Jeden panel w prawym górnym rogu: po wierszu na Koordo i na każdego agenta z nowszą wersją. */
-export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolean; clis?: Cli[]; updating: Tool[]; updateCli: (tool: Tool) => Promise<void> }) {
+export function UpdateToasts({ busy, clis, updating, waiting, updateCli }: { busy: boolean; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; updateCli: (tool: Tool) => Promise<void> }) {
   const [app, setApp] = useState<Update>();
   const [closed, setClosed] = useState<string[]>(() => JSON.parse(localStorage.getItem(CLOSED) ?? '[]'));
   const [done, setDone] = useState<Tool[]>([]);
   const [working, setWorking] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [restart, setRestart] = useState(false);
   useEffect(() => {
     const check = () => invoke<Update>('update_check').then(setApp).catch((e) => console.error(e));
     void check();
@@ -280,6 +282,21 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
       setClosed([]);
     }
   }, [reopened]);
+  type Row = (typeof rows)[number];
+  const run = ({ key, tool, apply }: Row) => {
+    // agenci mają własną kolejkę, `working` blokuje tylko aktualizacja samego Koordo
+    if (!tool) setWorking(key);
+    setErrors(({ [key]: _, ...rest }) => rest);
+    return apply()
+      .then(() => true, (e) => (setErrors((all) => ({ ...all, [key]: String(e) })), false))
+      .finally(() => !tool && setWorking(''));
+  };
+  useEffect(() => {
+    if (!restart || updating.length) return;
+    setRestart(false);
+    const koordo = rows.find((row) => !row.tool);
+    if (koordo && !busy) void run(koordo);
+  }, [restart, updating.length]);
   if (!rows.length) return null;
   const close = () => {
     const keys = rows.map((row) => row.key);
@@ -288,16 +305,15 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
     setDone([]);
   };
 
-  const run = ({ key, tool, apply }: (typeof rows)[number]) => {
-    // agenci mają własną kolejkę, `working` blokuje tylko aktualizacja samego Koordo
-    if (!tool) setWorking(key);
-    setErrors(({ [key]: _, ...rest }) => rest);
-    apply()
-      .catch((e) => setErrors((all) => ({ ...all, [key]: String(e) })))
-      .finally(() => !tool && setWorking(''));
+  const now = (row: Row) => (row.tool ? updating.includes(row.tool) && !waiting.includes(row.tool) : working === row.key);
+  const waits = (row: Row) => !!row.tool && waiting.includes(row.tool);
+  const left = rows.filter((row) => !row.done);
+  const idle = left.filter((row) => (row.tool ? !updating.includes(row.tool) : !busy));
+  // Koordo na końcu, bo jego restart przerwałby instalacje; po błędzie agenta zostaje, żeby błąd nie zniknął
+  const all = async () => {
+    const ok = await Promise.all(left.filter((row) => row.tool).map(run));
+    if (left.some((row) => !row.tool) && ok.every(Boolean)) setRestart(true);
   };
-  const now = (row: (typeof rows)[number]) => (row.tool ? updating[0] === row.tool : working === row.key);
-  const waits = (row: (typeof rows)[number]) => !!row.tool && updating.indexOf(row.tool) > 0;
   return (
     <div className="toasts" role="status">
       <header>
@@ -342,12 +358,19 @@ export function UpdateToasts({ busy, clis, updating, updateCli }: { busy: boolea
           {errors[row.key] && <em>{errors[row.key]}</em>}
         </div>
       ))}
+      {left.length > 1 && (
+        <footer>
+          <button disabled={!!working || !idle.some((row) => row.tool)} onClick={() => void all()}>
+            {idle.some((row) => row.tool) ? updateAllLabel(idle.length) : t('Updating…', 'Aktualizuję…', 'Actualizando…')}
+          </button>
+        </footer>
+      )}
     </div>
   );
 }
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ start, busy, clis, checkClis, updating, updateCli, close }: { start: 'account' | 'general'; busy: boolean; clis?: Cli[]; updating: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
+export function Settings({ start, busy, clis, checkClis, updating, waiting, updateCli, close }: { start: 'account' | 'general'; busy: boolean; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
@@ -519,18 +542,18 @@ export function Settings({ start, busy, clis, checkClis, updating, updateCli, cl
                   </h4>
                   {!clis && <p className="note">{t('Checking…', 'Sprawdzam…', 'Comprobando…')}</p>}
                   {clis?.map((c) => (
-                    <div className={updating[0] === c.tool ? 'row agent working' : 'row agent'} key={c.tool}>
+                    <div className={updating.includes(c.tool) && !waiting.includes(c.tool) ? 'row agent working' : 'row agent'} key={c.tool}>
                       <Avatar name={TITLES[c.tool]} color="" tool={c.tool} size={32} />
                       <div>
                         <b>{TITLES[c.tool]}</b>
-                        <small>{updating[0] === c.tool ? t('Updating… this can take a minute', 'Aktualizuję… to może potrwać minutę', 'Actualizando… puede tardar un minuto') : updating.includes(c.tool) ? t('Waiting in line', 'Czeka w kolejce', 'En cola') : c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
+                        <small>{waiting.includes(c.tool) ? t('Waiting in line', 'Czeka w kolejce', 'En cola') : updating.includes(c.tool) ? t('Updating… this can take a minute', 'Aktualizuję… to może potrwać minutę', 'Actualizando… puede tardar un minuto') : c.newer ? `${c.current} → ${c.newer}` : c.current}</small>
                         {failed[c.tool] && <em>{failed[c.tool]}</em>}
                       </div>
                       <div className="limits">
                         <Bars limits={usage.find((u) => u.tool === c.tool)?.limits ?? []} />
                       </div>
                       {!web && <LimitSwitch tool={c.tool} />}
-                      {updating[0] === c.tool ? (
+                      {updating.includes(c.tool) && !waiting.includes(c.tool) ? (
                         <span className="dots"><i /><i /><i /></span>
                       ) : c.newer ? (
                         <button className="act primary" disabled={updating.includes(c.tool) || working} onClick={() => updateAgent(c.tool)}>

@@ -737,6 +737,8 @@ pub struct Cli {
     pub(crate) current: String,
     /// `None`, gdy nie ma nowszej albo nie udało się sprawdzić
     newer: Option<String>,
+    /// zainstalowany przez npm, więc aktualizacja pisze do folderu wspólnego z innymi
+    npm: bool,
 }
 
 /// Pierwsze „1.2.3” w tekście: „codex-cli 0.172.0”, „v2.4.3”, „2.1.346 (Claude Code)”.
@@ -787,7 +789,9 @@ pub fn cli(tool: Tool) -> Option<Cli> {
     let path = program(tool);
     let from_app = ["WindowsApps", ".app/Contents"].iter().any(|part| path.to_string_lossy().contains(part)) || path.file_stem().is_some_and(|name| name == "opencode-cli");
     let newer = if from_app { None } else { latest_version(tool).filter(|latest| newer(latest, &current)) };
-    Some(Cli { tool, current, newer })
+    // poza Windows program na PATH bywa dowiązaniem do paczki npm
+    let npm = npm_update(tool).is_some() || path.canonicalize().unwrap_or(path).components().any(|part| part.as_os_str() == "node_modules");
+    Some(Cli { tool, current, newer, npm })
 }
 
 /// Instalacja z npm: OpenCode nie rozpoznaje jej w folderze nvm, a `qwen update` tylko wypisuje polecenie. Instalujemy więc

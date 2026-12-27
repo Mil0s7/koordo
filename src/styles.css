@@ -627,6 +627,10 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .update .go { padding: 6px 12px; border-radius: 8px; background: var(--strong); color: var(--chat); font-size: 13px; font-weight: 600; }
 .update .go:hover:not(:disabled) { background: var(--text); }
 .update .go:disabled { opacity: .45; }
+.toasts footer { padding: 10px 14px; border-top: 1px solid var(--hairline); }
+.toasts footer button { width: 100%; text-align: center; padding: 8px 12px; border-radius: 8px; background: var(--strong); color: var(--chat); font-size: 13px; font-weight: 600; }
+.toasts footer button:hover:not(:disabled) { background: var(--text); }
+.toasts footer button:disabled { opacity: .45; }
 .update .ok { font-size: 13px; font-weight: 600; color: var(--green); }
 /* pasek pracy pod wierszem: instalator nie mówi, ile zostało */
 .update.working { overflow: hidden; }

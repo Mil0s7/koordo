@@ -251,22 +251,24 @@ test('spending is grouped by local day and model', () => {
 
 test('updates wait for each other and survive a failure', async () => {
   const log: string[] = [];
-  let shown: string[] = [];
-  const queue = s.oneByOne<string, void>((keys) => (shown = keys));
+  let shown: string[][] = [];
+  const queue = s.oneByOne<string, void>((...lists) => (shown = lists));
   const job = (name: string, fail = false) => async () => {
     log.push(`+${name}`);
     await new Promise((done) => setTimeout(done, 5));
     log.push(`-${name}`);
     if (fail) throw new Error(name);
   };
-  const a = queue('a', job('a', true));
-  const b = queue('b', job('b'));
-  assert.equal(queue('b', job('b')), b);
-  assert.deepEqual(shown, ['a', 'b']);
+  const a = queue('a', job('a', true), true);
+  const b = queue('b', job('b'), true);
+  const own = queue('own', job('own'), false);
+  assert.equal(queue('b', job('b'), true), b);
+  assert.deepEqual(shown, [['a', 'b', 'own'], ['b']]);
   await assert.rejects(a);
-  await b;
-  assert.deepEqual(log, ['+a', '-a', '+b', '-b']);
-  assert.deepEqual(shown, []);
+  await Promise.all([b, own]);
+  assert.deepEqual(log.filter((x) => !x.endsWith('own')), ['+a', '-a', '+b', '-b']);
+  assert.ok(log.indexOf('+own') < log.indexOf('-a'), 'outside npm nothing waits');
+  assert.deepEqual(shown, [[], []]);
 });
 
 test('usage limits', () => {
