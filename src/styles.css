@@ -462,7 +462,9 @@ img.mark { object-fit: contain; }
 .menu .menu-choices button.on:hover { color: var(--blue) !important; }
 .menu-choices svg { width: 27px; height: 18px; fill: currentColor; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px; }
-.menu-scroll { max-height: min(420px, 60vh); overflow-y: auto; }
+.menu:has(> .menu-scroll) { display: flex; flex-direction: column; }
+.menu:has(> .menu-scroll) > :not(.menu-scroll) { flex: none; }
+.menu-scroll { min-height: 0; max-height: min(420px, 60vh); overflow-y: auto; }
 .menu-search { width: 100%; margin-bottom: 4px; padding: 6px 8px; background: var(--rail); border: 0; border-radius: 4px; outline: 0; }
 .check { box-sizing: border-box; position: relative; width: 16px; height: 16px; flex: none; border-radius: 4px; border: 2px solid #6b6c74; }
 .check.on { border-color: var(--blue); background: var(--blue); }

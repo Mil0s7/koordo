@@ -279,6 +279,8 @@ test('usage limits', () => {
   assert.deepEqual([d.tool, d.limits], ['agy', [{ minutes: 10080, pct: 75, resets: 3_600_000 }]]);
   assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
   assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
+  const api = JSON.stringify({ five_hour: { utilization: 1, resets_at: '1970-01-01T01:00:00+00:00' }, seven_day: { utilization: 7, resets_at: '1970-01-01T02:00:00+00:00' }, seven_day_opus: null });
+  assert.deepEqual(s.parseUsage([api, '', '', ''], 1000), [{ tool: 'claude', limits: [{ minutes: 300, pct: 1, resets: 3_600_000 }, { minutes: 10080, pct: 7, resets: 7_200_000 }] }]);
   assert.deepEqual(s.parseUsage(['', 'zepsute', '{"error":{}}', ''], 0), []);
   assert.deepEqual([s.windowName(10080), s.until(7_200_000, 0)], ['7d', '2 h 0 min']);
 });
