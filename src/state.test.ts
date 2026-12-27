@@ -281,6 +281,8 @@ test('usage limits', () => {
   assert.deepEqual([d.tool, d.limits], ['agy', [{ minutes: 10080, pct: 75, resets: 3_600_000 }]]);
   assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
   assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
+  const api = JSON.stringify({ five_hour: { utilization: 1, resets_at: '1970-01-01T01:00:00+00:00' }, seven_day: { utilization: 7, resets_at: '1970-01-01T02:00:00+00:00' }, seven_day_opus: null });
+  assert.deepEqual(s.parseUsage([api, '', '', ''], 1000), [{ tool: 'claude', limits: [{ minutes: 300, pct: 1, resets: 3_600_000 }, { minutes: 10080, pct: 7, resets: 7_200_000 }] }]);
   assert.deepEqual(s.parseUsage(['', 'zepsute', '{"error":{}}', ''], 0), []);
   assert.deepEqual([s.windowName(10080), s.until(7_200_000, 0)], ['7d', '2 h 0 min']);
 });
@@ -544,6 +546,12 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.deepEqual(stopped.queue.map((order) => order.to), ['Szef']);
   assert.match(stopped.posts.at(-1)!.text, /zatrzymuję/);
   assert.equal(stopped.posts.at(-1)?.review?.status, 'fail');
+  // „OK” od recenzenta, który niczego nie mógł odczytać, nie zalicza recenzji
+  const blind = progress(reviewing, 'OK\n[review logic skip] brak dostępu do pliku\n[review quality skip] brak dostępu');
+  const unseen = finish(blind, 'Rec', blind.chats.Rec.job!, blind.chats.Rec.said!);
+  assert.equal(unseen.queue.length, 0);
+  assert.equal(unseen.posts.findLast((p) => p.review)?.review?.status, 'skip');
+  assert.ok(unseen.posts.some((p) => /niczego nie zdołał sprawdzić/.test(p.text)));
   const advice = progress(reviewing, 'OK\n[review quality warn] a.ts:3 uprość');
   const accepted = finish(advice, 'Rec', advice.chats.Rec.job!, advice.chats.Rec.said!);
   assert.equal(accepted.posts.at(-1)?.review?.status, 'warn');
@@ -590,6 +598,27 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.equal(s.decide(repeated, 'deep', 0).queue[0].job?.light, false);
   assert.equal(s.checked({ ...again, ask: false }, 7, result(true), 0).queue[0].job?.light, true);
   assert.equal(s.stopAll(asked, 0).asking, undefined);
+
+  // kod, którego nikt nie uruchomił, nie scala się sam, nawet gdy recenzent powie OK
+  const unrun = s.checked(done, 7, { files: ['a.ts'], checks: [], note: 'brak paczek' }, 0);
+  assert.equal(unrun.queue[0].job?.unchecked, 5);
+  const waits = finish({ ...unrun, queue: [] }, 'Rec', unrun.queue[0].job!, 'OK\n- drobiazg');
+  assert.deepEqual([waits.merge, waits.ready, waits.unproven?.approved], [undefined, undefined, 'drobiazg']);
+  assert.match(waits.queue[0].text, /Sprawdź teraz/);
+  assert.ok(s.restore(s.newProject(config), s.remember({}, [waits]).p).unproven, 'zostaje po restarcie');
+  assert.equal(s.proveNow(waits, 9), waits, 'koordynator jeszcze odpowiada');
+  const proving = s.proveNow({ ...waits, queue: [] }, 9);
+  assert.deepEqual([proving.unproven, proving.checking?.since, proving.checking?.trusted], [undefined, 5, true]);
+  const proved = s.checked(proving, 9, result(true), 0);
+  assert.ok(proved.merge && proved.ready && !proved.unproven, 'bez drugiej recenzji');
+  assert.match(proved.queue[0].text, /drobiazg/);
+  const fails = s.checked(proving, 9, result(false), 0);
+  assert.deepEqual([fails.merge, fails.queue[0].to, fails.queue[0].job?.approved], [undefined, 'Koder', undefined]);
+  assert.ok(s.checked(proving, 9, { files: ['a.ts'], checks: [], note: 'brak Pythona' }, 0).unproven, 'nadal nie ma czym sprawdzić');
+  assert.ok(s.mergeNow({ ...waits, queue: [] }, 'koordo/x').merge, 'scalisz też mimo to');
+  // projekt, w którym nie ma czego uruchomić (np. sam HTML), idzie jak dotąd
+  const plain = s.checked(done, 7, { files: ['index.html'], checks: [] }, 0);
+  assert.ok(finish({ ...plain, queue: [] }, 'Rec', plain.queue[0].job!, 'OK').merge);
 
   const nothing = s.checked(done, 7, { files: [], checks: [] }, 0).queue[0];
   assert.deepEqual([nothing.to, nothing.report], ['Szef', true]);
@@ -1274,6 +1303,10 @@ test('OpenCode reports a tool only after it finished', () => {
 test('live OpenCode status replaces the guess', () => {
   assert.deepEqual(s.liveSteps('opencode', ['a'], 'Thinks: x'), { done: ['a'], now: 'Thinks: x' });
   assert.deepEqual(s.liveSteps('opencode', ['a', 'b'], ''), { done: ['a'], now: 'b' });
+  // odpowiedź zabrała kroki do swojej wiadomości, a agent jeszcze nie zgłosił końca
+  const answered = s.liveSteps('opencode', [], '');
+  assert.deepEqual(answered.done, []);
+  assert.equal(typeof answered.now, 'string');
 });
 
 test('a waiting merge holds the next programmer task', () => {
@@ -1479,4 +1512,33 @@ test('a message that needs a service waits for its card, then starts by itself',
   // po restarcie karty nie ma, więc wiadomość nie utyka
   const back = s.restore(base, { posts: [], sessions: {}, selected: 'Claude', queue: waiting.queue });
   assert.ok(back.paused && !back.queue[0].login);
+});
+
+test('provider form: conditions, hidden defaults and types', () => {
+  const form: s.Field[] = [
+    { key: 'type', type: 'string', required: true, options: [{ value: 'cloud', label: 'Cloud' }, { value: 'own', label: 'Own' }] },
+    { key: 'url', type: 'string', when: [{ key: 'type', op: 'eq', value: 'own' }] },
+    { key: 'server', type: 'string', hidden: true, default: 'https://x' },
+    { key: 'port', type: 'integer' },
+  ];
+  assert.deepEqual(s.shownFields(form, { type: 'cloud' }).map((f) => f.key), ['type', 'port']);
+  assert.deepEqual(s.formAnswer(form, { type: 'cloud', url: 'left over', port: '' }), { type: 'cloud', server: 'https://x' });
+  assert.deepEqual(s.formAnswer(form, { type: 'own', url: ' https://y ', port: '80' }), { type: 'own', url: 'https://y', server: 'https://x', port: 80 });
+  assert.equal(s.formAnswer([], {}), null);
+});
+
+test('an OpenCode agent whose model no connected provider offers is marked', () => {
+  const agent: s.Agent = { name: 'O', tool: 'opencode', model: 'opencode-go/flash', effort: '', role: '' };
+  const account = (id: string): s.Account => ({ loggedIn: true, models: [{ id, label: id, efforts: [] }] });
+  assert.equal(s.modelGone(agent, account('opencode/free')), true);
+  assert.equal(s.modelGone(agent, account('opencode-go/flash')), false);
+  assert.equal(s.modelGone({ ...agent, model: '' }, account('opencode/free')), false);
+  assert.equal(s.modelGone(agent, undefined), false);
+});
+
+test('thoughts are recognised in every language and other steps are not', () => {
+  assert.equal(s.thought('Myśli: 9(2) 8(3)'), '9(2) 8(3)');
+  assert.equal(s.thought('Thinks: a: b'), 'a: b');
+  assert.equal(s.thought('Myśli…'), undefined);
+  assert.equal(s.thought('Pisze: calc.rs'), undefined);
 });

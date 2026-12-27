@@ -85,7 +85,7 @@ export function Notices({ projects, open, finished }: { projects: Project[]; ope
       }
       if (now.waiting > before.waiting) {
         clearTimeout(timers.current.get(folder));
-        add(p, 'wait', p.asking ? 'general' : 'decisions');
+        add(p, 'wait', p.asking || p.unproven ? 'general' : 'decisions');
       } else if (before.busy && !now.busy && !now.waiting) {
         // chwila zwłoki: między jednym zleceniem a następnym zespół bywa przez moment bezczynny
         later(folder, 2000, () => {
@@ -135,7 +135,7 @@ export function Notices({ projects, open, finished }: { projects: Project[]; ope
           close={() => drop(folder)}
           open={() => {
             const p = projects.find((x) => x.config.folder === folder);
-            if (p) open(folder, kind === 'wait' && !p.asking ? 'decisions' : 'general');
+            if (p) open(folder, kind === 'wait' && !p.asking && !p.unproven ? 'decisions' : 'general');
             drop(folder);
           }}
         />

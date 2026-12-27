@@ -16,6 +16,7 @@ mod railway;
 mod sentry;
 mod resend;
 mod oauth;
+mod opencode;
 mod remove;
 mod update;
 mod mcp;
@@ -117,14 +118,18 @@ fn stop_verification(active: State<Verifications>, run: u64) {
 
 /// Sprawdzenia po pracy programisty: co zmienił od `since` (ms) i czy projekt nadal przechodzi.
 #[tauri::command(async)]
-fn verify(active: State<Verifications>, held: State<Held>, servers: State<Servers>, folder: PathBuf, run: u64, since: u64) -> check::Report {
+fn verify(active: State<Verifications>, held: State<Held>, servers: State<Servers>, folder: PathBuf, run: u64, since: u64, trusted: Option<bool>) -> check::Report {
     let cancelled = active.0.lock().unwrap().entry(run).or_default().clone();
+    let trusted = trusted == Some(true);
+    if trusted {
+        held.accept(&folder);
+    }
     let scripts = held.before(run, &folder);
     if let Some(old) = scripts.as_ref().filter(|old| **old != check::scripts(&folder)) {
         held.keep(&folder, old);
     }
     let running = servers.running(&folder);
-    let mut report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, &cancelled, || servers.stop(&folder));
+    let mut report = check::verify(&folder, std::time::UNIX_EPOCH + std::time::Duration::from_millis(since), scripts, trusted, &cancelled, || servers.stop(&folder));
     // projekt ma zostawać na najnowszych wersjach; robi to program, a nie agent, więc działa z każdym modelem
     let pending = if report.proven() { stack::pending(&folder) } else { Vec::new() };
     let stopped = || cancelled.load(Ordering::Relaxed);
@@ -282,7 +287,7 @@ fn missing_programs(folder: Option<PathBuf>) -> Vec<Value> {
 /// Polecenie, którym karta zainstaluje program; bez niego zostaje przycisk ze stroną.
 #[tauri::command]
 fn install_plan(program: String) -> Option<String> {
-    install::plan(&program).map(|plan| plan.join(" ").replace(install::GET, "get.sh"))
+    install::plan(&program).map(|plan| plan.join(" ").replace(install::GET, "get.sh").replace(install::GET_OPENCODE, "https://registry.npmjs.org/@opencode/cli"))
 }
 
 #[tauri::command(async)]
@@ -300,6 +305,42 @@ fn outdated_programs(folder: PathBuf) -> Vec<Value> {
 #[tauri::command(async)]
 fn agent_login(tool: Tool) -> Result<bool, String> {
     signin::run(tool)
+}
+
+/// Logowanie OpenCode w oknie (opencode.rs); poświadczenia zapisuje samo OpenCode.
+#[tauri::command(async)]
+fn opencode_providers() -> Result<Vec<Value>, String> {
+    opencode::providers()
+}
+
+#[tauri::command(async)]
+fn opencode_key(provider: String, key: String, form: Value) -> Result<(), String> {
+    opencode::key(&provider, &key, form)
+}
+
+#[tauri::command(async)]
+fn opencode_oauth(provider: String, method: String, form: Value) -> Result<Value, String> {
+    opencode::oauth(&provider, &method, form)
+}
+
+#[tauri::command(async)]
+fn opencode_oauth_code(provider: String, attempt: String, code: String) -> Result<(), String> {
+    opencode::code(&provider, &attempt, &code)
+}
+
+#[tauri::command(async)]
+fn opencode_oauth_wait(provider: String, attempt: String) -> Result<(), String> {
+    opencode::wait(&provider, &attempt)
+}
+
+#[tauri::command(async)]
+fn opencode_oauth_cancel(provider: String, attempt: String) -> Result<(), String> {
+    opencode::cancel(&provider, &attempt)
+}
+
+#[tauri::command(async)]
+fn opencode_close() {
+    opencode::close();
 }
 
 #[tauri::command(async)]
@@ -351,11 +392,22 @@ fn project_icon(folder: PathBuf) -> Option<(&'static str, Vec<u8>)> {
     Some((mime, std::fs::read(path).ok()?))
 }
 
+/// Projekt przygotowany pod Vercel, ale jeszcze niewdrożony: typowa strona nie ma `vercel.json`, a tylko `.vercel` w `.gitignore`
+/// albo paczkę Vercela. Szablony (np. Next.js) dopisują `.vercel` same, więc konfiguracja innego hostingu ma pierwszeństwo.
+fn for_vercel(folder: &Path) -> bool {
+    if ["netlify.toml", "railway.json", "railway.toml", "wrangler.toml", "wrangler.json", "wrangler.jsonc"].iter().any(|name| folder.join(name).is_file()) {
+        return false;
+    }
+    let ignored = std::fs::read_to_string(folder.join(".gitignore")).is_ok_and(|text| text.lines().any(|line| line.trim().trim_matches('/') == ".vercel"));
+    let package = check::package(folder);
+    ignored || ["dependencies", "devDependencies"].iter().any(|key| package[*key].as_object().is_some_and(|all| all.keys().any(|name| name.starts_with("@vercel/"))))
+}
+
 /// Czy projekt jest podpięty pod Vercel: nazwa z `.vercel/project.json`, a bez niej pusta. Tylko odczyt plików.
 #[tauri::command]
 fn vercel(folder: PathBuf) -> Option<String> {
     let link = std::fs::read_to_string(worktree::owner(&folder).join(".vercel/project.json")).ok();
-    if link.is_none() && !folder.join("vercel.json").is_file() {
+    if link.is_none() && !folder.join("vercel.json").is_file() && !for_vercel(&folder) {
         return None;
     }
     let v: serde_json::Value = link.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
@@ -1032,6 +1084,24 @@ mod tests {
     }
 
     #[test]
+    fn project_prepared_for_vercel() {
+        let dir = std::env::temp_dir().join(format!("koordo-vercel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write(".gitignore", "node_modules\n# .vercel\n");
+        assert!(!super::for_vercel(&dir));
+        write(".gitignore", "node_modules\r\n/.vercel/\r\n");
+        assert!(super::for_vercel(&dir));
+        write("netlify.toml", "");
+        assert!(!super::for_vercel(&dir), "wybrany inny hosting");
+        std::fs::remove_file(dir.join("netlify.toml")).unwrap();
+        write(".gitignore", "");
+        write("package.json", r#"{"dependencies":{"@vercel/analytics":"^1"}}"#);
+        assert!(super::for_vercel(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn server_request() {
         assert!(super::wants_server("ok\n```koordo\n{\"uruchom\": true}\n```"));
         assert!(!super::wants_server("\"uruchom\": true") && !super::wants_server("```koordo\n{\"zadania\":[]}\n```"));
@@ -1291,6 +1361,7 @@ fn send(
     } else {
         instructions
     };
+    let instructions = instructions + &engine::absent() + &server::hint(&folder);
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
     let project = folder.clone();
@@ -1315,7 +1386,7 @@ fn send(
         if matches!(&event, Event::Text(text) if wants_server(text)) {
             serve_unchanged(&accepted, &project, |folder| {
                 // brak skryptu widać w sekcji „Projekt” (nie ma tam wiersza), więc mówimy tylko o braku Node.js
-                if let Err(error) = handle.state::<Servers>().start(folder).map_err(|e| (!engine::npm()).then_some(e)) {
+                if let Err(error) = handle.state::<Servers>().start_for_agent(folder).map_err(|e| (!engine::npm()).then_some(e)) {
                     let _ = error.map(|error| handle.emit("server-failed", serde_json::json!({ "folder": folder, "error": error })));
                 }
             });
@@ -1493,6 +1564,13 @@ fn main() {
     // prawdziwe. Ta zmienna to wyłącza, a dziedziczą ją wszyscy uruchamiani stąd agenci i ich serwery MCP.
     // bezpieczne: to pierwsze linie programu, przed jakimkolwiek wątkiem
     unsafe { std::env::set_var(engine::NO_CWD, "1") };
+    // uruchomione przez `npm run` (dev.bat) dostaje ustawienia npm jako zmienne; `npm install` w projekcie użytkownika
+    // bierze je za opcje z wiersza poleceń i np. przy `allow-scripts` odmawia instalacji
+    if std::env::var_os("npm_execpath").is_some() {
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().to_lowercase().starts_with("npm_")) {
+            unsafe { std::env::remove_var(name) };
+        }
+    }
     if cfg!(not(windows)) {
         install::refresh_path();
     }
@@ -1528,7 +1606,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, cli_update, usage, spending, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, opencode_providers, opencode_key, opencode_oauth, opencode_oauth_code, opencode_oauth_wait, opencode_oauth_cancel, opencode_close, cli_update, usage, spending, mcp_servers, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -1561,6 +1639,7 @@ fn main() {
             // agenci nie mogą przeżyć zamknięcia okna
             if let tauri::RunEvent::Exit = event {
                 app.state::<Servers>().clear();
+                opencode::close();
                 if let Ok(mut running) = app.state::<Runs>().0.lock() {
                     running.clear();
                 }
