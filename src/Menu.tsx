@@ -79,18 +79,31 @@ function List({ items, close, custom, keep }: { items: Item[]; close: () => void
   );
 }
 
-/** Przesuwa menu, żeby nie wychodziło poza okno. */
+/** Przesuwa menu, żeby nie wychodziło poza okno. Lista przy polu staje po stronie, gdzie jest więcej miejsca, i w razie potrzeby się skraca. */
 function useInside(ref: React.RefObject<HTMLDivElement | null>, above?: number) {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     element.style.translate = '';
+    element.style.maxHeight = '';
     // na telefonie podmenu jest w środku menu, więc nie ma czego przesuwać
     if (getComputedStyle(element).position === 'static') return;
-    const box = element.getBoundingClientRect();
+    // animacja otwierania zaczyna kilka pikseli niżej, a liczy się miejsce docelowe
+    const shift = new DOMMatrix(getComputedStyle(element).transform).m42;
+    const measure = () => {
+      const { top, bottom, right, height } = element.getBoundingClientRect();
+      return { top: top - shift, bottom: bottom - shift, right, height };
+    };
+    let box = measure();
+    const below = window.innerHeight - 8 - box.top;
+    const up = above !== undefined && box.height > below && above - 12 > below;
+    // skracać można tylko listę z przewijaniem; zwykłe menu ucięłoby podmenu
+    if (above !== undefined && element.querySelector(':scope > .menu-scroll')) {
+      element.style.maxHeight = `${up ? above - 12 : below}px`;
+      box = measure();
+    }
     const dx = Math.min(0, window.innerWidth - 8 - box.right);
-    const over = window.innerHeight - 8 - box.bottom;
-    const dy = over >= 0 ? 0 : above === undefined ? over : above - 4 - box.bottom;
+    const dy = Math.max(8 - box.top, up ? above - 4 - box.bottom : Math.min(0, window.innerHeight - 8 - box.bottom));
     element.style.translate = `${dx}px ${dy}px`;
   });
 }

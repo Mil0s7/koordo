@@ -1,7 +1,7 @@
 //! Instalacja programów z karty „Programy do zainstalowania” menedżerem pakietów systemu:
 //! winget na Windowsie, Homebrew na macOS, apt, dnf albo pacman na Linuksie.
 //! GitHub CLI, GitLab CLI i Node bez Homebrew albo na Linuksie pobiera get.sh: oficjalna paczka do folderu użytkownika.
-//! Agentów instalują ich oficjalne skrypty; OpenCode na Windowsie takiego nie ma, więc zostaje strona programu.
+//! Agentów instalują ich oficjalne skrypty; OpenCode na Windowsie takiego nie ma, więc get-opencode.ps1 bierze jego oficjalną paczkę z npm (bez Node).
 
 use crate::engine::{hidden, tr};
 use std::path::{Path, PathBuf};
@@ -51,6 +51,9 @@ fn agent_script(program: &str, windows: bool) -> Option<&'static str> {
 /// Pobiera oficjalną paczkę; argumenty to program i adres jego wydań.
 pub const GET: &str = include_str!("get.sh");
 
+/// OpenCode dla Windowsa do `~/.opencode/bin`, czyli tam, gdzie kładzie go oficjalny skrypt na innych systemach.
+pub const GET_OPENCODE: &str = include_str!("get-opencode.ps1");
+
 fn package(program: &str) -> Option<Vec<String>> {
     let url = match program {
         "gh" => "https://github.com/cli/cli/releases/latest",
@@ -71,6 +74,9 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             words(&["bash", "-c", &format!("set -o pipefail; export CODEX_NON_INTERACTIVE=1; curl -fsSL '{url}' | bash")])
         });
     }
+    if program == "opencode" {
+        return Some(words(&["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", GET_OPENCODE]));
+    }
     match os {
         "windows" => {
             tool?;
@@ -80,6 +86,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "glab" => "GLab.GLab",
                 "node" => "OpenJS.NodeJS.LTS",
                 "python" => "Python.Python.3.14",
+                "rust" => "Rustlang.Rustup",
                 _ => return None,
             };
             // --no-upgrade: kliknięcie niczego nie aktualizuje, gdy program już jest, tylko nie było go na PATH
@@ -91,7 +98,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             Some(args)
         }
         "macos" => {
-            if !matches!(program, "git" | "gh" | "glab" | "node" | "python") {
+            if !matches!(program, "git" | "gh" | "glab" | "node" | "python" | "rust") {
                 return None;
             }
             let Some(brew) = tool else { return package(program) };
@@ -339,10 +346,10 @@ mod tests {
         assert_eq!(command("glab", "linux", None, Some("apt-get")).unwrap()[3], "glab");
         assert!(command("node", "linux", None, None).is_some() && command("gh", "windows", None, None).is_none());
         assert_eq!(command("node", "linux", None, Some("apt-get")).unwrap()[3], "apt-get update && apt-get install -y nodejs npm");
-        // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie zostaje przy stronie
+        // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie własną paczką
         assert!(command("agy", "windows", None, None).unwrap()[5].contains("antigravity.google/cli/install.ps1"));
         assert!(command("claude", "macos", None, None).unwrap()[2].contains("https://claude.ai/install.sh"));
-        assert!(command("opencode", "linux", None, None).is_some() && command("opencode", "windows", Some(brew), None).is_none());
+        assert!(command("opencode", "linux", None, None).is_some() && command("opencode", "windows", None, None).unwrap()[5].contains("@opencode/cli-windows-"));
         // bez menedżera pakietów zostaje strona programu
         assert!(command("git", "windows", None, None).is_none() && command("git", "linux", None, None).is_none());
     }

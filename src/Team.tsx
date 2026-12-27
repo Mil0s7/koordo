@@ -16,6 +16,9 @@ import { web } from './web.ts';
 export type RoleDraft = { original?: string; name: string; instructions: string };
 
 // lokalne serwery się nie logują; wybrać można zawsze, a gdy serwer nie działa, powie o tym błąd przy starcie
+/** Treść myśli nie mieści się w wierszu agenta, więc jest tam samo „Myśli…”. */
+const nowDoing = (step: string) => (s.thought(step) === undefined ? s.stepLabel(step) : t('Thinking…', 'Myśli…', 'Pensando…'));
+
 const local = (tool: s.Tool) => tool === 'ollama' || tool === 'llamacpp';
 
 /** Niezainstalowanego też można wybrać: wtedy na czacie pojawia się karta z przyciskiem „Zainstaluj”. */
@@ -112,6 +115,8 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
     return [
       { label: t('Send a message', 'Wyślij wiadomość', 'Enviar un mensaje'), onClick: () => select(agent.name) },
       ...(!web && s.signedOut(agent.tool, account) ? [{ label: t('Sign in', 'Zaloguj się', 'Iniciar sesión'), onClick: () => void window.dispatchEvent(new CustomEvent('agent-login', { detail: agent.tool })) }] : []),
+      // darmowe modele działają bez konta, więc OpenCode nigdy nie wygląda na wylogowane; zalogować się można zawsze
+      ...(!web && agent.tool === 'opencode' && account?.loggedIn ? [{ label: t('Sign in (account or provider)', 'Zaloguj się (konto lub dostawca)', 'Iniciar sesión (cuenta o proveedor)'), onClick: () => void window.dispatchEvent(new CustomEvent('agent-login', { detail: agent.tool })) }] : []),
       ...askItems(agent.role, project),
       'sep',
       {
@@ -202,11 +207,13 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
     const about = working
-      ? s.stepLabel(s.liveSteps(s.engineOf(agent), chat.steps, chat.live).now)
+      ? nowDoing(s.liveSteps(s.engineOf(agent), chat.steps, chat.live).now)
       : account && !account.loggedIn
         ? unavailable(agent.tool, account).replace(/^ \(|\)$/g, '')
         : !account
           ? '' // modele jeszcze się ładują; surowa nazwa migałaby, zanim dojdzie ładna
+          : s.modelGone(agent, account)
+            ? t('sign in to use this model', 'zaloguj się, by użyć modelu', 'inicia sesión para usarlo')
           : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny', 'modelo predeterminado'), agent.effort].filter(Boolean).join(' · ');
     return (
       <button
@@ -218,7 +225,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
       >
         <span className="badge">
           <Avatar name={agent.name} color={color} tool={agent.tool} size={32} />
-          <i className={working ? 'dot busy' : account?.loggedIn ? 'dot on' : 'dot'} />
+          <i className={working ? 'dot busy' : account?.loggedIn && !s.modelGone(agent, account) ? 'dot on' : 'dot'} />
         </span>
         <span className="who">
           <b style={{ color }}>{agent.name}</b>
@@ -380,17 +387,19 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         </button>
       </h3>
       {server && (
-        <div className="mcp repo" title={server.error ?? `npm run ${server.script}`}>
+        <div className="mcp repo" title={server.error ?? server.script}>
           <span className="service">
             <Face folder={config.folder} fallback={<i className={server.running ? 'dot on' : 'dot'} />} />
           </span>
           <span className="who">
-            <b>{t('Site', 'Strona', 'Sitio')}</b>
+            <b>{server.kind === 'site' ? t('Site', 'Strona', 'Sitio') : t('App', 'Aplikacja', 'Aplicación')}</b>
             <small>
-              {server.url ? (
+              {server.ready ? (
                 t('running', 'działa', 'en marcha')
               ) : server.installing ? (
                 t('installing…', 'instaluje paczki…', 'instalando…')
+              ) : server.running && server.kind === 'app' ? (
+                t('compiling…', 'kompiluje…', 'compilando…')
               ) : server.running ? (
                 t('starting…', 'startuje…', 'arrancando…')
               ) : server.error ? (
@@ -404,7 +413,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
           <button
             className={server.running ? 'run stop' : 'run'}
             title={server.running ? t('Stop', 'Zatrzymaj', 'Parar') : t('Run', 'Uruchom', 'Ejecutar')}
-            aria-label={server.running ? t('Stop the site', 'Zatrzymaj stronę', 'Parar el sitio') : t('Run the site', 'Uruchom stronę', 'Arrancar el sitio')}
+            aria-label={server.running ? `${t('Stop', 'Zatrzymaj', 'Parar')}: ${server.script}` : `${t('Run', 'Uruchom', 'Ejecutar')}: ${server.script}`}
             onClick={() => toggleServer(server.running)}
           >
             <svg viewBox="0 0 16 16">

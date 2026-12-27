@@ -67,14 +67,22 @@ fn terminal(tool: Tool) -> Result<bool, String> {
         let done = hidden("cmd").args(["/c", "start", "", "/wait"]).args(&words).current_dir(std::env::temp_dir()).status().map_err(|e| e.to_string())?;
         return Ok(done.success());
     }
-    let line = words.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect::<Vec<_>>().join(" ");
+    window(&words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ")).map(|()| false)
+}
+
+pub fn quoted(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+/// Polecenie w nowym oknie terminala na Macu i Linuksie.
+pub fn window(line: &str) -> Result<(), String> {
     if cfg!(target_os = "macos") {
         let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell", line.replace('\\', r"\\").replace('"', "\\\""));
-        return start(Command::new("osascript").args(["-e", &script])).map(|_| false);
+        return start(Command::new("osascript").args(["-e", &script])).map(drop);
     }
     for (name, flag) in [("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")] {
-        if start(Command::new(name).args([flag, "sh", "-c", &line])).is_ok() {
-            return Ok(false);
+        if start(Command::new(name).args([flag, "sh", "-c", line])).is_ok() {
+            return Ok(());
         }
     }
     Err(format!("{} {line}", tr("I found no terminal to open. Run this in yours:", "Nie znalazłem terminala do otwarcia. Uruchom w swoim:", "No encontré un terminal que abrir. Ejecuta esto en el tuyo:")))

@@ -29,9 +29,9 @@ export const Bars = ({ limits }: { limits: Limit[] }) =>
     </div>
   ));
 
-/** Świeże limity: co pół minuty i zaraz po zmianie `running`. */
+/** Świeże limity: co pół minuty i zaraz po zmianie `running`. Przed pierwszą odpowiedzią `undefined`. */
 export function useUsage(running: number) {
-  const [usage, setUsage] = useState<Data[]>([]);
+  const [usage, setUsage] = useState<Data[]>();
 
   // co pół minuty i zaraz po tym, jak któryś agent skończy
   useEffect(() => {
@@ -47,6 +47,13 @@ export function useUsage(running: number) {
 const WITH_LIMITS: Tool[] = ['claude', 'codex', 'opencode', 'agy'];
 const HIDDEN = 'koordo.hiddenLimits';
 const hidden = (): string[] => (localStorage.getItem(HIDDEN) ?? '').split(',').filter(Boolean);
+
+/** Limity agenta w ustawieniach; gdy powinny być, a ich nie ma, mówi to wprost. */
+export function AgentLimits({ tool, usage }: { tool: Tool; usage?: Data[] }) {
+  const limits = usage?.find((u) => u.tool === tool)?.limits;
+  if (limits) return <Bars limits={limits} />;
+  return usage && WITH_LIMITS.includes(tool) ? <small>{t('No limit data', 'Brak danych o limitach', 'Sin datos de límites')}</small> : null;
+}
 
 /** Ukryte pierścienie, te same w pasku i w ustawieniach. */
 function useHidden() {
@@ -78,7 +85,7 @@ export function LimitSwitch({ tool }: { tool: Tool }) {
 /** Limity w lewym dolnym rogu: pierścień pokazuje najpełniejsze okno, najechanie wszystkie. */
 export function Usage({ running }: { running: number }) {
   const off = useHidden();
-  const usage = useUsage(running).filter((u) => !off.includes(u.tool));
+  const usage = (useUsage(running) ?? []).filter((u) => !off.includes(u.tool));
 
   return (
     <div className="usage">

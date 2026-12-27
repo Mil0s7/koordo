@@ -64,10 +64,11 @@
 - Code blocks in the chat have a copy button.
 - Paste or drop images into the chat.
 - **Usage and cost** in Settings: tokens per day and per model for the last 30 days, and what they would cost at public API prices. It is counted on your computer from the logs Claude Code, Codex, OpenCode and Qwen Code keep there; only the price list is downloaded, from models.dev.
-- Shows the project's MCP servers, skills, and usage limits: Claude and Codex when that data is on your computer, OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, Firebase in Firebase projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
+- Shows the project's MCP servers, skills, and usage limits: Codex from its logs on your computer, Claude by asking Anthropic with your Claude Code sign-in (Windows and Linux; the token is sent only to api.anthropic.com), OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, Firebase in Firebase projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
 - English, Polish and Spanish interface, with dark, plum and light themes.
 - Tells you when a new version is out. One click installs it and restarts the app; the Linux `.deb` asks for your password first.
 - Tells you when an agent CLI has an update and runs it for you.
+- **Settings → Agents** installs any supported agent and signs you in to it. Each agent runs its own sign-in and keeps its keys in its own files; Koordo does not store them. Qwen Code finishes its sign-in in a terminal window.
 
 ## Shared project memory
 
@@ -126,7 +127,7 @@ The default team uses all three tools. If you only have one, right-click an agen
 - Agents **read and change files** in your project folder and **run commands**.
 - **Antigravity runs with `--dangerously-skip-permissions`**: it executes any command without asking and is not sandboxed. Koordo has no window where it could ask you. Roles without write access run it in plan mode with its file-writing tool blocked, because its subagents do not follow plan mode; a shell command run by such a subagent is not blocked.
 - **Cursor runs with `--force`** for the same reason: it executes commands without asking. Roles without write access, such as the Reviewer, run it in its read-only plan mode instead.
-- The automatic checks **run code the agents wrote, with your user permissions**. If an agent edits the scripts in `package.json`, Koordo does not run them.
+- The automatic checks **run code the agents wrote, with your user permissions**. If an agent writes scripts in `package.json` other than plain framework commands, Koordo runs them only after you click **Check now**. Work whose code was not checked is never merged by itself.
 - Use it on projects under version control, so you can undo anything.
 
 ## Development

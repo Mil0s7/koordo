@@ -1,8 +1,9 @@
 // Ustawienia programu: język i aktualizacja z GitHuba.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
+import { Agents } from './Agents.tsx';
 import { Avatar } from './Chat.tsx';
-import { Bars, LimitSwitch, useUsage } from './Usage.tsx';
+import { AgentLimits, LimitSwitch, useUsage } from './Usage.tsx';
 import { Pick, Spending } from './Spending.tsx';
 import { LANGS, lang, switchLang, t, type Lang } from './i18n.ts';
 import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, type Tone } from './alerts.ts';
@@ -10,7 +11,7 @@ import { setTheme, theme, type Theme } from './theme.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
 import { act, web } from './web.ts';
-import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Cli, type HourFormat, type Tool } from './state.ts';
+import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Accounts, type Cli, type HourFormat, type Tool } from './state.ts';
 import { updateAllLabel } from './Tech.tsx';
 
 type Update = { current: string; news: string[] };
@@ -370,7 +371,7 @@ export function UpdateToasts({ busy, clis, updating, waiting, updateCli }: { bus
 }
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ start, busy, clis, checkClis, updating, waiting, updateCli, close }: { start: 'account' | 'general'; busy: boolean; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
+export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis, updating, waiting, updateCli, close }: { start: 'account' | 'general' | 'opencode'; busy: boolean; accounts: Accounts; recheckAgent: (tool: Tool) => Promise<unknown>; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
@@ -394,7 +395,7 @@ export function Settings({ start, busy, clis, checkClis, updating, waiting, upda
       .then(() => setDone((list) => [...list, tool]))
       .catch((error) => setFailed((all) => ({ ...all, [tool]: String(error) })));
   };
-  const [page, setPage] = useState<'account' | 'general' | 'theme' | 'alerts' | 'spending' | 'updates'>(web ? 'general' : start);
+  const [page, setPage] = useState<'account' | 'general' | 'agents' | 'theme' | 'alerts' | 'spending' | 'updates'>(web ? 'general' : start === 'opencode' ? 'agents' : start);
   const { email } = remote.useRemote();
 
   const run = (message: string, action: () => Promise<void>) => {
@@ -422,6 +423,7 @@ export function Settings({ start, busy, clis, checkClis, updating, waiting, upda
   const pages = [
     ['account', t('Account', 'Konto', 'Cuenta'), <><circle cx="12" cy="8" r="4" /><path d="M4 21c.7-4.4 4-6.5 8-6.5s7.3 2.1 8 6.5" /></>],
     ['general', t('Language & time', 'Język i czas', 'Idioma y hora'), <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>],
+    ['agents', t('Agents', 'Agenci', 'Agentes'), <><rect x="5" y="8" width="14" height="11" rx="3" /><path d="M12 8V4M9 13v1m6-1v1" /></>],
     ['theme', t('Appearance', 'Wygląd', 'Apariencia'), <><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" /></>],
     ['alerts', t('Notifications', 'Powiadomienia', 'Notificaciones'), <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4" />],
     ['spending', t('Usage and cost', 'Zużycie i koszt', 'Uso y coste'), <path d="M4 20h16M7 16v-5m5 5V5m5 11V9" />],
@@ -439,7 +441,7 @@ export function Settings({ start, busy, clis, checkClis, updating, waiting, upda
             </span>
           </button>}
           <h3>{t('Settings', 'Ustawienia', 'Ajustes')}</h3>
-          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'spending')).map(([id, label, icon]) => (
+          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'agents' && id !== 'spending')).map(([id, label, icon]) => (
             <button key={id} className={id === page ? 'on' : ''} onClick={() => setPage(id)}>
               <svg viewBox="0 0 24 24">{icon}</svg>
               {label}
@@ -499,6 +501,7 @@ export function Settings({ start, busy, clis, checkClis, updating, waiting, upda
                 </div>
                 </>
               )}
+              {page === 'agents' && <Agents accounts={accounts} clis={clis} recheck={recheckAgent} open={start === 'opencode' ? 'opencode' : undefined} />}
               {page === 'theme' && <Appearance />}
               {page === 'alerts' && <Alerts />}
               {page === 'spending' && <Spending />}
@@ -550,7 +553,7 @@ export function Settings({ start, busy, clis, checkClis, updating, waiting, upda
                         {failed[c.tool] && <em>{failed[c.tool]}</em>}
                       </div>
                       <div className="limits">
-                        <Bars limits={usage.find((u) => u.tool === c.tool)?.limits ?? []} />
+                        <AgentLimits tool={c.tool} usage={usage} />
                       </div>
                       {!web && <LimitSwitch tool={c.tool} />}
                       {updating.includes(c.tool) && !waiting.includes(c.tool) ? (

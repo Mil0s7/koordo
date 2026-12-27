@@ -103,7 +103,7 @@ export function App() {
   const [servers, setServers] = useState<s.Server[]>([]);
   const [role, setRole] = useState<RoleDraft | 'workflow'>();
   // otwarte ustawienia i strona, na której się zaczynają
-  const [settings, setSettings] = useState<false | 'account' | 'general'>(false);
+  const [settings, setSettings] = useState<false | 'account' | 'general' | 'opencode'>(false);
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
   const [phone, setPhone] = useState<number>();
   // dostęp z telefonu w tej samej sieci: adres i kod QR, gdy włączony
@@ -314,11 +314,15 @@ export function App() {
     // Ollamę i llama-server uruchamia się obok działającego Koordo, a logowanie odbywa się w terminalu lub przeglądarce
     const local = () => {
       const known = JSON.parse(localStorage.getItem('accounts') ?? '{}') as s.Accounts;
-      s.TOOLS.filter((tool) => tool === 'ollama' || tool === 'llamacpp' || !known[tool]?.loggedIn).forEach(check);
+      // lista modeli OpenCode pobrana bez internetu nie ma modeli z konta, więc pytamy o nią jeszcze raz
+      const partial = (tool: s.Tool) => !!latest.current?.projects.some((p) => p.config.agents.some((a) => a.tool === tool && s.modelGone(a, known[tool])));
+      s.TOOLS.filter((tool) => tool === 'ollama' || tool === 'llamacpp' || !known[tool]?.loggedIn || partial(tool)).forEach(check);
     };
     window.addEventListener('focus', local);
+    window.addEventListener('online', local);
     return () => {
       window.removeEventListener('focus', local);
+      window.removeEventListener('online', local);
       void unlisten.then((stop) => stop());
     };
   }, []);
@@ -337,6 +341,16 @@ export function App() {
     check();
     const timer = setInterval(check, 3_600_000);
     return () => clearInterval(timer);
+  }, [checkClis]);
+  // po instalacji albo logowaniu na stronie „Agenci”
+  const recheckAgent = useCallback(async (tool: s.Tool) => {
+    const account = await invoke<s.Account>('account', { tool });
+    setAccounts((a) => {
+      const next = { ...a, [tool]: account };
+      localStorage.setItem('accounts', JSON.stringify(next));
+      return next;
+    });
+    await checkClis();
   }, [checkClis]);
   const installing = useRef<Partial<Record<s.Tool, s.CliUpdate>>>({});
   // wszystkie trwające aktualizacje i te z nich, które czekają na wspólny folder npm
@@ -367,7 +381,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.unproven, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -505,6 +519,8 @@ export function App() {
     // logowanie kończy się w przeglądarce albo w terminalu, a wynik widać po ponownym sprawdzeniu konta
     const login = (e: Event) => {
       const tool = (e as CustomEvent<s.Tool>).detail;
+      // OpenCode pyta o dostawcę, a wybiera się go w ustawieniach
+      if (tool === 'opencode') return setSettings('opencode');
       const say = (color: string, text: string) => setState((st) => st && { ...st, projects: st.projects.map((p, i) => (i === st.current ? s.say(p, 'koordo', color, text, Date.now()) : p)) });
       say(s.MUTED, t(`Finish signing in to ${s.TITLES[tool]} in the window that opens.`, `Dokończ logowanie do ${s.TITLES[tool]} w oknie, które się otworzy.`, `Termina de iniciar sesión en ${s.TITLES[tool]} en la ventana que se abre.`));
       void invoke<boolean>('agent_login', { tool })
@@ -542,10 +558,13 @@ export function App() {
       const { folder, branch } = (e as CustomEvent<{ folder: string; branch: string }>).detail;
       update(folder, (p) => s.mergeNow(p, branch));
     };
+    const prove = (e: Event) => update((e as CustomEvent<string>).detail, (p) => s.proveNow(p, Date.now()));
+    window.addEventListener('prove', prove);
     window.addEventListener('task-merge', merge);
     window.addEventListener('review', choose);
     window.addEventListener('review-mode', mode);
     return () => {
+      window.removeEventListener('prove', prove);
       window.removeEventListener('task-merge', merge);
       window.removeEventListener('review', choose);
       window.removeEventListener('review-mode', mode);
@@ -781,7 +800,7 @@ export function App() {
       const check = p.checking;
       if (p.paused || !check || verifying.current.has(check.run)) continue;
       verifying.current.add(check.run);
-      invoke<s.Verified>('verify', { folder, run: check.run, since: check.since })
+      invoke<s.Verified>('verify', { folder, run: check.run, since: check.since, trusted: check.trusted })
         .catch((error) => ({ files: ['?'], checks: [], note: String(error) }))
         .then((result) => {
           verifying.current.delete(check.run);
@@ -1331,7 +1350,7 @@ export function App() {
         <aside className="team" />
         {menu && <Menu menu={menu} close={closeMenu} />}
         {addWindow}
-        {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />}
+        {settings && <Settings start={settings} busy={false} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
     );
   }
@@ -1523,7 +1542,7 @@ export function App() {
       {menu && <Menu menu={menu} close={closeMenu} />}
       {addWindow}
       {settings && (
-        <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
+        <Settings start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} openCard={(kind) => card(folder, kind, true)} />}
     </div>
