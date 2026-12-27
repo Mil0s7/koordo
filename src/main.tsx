@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { Card } from './Notices.tsx';
 import './styles.css';
+import './graphite.css';
 import { applyTheme } from './theme.ts';
 
 applyTheme();
