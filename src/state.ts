@@ -6,7 +6,7 @@ import { instructions, readProgress, topics, type Findings, type ReviewReport } 
 
 export type Tool = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'cursor' | 'ollama' | 'llamacpp';
 /** Zainstalowany program agenta; `newer` to wersja do pobrania. */
-export type Cli = { tool: Tool; current: string; newer: string | null };
+export type Cli = { tool: Tool; current: string; newer: string | null; npm: boolean };
 export type CliUpdate = { tool: Tool; finished: Promise<void> };
 
 export async function startAfterUpdate(update: CliUpdate | undefined, tool: Tool, stillWanted: () => boolean, start: () => Promise<void>) {
@@ -338,19 +338,32 @@ export function spendingDays(rows: SpendingRow[], now: number, length = 30): Spe
   });
 }
 
-/** Zadania jedno po drugim, bo dwie instalacje naraz mogą popsuć wspólny folder npm. Ten sam klucz drugi raz nie wchodzi; błąd nie zatrzymuje reszty. */
-export function oneByOne<K, T>(changed: (keys: K[]) => void) {
+/**
+ * Zadania `shared` idą jedno po drugim, bo dwie instalacje naraz mogą popsuć wspólny folder npm; pozostałe ruszają od razu.
+ * Ten sam klucz drugi raz nie wchodzi; błąd nie zatrzymuje reszty. `changed` dostaje wszystkie klucze i te, które jeszcze czekają.
+ */
+export function oneByOne<K, T>(changed: (keys: K[], waiting: K[]) => void) {
   const going = new Map<K, Promise<T>>();
-  return (key: K, run: () => Promise<T>): Promise<T> => {
+  const waiting = new Set<K>();
+  let last: Promise<T> | undefined;
+  const tell = () => changed([...going.keys()], [...waiting]);
+  return (key: K, run: () => Promise<T>, shared: boolean): Promise<T> => {
     const same = going.get(key);
     if (same) return same;
-    const before = [...going.values()].at(-1);
-    const next = (before ? before.then(() => {}, () => {}) : Promise.resolve()).then(run).finally(() => {
+    const before = shared ? last : undefined;
+    if (before) waiting.add(key);
+    const start = () => {
+      if (waiting.delete(key)) tell();
+      return run();
+    };
+    const next = (before ? before.then(() => {}, () => {}) : Promise.resolve()).then(start).finally(() => {
       going.delete(key);
-      changed([...going.keys()]);
+      if (last === next) last = undefined;
+      tell();
     });
+    if (shared) last = next;
     going.set(key, next);
-    changed([...going.keys()]);
+    tell();
     return next;
   };
 }

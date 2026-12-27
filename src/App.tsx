@@ -338,10 +338,11 @@ export function App() {
     const timer = setInterval(check, 3_600_000);
     return () => clearInterval(timer);
   }, [checkClis]);
-  const installing = useRef<s.CliUpdate | undefined>(undefined);
-  // pierwszy się instaluje, reszta czeka w kolejce
+  const installing = useRef<Partial<Record<s.Tool, s.CliUpdate>>>({});
+  // wszystkie trwające aktualizacje i te z nich, które czekają na wspólny folder npm
   const [updating, setUpdating] = useState<s.Tool[]>([]);
-  const [install] = useState(() => s.oneByOne<s.Tool, void>(setUpdating));
+  const [waiting, setWaiting] = useState<s.Tool[]>([]);
+  const [install] = useState(() => s.oneByOne<s.Tool, void>((all, queued) => (setUpdating(all), setWaiting(queued))));
   const pendingStarts = useRef(new Set<number>());
   const updateCli = (tool: s.Tool) =>
     install(tool, () => {
@@ -351,10 +352,10 @@ export function App() {
         setClis((list) => list?.map((c) => (c.tool === tool ? done : c)));
         // nowsza wersja może mieć nowe modele
         invoke<s.Account>('account', { tool }).then((account) => setAccounts((a) => ({ ...a, [tool]: account })));
-      }).finally(() => (installing.current = undefined));
-      installing.current = { tool, finished };
+      }).finally(() => delete installing.current[tool]);
+      installing.current[tool] = { tool, finished };
       return finished;
-    });
+    }, clis?.find((c) => c.tool === tool)?.npm ?? true);
 
   // zapis ustawień po każdej zmianie i zatrzymanie agentów, którzy zniknęli ze stanu
   useEffect(() => {
@@ -443,7 +444,7 @@ export function App() {
       return { ...next, ready: work ? undefined : next.ready, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
     });
     const args = s.sendArgs(p, agent, text, { run, session, job, order, images, reply });
-    if (installing.current?.tool === agent.tool) pendingStarts.current.add(run);
+    if (installing.current[agent.tool]) pendingStarts.current.add(run);
     // zadanie programisty dostaje własny branch, zanim agent dotknie plików; poprawki i recenzja zostają na nim
     const branch = async () => {
       if (p.memory?.enabled) {
@@ -455,7 +456,7 @@ export function App() {
       const note = await invoke<string | null>('task_start', { folder, task: text }).catch((error) => String(error));
       if (note) update(folder, (now) => s.say(now, 'koordo', s.YELLOW, note, Date.now()));
     };
-    s.startAfterUpdate(installing.current, agent.tool, () => pendingStarts.current.delete(run), () => branch().then(() => invoke<void>('send', args))).catch((error) => {
+    s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.delete(run), () => branch().then(() => invoke<void>('send', args))).catch((error) => {
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
     });
@@ -1291,7 +1292,7 @@ export function App() {
           update(folder, (p) => ({ ...p, channel }));
         }}
       />
-      <UpdateToasts busy={agentsBusy} clis={clis} updating={updating} updateCli={updateCli} />
+      <UpdateToasts busy={agentsBusy} clis={clis} updating={updating} waiting={waiting} updateCli={updateCli} />
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}
@@ -1330,7 +1331,7 @@ export function App() {
         <aside className="team" />
         {menu && <Menu menu={menu} close={closeMenu} />}
         {addWindow}
-        {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />}
+        {settings && <Settings start={settings} busy={false} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />}
       </div>
     );
   }
@@ -1522,7 +1523,7 @@ export function App() {
       {menu && <Menu menu={menu} close={closeMenu} />}
       {addWindow}
       {settings && (
-        <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} updateCli={updateCli} close={() => setSettings(false)} />
+        <Settings start={settings} busy={agentsBusy} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} openCard={(kind) => card(folder, kind, true)} />}
     </div>
