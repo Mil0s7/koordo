@@ -1450,6 +1450,7 @@ fn set_theme(app: tauri::AppHandle, theme: String) {
     #[cfg(windows)]
     paint_title_bar(&main, match theme.as_str() {
         "light" => [0xeb, 0xed, 0xf1],
+        "graphite" => [0x08, 0x09, 0x0a],
         "plum" => [0x1a, 0x0e, 0x1e],
         _ => [0x22, 0x23, 0x27],
     });
