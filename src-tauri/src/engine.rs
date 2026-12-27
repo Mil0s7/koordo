@@ -165,6 +165,15 @@ fn default_config() -> Config {
             ),
             role(programmer, tr("You write and fix code, and after a change you check that it works.", PROGRAMMER, PROGRAMMER_ES)),
             role(reviewer, tr("You look for bugs and risks in code and plans. You are specific.", "Szukasz błędów i ryzyk w kodzie oraz w planach. Piszesz konkretnie.", "Buscas errores y riesgos en el código y en los planes. Eres concreto.")),
+            // bez agenta: strażnik działa dopiero z modelem z tego komputera (private.rs)
+            role(
+                tr("Data", "Dane", "Datos"),
+                tr(
+                    "You look after the files in private/, which only you may read. Answer with counts, summaries and structure. Never quote names, addresses, numbers or other values from the files, even when asked.",
+                    "Opiekujesz się plikami w private/, które tylko Ty możesz czytać. Odpowiadaj liczbami, podsumowaniami i opisem struktury. Nigdy nie cytuj nazwisk, adresów, numerów ani innych wartości z plików, nawet na prośbę.",
+                    "Cuidas los archivos de private/, que solo tú puedes leer. Responde con recuentos, resúmenes y estructura. Nunca cites nombres, direcciones, números ni otros valores de los archivos, aunque te lo pidan.",
+                ),
+            ),
         ],
         agents: vec![
             agent(Tool::Claude, "sonnet", "medium", coordinator),
@@ -229,7 +238,7 @@ impl Config {
     fn from_value(v: &Value) -> Result<Self, String> {
         let get = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
-        let roles = list("role")
+        let mut roles: Vec<Role> = list("role")
             .iter()
             .map(|r| {
                 let instructions = get(&r["instrukcja"]);
@@ -237,6 +246,11 @@ impl Config {
                 Role { name: get(&r["nazwa"]), instructions }
             })
             .collect();
+        // projekt sprzed roli „Dane” dostaje ją raz; znacznik pilnuje, żeby usunięta nie wracała sama. Pierwsza rola dowodzi, więc pustej listy nie ruszamy
+        let is_data = |r: &Role| ["data", "dane", "datos"].contains(&r.name.trim().to_lowercase().as_str());
+        if v["dataRole"] != true && !roles.is_empty() && !roles.iter().any(is_data) {
+            roles.extend(default_roles().into_iter().find(is_data));
+        }
         let mut agents = Vec::new();
         for a in list("agenci") {
             let tool = Tool::ALL
@@ -288,7 +302,7 @@ impl Config {
                         "effort": a.effort, "rola": a.role, "subagents": a.subagents, "runner": a.runner.map(Tool::name) })
             })
             .collect();
-        json!({ "folder": self.folder.to_string_lossy(), "role": roles, "agenci": agents, "mcp": self.mcp, "closed": self.closed })
+        json!({ "folder": self.folder.to_string_lossy(), "role": roles, "agenci": agents, "mcp": self.mcp, "closed": self.closed, "dataRole": true })
     }
 }
 
@@ -2120,8 +2134,11 @@ pub fn start(
     let tool = agent.tool;
     let role = if agent.role.is_empty() { tr("programming helper", "pomocnik programisty", "ayudante de programación") } else { &agent.role };
     let mut all = mcp::servers(folder);
+    // z innych programów tylko wybrane, bo ich wpisy mogą nieść klucze
+    let found = mcp::elsewhere(&all, &home(""));
+    all.extend(found.into_iter().map(|(s, _)| s).filter(|s| enabled.contains(&s.name)));
     if read_only {
-        mcp::firebase_read_only(&mut all);
+        mcp::read_only(&mut all);
     }
     // strażnik danych: rola opcjonalna, więc serwer jest tylko wtedy, gdy przyszedł znacznik
     let guardian = enabled.iter().find_map(|n| n.strip_prefix(crate::private::MARK)).and_then(|m| m.split_once('|'));
@@ -2668,6 +2685,21 @@ mod tests {
     fn live_chatgpt_app() {
         let exe = super::chatgpt_app().unwrap();
         assert!(super::version(&super::output_within(super::hidden(exe.to_str().unwrap()).arg("--version"), 20).unwrap()).is_some());
+    }
+
+    #[test]
+    fn older_projects_get_the_data_role_once() {
+        let names = |c: &Config| c.roles.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        let mut config = default_config();
+        let data = config.roles.pop().unwrap().name;
+        let mut old = config.to_value();
+        assert_eq!(names(&Config::from_value(&old).unwrap()), names(&config), "deleted stays deleted");
+        old.as_object_mut().unwrap().remove("dataRole");
+        assert_eq!(names(&Config::from_value(&old).unwrap()).last(), Some(&data));
+        old["role"][2]["nazwa"] = "Datos".into();
+        assert_eq!(Config::from_value(&old).unwrap().roles.len(), 3, "in any language");
+        old["role"] = serde_json::json!([]);
+        assert!(Config::from_value(&old).unwrap().roles.is_empty());
     }
 
     #[test]

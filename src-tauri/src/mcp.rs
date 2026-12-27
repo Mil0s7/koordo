@@ -25,11 +25,14 @@ pub struct Entry {
     builtin: bool,
     /// włączony sam, ale widoczny na głównej liście
     auto: bool,
+    /// program, w którego ustawieniach go znaleźliśmy
+    #[serde(skip_serializing_if = "Option::is_none")]
+    found: Option<&'static str>,
 }
 
 impl Server {
     pub fn entry(&self) -> Entry {
-        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto }
+        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
     }
 
     fn from_value(name: &str, v: &Value) -> Option<Self> {
@@ -123,11 +126,19 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         found.push(npx("netlify", &["@netlify/mcp"]));
     }
     // Figma: serwer aplikacji Figma na tym komputerze (Dev Mode, płatne miejsce), bez logowania; Figma nie wpuszcza innych programów do serwera w chmurze
-    if !cfg!(test) && found.iter().all(|s| s.name != "figma") && std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 3845).into(), std::time::Duration::from_millis(150)).is_ok() {
+    if found.iter().all(|s| s.name != "figma") && listens(3845) {
         found.push(Server { name: "figma".into(), url: Some(FIGMA_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
     }
-    // strona w projekcie dostaje przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
-    if ["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != BROWSER) {
+    // Blender: otwarty, z dodatkiem MCP for Blender; włączasz go sam, bo agent uruchamia w nim skrypty Pythona
+    if found.iter().all(|s| s.name != BLENDER) && listens(9876) {
+        found.push(blender());
+    }
+    // Roblox Studio: serwer wbudowany w Studio, na jego logowaniu; włączasz go sam, bo agent dosięga każdej gry, którą możesz otworzyć
+    if let Some(server) = roblox().filter(|s| !cfg!(test) && Path::new(&s.command[s.command.len() - 1]).is_file() && found.iter().all(|f| f.name != s.name)) {
+        found.push(server);
+    }
+    // strona w projekcie i pusty projekt, który dopiero powstaje, dostają przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
+    if (["package.json", "index.html"].iter().any(|f| folder.join(f).is_file()) || crate::stack::fresh(folder)) && found.iter().all(|s| s.name != BROWSER) {
         // `--isolated`: agenci pracują naraz, więc każdy ma osobny profil; zrzuty poza projekt, żeby nie trafiły do zmian
         let out = std::env::temp_dir().join("koordo-browser").to_string_lossy().into_owned();
         let run = ["npx", "-y", PLAYWRIGHT, "--isolated", "--output-dir", &out].map(String::from);
@@ -141,6 +152,78 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     found
 }
 
+/// Serwery z ustawień innych programów na tym komputerze, których projekt nie ma. Same się nie włączają:
+/// mogą nieść klucze, więc agent dostaje tylko te, które wybierzesz (`picked`).
+pub fn elsewhere(known: &[Server], home: &Path) -> Vec<(Server, &'static str)> {
+    let roaming = if cfg!(windows) { home.join("AppData/Roaming") } else if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".config") };
+    let files = [
+        ("Claude Code", home.join(".claude.json"), "mcpServers"),
+        ("Claude Desktop", roaming.join("Claude/claude_desktop_config.json"), "mcpServers"),
+        ("Codex", home.join(".codex/config.toml"), "mcp_servers"),
+        ("Cursor", home.join(".cursor/mcp.json"), "mcpServers"),
+        ("VS Code", roaming.join("Code/User/mcp.json"), "servers"),
+        ("OpenCode", home.join(".config/opencode/opencode.json"), "mcp"),
+        ("Qwen Code", home.join(".qwen/settings.json"), "mcpServers"),
+        ("Antigravity", home.join(".gemini/config/mcp_config.json"), "mcpServers"),
+    ];
+    let mut found: Vec<(Server, &'static str)> = Vec::new();
+    for (program, path, key) in files {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let text = text.trim_start_matches('\u{feff}');
+        let all: Value = if key == "mcp_servers" { toml::from_str(text).unwrap_or_default() } else { serde_json::from_str(text).unwrap_or_default() };
+        for (name, v) in all[key].as_object().into_iter().flatten() {
+            let mut v = v.clone();
+            // te same pola pod nazwami Qwena, Antigravity i Codexa
+            for (own, ours) in [("httpUrl", "url"), ("serverUrl", "url"), ("http_headers", "headers")] {
+                if v[ours].is_null() && !v[own].is_null() {
+                    v[ours] = v[own].clone();
+                }
+            }
+            let Some(server) = Server::from_value(name, &v) else { continue };
+            let same = |s: &Server| s.name == server.name || (s.url == server.url && s.command == server.command);
+            if !known.iter().any(same) && !found.iter().any(|(s, _)| same(s)) {
+                found.push((server, program));
+            }
+        }
+    }
+    found
+}
+
+/// Lista do okna: serwery projektu, a po nich znalezione w innych programach.
+pub fn entries(folder: &Path) -> Vec<Entry> {
+    let all = servers(folder);
+    let found = elsewhere(&all, &crate::engine::home(""));
+    all.iter().filter(|s| !duplicate(&all, s)).map(Server::entry).chain(found.iter().map(|(s, program)| Entry { found: Some(program), ..s.entry() })).collect()
+}
+
+/// Program na tym komputerze czeka na tym porcie; w testach nigdy, żeby nie zależały od otwartych programów.
+fn listens(port: u16) -> bool {
+    !cfg!(test) && std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_millis(150)).is_ok()
+}
+
+const BLENDER: &str = "blender";
+
+/// Tryb bezpieczny sprawdza skrypt, zanim trafi do Blendera (bez sieci, innych programów i dowolnych plików); statystyk nie wysyłamy.
+fn blender() -> Server {
+    let mut env = own_env();
+    env.insert("BLENDER_MCP_SAFE_MODE".into(), json!("1"));
+    env.insert("DISABLE_TELEMETRY".into(), json!("true"));
+    Server { name: BLENDER.into(), url: None, command: ["uvx", "mcp-for-blender"].map(String::from).to_vec(), headers: Map::new(), env, auto: false }
+}
+
+/// Studio jest tylko na Windowsa i macOS.
+fn roblox() -> Option<Server> {
+    let command = if cfg!(windows) {
+        let bat = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Roblox").join("mcp.bat");
+        vec!["cmd".into(), "/c".into(), bat.to_string_lossy().into_owned()]
+    } else if cfg!(target_os = "macos") {
+        vec!["/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP".into()]
+    } else {
+        return None;
+    };
+    Some(Server { name: "roblox".into(), url: None, command, headers: Map::new(), env: own_env(), auto: false })
+}
+
 pub const FIREBASE: &str = "firebase";
 /// Serwer daje też wdrażanie, kasowanie baz i kopii, wysyłkę powiadomień, zmianę konta i listę wszystkich projektów.
 /// `--tools` wyłącza wszystko, czego tu nie ma, więc agent czyta i zmienia same dane, a resztę robi użytkownik.
@@ -151,8 +234,10 @@ const FIREBASE_READ: &[&str] = &[
 ];
 const FIREBASE_WRITE: &[&str] = &["firestore_add_document", "firestore_update_document", "firestore_delete_document", "dataconnect_execute_graphql"];
 
-/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania.
-pub fn firebase_read_only(all: &mut [Server]) {
+/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania, a Blendera i Roblox Studio wcale: skrypt może w nich zmienić scenę albo grę.
+pub fn read_only(all: &mut Vec<Server>) {
+    let editors = [Some(blender()), roblox()];
+    all.retain(|s| !editors.iter().flatten().any(|e| e == s));
     for s in all.iter_mut().filter(|s| s.auto && s.name == FIREBASE) {
         *s.command.last_mut().expect("lista narzędzi") = FIREBASE_READ.join(",");
     }
@@ -420,6 +505,10 @@ mod tests {
     fn browser_is_chrome_for_claude_and_playwright_for_the_rest() {
         let dir = std::env::temp_dir().join(format!("koordo-browser-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // nowy, pusty projekt ma ją od razu, a projekt bez strony wcale
+        assert!(enabled(&servers(&dir), &[]).contains(&BROWSER.to_string()));
+        std::fs::write(dir.join("go.mod"), "module x").unwrap();
+        assert!(!enabled(&servers(&dir), &[]).contains(&BROWSER.to_string()));
         std::fs::write(dir.join("package.json"), "{}").unwrap();
         let mut all = servers(&dir);
         let _ = std::fs::remove_dir_all(&dir);
@@ -475,7 +564,7 @@ mod tests {
         std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"db":{"url":"https://inny"},"cli":{"type":"local","command":["npx","-y","srv"]}}}"#).unwrap();
         let all = servers(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(all.iter().map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
+        assert_eq!(all.iter().filter(|s| s.name != BROWSER).map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
         let all = &all[..2]; // dalej tylko serwery z plików projektu
         assert!(claude_args(&[]) == ["--no-chrome"] && codex_args(&[]).is_empty());
         assert_eq!(claude_args(&all[1..])[4], "mcp__cli");
@@ -542,6 +631,36 @@ mod integrations {
     }
 
     #[test]
+    fn blender_and_roblox_wait_for_you_to_switch_them_on() {
+        let mut all: Vec<_> = [blender()].into_iter().chain(roblox()).collect();
+        assert_eq!(all.len(), if cfg!(any(windows, target_os = "macos")) { 2 } else { 1 });
+        assert!(enabled(&all, &[]).is_empty());
+        assert_eq!(enabled(&all, &["blender".into()]), ["blender"]);
+        assert!(all[0].env["BLENDER_MCP_SAFE_MODE"] == "1" && all[0].env["DISABLE_TELEMETRY"] == "true");
+        read_only(&mut all);
+        assert!(all.is_empty());
+    }
+
+    #[test]
+    fn finds_servers_of_other_programs() {
+        let home = std::env::temp_dir().join(format!("koordo-elsewhere-{}", std::process::id()));
+        for dir in [".codex", ".cursor", ".qwen"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join(".claude.json"), r#"{"mcpServers":{"notes":{"command":"npx","args":["notes"],"env":{"KEY":"k"}},"db":{"command":"x"}}}"#).unwrap();
+        std::fs::write(home.join(".codex/config.toml"), "[mcp_servers.docs]\nurl = \"https://d/mcp\"\nhttp_headers = { A = \"b\" }\n[mcp_servers.notes]\ncommand = \"other\"\n").unwrap();
+        std::fs::write(home.join(".cursor/mcp.json"), "// komentarz").unwrap();
+        std::fs::write(home.join(".qwen/settings.json"), r#"{"mcpServers":{"web":{"httpUrl":"https://w/mcp"},"docs2":{"httpUrl":"https://d/mcp"}}}"#).unwrap();
+        let known = [Server::from_value("db", &json!({ "command": "y" })).unwrap()];
+        let found = elsewhere(&known, &home);
+        std::fs::remove_dir_all(&home).unwrap();
+        // nazwa projektu wygrywa, a ten sam serwer z dwóch programów jest raz
+        assert_eq!(found.iter().map(|(s, p)| (s.name.as_str(), *p)).collect::<Vec<_>>(), [("notes", "Claude Code"), ("docs", "Codex"), ("web", "Qwen Code")]);
+        assert!(found[0].0.env["KEY"] == "k" && found[1].0.headers["A"] == "b");
+        assert!(enabled(&found.into_iter().map(|(s, _)| s).collect::<Vec<_>>(), &[]).is_empty());
+    }
+
+    #[test]
     fn firebase_project_gets_data_tools_and_read_only_roles_only_read() {
         let dir = std::env::temp_dir().join(format!("koordo-firebase-mcp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -550,13 +669,13 @@ mod integrations {
         let mut all = servers(&dir);
         let tools = |all: &[Server]| all.iter().find(|s| s.name == FIREBASE).unwrap().command.last().unwrap().clone();
         assert!(tools(&all).contains("firestore_update_document") && !tools(&all).contains("firebase_deploy,") && !tools(&all).contains("delete_database"));
-        firebase_read_only(&mut all);
+        read_only(&mut all);
         assert!(tools(&all).contains("firestore_query_collection"));
         assert!(FIREBASE_WRITE.iter().all(|name| !tools(&all).split(',').any(|t| t == *name)));
         // własny serwer projektu o tej nazwie zostaje, jaki jest
         std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"firebase":{"command":"moj"}}}"#).unwrap();
         let mut own = servers(&dir);
-        firebase_read_only(&mut own);
+        read_only(&mut own);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(tools(&own), "moj");
     }

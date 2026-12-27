@@ -15,7 +15,7 @@ import * as remote from './remote.ts';
 import { Settings, UpdateToasts } from './Settings.tsx';
 import { Notices } from './Notices.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
-import { addAgentItems, RoleWindow, Team, type RoleDraft } from './Team.tsx';
+import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
 import { Issues } from './Issues.tsx';
 import { Usage } from './Usage.tsx';
@@ -101,7 +101,7 @@ export function App() {
   // podpowiedź nad ikoną projektu w pasku po lewej
   const [tip, setTip] = useState<{ i: number; x: number; y: number }>();
   const [servers, setServers] = useState<s.Server[]>([]);
-  const [role, setRole] = useState<RoleDraft | 'workflow'>();
+  const [role, setRole] = useState<RoleDraft | 'workflow' | 'mcp' | 'start'>();
   // otwarte ustawienia i strona, na której się zaczynają
   const [settings, setSettings] = useState<false | 'account' | 'general' | 'opencode'>(false);
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
@@ -996,7 +996,7 @@ export function App() {
     });
   };
 
-  const addWindow = adding && <AddProject current={project && { ...project.config, folder: s.mainOf(folder) }} accounts={accounts} add={(picked, chosen) => void addFolder(picked, chosen)} close={() => setAdding(false)} />;
+  const addWindow = adding && <AddProject current={project && { ...project.config, folder: s.mainOf(folder) }} accounts={accounts} add={(picked, chosen, fresh) => void addFolder(picked, chosen).then(() => fresh && !web && setRole('start'))} close={() => setAdding(false)} />;
 
   // kliknięcia z przeglądarki idą tymi samymi drogami co kliknięcia w oknie (JSON zamienia „brak” na null)
   onCall.current = (name, raw) => {
@@ -1529,7 +1529,7 @@ export function App() {
         select={(name) => update(folder, (p) => ({ ...p, selected: name }))}
         openMenu={openMenu}
         editRole={setRole}
-        openWorkflow={() => setRole('workflow')}
+        openPage={setRole}
       />
       {web && (
         <>
@@ -1544,7 +1544,8 @@ export function App() {
       {settings && (
         <Settings start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role && <RoleWindow draft={role === 'workflow' ? undefined : role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} openCard={(kind) => card(folder, kind, true)} />}
+      {role === 'start' && <StartWindow key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
+      {role && role !== 'start' && <RoleWindow open={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
     </div>
   );
 }

@@ -5,24 +5,18 @@ import Markdown from 'react-markdown';
 import { Actions, useActions } from './Actions.tsx';
 import { live, placeOf } from './actions.ts';
 import { Answer } from './Answer.tsx';
-import { Cloud, Row } from './Cloud.tsx';
-import { Netlify } from './Netlify.tsx';
+import { Row } from './Cloud.tsx';
 import { TechMark } from './Tech.tsx';
-import { Update } from './Update.tsx';
-import { Railway } from './Railway.tsx';
 import { Review, Unproven } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
 import { clock, idle, isSilent, liveSteps, pendingIndex, pendingSince, thought, type Worktree } from './state.ts';
 import { web } from './web.ts';
-import { OAuthCard } from './OAuthCard.tsx';
-import { Sentry } from './Sentry.tsx';
-import { Vercel } from './Vercel.tsx';
 import { Install } from './Install.tsx';
+import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
 import { SignIn } from './SignIn.tsx';
-import { Supabase } from './Supabase.tsx';
 import { Face } from './Face.tsx';
-import { GitHub, type Site } from './GitHub.tsx';
+import { type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import type { MenuState } from './Menu.tsx';
@@ -631,25 +625,10 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
     return () => window.removeEventListener('reply', start);
   });
   // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
-  const CARDS = {
-    cloud: () => <Cloud key={project.config.folder} folder={project.config.folder} auto={project.auto === 'Cloudflare'} mcpEnabled={project.config.mcp.includes('cloudflare')} busy={working.length > 0 || !!project.checking} close={() => closeCard('cloud')} />,
-    vercel: () => <Vercel key={`vc ${project.config.folder}`} folder={project.config.folder} openGithub={() => openCard('github')} busy={working.length > 0 || !!project.checking} close={() => closeCard('vercel')} />,
-    netlify: () => <Netlify key={`nl ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('netlify')} />,
-    update: () => <Update key={`up ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('update')} />,
-    sentry: () => <Sentry key={`se ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking || (!project.paused && project.queue.length > 0)} close={() => closeCard('sentry')} />,
-    railway: () => <Railway key={`rw ${project.config.folder}`} folder={project.config.folder} busy={working.length > 0 || !!project.checking} close={() => closeCard('railway')} />,
-    resend: () => <OAuthCard key={`re ${project.config.folder}`} service="resend" folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!resend')} close={() => closeCard('resend')} />,
-    stripe: () => <OAuthCard key={`st ${project.config.folder}`} service="stripe" folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!stripe')} close={() => closeCard('stripe')} />,
-    magic: () => <OAuthCard key={`ms ${project.config.folder}`} service="magic" folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!magic')} close={() => closeCard('magic')} />,
-    neon: () => <OAuthCard key={`ne ${project.config.folder}`} service="neon" folder={project.config.folder} mcpEnabled={!project.config.mcp.includes('!neon')} close={() => closeCard('neon')} />,
-    supabase: () => <Supabase key={`sb ${project.config.folder}`} folder={project.config.folder} close={() => closeCard('supabase')} />,
-    gitlab: () => <GitHub key={`gl ${project.config.folder}`} site="gitlab" folder={project.config.folder} commits={project.commits} busy={working.length > 0 || !!project.checking} close={() => closeCard('gitlab')} />,
-    github: () => <GitHub key={`gh ${project.config.folder}`} site="github" folder={project.config.folder} commits={project.commits} auto={project.auto} busy={working.length > 0 || !!project.checking} close={() => closeCard('github')} />,
-  };
-  const opened = useRef(new Map<string, Map<keyof typeof CARDS, number>>());
-  const places = opened.current.get(project.config.folder) ?? new Map<keyof typeof CARDS, number>();
+  const opened = useRef(new Map<string, Map<Card, number>>());
+  const places = opened.current.get(project.config.folder) ?? new Map<Card, number>();
   opened.current.set(project.config.folder, places);
-  for (const kind of Object.keys(CARDS) as (keyof typeof CARDS)[]) {
+  for (const kind of CARDS) {
     if (!cards[kind]) places.delete(kind);
     else if (!places.has(kind)) places.set(kind, project.posts.length);
   }
@@ -675,7 +654,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
       ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} working={working.map((a) => a.name).join()} />] as [number, React.ReactNode]]),
       [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
-    for (const [kind, post] of places) inserts.push([post, CARDS[kind]()]);
+    for (const [kind, post] of places) inserts.push([post, <ServiceCard key={`${kind} ${project.config.folder}`} kind={kind} project={project} openGithub={() => openCard('github')} close={() => closeCard(kind)} />]);
     for (const run of actions.runs) inserts.push([placeOf(project.posts, run), <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
     for (const a of working) {
       const chat = project.chats[a.name];

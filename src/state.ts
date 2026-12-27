@@ -40,7 +40,9 @@ export type Config = { folder: string; roles: Role[]; agents: Agent[]; mcp: stri
   /** foldery spoza projektu, które wyłączyłeś w panelu (klucze z `folderKey`) */
   closed?: string[] };
 /** `builtin`: włączony, dopóki w `config.mcp` nie ma „!nazwa”. */
-export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean };
+export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean;
+  /** z ustawień innego programu na tym komputerze (jego nazwa); wyłączony, dopóki go nie włączysz */
+  found?: string };
 export type Skill = { name: string; description: string; project: boolean };
 
 /** Znane usługi: kategoria na liście i kolor znaku (czarne marki dostają kolor tekstu). */
@@ -61,6 +63,8 @@ export const SERVICES = {
   magic: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: '#0040ff' },
   neon: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#00e599' },
   firebase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#ff9100' },
+  blender: { category: ['Modeling', 'Modelowanie', 'Modelado'], color: '#e87d0d' },
+  roblox: { category: ['Games', 'Gry', 'Juegos'], color: '#00a2ff' },
 };
 export type Service = keyof typeof SERVICES;
 
@@ -80,7 +84,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
@@ -160,7 +164,9 @@ export type Chat = { live?: string;
 export type Job = { task: string; author: string; boss?: string; left: number; round: number; review?: boolean;
   findings?: Findings; checks?: ReviewReport['checks'];
   /** wybrana głębokość recenzji */
-  light?: boolean; said?: string; marks?: string; note?: string;
+  light?: boolean;
+  /** lekką recenzję wybrał program, więc po poprawkach ocenia rozmiar od nowa */
+  autoLight?: boolean; said?: string; marks?: string; note?: string;
   /** od kiedy liczyć zmiany, gdy to wznowiona praca: także te sprzed przerwania */
   since?: number;
   /** zlecenia z jednej odpowiedzi koordynatora: programiści pracują naraz, a sprawdzenia idą raz */
@@ -169,7 +175,9 @@ export type Job = { task: string; author: string; boss?: string; left: number; r
   unchecked?: number;
   /** recenzja już przeszła i praca czeka tylko na sprawdzenia; uwagi z niej */
   approved?: string };
-export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null };
+export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null;
+  /** ile wierszy zmieniono; brak, gdy nie da się policzyć */
+  lines?: number | null };
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
   withoutBrowser?: boolean;
@@ -1261,10 +1269,13 @@ const leads = (config: Config, name: string) => {
 /** Zdanie dla modelu. O samych uprawnieniach decyduje `readOnly`. */
 export const handsOff = () => t('You do not write files', 'Nie piszesz plików', 'Tú no escribes archivos');
 
-const ROLES = { coordinator: /^(coordinator|koordynator|coordinador)$/i, programmer: /^(programmer|programista|programador)$/i, reviewer: /^(reviewer|recenzent|revisor)$/i };
-/** Opcjonalna rola „strażnik danych”: lokalny model, który jako jedyny czyta `private/` (private.rs). */
-const DATA_ROLE = /^(data|dane|datos)$/i;
-export const guardianOf = (config: Config) => config.agents.find((a) => DATA_ROLE.test(a.role.trim()) && (a.tool === 'ollama' || a.tool === 'llamacpp'));
+const ROLES = { coordinator: /^(coordinator|koordynator|coordinador)$/i, programmer: /^(programmer|programista|programador)$/i, reviewer: /^(reviewer|recenzent|revisor)$/i, data: /^(data|dane|datos)$/i };
+/** Modele działające na tym komputerze. */
+export const isLocal = (tool: Tool) => tool === 'ollama' || tool === 'llamacpp';
+/** Rola „Dane” ma sens tylko z modelem lokalnym: agent w chmurze zobaczyłby to, co ma chronić. */
+export const fits = (role: string, tool: Tool) => !isRole(role, 'data') || isLocal(tool);
+/** Strażnik danych, czyli agent w roli „Dane”: jako jedyny czyta `private/` (private.rs). */
+export const guardianOf = (config: Config) => config.agents.find((a) => isRole(a.role, 'data') && isLocal(a.tool));
 /** Znacznik dla main.rs w liście MCP. Sam strażnik (i nikt, gdy go nie ma) go nie dostaje. */
 const guardianMark = (config: Config, name: string) => {
   const guardian = guardianOf(config);
@@ -1274,7 +1285,7 @@ const guardianMark = (config: Config, name: string) => {
 export const isRole = (role: string, kind: keyof typeof ROLES) => ROLES[kind].test(role.trim());
 /** Nazwa roli do pokazania: domyślne role są w języku programu, własne bez zmian. */
 export const roleLabel = (role: string) =>
-  isRole(role, 'coordinator') ? t('Coordinator', 'Koordynator', 'Coordinador') : isRole(role, 'programmer') ? t('Programmer', 'Programista', 'Programador') : isRole(role, 'reviewer') ? t('Reviewer', 'Recenzent', 'Revisor') : role;
+  isRole(role, 'coordinator') ? t('Coordinator', 'Koordynator', 'Coordinador') : isRole(role, 'programmer') ? t('Programmer', 'Programista', 'Programador') : isRole(role, 'reviewer') ? t('Reviewer', 'Recenzent', 'Revisor') : isRole(role, 'data') ? t('Data', 'Dane', 'Datos') : role;
 
 /**
  * Rola, do której szło zlecenie: zapisana przy zleceniu, potem z rodzaju pracy, a na końcu
@@ -1309,14 +1320,23 @@ export function transfer(order: Order, agent: Agent): Order {
   return { ...order, to: agent.name, ...(order.from === order.to && { from: agent.name }), ...(job && { job }), role: agent.role };
 }
 
+/** Co wpisać w pole zlecenia. */
+const taskField = () =>
+  t('the goal, the files to change, what to leave alone and how to tell it is done; that person does not see this conversation', 'cel, pliki do zmiany, czego nie ruszać i po czym poznać, że gotowe; ta osoba nie widzi tej rozmowy', 'el objetivo, los archivos que cambiar, qué no tocar y cómo saber que está hecho; esa persona no ve esta conversación');
+/** Sama prośba o „pełny opis” kończyła się gotowym kodem w zleceniu, który programista tylko przepisywał, a recenzent dostawał jeszcze raz. */
+const taskShape = () =>
+  t(
+    'Keep a task short: the goal, the files, the limits and how to tell it is done. Include what you found out and the Programmer cannot find alone. Do not write the code for the Programmer and do not paste files: point to the file and the place. Quote literally only what must be exactly like that, such as text for the page, an address or a color. When outside code is needed, say where to get it and paste it only if the Programmer cannot fetch it.',
+    'Zlecenie pisz krótko: cel, pliki, ograniczenia i po czym poznać, że gotowe. Dodaj ustalenia, których Programista sam nie znajdzie. Nie pisz kodu za Programistę i nie wklejaj plików: wskaż plik i miejsce. Dosłownie podawaj tylko to, co ma być dokładnie takie, np. tekst na stronę, adres albo kolor. Gdy potrzebny jest kod z zewnątrz, napisz, skąd go wziąć, a wklej go tylko wtedy, gdy Programista nie może go pobrać.',
+    'Escribe tareas cortas: el objetivo, los archivos, los límites y cómo saber que está hecho. Añade lo que averiguaste y el Programador no puede encontrar solo. No escribas el código por el Programador ni pegues archivos: indica el archivo y el lugar. Cita literalmente solo lo que deba ser exactamente así, como un texto para la página, una dirección o un color. Si hace falta código externo, di de dónde sacarlo y pégalo solo si el Programador no puede obtenerlo.',
+  );
+
 /** Pole zlecenia w bloku; nazwy kluczy są częścią protokołu i nie zależą od języka. */
 const orderBlock = (to: string) =>
-  `\`\`\`koordo\n{"zlec":{"komu":"${to}","zadanie":"${t('the full description, because that person does not see this conversation', 'pełny opis, bo ta osoba nie widzi tej rozmowy', 'la descripción completa, porque esa persona no ve esta conversación')}"}}\n\`\`\``;
+  `\`\`\`koordo\n{"zlec":{"komu":"${to}","zadanie":"${taskField()}"}}\n\`\`\``;
 
-const manyBlock = (names: string[]) => {
-  const task = t('the full description, because that person does not see this conversation', 'pełny opis, bo ta osoba nie widzi tej rozmowy', 'la descripción completa, porque esa persona no ve esta conversación');
-  return `\`\`\`koordo\n{"zlec":[${names.slice(0, 2).map((name) => `{"komu":"${name}","zadanie":"${task}"}`).join(',')}]}\n\`\`\``;
-};
+const manyBlock = (names: string[]) =>
+  `\`\`\`koordo\n{"zlec":[${names.slice(0, 2).map((name) => `{"komu":"${name}","zadanie":"${taskField()}"}`).join(',')}]}\n\`\`\``;
 const coders = (config: Config, lead: string) => config.agents.filter((a) => a.name !== lead && isRole(a.role, 'programmer')).map((a) => a.name);
 const together = () =>
   t(
@@ -1373,7 +1393,7 @@ export function briefing(config: Config, name: string): string {
   const after = t('The report comes back to you by itself. After the last one, tell the user what was built.', 'Raport wróci do Ciebie sam. Po ostatnim powiedz użytkownikowi, co powstało.', 'El informe te llega solo. Después del último, cuenta al usuario lo que se ha construido.');
   const many = coders(config, name);
   const hand = many.length > 1 ? `${together()}\n${manyBlock(many)}` : `${how}\n${orderBlock(t('a name from the list', 'nazwa z listy', 'un nombre de la lista'))}`;
-  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${after}\n${atAgent()}\n${publicValues()}`;
+  return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${taskShape()}\n${after}\n${atAgent()}\n${publicValues()}`;
 }
 
 /** Wszystko, co polecenie `send` w main.rs dostaje o jednym uruchomieniu agenta. */
@@ -1754,6 +1774,17 @@ function attachReport(project: Project, review: ReviewReport, worktree?: Worktre
   return { ...project, posts: [...project.posts.slice(0, -1), { ...project.posts.at(-1)!, review, worktree }] };
 }
 
+// logowanie, płatności, baza, serwer i ustawienia projektu: tu mała zmiana też potrafi dużo zepsuć
+const RISKY = /auth|log-?in|sign-?(in|up)|session|passw|token|secret|crypt|permission|polic(y|ies)\.|pay|checkout|billing|stripe|order|webhook|middleware|proxy|migrat|supabase|firebase|prisma|drizzle|schema|database|sql|server|actions?\.|(^|\/)(api|db|\.github)\/|(^|\/)route\.|(^|\/)\.|config|package(-lock)?\.json|lock|\.(sh|ps1|bat|cmd|ya?ml|toml)$/i;
+
+/**
+ * Mała zmiana, którą testy albo build już sprawdziły: wystarczy lekka recenzja. Bez pewności zostaje pełna.
+ * ponytail: ryzyko poznajemy po nazwie pliku, nie po treści; czytać różnicę, jeśli coś się prześlizgnie
+ */
+export const small = ({ files, checks, lines }: Verified): boolean =>
+  typeof lines === 'number' && lines <= 60 && files.length <= 5 && !files.some((f) => RISKY.test(f)) &&
+  checks.every((c) => c.ok) && checks.some((c) => c.name !== 'lint');
+
 /** Wynik sprawdzeń. Spóźniony (po „Stop wszystko”) jest ignorowany. */
 export function checked(project: Project, run: number, result: Verified, now: number): Project {
   if (project.checking?.run !== run) return project;
@@ -1798,7 +1829,11 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   const checks = result.checks.map(({ name, ok }) => ({ name, ok }));
   const order: Order = { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks: marks || (result.note ? t('checks not run', 'sprawdzenia nieuruchomione', 'comprobaciones no ejecutadas') : ''), checks, review: true } };
   if (project.ask) return { ...noted, asking: order };
-  return { ...noted, queue: [...noted.queue, sized(order, !!job.light)] };
+  // Twój wcześniejszy wybór ma pierwszeństwo
+  const chosen = job.autoLight ? undefined : job.light;
+  const light = chosen ?? small(result);
+  const autoLight = (chosen === undefined && light) || undefined;
+  return { ...noted, queue: [...noted.queue, sized({ ...order, job: { ...order.job!, light: light || chosen, autoLight } }, light)] };
 }
 
 export type ReviewChoice = 'light' | 'deep' | 'skip';
@@ -1821,7 +1856,7 @@ export function decide(project: Project, choice: ReviewChoice, now: number): Pro
     t('No checks, review skipped.', 'Brak sprawdzeń, recenzja pominięta.', 'Sin comprobaciones, revisión omitida.'));
   if (choice === 'skip') return passed(next, job, [job.marks, t('review skipped', 'recenzja pominięta', 'revisión omitida')].filter(Boolean).join(' '), now);
   const light = choice === 'light';
-  return { ...next, queue: [...next.queue, sized({ ...order, job: { ...job, light } }, light)] };
+  return { ...next, queue: [...next.queue, sized({ ...order, job: { ...job, light, autoLight: undefined } }, light)] };
 }
 
 function reviewed(project: Project, job: Job, verdict: string, now: number, reviewer: string, last?: Order, worktree?: Worktree): Project {

@@ -10,9 +10,9 @@ import { effortItems, modelItems, toolItems } from './Team.tsx';
 /** `key`: które pole otworzyło listę, `from`: dokąd wraca fokus po jej zamknięciu. */
 type Picking = MenuState & { key: string; from: HTMLElement };
 
-const KINDS = ['coordinator', 'programmer', 'reviewer'] as const;
+const KINDS = ['coordinator', 'programmer', 'reviewer', 'data'] as const;
 
-/** Dostawca, model i wysiłek każdego agenta w trzech standardowych rolach. Własne role przechodzą dalej bez zmian. */
+/** Dostawca, model i wysiłek każdego agenta w standardowych rolach. Własne role przechodzą dalej bez zmian. */
 function TeamPick({ team, standard, accounts, change, menu, openMenu }: { team: s.Config; standard: s.Role[]; accounts: s.Accounts; change: (team: s.Config) => void; menu?: Picking; openMenu: (menu?: Picking) => void }) {
   const byDefault = t('default', 'domyślny', 'predeterminado');
   const row = (agent: s.Agent, i: number, alone: boolean) => {
@@ -59,7 +59,8 @@ function TeamPick({ team, standard, accounts, change, menu, openMenu }: { team: 
         if (!role) return null;
         const agents = team.agents.filter((a) => a.role === role.name);
         const label = s.roleLabel(role.name);
-        const tool = s.TOOLS.find((x) => accounts[x]?.loggedIn) ?? 'claude';
+        const tools = s.TOOLS.filter((x) => s.fits(role.name, x));
+        const tool = tools.find((x) => accounts[x]?.loggedIn) ?? tools[0];
         return (
           <div className="pick-role" key={kind}>
             <h3>
@@ -69,7 +70,7 @@ function TeamPick({ team, standard, accounts, change, menu, openMenu }: { team: 
               )}
             </h3>
             <div className="pick-card">
-              {agents.map((agent, i) => row(agent, i, agents.length === 1))}
+              {agents.map((agent, i) => row(agent, i, agents.length === 1 && kind !== 'data'))}
               {!agents.length && <small>{t('none', 'brak', 'ninguno')}</small>}
             </div>
           </div>
@@ -80,7 +81,7 @@ function TeamPick({ team, standard, accounts, change, menu, openMenu }: { team: 
 }
 
 /** `current`: ustawienia otwartego projektu; nowy proponujemy obok niego i z takim samym zespołem. */
-export function AddProject({ current, accounts, add, close }: { current?: s.Config; accounts: s.Accounts; add: (folder: string, team?: s.Config) => void; close: () => void }) {
+export function AddProject({ current, accounts, add, close }: { current?: s.Config; accounts: s.Accounts; add: (folder: string, team?: s.Config, fresh?: boolean) => void; close: () => void }) {
   const near = current?.folder;
   const [team, setTeam] = useState(current);
   const [standard, setStandard] = useState<s.Role[]>([]);
@@ -112,7 +113,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const create = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !parent) return;
-    invoke<string>('project_create', { parent, name }).then((folder) => (add(folder, team), close()), (problem) => setError(String(problem)));
+    invoke<string>('project_create', { parent, name }).then((folder) => (add(folder, team, true), close()), (problem) => setError(String(problem)));
   };
 
   const title = fresh ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');

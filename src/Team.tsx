@@ -8,6 +8,7 @@ import type { Item, MenuState } from './Menu.tsx';
 import { TechPage, TechRows, techGroups, updateAllLabel, useTech } from './Tech.tsx';
 import { Face } from './Face.tsx';
 import * as s from './state.ts';
+import { ServiceCard, type Card } from './ServiceCard.tsx';
 import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
 
@@ -19,7 +20,7 @@ export type RoleDraft = { original?: string; name: string; instructions: string 
 /** Treść myśli nie mieści się w wierszu agenta, więc jest tam samo „Myśli…”. */
 const nowDoing = (step: string) => (s.thought(step) === undefined ? s.stepLabel(step) : t('Thinking…', 'Myśli…', 'Pensando…'));
 
-const local = (tool: s.Tool) => tool === 'ollama' || tool === 'llamacpp';
+const local = s.isLocal;
 
 /** Niezainstalowanego też można wybrać: wtedy na czacie pojawia się karta z przyciskiem „Zainstaluj”. */
 const pickable = (tool: s.Tool, account?: s.Account) => local(tool) || !!account?.loggedIn || !!account?.missing;
@@ -33,7 +34,7 @@ export const toolNote = (tool: s.Tool, account?: s.Account) =>
   !account ? t(' (checking…)', ' (sprawdzam…)', ' (comprobando…)') : account.loggedIn ? '' : unavailable(tool, account);
 
 export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c: s.Config) => void, role = ''): Item[] {
-  return s.TOOLS.map((tool) => {
+  return s.TOOLS.filter((tool) => s.fits(role, tool)).map((tool) => {
     const account = accounts[tool];
     return {
       label: s.TITLES[tool] + toolNote(tool, account),
@@ -47,7 +48,7 @@ export function addAgentItems(config: s.Config, accounts: s.Accounts, change: (c
 
 /** Listy wyboru agenta: w jego menu i w oknie nowego projektu. */
 export const toolItems = (config: s.Config, accounts: s.Accounts, agent: s.Agent, change: (c: s.Config) => void): Item[] =>
-  s.TOOLS.map((tool) => ({
+  s.TOOLS.filter((tool) => tool === agent.tool || s.fits(agent.role, tool)).map((tool) => ({
     label: s.TITLES[tool] + toolNote(tool, accounts[tool]),
     tool,
     checked: agent.tool === tool,
@@ -78,13 +79,13 @@ type Props = {
   select: (name: string) => void;
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
   editRole: (draft: RoleDraft) => void;
-  openWorkflow: () => void;
+  openPage: (page: 'workflow' | 'mcp') => void;
   server?: s.Server;
   openCard: (kind: Card) => void;
   toggleServer: (running: boolean) => void;
 };
 
-export function Team({ chat, width, project, accounts, change, select, openMenu, editRole, openWorkflow, server, toggleServer, openCard }: Props) {
+export function Team({ chat, width, project, accounts, change, select, openMenu, editRole, openPage, server, toggleServer, openCard }: Props) {
   const { config } = project;
   // menu zostaje otwarte po wyborze, więc jego pozycje czytają stan bieżący, a nie z chwili otwarcia
   const live = useRef({ project, accounts, change });
@@ -123,9 +124,10 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         label: t('Role', 'Rola', 'Rol'),
         children: [
           ...config.roles.map((role, i) => ({
-            label: s.roleLabel(role.name),
+            label: s.roleLabel(role.name) + (s.fits(role.name, agent.tool) ? '' : t(' (local models only)', ' (tylko modele lokalne)', ' (solo modelos locales)')),
             color: s.ROLE_COLORS[i % s.ROLE_COLORS.length],
             checked: agent.role === role.name,
+            disabled: agent.role !== role.name && !s.fits(role.name, agent.tool),
             keep: true,
             onClick: () => set({ role: agent.role === role.name ? '' : role.name }),
           })),
@@ -269,7 +271,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         </button>
       ))}
       {/* klucz to projekt, nie rozmowa: przy zmianie rozmowy wiersze zostają, a świeże dane je podmieniają */}
-      <Mcp key={`mcp ${s.mainOf(config.folder)}`} config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openWorkflow={openWorkflow} dots={dots} />
+      <Mcp key={`mcp ${s.mainOf(config.folder)}`} config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openPage={openPage} dots={dots} />
       <Folders project={project} change={change} />
       <Skills key={`skills ${s.mainOf(config.folder)}`} folder={config.folder} />
     </aside>
@@ -291,8 +293,10 @@ function Act({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
-function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openWorkflow'>) {
-  const [servers, setServers] = useState<s.McpServer[]>([]);
+function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openPage'>) {
+  const [all, setServers] = useState<s.McpServer[]>([]);
+  // z innych programów na tym komputerze tylko te, które tu włączono; resztę pokazuje okno MCP
+  const servers = all.filter((m) => !m.found || config.mcp.includes(m.name));
   const [repo, setRepo] = useState<string | null>(null);
   const [code, setCode] = useState<'github' | 'gitlab'>('github');
   const [hosted, setHosted] = useState<string | null>(null);
@@ -370,15 +374,13 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   }, [config.folder]);
 
   const techs = useTech(config.folder);
-  const [more, setMore] = useState(false);
-  const builtin = servers.filter((m) => m.builtin);
   const cloudflare = site.config || !!site.turnstile;
   // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
   const project = (
     <section className="services">
       <h3>
         {t('Project', 'Projekt', 'Proyecto')}
-        <button type="button" className="dots-menu" title={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-label={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-haspopup="dialog" onClick={openWorkflow}>
+        <button type="button" className="dots-menu" title={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-label={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-haspopup="dialog" onClick={() => openPage('workflow')}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="5" cy="12" r="1.8" />
             <circle cx="12" cy="12" r="1.8" />
@@ -568,30 +570,15 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
     <section className="services">
       <h3>
         MCP
-        {builtin.length > 0 && (
-          <button className="dots-menu" title={t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')} aria-label={t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')} onClick={() => setMore(true)}>
-            <svg viewBox="0 0 24 24">
-              <circle cx="5" cy="12" r="2" />
-              <circle cx="12" cy="12" r="2" />
-              <circle cx="19" cy="12" r="2" />
-            </svg>
-          </button>
-        )}
+        <button type="button" className="dots-menu" title="MCP" aria-label="MCP" aria-haspopup="dialog" onClick={() => openPage('mcp')}>
+          <svg viewBox="0 0 24 24">
+            <circle cx="5" cy="12" r="2" />
+            <circle cx="12" cy="12" r="2" />
+            <circle cx="19" cy="12" r="2" />
+          </svg>
+        </button>
       </h3>
       {servers.filter((m) => !m.builtin).map(row)}
-      {more && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setMore(false)}>
-          <div className="window" role="dialog" aria-label={t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')} onKeyDown={(e) => e.key === 'Escape' && setMore(false)}>
-            <h2>{t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas')}</h2>
-            {builtin.map(row)}
-            <div className="buttons">
-              <button autoFocus className="primary" onClick={() => setMore(false)}>
-                {t('Done', 'Gotowe', 'Hecho')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </section>
   ) : null;
   return (
@@ -673,10 +660,25 @@ function Skills({ folder }: { folder: string }) {
   );
 }
 
-type Card = 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon';
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
-// kafel „Do podłączenia” otwiera kartę usługi w czacie; usługi bez karty zostają samym kafelkiem
+// kafel „Do podłączenia” otwiera kartę usługi w tym samym oknie
 const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon' };
+
+// te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
+const GUIDE: Partial<Record<s.Service, string>> = { blender: 'https://github.com/ahujasid/mcp-for-blender#installing-the-blender-addon', roblox: 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio', figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
+
+// nowy projekt: najpierw to, co zmienia sam kod; hosting i błędy przydają się dopiero, gdy jest co wdrożyć
+const START: s.Service[] = ['github', 'supabase', 'neon', 'stripe', 'resend', 'magic'];
+const LATER: s.Service[] = ['vercel', 'netlify', 'cloudflare', 'railway', 'sentry', 'gitlab'];
+
+/** Czy na tym komputerze jest już konto tej usługi; brak odpowiedzi to „nie wiadomo”. */
+const signedIn = async (kind: Card, folder: string): Promise<boolean> => {
+  if (kind === 'github' || kind === 'gitlab') return !!(await invoke<{ account: string | null }>('repo_status', { site: kind, folder })).account;
+  if (kind === 'vercel') return invoke<boolean>('vercel_logged_in', { folder });
+  if (kind === 'supabase') return !!(await invoke<{ projects: unknown }>('supabase_status', { folder })).projects;
+  const status = await invoke<{ loggedIn?: boolean; logged_in?: boolean }>(`${kind}_status`, { folder });
+  return !!(status.loggedIn ?? status.logged_in);
+};
 
 /** Gałąź pod napisem w menu: skok do sekcji strony. */
 function Branch({ items, open }: { items: { id: string; name: string }[]; open: () => void }) {
@@ -692,17 +694,25 @@ function Branch({ items, open }: { items: { id: string; name: string }[]; open: 
 const MCP_SECTIONS = () => [
   { id: 'mcp-project', name: t('Project', 'Projekt', 'Proyecto') },
   { id: 'mcp-builtin', name: t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas') },
+  { id: 'mcp-found', name: t('Found on this computer', 'Znalezione na tym komputerze', 'Encontrados en este equipo') },
   { id: 'mcp-more', name: t('Available to connect', 'Do podłączenia', 'Disponibles para conectar') },
 ];
 
-function McpPage({ config, change, openCard }: McpProps & { openCard?: (kind: Card) => void }) {
+/** `start`: krok po utworzeniu projektu, z krótszą listą usług. */
+function McpPage({ config, change, project, start }: McpProps & { project?: s.Project; start?: boolean }) {
+  const [open, setOpen] = useState<Card>();
+  const [logged, setLogged] = useState<Partial<Record<Card, boolean>>>({});
   const [servers, setServers] = useState<s.McpServer[] | null>();
   useEffect(() => {
+    if (open) return;
     let stale = false;
     invoke<s.McpServer[]>('mcp_servers', { folder: config.folder })
       .then((list) => !stale && setServers(list), () => !stale && setServers(null));
+    // każde konto osobno, bo niektóre programy odpowiadają kilka sekund
+    if (project) for (const kind of new Set(Object.values(CARD))) signedIn(kind, project.config.folder).then((yes) => !stale && setLogged((all) => ({ ...all, [kind]: yes })), () => {});
     return () => { stale = true; };
-  }, [config.folder]);
+    // po zamknięciu karty sprawdzamy od nowa
+  }, [config.folder, open]);
 
   const row = mcpRow({ config, change }, true);
   const group = (id: string, title: string, list: s.McpServer[]) => list.length > 0 && (
@@ -712,21 +722,49 @@ function McpPage({ config, change, openCard }: McpProps & { openCard?: (kind: Ca
     </section>
   );
   // wszystkie usługi, które Koordo umie podłączyć; te bez serwera czekają na podłączenie w swojej karcie
-  const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => servers && !servers.some((m) => s.serviceOf(m) === k));
+  const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
+  // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania
+  const found = servers?.filter((m) => m.found && !CARD[s.serviceOf(m)!]) ?? [];
+  const hint = (k: s.Service) => {
+    if (k === 'blender') return t('needs an add-on', 'wymaga dodatku', 'requiere complemento');
+    if (k === 'roblox') return t('needs Studio', 'wymaga Studio', 'requiere Studio');
+    if (k === 'figma') return t('needs the Figma app', 'wymaga aplikacji Figma', 'requiere la app de Figma');
+    if (!CARD[k]) return t('detected in the project', 'wykrywane w projekcie', 'se detecta en el proyecto');
+    const yes = logged[CARD[k]!];
+    return yes === undefined ? t('not connected', 'niepodłączone', 'sin conectar') : yes ? t('signed in · connect', 'zalogowano · podłącz', 'sesión iniciada · conectar') : t('sign in', 'zaloguj się', 'iniciar sesión');
+  };
+  const tile = (k: s.Service) => (
+    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => setOpen(CARD[k]))} />
+  );
+  const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(tile)}</div>;
+  if (open && project) return (
+    <div className="scroll mcp-page">
+      <button type="button" className="link back-to" onClick={() => setOpen(undefined)}>← {start ? t('All services', 'Wszystkie usługi', 'Todos los servicios') : t('All MCP servers', 'Wszystkie serwery MCP', 'Todos los servidores MCP')}</button>
+      <ServiceCard key={open} kind={open} project={project} openGithub={() => setOpen('github')} close={() => setOpen(undefined)} />
+    </div>
+  );
   return (
     <div className="scroll mcp-page">
       {servers === undefined && <p>{t('Loading…', 'Ładowanie…', 'Cargando…')}</p>}
       {servers === null && <p className="error">{t('Could not load MCP servers.', 'Nie udało się wczytać serwerów MCP.', 'No se pudieron cargar los servidores MCP.')}</p>}
       {servers?.length === 0 && <p>{t('No MCP servers', 'Brak serwerów MCP', 'Sin servidores MCP')}</p>}
-      {servers && group('mcp-project', t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin))}
+      {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found))}
+      {start && servers && (
+        <>
+          {pick(START)}
+          <details>
+            <summary>{t('Show more', 'Pokaż więcej', 'Mostrar más')}</summary>
+            {pick(LATER)}
+          </details>
+        </>
+      )}
       {servers && group('mcp-builtin', t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas'), servers.filter((m) => m.builtin))}
-      {servers && missing.length > 0 && (
+      {!start && group('mcp-found', t('Found on this computer', 'Znalezione na tym komputerze', 'Encontrados en este equipo'), found)}
+      {!start && servers && missing.length > 0 && (
         <section id="mcp-more">
           <h3>{t('Available to connect', 'Do podłączenia', 'Disponibles para conectar')}</h3>
           <div className="mcp-grid">
-            {missing.map((k) => (
-              <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={t('not connected', 'niepodłączone', 'sin conectar')} onClick={CARD[k] && openCard && (() => openCard(CARD[k]!))} />
-            ))}
+            {missing.map(tile)}
           </div>
         </section>
       )}
@@ -735,11 +773,11 @@ function McpPage({ config, change, openCard }: McpProps & { openCard?: (kind: Ca
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#0084d6', firebase: '#ff9100' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
-  const click = onClick && { role: 'button', tabIndex: 0, title: t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onClick() };
+  const click = onClick && { role: 'button', tabIndex: 0, title: service && GUIDE[service] ? t('Open the instructions', 'Otwórz instrukcję', 'Abrir las instrucciones') : t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onClick() };
   return (
     <div className={(off ? 'mcp-tile off' : 'mcp-tile') + (onClick ? ' link' : '')} style={{ '--brand': (service && BRAND[service]) || '#2a2a2e' } as CSSProperties} {...click}>
       <span className="art">
@@ -765,7 +803,7 @@ function mcpRow({ config, change }: McpProps, tile = false) {
     const service = s.serviceOf(m);
     if (tile) return (
       <label key={m.name} title={`MCP: ${m.target}`}>
-        <Tile service={service} browser={s.isBrowser(m)} title={s.serverTitle(m)} hint={s.categoryOf(m)}>
+        <Tile service={service} browser={s.isBrowser(m)} title={s.serverTitle(m)} hint={m.found ?? s.categoryOf(m)}>
           <input type="checkbox" role="switch" checked={isOn(m)} onChange={() => flip(m)} />
         </Tile>
       </label>
@@ -789,14 +827,34 @@ function mcpRow({ config, change }: McpProps, tile = false) {
   };
 }
 
+/** Krok po utworzeniu projektu: usługi, z których będzie korzystał. Wszystko można pominąć i podłączyć później w oknie MCP. */
+export function StartWindow({ project, change, close }: { project: s.Project; change: (c: s.Config) => void; close: () => void }) {
+  const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
+  return (
+    <div className="overlay">
+      <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title} onKeyDown={(e) => e.key === 'Escape' && close()}>
+        <div className="page">
+          <header><span>{title}</span></header>
+          <McpPage start config={project.config} change={change} project={project} />
+          <div className="buttons">
+            <button type="button" onClick={close}>{t('Skip', 'Pomiń', 'Omitir')}</button>
+            <button type="button" autoFocus className="primary" onClick={close}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ draft, config, host, change, close, openCard }: { draft?: RoleDraft; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; openCard?: (kind: Card) => void }) {
+export function RoleWindow({ open, config, host, change, close, project }: { open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
+  const draft = typeof open === 'string' ? undefined : open;
   const tech = useTech(config.folder);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const fold = (key: string) => (
     <span className={folded[key] ? 'fold shut' : 'fold'} role="button" aria-label={t('Show or hide the list', 'Pokaż lub ukryj listę', 'Mostrar u ocultar la lista')} onClick={(e) => (e.stopPropagation(), setFolded((f) => ({ ...f, [key]: !f[key] })))}>▾</span>
   );
-  const [page, setPage] = useState<'role' | 'workflow' | 'tech' | 'mcp'>(draft ? 'role' : 'workflow');
+  const [page, setPage] = useState<'role' | 'workflow' | 'tech' | 'mcp'>(typeof open === 'string' ? open : 'role');
   const blank = { original: undefined, name: '', instructions: '' };
   const [roles, setRoles] = useState<RoleDraft[]>(() => [...config.roles.map((r) => ({ ...r, original: r.name })), ...(draft && !draft.original ? [blank] : [])]);
   const [at, setAt] = useState(() => (draft?.original ? config.roles.findIndex((r) => r.name === draft.original) : config.roles.length));
@@ -856,7 +914,7 @@ export function RoleWindow({ draft, config, host, change, close, openCard }: { d
               </svg>
             </button>
           </header>
-          {page === 'mcp' ? <McpPage config={config} change={change} openCard={openCard && ((kind) => (close(), openCard(kind)))} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
+          {page === 'mcp' ? <McpPage config={config} change={change} project={project} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />

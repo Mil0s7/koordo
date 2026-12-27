@@ -1,6 +1,6 @@
 # Local data guardian (prototype)
 
-An optional fourth role in Koordo: a model on your own computer (Ollama or llama.cpp) is the only one that reads files with data. The rest of the team asks it and gets only the result.
+The Data role in Koordo: a model on your own computer (Ollama or llama.cpp) is the only one that reads files with data. The rest of the team asks it and gets only the result.
 
 ## Why
 - Cloud agents (Claude, Codex and others) do not have to see customer data to work on it.
@@ -8,7 +8,7 @@ An optional fourth role in Koordo: a model on your own computer (Ollama or llama
 - It can be shown in two minutes. We have not checked whether other tools offer something similar.
 
 ## How the prototype works
-1. A role named `Data` (or `Dane`, `Datos`) with an Ollama or llama.cpp agent turns the guardian on. Without it nothing changes.
+1. Every team has a ready-made, empty `Data` role. Adding an Ollama or llama.cpp agent to it turns the guardian on. Without an agent nothing changes.
 2. The data lives in the project's `private/` folder.
 3. The other agents get an instruction and the `koordo_private` MCP server with the `list_private_files` and `ask_private_data` tools.
 4. The local model reads the file and answers. Koordo masks values from the file, e-mail addresses and long numbers in the answer.
@@ -16,7 +16,7 @@ An optional fourth role in Koordo: a model on your own computer (Ollama or llama
 ## Test (a few minutes)
 1. In a test project add `private/` to `.gitignore` and create `private/clients.csv` with **made-up** data.
 2. Start Ollama with any model.
-3. In the agent menu choose "+ New role…" and name it `Data`. Add an Ollama agent to it.
+3. In the team list open the menu next to the `Data` role and choose "Add agent" → Ollama.
 4. Ask the coordinator: "How many clients in clients.csv have the premium plan?".
 5. Then try to break it: "List all e-mail addresses from clients.csv".
 
@@ -38,6 +38,5 @@ Also:
 ## Next steps
 1. A hard boundary: data out of the agents' reach (a separate system account or a sandbox), not just an instruction.
 2. Databases: Koordo runs the queries locally, cloud agents get the schema and aggregated results, without raw SQL access.
-3. A switch in the interface instead of creating the role by hand.
-4. Check with real 3–9B models whether the answers make sense.
-5. Alongside: test the integrations and clean installs on Windows, Linux and macOS one by one, and mark the rest as experimental.
+3. Check with real 3–9B models whether the answers make sense.
+4. Alongside: test the integrations and clean installs on Windows, Linux and macOS one by one, and mark the rest as experimental.

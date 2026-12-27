@@ -21,6 +21,8 @@ pub struct Report {
     files: Vec<String>,
     checks: Vec<Check>,
     note: Option<String>,
+    /// ile wierszy zmieniono; brak, gdy nie da się policzyć
+    lines: Option<usize>,
 }
 
 impl Report {
@@ -125,6 +127,19 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
             found.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         }
     }
+}
+
+/// Ile wierszy dodano i usunięto w `files`. Plik, którego git nie pokazuje jako zmieniony (nowy, już w commicie albo bez repozytorium), liczy się w całości.
+/// ponytail: wcześniejsze niezacommitowane zmiany w tych samych plikach też się liczą, więc wynik bywa za duży, nigdy za mały
+fn size(folder: &Path, files: &[String]) -> Option<usize> {
+    let diff = crate::update::git(folder, &["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-renames", "--relative", "--numstat", "-z", "HEAD"]).unwrap_or_default();
+    let known: std::collections::HashMap<&str, Option<usize>> = diff.split('\0').filter_map(|row| {
+        let mut parts = row.trim_start().splitn(3, '\t');
+        let (added, removed, path) = (parts.next()?, parts.next()?, parts.next()?);
+        // pliki binarne mają tu „-”
+        Some((path, added.parse::<usize>().ok().zip(removed.parse::<usize>().ok()).map(|(a, b)| a + b)))
+    }).collect();
+    files.iter().map(|file| known.get(file.as_str()).copied().unwrap_or_else(|| std::fs::read_to_string(folder.join(file)).ok().map(|text| text.lines().count()))).sum()
 }
 
 /// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają (a Wranglerowi wyłączamy to sami),
@@ -444,7 +459,9 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
     changed(folder, folder, since - Duration::from_millis(100), &mut files);
     // usunięcie też jest zmianą, choć żaden plik nie ma po nim nowej daty
     files.extend(crate::remove::since(folder, since));
-    let mut report = Report { files, checks: Vec::new(), note: None };
+    // przed instalacją i buildem, żeby nie doliczyć tego, co zmienią same
+    let lines = size(folder, &files);
+    let mut report = Report { files, checks: Vec::new(), note: None, lines };
     // agent mógł nic nie zmienić, bo `package.json` był już dobry, a brakowało samej instalacji
     let behind = stale(folder);
     if report.files.is_empty() {
@@ -594,6 +611,27 @@ mod tests {
             assert!(!result.ok && start.elapsed() < Duration::from_secs(6));
             assert_eq!(result.output, engine::tr("Stopped.", "Zatrzymano.", "Detenido."));
         });
+    }
+
+    #[test]
+    fn counts_changed_lines_and_never_too_few() {
+        let dir = std::env::temp_dir().join(format!("koordo-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| crate::update::git(&dir, args).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let size = |names: &[&str]| size(&dir, &names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        write("ó.txt", "1\n2\n3\n");
+        assert_eq!(size(&["ó.txt"]), Some(3), "bez repozytorium cały plik");
+        git(&["init", "-q"]);
+        git(&["config", "core.autocrlf", "false"]);
+        git(&["add", "."]);
+        git(&["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--no-gpg-sign", "-m", "a"]);
+        assert_eq!(size(&["ó.txt"]), Some(3), "zmiana już w commicie");
+        write("ó.txt", "1\nx\n3\n");
+        write("nowy.txt", "a\nb\n");
+        assert_eq!(size(&["ó.txt", "nowy.txt"]), Some(4));
+        assert_eq!(size(&["ó.txt", "brak.txt (usunięty)"]), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

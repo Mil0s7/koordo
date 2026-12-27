@@ -1837,6 +1837,7 @@ dependencies = [
  "sha2",
  "tauri",
  "tauri-build",
+ "toml",
  "webview2-com",
  "windows-core",
  "windows-sys 0.61.2",

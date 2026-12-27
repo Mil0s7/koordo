@@ -359,10 +359,9 @@ fn spending() -> spending::Spending {
     spending::read()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mcp_servers(folder: PathBuf) -> Vec<mcp::Entry> {
-    let all = mcp::servers(&folder);
-    all.iter().filter(|s| !mcp::duplicate(&all, s)).map(mcp::Server::entry).collect()
+    mcp::entries(&folder)
 }
 
 #[tauri::command(async)]

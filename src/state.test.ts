@@ -599,6 +599,27 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.equal(s.checked({ ...again, ask: false }, 7, result(true), 0).queue[0].job?.light, true);
   assert.equal(s.stopAll(asked, 0).asking, undefined);
 
+  // mała, sprawdzona zmiana sama dostaje lekką recenzję; bez pewności zostaje pełna
+  const tiny = { ...result(true), lines: 12 };
+  const auto = s.checked(done, 7, tiny, 0).queue[0];
+  assert.deepEqual([auto.job?.light, auto.job?.autoLight], [true, true]);
+  assert.match(auto.text, /Lekka recenzja/);
+  for (const other of [
+    { ...tiny, lines: 61 }, { ...tiny, lines: null }, result(true), { ...tiny, checks: [] },
+    { ...tiny, checks: [{ name: 'lint', ok: true, output: '' }] }, { ...tiny, files: ['a', 'b', 'c', 'd', 'e', 'f'] },
+    ...['app/login/page.tsx', 'lib/auth.ts', 'app/api/x.ts', 'supabase/migrations/1.sql', 'components/Checkout.tsx', 'package.json', '.env.example', 'next.config.mjs'].map((f) => ({ ...tiny, files: [f] })),
+  ]) assert.ok(!s.checked(done, 7, other, 0).queue[0].job?.light, JSON.stringify(other));
+  assert.ok(['lib/logos.js', 'app/globals.css', 'components/home.tsx', 'lib/i18n/pl.js'].every((f) => s.small({ ...tiny, files: [f] })));
+  // po poprawkach rozmiar liczy się od nowa, a Twój wybór zostaje
+  const fixed = (work: Partial<s.Job>) => s.checked(finish(s.newProject(config), 'Koder', { ...job, round: 1, ...work }, 'x'), 7, { ...tiny, lines: 500 }, 0).queue[0].job;
+  assert.ok(!fixed({ light: true, autoLight: true })?.light);
+  assert.ok(fixed({ light: true })?.light);
+  const deep = finish(s.newProject(config), 'Koder', { ...job, round: 1, light: false }, 'x');
+  assert.equal(s.checked(deep, 7, tiny, 0).queue[0].job?.light, false);
+
+  // zlecenie ma być krótkie, a nie gotowym kodem do przepisania
+  assert.match(s.briefing(config, 'Szef'), /Nie pisz kodu za Programistę/);
+
   // kod, którego nikt nie uruchomił, nie scala się sam, nawet gdy recenzent powie OK
   const unrun = s.checked(done, 7, { files: ['a.ts'], checks: [], note: 'brak paczek' }, 0);
   assert.equal(unrun.queue[0].job?.unchecked, 5);
@@ -1549,5 +1570,7 @@ test('the local data guardian is marked for everyone but itself', () => {
     { name: 'Ollama', tool: 'ollama', model: 'koordo-ollama/qwen3:8b', effort: '', role: 'Dane' },
   ] };
   assert.equal(s.guardianOf(config)?.name, 'Ollama');
+  assert.equal(s.roleLabel('Dane'), s.roleLabel('Data'));
+  assert.deepEqual([s.fits('Dane', 'claude'), s.fits('Dane', 'llamacpp'), s.fits('Coordinator', 'claude')], [false, true, true]);
   assert.ok(!s.briefing(config, 'Claude').includes('Ollama'));
 });

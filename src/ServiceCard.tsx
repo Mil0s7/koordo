@@ -1,0 +1,31 @@
+// Karta jednej usługi (logowanie, wybór projektu, wdrożenie). Stoi w czacie albo w oknie MCP.
+import { Cloud } from './Cloud.tsx';
+import { GitHub } from './GitHub.tsx';
+import { Netlify } from './Netlify.tsx';
+import { OAuthCard } from './OAuthCard.tsx';
+import { Railway } from './Railway.tsx';
+import { Sentry } from './Sentry.tsx';
+import type { Project } from './state.ts';
+import { Supabase } from './Supabase.tsx';
+import { Update } from './Update.tsx';
+import { Vercel } from './Vercel.tsx';
+
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github'] as const;
+export type Card = (typeof CARDS)[number];
+
+export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
+  const { folder, mcp } = project.config;
+  const busy = project.config.agents.some((a) => project.chats[a.name]?.run !== undefined) || !!project.checking;
+  switch (kind) {
+    case 'cloud': return <Cloud folder={folder} auto={project.auto === 'Cloudflare'} mcpEnabled={mcp.includes('cloudflare')} busy={busy} close={close} />;
+    case 'vercel': return <Vercel folder={folder} openGithub={openGithub} busy={busy} close={close} />;
+    case 'netlify': return <Netlify folder={folder} busy={busy} close={close} />;
+    case 'update': return <Update folder={folder} close={close} />;
+    case 'sentry': return <Sentry folder={folder} busy={busy || (!project.paused && project.queue.length > 0)} close={close} />;
+    case 'railway': return <Railway folder={folder} busy={busy} close={close} />;
+    case 'supabase': return <Supabase folder={folder} close={close} />;
+    case 'gitlab': return <GitHub site="gitlab" folder={folder} commits={project.commits} busy={busy} close={close} />;
+    case 'github': return <GitHub site="github" folder={folder} commits={project.commits} auto={project.auto} busy={busy} close={close} />;
+    default: return <OAuthCard service={kind} folder={folder} mcpEnabled={!mcp.includes(`!${kind}`)} close={close} />;
+  }
+}
