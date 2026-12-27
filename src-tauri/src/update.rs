@@ -254,10 +254,12 @@ pub fn apply(root: &Path) -> Result<(), String> {
     git(root, &["merge", "--ff-only", "--quiet", "@{u}"]).map(drop)
 }
 
-/// Okno z budowaniem czeka, aż ten program się zamknie, bo działającego pliku .exe nie da się podmienić.
+/// Budowanie czeka, aż ten program się zamknie, bo działającego pliku .exe nie da się podmienić.
+/// Na Windowsie w osobnym oknie (start.bat), na macOS i Linuksie w tle (start.sh, przebieg w src-tauri/target/update.log).
 pub fn rebuild(root: &Path) -> Result<(), String> {
-    let mut command = Command::new("cmd");
-    command.args(["/c", "start.bat", "-Wait", &std::process::id().to_string()]).current_dir(root);
+    let (program, script): (&str, &[&str]) = if cfg!(windows) { ("cmd", &["/c", "start.bat"]) } else { ("sh", &["start.sh"]) };
+    let mut command = Command::new(program);
+    command.args(script).args(["-Wait", &std::process::id().to_string()]).current_dir(root);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0010); // własne okno: widać postęp i błędy
     command.spawn().map(drop).map_err(|e| e.to_string())
