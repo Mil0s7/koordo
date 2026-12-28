@@ -42,7 +42,7 @@ fn target(dsn: &str) -> Option<(String, String)> {
 fn reason(error: &str) -> Option<&'static str> {
     let text = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    if has(&["usage limit", "rate limit", "rate_limit", "quota", "credit", "429"]) {
+    if has(&["usage limit", "hit your", "rate limit", "rate_limit", "quota", "credit", "429"]) {
         None
     } else if has(&["not logged in", "log in", "login", "unauthorized", "authentication", "401"]) {
         Some("signin")

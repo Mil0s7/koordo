@@ -986,6 +986,8 @@ test('po wyczerpanym limicie zadanie może przejąć ktoś w innym programie, ta
   let project = s.say(s.newProject(config), 'koordo', s.MUTED, '@ChatGPT 2 Dodaj 21st.dev', 1);
   project = s.say(project, 'koordo', s.RED, "ChatGPT 2: You've hit your usage limit. Upgrade to Pro or try again at Dec 22nd, 2026 12:26 AM.", 2);
   assert.deepEqual(s.standIns(project, project.posts.at(-1)!).map((a) => a.name), ['Claude', 'OpenCode 3']);
+  const claude = s.say(s.say(s.newProject(config), 'koordo', s.MUTED, '@Claude Sprawdź', 1), 'koordo', s.RED, "Claude: You've hit your 5-hour limit · resets 12am (Europe/Warsaw)", 2);
+  assert.deepEqual(s.standIns(claude, claude.posts.at(-1)!).map((a) => a.name), ['ChatGPT 2', 'ChatGPT', 'OpenCode 3']);
   // zwykły błąd ponawia się u tego samego
   project = s.say(project, 'koordo', s.RED, 'ChatGPT 2: codex ended with an error', 3);
   assert.deepEqual(s.standIns(project, project.posts.at(-1)!), []);

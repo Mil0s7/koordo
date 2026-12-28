@@ -10,7 +10,7 @@ export const LOST_SESSION = /no conversation found|no saved session|(session|thr
  * wiadomość skierowaną do tego agenta („@Nazwa treść”), bez kontekstu sprawdzeń.
  */
 // wyczerpany limit konta: „Ponów” u tego samego nic nie da do resetu
-const LIMIT = /usage limit|rate limit|limit reached|hit your limit|quota|out of credits|credit balance|too many requests|try again at|resets? at/i;
+const LIMIT = /usage limit|rate limit|limit reached|hit your .{0,20}limit|quota|out of credits|credit balance|too many requests|try again at|resets? at/i;
 
 /** Kto może przejąć zadanie po wyczerpanym limicie: każdy z zespołu w innym programie (ten sam program to to samo konto), także w innej roli. */
 export function standIns(project: Project, post: Post): Agent[] {

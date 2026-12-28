@@ -1377,18 +1377,44 @@ fn claude_token(credentials: &str, now_ms: u64) -> Option<String> {
     (safe && login["expiresAt"].as_u64()? > now_ms).then(|| token.to_string())
 }
 
+/// Kiedy ostatnio pytaliśmy o limity Claude (`None`: zapytaj od razu) i co wtedy wiedzieliśmy.
+static CLAUDE_USAGE: Mutex<Option<(Option<Instant>, Option<String>)>> = Mutex::new(None);
+
+/// Claude odmówił pracy przez limit: zapamiętane okno jest pełne, a następny odczyt pyta od nowa, zamiast czekać 5 minut.
+fn claude_limit_hit(error: &str) {
+    if !error.contains("hit your") {
+        return;
+    }
+    if let Ok(mut cache) = CLAUDE_USAGE.lock() {
+        if let Some((at, text)) = cache.as_mut() {
+            *at = None;
+            *text = text.take().map(|text| full_window(&text, error));
+        }
+    }
+}
+
+/// Limity z oknem z komunikatu ustawionym na 100%; zostają, gdyby Anthropic nie odpowiedział.
+fn full_window(usage: &str, error: &str) -> String {
+    let Ok(mut v) = serde_json::from_str::<Value>(usage) else { return usage.to_string() };
+    for (words, window) in [("5-hour limit", "five_hour"), ("weekly limit", "seven_day")] {
+        if error.contains(words) && v[window].is_object() {
+            v[window]["utilization"] = json!(100);
+        }
+    }
+    v.to_string()
+}
+
 /// Limity planu Claude, najwyżej jedno pytanie na 5 minut, także po błędzie. Gdy nie ma odpowiedzi, zostaje ostatnia dobra.
 fn claude_usage() -> Option<String> {
-    static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
     let credentials = home_file(".claude/.credentials.json");
     // blokada trwa przez całe pytanie, żeby pasek i ustawienia nie pytały naraz
-    let mut cache = CACHE.lock().ok()?;
+    let mut cache = CLAUDE_USAGE.lock().ok()?;
     if !credentials.contains("claudeAiOauth") {
         *cache = None; // wylogowany: nie pokazujemy limitów poprzedniego konta
         return None;
     }
     let last = match &*cache {
-        Some((at, text)) if at.elapsed() < Duration::from_secs(300) => return text.clone(),
+        Some((Some(at), text)) if at.elapsed() < Duration::from_secs(300) => return text.clone(),
         Some((_, text)) => text.clone(),
         None => None,
     };
@@ -1396,7 +1422,7 @@ fn claude_usage() -> Option<String> {
     // bez ważnego tokenu nie było pytania, więc próbujemy znowu, gdy tylko Claude Code go odświeży
     let Some(token) = claude_token(&credentials, now) else { return last };
     let text = claude_ask(&token).or(last);
-    *cache = Some((Instant::now(), text.clone()));
+    *cache = Some((Some(Instant::now()), text.clone()));
     text
 }
 
@@ -1459,13 +1485,18 @@ const one=db.prepare(`select value from credential where integration_id=? order 
 process.stdout.write('['+['opencode-go','opencode'].map((id)=>one.get(id)?.value).filter(Boolean).join()+']')";
 
 /// Klucze z wpisów w bazie, a bez bazy (starsza wersja) z `auth.json`. Pusta baza to też odpowiedź.
-fn opencode_keys(rows: Option<&str>, auth: &str) -> Vec<String> {
+/// Logowanie przez przeglądarkę zamiast klucza daje token i obszar roboczy, bez którego opencode.ai nie zna planu Go.
+// ponytail: wygasłego tokenu nie odświeżamy, robi to OpenCode przy następnej pracy; do tego czasu limitów nie widać
+fn opencode_keys(rows: Option<&str>, auth: &str) -> Vec<(String, Option<String>)> {
     let json = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
     let entries = rows.map_or_else(|| { let auth = json(auth); json!([auth["opencode-go"], auth["opencode"]]) }, json);
-    let mut keys: Vec<String> = entries.as_array().into_iter().flatten().filter_map(|entry| entry["key"].as_str())
-        // klucz trafia do pliku ustawień curl, więc nie może zawierać nic, co go rozbije
-        .filter(|key| !key.is_empty() && key.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\'))
-        .map(str::to_string).collect();
+    // trafiają do pliku ustawień curl, więc nie mogą zawierać nic, co go rozbije
+    let safe = |v: &Value| v.as_str().filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')).map(str::to_string);
+    // token z innego serwera konsoli nie może trafić do opencode.ai
+    let ours = |entry: &&Value| entry["metadata"]["server"].as_str().is_none_or(|s| s.starts_with("https://") && matches!(s.split('/').nth(2), Some("opencode.ai" | "console.opencode.ai")));
+    let mut keys: Vec<_> = entries.as_array().into_iter().flatten().filter(ours)
+        .filter_map(|entry| Some((safe(&entry["key"]).or_else(|| safe(&entry["access"]))?, safe(&entry["metadata"]["orgID"]))))
+        .collect();
     keys.dedup();
     keys
 }
@@ -1497,12 +1528,12 @@ fn read_db(mut run: Command, script: &str, db: &Path, args: &[&str], secs: u64) 
 fn opencode_usage() -> Option<String> {
     let rows = opencode_db(OPENCODE_CREDENTIAL, &[], 15).map(|out| String::from_utf8_lossy(&out).into_owned());
     // zwykły klucz może być z konta bez Go, a wtedy limity zna tylko drugi
-    opencode_keys(rows.as_deref(), &home_file(".local/share/opencode/auth.json")).iter().find_map(|key| {
-        opencode_limits(key).filter(|text| serde_json::from_str::<Value>(text).is_ok_and(|v| v["usage"].is_object()))
+    opencode_keys(rows.as_deref(), &home_file(".local/share/opencode/auth.json")).iter().find_map(|(key, org)| {
+        opencode_limits(key, org.as_deref()).filter(|text| serde_json::from_str::<Value>(text).is_ok_and(|v| v["usage"].is_object()))
     })
 }
 
-fn opencode_limits(key: &str) -> Option<String> {
+fn opencode_limits(key: &str, org: Option<&str>) -> Option<String> {
     let mut child = hidden("curl")
         .args(["-s", "--max-time", "5", "-A", "Koordo", "-K", "-", "https://opencode.ai/zen/go/v1/usage"])
         .stdin(Stdio::piped())
@@ -1510,7 +1541,8 @@ fn opencode_limits(key: &str) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    child.stdin.take()?.write_all(format!("header = \"Authorization: Bearer {key}\"\n").as_bytes()).ok()?;
+    let org = org.map(|id| format!("header = \"x-opencode-org-id: {id}\"\n")).unwrap_or_default();
+    child.stdin.take()?.write_all(format!("header = \"Authorization: Bearer {key}\"\n{org}").as_bytes()).ok()?;
     Some(String::from_utf8_lossy(&child.wait_with_output().ok()?.stdout).into_owned())
 }
 
@@ -2483,6 +2515,9 @@ pub fn start(
                     }
                 }
                 failed |= matches!(event, Event::Error(_));
+                if let (Tool::Claude, Event::Error(error)) = (tool, &event) {
+                    claude_limit_hit(error);
+                }
                 said |= matches!(event, Event::Text(_));
                 emit(&on_event, event);
             }
@@ -3001,6 +3036,12 @@ mod tests {
         assert!(agy("gemini-4-hydrogen", "high").contains("--model gemini-4-hydrogen-high"));
         assert!(!agy("gemini-4-hydrogen", "high").contains("--effort"));
         let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
+        let opencode_keys = |rows: Option<&str>, auth: &str| super::opencode_keys(rows, auth).into_iter().map(|(key, org)| key + &org.map(|o| format!("@{o}")).unwrap_or_default()).collect::<Vec<_>>();
+        let console = |server: &str| format!(r#"[{{"type":"oauth","access":"tok","refresh":"r","expires":1,"metadata":{{"server":"{server}","orgID":"wrk_1"}}}}]"#);
+        assert_eq!(opencode_keys(Some(&console("https://opencode.ai/console")), auth), ["tok@wrk_1"]);
+        assert!(opencode_keys(Some(&console("https://opencode.ai.evil.com/console")), auth).is_empty());
+        let full: Value = serde_json::from_str(&full_window(r#"{"five_hour":{"utilization":83.0,"resets_at":"x"},"seven_day":{"utilization":15.0}}"#, "You've hit your 5-hour limit · resets 12am")).unwrap();
+        assert_eq!((&full["five_hour"], &full["seven_day"]["utilization"]), (&json!({"utilization": 100, "resets_at": "x"}), &json!(15.0)));
         assert_eq!(opencode_keys(Some(r#"[{"type":"key","key":"sk-go"},{"type":"key","key":"sk-zen"}]"#), auth), ["sk-go", "sk-zen"]);
         assert_eq!(opencode_keys(None, r#"{"opencode":{"key":"sk-zen"},"opencode-go":{"key":"sk-go"}}"#), ["sk-go", "sk-zen"]);
         assert_eq!(opencode_keys(None, auth), ["sk-stary"]);
