@@ -273,13 +273,13 @@ time { font-size: 12px; color: var(--muted); }
 .shimmer { background: linear-gradient(90deg, var(--muted) 35%, var(--strong) 50%, var(--muted) 65%) 0 0 / 300% 100%; background-clip: text; color: transparent; animation: shimmer 2s linear infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 /* kilku agentów naraz: fala nad polem pisania; miejsce u góry jest na skok kropki, wymiary liczy AgentWave.tsx */
-.wave { flex: none; display: grid; justify-items: center; gap: 8px; padding: 50px 0 12px; color: var(--muted); font-size: 14px; }
-.wave-marks { position: relative; display: flex; gap: 19.14px; }
-.wave-mark { width: 22px; height: 22px; }
+.wave { flex: none; display: flex; align-items: center; gap: 12px; padding: 34px 24px 10px 76px; color: var(--muted); font-size: 13px; line-height: 16px; }
+.wave-marks { position: relative; display: flex; gap: 13.92px; }
+.wave-mark { width: 16px; height: 16px; }
 .wave-mark i { display: block; width: 100%; height: 100%; background: center / contain no-repeat; mask: center / contain no-repeat; }
-.wave-dot { position: absolute; left: 11px; top: -15px; opacity: 0; }
-.wave-dot::after { content: ''; position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: var(--strong); }
-.wave-dot i { position: absolute; right: 0; top: -1.5px; width: 13px; height: 3px; border-radius: 2px; background: linear-gradient(to left, var(--strong), transparent); transform-origin: right; }
+.wave-dot { position: absolute; left: 8px; top: -11px; opacity: 0; }
+.wave-dot::after { content: ''; position: absolute; left: -1.5px; top: -1.5px; width: 3px; height: 3px; border-radius: 50%; background: var(--strong); }
+.wave-dot i { position: absolute; right: 0; top: -1px; width: 10px; height: 2px; border-radius: 2px; background: linear-gradient(to left, var(--strong), transparent); transform-origin: right; }
 
 .composer { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 10px 10px; padding: 14px 18px; background: var(--input); border-radius: 8px; }
 .composer textarea { flex: 1; resize: none; background: none; border: 0; outline: 0; padding: 0; line-height: 22px; }
@@ -794,6 +794,13 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .cloud .hint { margin: 4px 0 6px 28px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .cloud .step .mark, .cloud .hint .mark { display: inline-block; vertical-align: -2px; margin: 0 4px 0 2px; }
 
+/* pozostałe karty na czacie (wysyłanie, Actions, Vercel) wyglądają jak kroki agenta */
+.message .card.cloud:not(.supabase-card) { width: min(500px, 100%); padding: 12px 18px; border-radius: 14px; }
+.message .cloud:not(.supabase-card) .title { min-height: 24px; padding-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--strong); font-size: 14px; font-weight: 600; }
+.message .cloud:not(.supabase-card) .step { min-height: 24px; font-size: 13px; line-height: 1.4; }
+.message .cloud .step > svg { box-sizing: border-box; width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: color-mix(in srgb, var(--green) 14%, transparent); }
+.message .cloud .step.failed > svg { background: color-mix(in srgb, var(--red) 14%, transparent); }
+
 /* wysyłanie maili na karcie Supabase, równo z tekstem wierszy */
 .mail { padding: 4px 0 4px 34px; }
 .supabase-card { container: supabase / inline-size; width: min(500px, 100%); padding: 14px 18px; border-radius: 14px; }
@@ -1180,6 +1187,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
   .app.phone-view .header { padding-left: 54px; padding-right: 54px; }
   .app.phone-view .channel { height: 46px; font-size: 17px; }
   .app.phone-view .message { padding-left: 12px; padding-right: 12px; gap: 12px; }
+  .app.phone-view .wave { padding-left: 64px; }
   .app.phone-view textarea { font-size: 16px; }
   .app.phone-view .composer .send { width: 36px; height: 36px; margin: -7px 0; }
 }

@@ -9,7 +9,7 @@ const COLORS: Partial<Record<Tool, string>> = { claude: '#d97757', qwen: '#7d7bf
 /** Kolorowe obrazki: maska zostawiłaby z nich jeden kształt. */
 const PICTURES: Tool[] = ['agy', 'llamacpp'];
 
-const SIZE = 22;
+const SIZE = 16;
 const GAP = SIZE * 1.87;
 /** Czas na jedno logo: najpierw postój nad nim, potem skok do następnego. */
 const STEP = 340;
