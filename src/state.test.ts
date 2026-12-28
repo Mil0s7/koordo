@@ -1613,3 +1613,16 @@ test('the local data guardian is marked for everyone but itself', () => {
   assert.deepEqual([s.fits('Dane', 'claude'), s.fits('Dane', 'llamacpp'), s.fits('Coordinator', 'claude')], [false, true, true]);
   assert.ok(!s.briefing(config, 'Claude').includes('Ollama'));
 });
+
+test('a problem report has errors but no paths, keys, e-mails or chat', () => {
+  const folder = 'C:\\Users\\Jan\\my game';
+  const config: s.Config = { folder, roles: [], mcp: [], agents: [{ name: 'Jan', tool: 'claude', model: 'opus', effort: '', role: 'Coordinator' }] };
+  let p = s.say(s.newProject(config), s.ME, '#fff', 'secret chat', 0);
+  p = s.say(p, 'koordo', s.RED, `Broken ${folder}\\a.ts, "D:\\x y\\b", /home/jan/c, jan@example.com, sk-${'a1'.repeat(20)}`, 1);
+  const text = s.problemReport(p, '1.2.3', 'Windows');
+  assert.ok(text.includes('Koordo 1.2.3') && text.includes('claude opus') && text.includes('Broken <project>'));
+  assert.doesNotMatch(text, /Jan|jan|my game|x y|secret chat|a1a1/);
+  assert.ok(s.problemReport(undefined, '1', 'x').startsWith('Koordo 1'));
+  const url = s.issueUrl('Title\nrest', 'ż😀'.repeat(5000));
+  assert.ok(url.length <= 7000 && new URL(url).searchParams.get('title') === 'Title');
+});

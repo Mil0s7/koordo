@@ -5,13 +5,14 @@ import { Agents } from './Agents.tsx';
 import { Avatar } from './Chat.tsx';
 import { AgentLimits, LimitSwitch, useUsage } from './Usage.tsx';
 import { Pick, Spending } from './Spending.tsx';
+import { Report } from './Report.tsx';
 import { LANGS, lang, switchLang, t, type Lang } from './i18n.ts';
 import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, type Tone } from './alerts.ts';
 import { setTheme, theme, type Theme } from './theme.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
 import { act, web } from './web.ts';
-import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Accounts, type Cli, type HourFormat, type Tool } from './state.ts';
+import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Accounts, type Cli, type HourFormat, type Project, type Tool } from './state.ts';
 import { updateAllLabel } from './Tech.tsx';
 
 type Update = { current: string; news: string[] };
@@ -371,7 +372,7 @@ export function UpdateToasts({ busy, clis, updating, waiting, updateCli }: { bus
 }
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis, updating, waiting, updateCli, close }: { start: 'account' | 'general' | 'opencode'; busy: boolean; accounts: Accounts; recheckAgent: (tool: Tool) => Promise<unknown>; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
+export function Settings({ project, start, busy, accounts, recheckAgent, clis, checkClis, updating, waiting, updateCli, close }: { project?: Project; start: 'account' | 'general' | 'opencode'; busy: boolean; accounts: Accounts; recheckAgent: (tool: Tool) => Promise<unknown>; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
@@ -395,7 +396,7 @@ export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis,
       .then(() => setDone((list) => [...list, tool]))
       .catch((error) => setFailed((all) => ({ ...all, [tool]: String(error) })));
   };
-  const [page, setPage] = useState<'account' | 'general' | 'agents' | 'theme' | 'alerts' | 'spending' | 'updates'>(web ? 'general' : start === 'opencode' ? 'agents' : start);
+  const [page, setPage] = useState<'account' | 'general' | 'agents' | 'theme' | 'alerts' | 'spending' | 'updates' | 'report'>(web ? 'general' : start === 'opencode' ? 'agents' : start);
   const { email } = remote.useRemote();
 
   const run = (message: string, action: () => Promise<void>) => {
@@ -428,6 +429,7 @@ export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis,
     ['alerts', t('Notifications', 'Powiadomienia', 'Notificaciones'), <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4" />],
     ['spending', t('Usage and cost', 'Zużycie i koszt', 'Uso y coste'), <path d="M4 20h16M7 16v-5m5 5V5m5 11V9" />],
     ['updates', t('Updates', 'Aktualizacje', 'Actualizaciones'), <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />],
+    ['report', t('Report a problem', 'Zgłoś problem', 'Informar de un problema'), <path d="M12 8v5m0 3v.5M12 3l9.5 17h-19z" />],
   ] as const;
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -441,7 +443,7 @@ export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis,
             </span>
           </button>}
           <h3>{t('Settings', 'Ustawienia', 'Ajustes')}</h3>
-          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'agents' && id !== 'spending')).map(([id, label, icon]) => (
+          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'agents' && id !== 'spending' && id !== 'report')).map(([id, label, icon]) => (
             <button key={id} className={id === page ? 'on' : ''} onClick={() => setPage(id)}>
               <svg viewBox="0 0 24 24">{icon}</svg>
               {label}
@@ -505,6 +507,7 @@ export function Settings({ start, busy, accounts, recheckAgent, clis, checkClis,
               {page === 'theme' && <Appearance />}
               {page === 'alerts' && <Alerts />}
               {page === 'spending' && <Spending />}
+              {page === 'report' && <Report project={project} version={update?.current} />}
               {page === 'updates' && (
                 <>
                   <div className="row">

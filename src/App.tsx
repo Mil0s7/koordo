@@ -1542,7 +1542,7 @@ export function App() {
       {menu && <Menu menu={menu} close={closeMenu} />}
       {addWindow}
       {settings && (
-        <Settings start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
+        <Settings project={project} start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role === 'start' && <StartWindow key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
       {role && role !== 'start' && <RoleWindow open={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}

@@ -831,6 +831,11 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .prefs .act { flex: none; padding: 8px 18px; border-radius: 8px; background: var(--active); text-align: center; }
 .prefs .act.primary { background: var(--blue); color: #fff; }
 .prefs .act:hover:not(:disabled) { filter: brightness(1.12); }
+.prefs .report, .prefs .report label { display: flex; flex-direction: column; gap: 8px; }
+.prefs .report label { margin-top: 16px; }
+.prefs .report small { color: var(--muted); font-size: 13px; }
+.prefs .report .row { gap: 12px; }
+.prefs .report .row small { flex: 1; }
 .prefs .note { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
 .spending { padding-top: 16px; font-variant-numeric: tabular-nums; }
 .spending small { color: var(--muted); font-size: 13px; }
