@@ -177,6 +177,19 @@ export async function signUp(email: string, password: string) {
 
 export const signOut = () => client?.auth.signOut();
 
+export type FriendsData = {
+  handle: string | null;
+  issue: 'taken' | 'unknown' | 'self' | 'exists' | null;
+  links: { handle: string; state: 'friend' | 'received' | 'sent' }[];
+};
+export type FriendAction = 'list' | 'register' | 'invite' | 'accept' | 'decline' | 'cancel' | 'remove';
+
+export async function friends(operation: FriendAction, target = ''): Promise<FriendsData> {
+  const { data, error } = await client!.rpc('koordo_friends', { operation, target });
+  if (error) throw error;
+  return data;
+}
+
 export function setShare(on: boolean) {
   localStorage.setItem('remote', on ? '1' : '0');
   set({ share: on });

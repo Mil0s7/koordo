@@ -1,0 +1,38 @@
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const db = new PGlite();
+await db.exec(`create role authenticated; create role anon; create schema auth;
+create table auth.users(id uuid primary key);
+create function auth.uid() returns uuid language sql as $$select current_setting('test.uid')::uuid$$;
+insert into auth.users select gen_random_uuid() from generate_series(1,3);`);
+await db.exec(readFileSync(new URL('../docs/friends.sql', import.meta.url), 'utf8'));
+const ids = (await db.query('select id from auth.users')).rows;
+await db.exec('set role anon');
+await assert.rejects(db.query("select public.koordo_friends('list')"), /permission denied/);
+await db.exec('set role authenticated');
+await assert.rejects(db.query('select * from koordo_social.links'), /permission denied/);
+async function run(i, op='list', target='') {
+  await db.query("select set_config('test.uid',$1,false)",[ids[i].id]);
+  return (await db.query('select public.koordo_friends($1,$2) as result',[op,target])).rows[0].result;
+}
+assert.equal((await run(0,'register','Alice')).handle,'alice');
+assert.equal((await run(1,'register','ALICE')).issue,'taken');
+await run(1,'register','bob');
+await run(2,'register','eve');
+assert.equal((await run(0,'invite','alice')).issue,'self');
+assert.equal((await run(0,'invite','bob')).links[0].state,'sent');
+assert.equal((await run(1,'invite','alice')).issue,'exists');
+assert.equal((await run(0,'accept','bob')).links[0].state,'sent');
+assert.deepEqual((await run(2,'accept','alice')).links,[]);
+assert.equal((await run(1)).links[0].state,'received');
+assert.deepEqual((await run(1,'decline','alice')).links,[]);
+await run(0,'invite','bob');
+assert.deepEqual((await run(0,'cancel','bob')).links,[]);
+await run(0,'invite','bob');
+assert.equal((await run(1,'accept','alice')).links[0].state,'friend');
+assert.equal((await run(0,'cancel','bob')).links[0].state,'friend');
+await run(1,'remove','alice');
+assert.deepEqual((await run(0)).links,[]);
+await db.close();
+console.log('Friends SQL passed');

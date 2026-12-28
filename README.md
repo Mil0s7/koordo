@@ -104,6 +104,12 @@ Click the phone icon, choose **Locally** and scan the QR code on the same truste
 
 **From anywhere (experimental).** Sign in under Settings → Account and turn on browser access there. To use your own Supabase project instead: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
 
+## Friends
+
+In the desktop app, sign in and open Settings → Account → Friends. Pick a permanent username and share it with someone you know. Enter their username to send a request. Reopen Account or click Refresh to see incoming requests. Only the recipient can accept. Either person can remove a friendship. Friends cannot access your projects or control your computer.
+
+For server setup, run [friends.sql](docs/friends.sql) once in the Supabase SQL editor for the project configured in `remote.json`. Browser access can stay off. To test the migration locally with three simulated accounts, run `npm ci --prefix friends-test` and then `node friends-test/test.mjs`.
+
 ## Install
 
 Download the Windows installer (or the macOS `.dmg`, Apple Silicon or Intel, or the Linux `.deb` / `.AppImage`) from the [latest release](https://github.com/Mil0s7/koordo/releases/latest) and run it. It is not code-signed yet, so Windows SmartScreen may warn on the first run, and on macOS you need to right-click the app and choose Open. On Linux, `chmod +x` the `.AppImage` before running it, or install the `.deb` with `sudo apt install ./koordo_*.deb`.
@@ -137,6 +143,8 @@ The default team uses all three tools. If you only have one, right-click an agen
 - Use it on projects under version control, so you can undo anything.
 
 ## Development
+
+Run `npm run frontend:map` to rebuild the interactive UI preview in `docs/frontend-map.html`. Open the file locally. The preview uses the app's React components with simulated projects and services. Edit scenes in `docs/preview/`.
 
 ```bat
 dev.bat     :: live reload

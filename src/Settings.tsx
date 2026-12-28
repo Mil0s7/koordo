@@ -13,6 +13,7 @@ import logo from './logos/logo.png';
 import * as remote from './remote.ts';
 import { providers, type Provider } from './accountLogin.ts';
 import githubMark from './logos/github.svg';
+import { Friends } from './Friends.tsx';
 import { act, web } from './web.ts';
 import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Accounts, type Cli, type HourFormat, type Project, type Tool } from './state.ts';
 import { updateAllLabel } from './Tech.tsx';
@@ -204,6 +205,7 @@ function Account() {
               {t('Sign out', 'Wyloguj', 'Cerrar sesión')}
             </button>
           </div>
+          <Friends key={r.email} />
         </>
       ) : r.config ? (
         <div className="guest-login">
