@@ -10,6 +10,7 @@ import { Get, missingPrograms } from './Install.tsx';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
 import { McpLogin } from './McpLogin.tsx';
+import { DeployStep, skipsDeploy } from './DeployStep.tsx';
 import { commitMessage, type Commit, type Host } from './state.ts';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
@@ -46,7 +47,7 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
   const [name, setName] = useState<string>();
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<string>();
-  const [deploy, setDeploy] = useState(true);
+  const [deploy, setDeploy] = useState(() => !skipsDeploy(folder));
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState<MenuState>();
   const [accountSelected, use] = useAccount(site, folder);
@@ -225,15 +226,6 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
                           onChange={(e) => setMessage(e.target.value)}
                         />
                       </div>
-                      {host && (
-                        <div className="row">
-                          <label className="step">
-                            <input type="checkbox" checked={deploy} onChange={(e) => (setDeploy(e.target.checked), setHeld(false))} />
-                            <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na', 'Actualizar el sitio publicado en')} <Mark service={host === 'Vercel' ? 'vercel' : 'cloudflare'} />{host}</span>
-                          </label>
-                        </div>
-                      )}
-                      {held && <p className="hint">{t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.', 'Enviado a la rama koordo-preview. El sitio publicado no cambia.')}</p>}
                     </>
                   )}
                   {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w', 'Parece que hay una clave en')}: ${status.blocked.join(', ')}`} />}
@@ -242,6 +234,7 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
                   )}
                 </div>
               )}
+              {host && (files.length > 0 || status.unpushed > 0) && <DeployStep host={host} folder={folder} deploy={deploy} held={held} change={(on) => (setDeploy(on), setHeld(false))} />}
             </>
           )}
 

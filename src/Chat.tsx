@@ -20,6 +20,7 @@ import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
 import { SignIn } from './SignIn.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { Face } from './Face.tsx';
+import { DeployStep, skipsDeploy } from './DeployStep.tsx';
 import { type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
@@ -477,6 +478,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
   const [has, setHas] = useState<{ github: boolean; cloud: boolean }>();
   // „github” w `left` znaczy wysyłkę kodu, także na GitLaba
   const [site, setSite] = useState<Site>('github');
+  const [deploy, setDeploy] = useState(() => !skipsDeploy(folder));
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder }), invoke<string | null>('gitlab', { folder })])
@@ -484,6 +486,8 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
       .then(([repo, cloud, lab]) => (setSite(lab ? 'gitlab' : 'github'), setHas({ github: !!(repo || lab), cloud: cloud.config && !(auto === 'Cloudflare' && repo) })));
   }, [folder, auto]);
   const rows = left.filter((kind) => has?.[kind]);
+  // hosting, który sam wdraża po wysłaniu na GitHuba
+  const host = site === 'github' && rows.includes('github') ? auto : undefined;
   useLayoutEffect(() => {
     card.current?.scrollIntoView({ block: 'nearest' });
   }, [rows.length]);
@@ -510,8 +514,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
               title={<><Mark service={kind === 'cloud' ? 'cloudflare' : site} />{kind === 'cloud' ? 'Cloudflare' : site === 'gitlab' ? 'GitLab' : 'GitHub'}</>}
               detail={
                 kind === 'cloud' ? t('The site is waiting to be deployed', 'Strona czeka na wdrożenie', 'El sitio está listo para desplegarse')
-                  : auto && site === 'github' ? t('The site updates too', 'Strona też się zaktualizuje', 'El sitio también se actualiza')
-                    : t('Changes are waiting to be sent', 'Zmiany czekają na wysłanie', 'Los cambios están listos para enviarse')
+                  : t('Changes are waiting to be sent', 'Zmiany czekają na wysłanie', 'Los cambios están listos para enviarse')
               }
             >
               <button className="action" onClick={() => open(kind === 'cloud' ? kind : site)}>
@@ -519,6 +522,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
               </button>
             </SupabaseStep>
           ))}
+          {host && <DeployStep host={host} folder={folder} deploy={deploy} change={setDeploy} />}
         </div>
       </div>
     </article>

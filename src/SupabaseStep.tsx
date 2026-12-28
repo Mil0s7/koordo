@@ -12,16 +12,16 @@ export const icons = {
   alert: 'M10 8v4m0 2.5v.01M10 3 2.5 16.5h15Z',
 };
 
-export function SupabaseStep({ title, detail, pending, icon, children }: {
-  title: ReactNode; detail?: ReactNode; pending?: boolean; icon?: string; children?: ReactNode;
+export function SupabaseStep({ title, detail, pending, icon, check, children }: {
+  title: ReactNode; detail?: ReactNode; pending?: boolean; icon?: string; /** pole wyboru zamiast ikony */ check?: ReactNode; children?: ReactNode;
 }) {
   return (
     <div className={pending ? 'supabase-step pending' : 'supabase-step'}>
-      <span className="supabase-status" aria-hidden="true">
+      {check ?? <span className="supabase-status" aria-hidden="true">
         <svg viewBox="0 0 20 20">
           {pending && icon ? <path d={icon} /> : pending ? <><rect x="2" y="4" width="16" height="12" rx="2" /><path d="m3 5 7 6 7-6" /></> : <path d="m4 10 4 4 8-8" />}
         </svg>
-      </span>
+      </span>}
       <div className="supabase-info">
         <b>{title}</b>
         {detail && <span>{detail}</span>}

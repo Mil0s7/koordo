@@ -827,6 +827,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .supabase-info { display: grid; gap: 2px; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .supabase-info b { font-size: 14px; font-weight: 600; color: var(--strong); }
 .supabase-controls { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.supabase-step > input { width: 18px; height: 18px; margin: 0; justify-self: center; accent-color: var(--blue); cursor: pointer; }
 .supabase-controls .action { min-width: 100px; padding: 7px 12px; text-align: center; font-weight: 600; border-radius: 8px; }
 .supabase-step:not(.pending) .action { background: var(--active); color: var(--text); }
 .supabase-controls .action:hover:not(:disabled) { filter: brightness(1.15); }
