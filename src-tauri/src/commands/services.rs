@@ -1,0 +1,232 @@
+//! Usługi: Supabase, poczta, Sentry i logowania OAuth.
+
+use crate::{mcp, oauth, resend, sentry, smtp, supabase};
+use serde::Serialize;
+use std::path::PathBuf;
+
+#[derive(Serialize)]
+pub(crate) struct SupabaseStatus {
+    account: Option<String>,
+    /// `None`: nie zalogowano
+    projects: Option<Vec<supabase::Project>>,
+    linked: Option<supabase::Project>,
+}
+
+#[tauri::command(async)]
+pub(crate) fn supabase_status(folder: PathBuf) -> SupabaseStatus {
+    let projects = supabase::projects();
+    let account = projects.as_ref().and_then(|_| supabase::account());
+    SupabaseStatus { projects, account, linked: supabase::linked(&folder) }
+}
+
+#[derive(Serialize)]
+pub(crate) struct SupabaseSide {
+    prepared: bool,
+    linked: Option<supabase::Project>,
+}
+
+/// Bez sieci: tylko pliki projektu i to, co program zapamiętał, więc wystarczy do paska bocznego.
+#[tauri::command(async)]
+pub(crate) fn supabase_linked(folder: PathBuf) -> SupabaseSide {
+    SupabaseSide { prepared: supabase::prepared(&folder), linked: supabase::linked(&folder) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn supabase_login_cancel() {
+    supabase::login_cancel()
+}
+
+#[tauri::command(async)]
+pub(crate) fn supabase_login_start() -> Result<String, String> {
+    supabase::login_start()
+}
+
+#[tauri::command(async)]
+pub(crate) fn supabase_login_code(code: String) -> Result<(), String> {
+    supabase::login_code(&code)
+}
+
+#[tauri::command(async)]
+pub(crate) fn supabase_connect(folder: PathBuf, id: String) -> Result<supabase::Project, String> {
+    supabase::connect(&folder, &id)
+}
+
+#[tauri::command(async)]
+pub(crate) fn supabase_create(folder: PathBuf, name: String) -> Result<supabase::Project, String> {
+    supabase::create(&folder, &name)
+}
+
+#[tauri::command(async)]
+pub(crate) fn smtp_status(folder: PathBuf) -> Result<Option<smtp::Status>, String> {
+    smtp::status(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn smtp_domains(folder: PathBuf) -> Result<Vec<smtp::Listed>, String> {
+    smtp::domains(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn smtp_domain(folder: PathBuf, id: String) -> Result<smtp::Details, String> {
+    smtp::domain(&folder, &id)
+}
+
+#[tauri::command(async)]
+pub(crate) fn smtp_domain_add(folder: PathBuf, name: String) -> Result<smtp::Details, String> {
+    smtp::add(&folder, &name)
+}
+
+#[tauri::command(async)]
+pub(crate) fn smtp_domain_verify(folder: PathBuf, id: String) -> Result<(), String> {
+    smtp::verify(&folder, &id)
+}
+
+#[tauri::command(async)]
+pub(crate) fn smtp_enable(folder: PathBuf, domain: String, sender: String, name: String, seen: Option<String>) -> Result<(), String> {
+    smtp::enable(&folder, &domain, &sender, &name, seen.as_deref())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResendStatus {
+    account_key: Option<String>,
+    prepared: bool,
+    connected: bool,
+    logged_in: bool,
+    sender: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct StripeStatus {
+    prepared: bool,
+    connected: bool,
+    #[serde(rename = "loggedIn")]
+    logged_in: bool,
+}
+
+#[tauri::command]
+pub(crate) fn stripe_status(folder: PathBuf) -> StripeStatus {
+    let stripe = &oauth::STRIPE;
+    StripeStatus { prepared: stripe.prepared(&folder), connected: stripe.connected(&folder), logged_in: stripe.logged_in() }
+}
+
+/// Neon: projekt z paczką Neon albo zmienną NEON_* w .env.
+#[tauri::command]
+pub(crate) fn neon_status(folder: PathBuf) -> StripeStatus {
+    let neon = &oauth::NEON;
+    StripeStatus { prepared: neon.prepared(&folder), connected: neon.connected(&folder), logged_in: neon.logged_in() }
+}
+
+#[tauri::command]
+pub(crate) fn magic_status(folder: PathBuf) -> StripeStatus {
+    let magic = &oauth::MAGIC;
+    StripeStatus { prepared: mcp::uses_21st(&folder), connected: magic.connected(&folder), logged_in: magic.logged_in() }
+}
+
+#[tauri::command]
+pub(crate) fn resend_status(folder: PathBuf) -> ResendStatus {
+    let service = &oauth::RESEND;
+    let connected = service.connected(&folder);
+    ResendStatus {
+        account_key: service.account_key(),
+        prepared: service.prepared(&folder),
+        connected,
+        logged_in: service.logged_in(),
+        sender: if connected { resend::sender(&folder) } else { None },
+    }
+}
+
+/// Logowanie usługi i to, czy ten projekt z niego korzysta.
+#[tauri::command]
+pub(crate) fn oauth_status(service: String, folder: PathBuf) -> Result<serde_json::Value, String> {
+    let service = oauth::find(&service)?;
+    Ok(serde_json::json!({ "connected": service.connected(&folder), "loggedIn": service.logged_in() }))
+}
+
+#[tauri::command]
+pub(crate) fn oauth_migrate() -> Result<(), String> {
+    oauth::migrate()
+}
+
+#[tauri::command]
+pub(crate) fn oauth_connect(service: String, folder: PathBuf) -> Result<(), String> {
+    oauth::find(&service)?.connect(&folder)
+}
+
+#[tauri::command]
+pub(crate) fn oauth_disconnect(service: String, folder: PathBuf) -> Result<(), String> {
+    oauth::find(&service)?.disconnect(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn oauth_login_start(service: String) -> Result<String, String> {
+    oauth::find(&service)?.login_start()
+}
+
+#[tauri::command(async)]
+pub(crate) fn oauth_login_wait(service: String, folder: PathBuf) -> Result<(), String> {
+    oauth::find(&service)?.login_wait(&folder)
+}
+
+#[tauri::command]
+pub(crate) fn oauth_login_cancel(service: String) -> Result<(), String> {
+    oauth::find(&service).map(|s| s.cancel())
+}
+
+/// Czy projekt używa Sentry i jaka to organizacja i projekt. Tylko odczyt plików.
+#[tauri::command]
+pub(crate) fn sentry(folder: PathBuf) -> Option<sentry::Setup> {
+    sentry::detect(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_status(folder: PathBuf) -> sentry::Status {
+    sentry::status(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_domains(folder: PathBuf) -> Result<sentry::Domains, String> {
+    sentry::domains(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_allow(folder: PathBuf) -> Result<Vec<String>, String> {
+    sentry::allow_sites(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_projects(folder: PathBuf) -> Result<Vec<sentry::Choice>, String> {
+    sentry::projects(&folder)
+}
+
+#[tauri::command]
+pub(crate) fn sentry_choose(folder: PathBuf, projects: Vec<String>) -> Result<(), String> {
+    sentry::choose(&folder, &projects)
+}
+
+/// Logowanie przez przeglądarkę (OAuth) na Twoje kliknięcie.
+#[tauri::command(async)]
+pub(crate) fn sentry_login(create: Option<bool>) -> Result<(), String> {
+    sentry::login(create.unwrap_or(false))
+}
+
+/// Nierozwiązane błędy projektu z Sentry; sieć, więc poza wątkiem okna.
+#[tauri::command(async)]
+pub(crate) fn sentry_trace(folder: PathBuf, id: String) -> Result<String, String> {
+    sentry::trace(&folder, &id)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_wired(folder: PathBuf) -> Result<serde_json::Value, String> {
+    sentry::wired(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_create(folder: PathBuf, org: String, name: String) -> Result<serde_json::Value, String> {
+    sentry::create(&folder, &org, &name)
+}
+
+#[tauri::command(async)]
+pub(crate) fn sentry_issues(folder: PathBuf) -> Result<Vec<sentry::Issue>, String> {
+    sentry::issues(&folder)
+}

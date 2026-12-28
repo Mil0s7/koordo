@@ -105,7 +105,7 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         found.push(server);
     }
     // tylko w projektach na Cloudflare, jak inne hostingi; token dochodzi dopiero przy starcie agenta (w testach nie zależymy od konta na komputerze)
-    if !cfg!(test) && crate::cloud::signed_in() && (crate::cloud::config_dir(folder).is_some() || crate::turnstile(folder)) && found.iter().all(|s| s.name != "cloudflare") {
+    if !cfg!(test) && crate::cloud::signed_in() && (crate::cloud::config_dir(folder).is_some() || crate::commands::hosting::turnstile(folder)) && found.iter().all(|s| s.name != "cloudflare") {
         found.push(Server { name: "cloudflare".into(), url: Some(crate::cloud::MCP_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
     }
     // Sentry: serwer z ich CLI na Twoim logowaniu; `triage` pozwala oznaczyć błąd jako rozwiązany

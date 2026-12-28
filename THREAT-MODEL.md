@@ -48,7 +48,7 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - invariants:
   - I1 Odczyt stanu i wysłanie polecenia wymagają klucza bieżącej sesji. Enforced: `src-tauri/src/lan.rs` `serve`.
   - I2 Żądanie polecenia o deklarowanej długości ponad MAX_BODY jest odrzucane. Enforced: `src-tauri/src/lan.rs` `serve`.
-  - I18 Serwer LAN przyjmuje wyłącznie HTTPS. Odcisk wyświetlany operatorowi dotyczy certyfikatu tej sesji. Enforced: `src-tauri/src/lan.rs` `Lan::listen`, `serve` i `src/App.tsx`.
+  - I18 Serwer LAN przyjmuje wyłącznie HTTPS. Odcisk wyświetlany operatorowi dotyczy certyfikatu tej sesji. Enforced: `src-tauri/src/lan.rs` `Lan::listen`, `serve` i `src/Phone.tsx`.
 - sinks: stan okna, wykonanie akcji na komputerze
 
 ### S2 Kanał online
@@ -61,7 +61,7 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - sinks: transmisja rozmów i polecenia hosta
 
 ### S3 Okno, polecenia Tauri i dane lokalne
-- paths: `src/App.tsx`, `src/Chat.tsx`, `src/remote.ts`, `src-tauri/src/main.rs`, `src-tauri/src/trace.rs`, `src-tauri/src/remove.rs`, `src-tauri/capabilities/*.json`, `src-tauri/tauri.conf.json`
+- paths: `src/App.tsx`, `src/Phone.tsx`, `src/Panes.tsx`, `src/send.ts`, `src/useWork.ts`, `src/useAppEvents.ts`, `src/Chat.tsx`, `src/remote.ts`, `src-tauri/src/main.rs`, `src-tauri/src/commands/*.rs`, `src-tauri/src/trace.rs`, `src-tauri/src/remove.rs`, `src-tauri/capabilities/*.json`, `src-tauri/tauri.conf.json`
 - reached by: P2, P3, P4, P6
 - input: nazwa polecenia, argumenty, ścieżki, treść rozmowy i zdarzenia
 - invariants:
@@ -71,14 +71,14 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - sinks: lokalne pliki, historia, logi i operacje procesu Rust
 
 ### S4 Agenci i weryfikacja
-- paths: `src/state.ts`, `src/App.tsx`, `src/reviewReport.ts`, `src-tauri/src/engine.rs`, `src-tauri/src/check.rs`, `src-tauri/src/server.rs`, `src-tauri/src/main.rs`
+- paths: `src/state/*.ts`, `src/App.tsx`, `src/send.ts`, `src/useWork.ts`, `src/useAppEvents.ts`, `src/reviewReport.ts`, `src-tauri/src/engine.rs`, `src-tauri/src/check.rs`, `src-tauri/src/server.rs`, `src-tauri/src/main.rs`, `src-tauri/src/commands/run.rs`
 - reached by: P2, P3, P4, P6
 - input: odpowiedzi agentów, wyniki kontroli, zadania grupowe i definicje skryptów
 - invariants:
-  - I8 Wynik weryfikacji musi odpowiadać oczekującemu numerowi uruchomienia. Enforced: `src/state.ts` `checked`.
-  - I9 Grupa ze zgłoszonym błędem nie przechodzi do wspólnej akceptacji. Enforced: `src/state.ts` `applyEvent` i `settle`.
+  - I8 Wynik weryfikacji musi odpowiadać oczekującemu numerowi uruchomienia. Enforced: `src/state/review.ts` `checked`.
+  - I9 Grupa ze zgłoszonym błędem nie przechodzi do wspólnej akceptacji. Enforced: `src/state/answers.ts` `applyEvent` i `src/state/review.ts` `settle`.
   - I10 Automatyczna weryfikacja po pracy agenta pomija uruchomienie zmienionych definicji skryptów npm, chyba że wszystkie zmiany to dokładne polecenia z listy `ORDINARY` (np. `next build`). Gdy agent zmienił zależności, `verify` sam je instaluje, ale z `--ignore-scripts`. Po udanych sprawdzeniach `src-tauri/src/stack.rs` `refresh` sam instaluje najnowsze wersje, ale tylko paczek z tablic w tym pliku, i cofa te, z którymi sprawdzenia nie przechodzą. Enforced: `src-tauri/src/check.rs` `verify`.
-  - I20 OpenCode poza projektem czyta tylko istniejące foldery, których ścieżki użytkownik sam wpisał i których nie wyłączył w panelu, i nie może w nich pisać. Wiadomości i zlecenia agentów nie otwierają folderów. Enforced: `src/state.ts` `mentionedFolders` i `sendArgs`, `src-tauri/src/engine.rs` `shared`, `src-tauri/src/mcp.rs` `opencode_config`.
+  - I20 OpenCode poza projektem czyta tylko istniejące foldery, których ścieżki użytkownik sam wpisał i których nie wyłączył w panelu, i nie może w nich pisać. Wiadomości i zlecenia agentów nie otwierają folderów. Enforced: `src/state/posts.ts` `mentionedFolders` i `src/state/prompts.ts` `sendArgs`, `src-tauri/src/engine.rs` `shared`, `src-tauri/src/mcp.rs` `opencode_config`.
 - sinks: procesy CLI, pliki projektu, stan zakończenia i kolejka poprawek
 
 ### S5 MCP i dostęp do kont
@@ -102,7 +102,7 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - sinks: commit, scalenie, zdalne repozytorium i środowisko wdrożeniowe
 
 ### S7 Wydanie i aktualizacja
-- paths: `.github/workflows/installer.yml`, `src-tauri/src/update.rs`, `src-tauri/src/main.rs`, `src-tauri/tauri.conf.json`
+- paths: `.github/workflows/installer.yml`, `src-tauri/src/update.rs`, `src-tauri/src/main.rs`, `src-tauri/src/commands/window.rs`, `src-tauri/tauri.conf.json`
 - reached by: P5, P6
 - input: numer wersji, metadane GitHuba, instalator Windows i historia Git
 - invariants:
@@ -111,5 +111,5 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - sinks: wykonanie instalatora, aktualizacja kodu i ponowne uruchomienie
 
 ## Global invariants
-- G1 Zatrzymane zadanie nie odzyskuje gotowości do wysyłki przez spóźniony wynik weryfikacji. Enforced: `src/state.ts` `stopAll` i `checked`.
-- G2 Brak zarówno kontroli automatycznych, jak i recenzji dla wykrytych zmian pozostawia pracę bez automatycznego scalenia i gotowości do publikacji. Enforced: `src/state.ts` `checked`, `decide`, `unverified`.
+- G1 Zatrzymane zadanie nie odzyskuje gotowości do wysyłki przez spóźniony wynik weryfikacji. Enforced: `src/state/projects.ts` `stopAll` i `src/state/review.ts` `checked`.
+- G2 Brak zarówno kontroli automatycznych, jak i recenzji dla wykrytych zmian pozostawia pracę bez automatycznego scalenia i gotowości do publikacji. Enforced: `src/state/review.ts` `checked`, `decide`, `unverified`.

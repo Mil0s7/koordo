@@ -31,7 +31,7 @@ impl Site {
 
     pub fn repo(self, folder: &Path) -> Option<String> {
         // w kopii rozmowy `.git` to plik, a adres repozytorium zna projekt
-        crate::origin_repo(&std::fs::read_to_string(crate::worktree::owner(folder).join(".git/config")).ok()?, self.domain())
+        crate::commands::repo::origin_repo(&std::fs::read_to_string(crate::worktree::owner(folder).join(".git/config")).ok()?, self.domain())
     }
 
     /// Czy na koncie jest już repozytorium o tej nazwie: `Some(true)` puste, `Some(false)` z plikami, `None` brak (albo nie da się sprawdzić).
