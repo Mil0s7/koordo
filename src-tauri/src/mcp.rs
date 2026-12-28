@@ -218,7 +218,20 @@ fn blender() -> Server {
     if let Some(app) = blender_app() {
         env.insert("BLENDER_PATH".into(), json!(app.to_string_lossy()));
     }
+    env.insert(BLENDER_SCRIPTS.into(), json!(blender_home().join("scripts").to_string_lossy()));
     Server { name: BLENDER.into(), url: None, command: vec![exe.to_string_lossy().into_owned()], headers: Map::new(), env, auto: false }
+}
+
+/// Blender dolicza ten folder do swoich skryptów startowych, w oknie i w tle.
+const BLENDER_SCRIPTS: &str = "BLENDER_SYSTEM_SCRIPTS";
+/// Blender otwarty przez Koordo zawsze po angielsku: w innym języku nowe węzły i obiekty mają przetłumaczone nazwy, a skrypty agentów szukają angielskich.
+/// `is_dirty = False`: bez tego Blender zapisałby język w ustawieniach użytkownika.
+const BLENDER_ENGLISH: &str = "import bpy\n\ndef register():\n    prefs = bpy.context.preferences\n    prefs.view.language = 'en_US'\n    prefs.is_dirty = False\n\ndef unregister():\n    pass\n";
+
+fn blender_english(home: &Path) -> Result<PathBuf, String> {
+    let scripts = home.join("scripts");
+    std::fs::create_dir_all(scripts.join("startup")).and_then(|_| std::fs::write(scripts.join("startup/koordo_english.py"), BLENDER_ENGLISH)).map_err(|e| e.to_string())?;
+    Ok(scripts)
 }
 
 fn blender_ready() -> bool {
@@ -278,6 +291,7 @@ pub fn blender_connect() -> Result<(), String> {
         crate::install::run("uv", false)?;
     }
     let dir = blender_home();
+    blender_english(&dir)?;
     run(crate::engine::hidden("uv").args(["tool", "install", "--force", BLENDER_SOURCE]).env("UV_TOOL_DIR", dir.join("tools")).env("UV_TOOL_BIN_DIR", dir.join("bin"))).map(drop)
 }
 
@@ -291,7 +305,7 @@ pub fn blender_open() -> Result<(), String> {
     let app = blender_app().ok_or_else(no_blender)?;
     // blender.exe otwiera obok okno konsoli
     let quiet = app.with_file_name("blender-launcher.exe");
-    std::process::Command::new(if quiet.is_file() { quiet } else { app }).arg("--online-mode").spawn().map(drop).map_err(|e| e.to_string())
+    std::process::Command::new(if quiet.is_file() { quiet } else { app }).arg("--online-mode").env(BLENDER_SCRIPTS, blender_english(&blender_home())?).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 fn no_blender() -> String {
@@ -788,6 +802,18 @@ mod integrations {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(old, None);
         assert_eq!(found, Some(dir.join("Blender 5.10").join("blender.exe")));
+    }
+
+    /// Tylko czyta ustawienia Blendera: `cargo test -- --ignored live_english_blender`
+    #[test]
+    #[ignore]
+    fn live_english_blender() {
+        let dir = std::env::temp_dir().join(format!("koordo-english-{}", std::process::id()));
+        let code = "import bpy; m = bpy.data.materials.new('x'); m.use_nodes = True; print([n.name for n in m.node_tree.nodes], bpy.context.preferences.is_dirty)";
+        let output = crate::engine::hidden(&blender_app().unwrap().to_string_lossy()).args(["--background", "--python-expr", code]).env(BLENDER_SCRIPTS, blender_english(&dir).unwrap()).output().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(said.contains("'Principled BSDF'") && said.contains("] False"), "{said}");
     }
 
     /// Prawdziwy Blender z PATH, w folderach podanych przez USERPROFILE (albo HOME) i BLENDER_USER_RESOURCES: `cargo test -- --ignored live_blender`
