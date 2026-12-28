@@ -11,8 +11,8 @@ import * as s from './state.ts';
 import type { Card } from './ServiceCard.tsx';
 import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
-import { EditorRow } from './EditorConnection.tsx';
-import { enabledEditor, editorTitle, projectEditors } from './editors.ts';
+import { EditorRow, useConnection } from './EditorConnection.tsx';
+import { enabledEditor, editorTitle, projectEditors, type Editor } from './editors.ts';
 
 
 /** `original` pusty = nowa rola */
@@ -298,7 +298,7 @@ function Act({ label, onClick }: { label: string; onClick: () => void }) {
 function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openPage'>) {
   const [all, setServers] = useState<s.McpServer[]>([]);
   // z innych programów na tym komputerze i z dostępnych wszędzie tylko te, które tu włączono; resztę pokazuje okno MCP
-  const servers = all.filter((m) => (!m.editor || m.found) && (!m.found || config.mcp.includes(m.name)) && !s.isWaiting(m, config.mcp));
+  const servers = all.filter((m) => (!m.found || config.mcp.includes(m.name)) && !s.isWaiting(m, config.mcp));
   // sam zainstalowany edytor nie należy jeszcze do projektu; włącza się go w oknie MCP
   const apps = web ? [] : projectEditors(all, config.mcp).filter((editor) => enabledEditor(config.mcp, editor));
   const [repo, setRepo] = useState<string | null>(null);
@@ -700,6 +700,12 @@ function Branch({ items, open }: { items: { id: string; name: string }[]; open: 
   );
 }
 
+function EditorTile({ editor, enabled, open }: { editor: Editor; enabled: boolean; open: () => void }) {
+  const { online, label } = useConnection(editor, enabled);
+  return <Tile service={editor} title={editorTitle[editor]} off={!enabled} onClick={open}
+    hint={!enabled ? t('Connect', 'Połącz', 'Conectar') : online ? t('Connected', 'Połączono', 'Conectado') : label} />;
+}
+
 const MCP_SECTIONS = () => [
   { id: 'project-editors', name: t('Project applications', 'Aplikacje projektu', 'Aplicaciones del proyecto') },
   { id: 'mcp-project', name: t('Project', 'Projekt', 'Proyecto') },
@@ -768,9 +774,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
       {apps.length > 0 && <section id="project-editors">
         <h3>{t('Project applications', 'Aplikacje projektu', 'Aplicaciones del proyecto')}</h3>
         <div className="mcp-grid">{apps.map((editor) => (
-          <Tile key={editor} service={editor} title={editorTitle[editor]} off={!enabledEditor(config.mcp, editor)}
-            hint={enabledEditor(config.mcp, editor) ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')}
-            onClick={() => openCard(editor)} />
+          <EditorTile key={editor} editor={editor} enabled={enabledEditor(config.mcp, editor)} open={() => openCard(editor)} />
         ))}</div>
       </section>}
       {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !apps.some((a) => a === m.name) && !waiting.includes(m)))}

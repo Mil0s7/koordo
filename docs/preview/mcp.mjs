@@ -327,7 +327,10 @@ export const mcp = [
       state('Instalowanie', 'Instaluję', { replies: { roblox_status: { supported: true, installed: false, ready: false }, install_program: wait }, steps: ['Zainstaluj'] }),
       state('Czekanie na pliki Studio', 'Czekam na pliki Studio'),
       state('Błąd otwierania', 'Nie udało się otworzyć Studio', { replies: { roblox_open: fail('Nie udało się otworzyć Studio.') }, steps: ['Otwórz Studio'] }),
-      ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true } }, 'Farma.rbxl', 'Brak sesji Studio'),
+      state('Otwieranie Studio', 'Otwórz Studio', { replies: { roblox_status: { supported: true, installed: true, ready: true } }, steps: ['Otwórz Studio'] }),
+      state('Studio otwarte', 'Studio jest otwarte', { linked: true, replies: { roblox_status: { supported: true, installed: true, ready: true, running: true } } }),
+      state('Zalogowano, brak sesji', 'Zalogowano jako studio', { linked: true, mcp: ['roblox'], replies: { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } } }),
+      ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } }, 'Farma.rbxl', 'Brak sesji Studio'),
     ],
   }),
   // These have no card in the app: only a tile with a switch, or a link to instructions.

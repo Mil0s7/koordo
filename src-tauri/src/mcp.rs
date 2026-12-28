@@ -580,10 +580,12 @@ fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, i
     rpc(1, "initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Koordo","version":env!("CARGO_PKG_VERSION")}}))?;
     rpc(0, "notifications/initialized", json!({}))?;
     let list = rpc(2, "tools/list", json!({}))?;
-    if !list["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "list_roblox_studios")) {
+    let sessions = studio_sessions(&rpc(3, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?)?;
+    // bez połączonego Studio lista narzędzi jest pusta, ale samo wywołanie działa: to brak sesji, a nie błąd
+    if !sessions.is_empty() && !list["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "list_roblox_studios")) {
         return Err(tr("MCP does not expose list_roblox_studios", "Serwer MCP nie udostępnia list_roblox_studios", "MCP no ofrece list_roblox_studios").into());
     }
-    studio_sessions(&rpc(3, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?)
+    Ok(sessions)
 }
 
 type Sessions = Result<Vec<String>, String>;
@@ -668,7 +670,56 @@ pub fn editor_snapshot(editor: &str) -> Option<Value> {
 /// Gotowość plików sprawdzamy cyklicznie, połączenie wyłącznie na żądanie.
 pub fn roblox_status() -> Value {
     let ready = roblox().is_some_and(|s| Path::new(&s.command[s.command.len() - 1]).is_file());
-    json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": ready })
+    json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": ready, "running": if cfg!(windows) { running("RobloxStudioBeta.exe") } else { running("RobloxStudio") }, "account": studio_account() })
+}
+
+/// Studio trzyma tu nazwę i zdjęcie zalogowanego konta, bez klucza logowania. Na macOS nie wiemy, gdzie szukać.
+#[cfg(windows)]
+fn studio_account() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, value) = (wide(r"Software\Roblox\RobloxStudio\LoggedInUsersStore\https:\www.roblox.com"), wide("users"));
+    let mut text = vec![0u16; 8192];
+    let mut bytes = (text.len() * 2) as u32;
+    let code = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes) };
+    if code != 0 { return None; }
+    account_names(&String::from_utf16_lossy(text.split(|c| *c == 0).next()?))
+}
+
+#[cfg(not(windows))]
+fn studio_account() -> Option<String> { None }
+
+#[cfg(any(windows, test))]
+fn account_names(users: &str) -> Option<String> {
+    let users: Value = serde_json::from_str(users.trim().trim_end_matches(';')).ok()?;
+    let names: Vec<_> = users.as_object()?.values().filter_map(|user| user["username"].as_str()).filter(|name| !name.is_empty()).collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// Czy program jest otwarty; Studio widać tak także bez włączonego MCP.
+#[cfg(windows)]
+fn running(program: &str) -> bool {
+    use windows_sys::Win32::{Foundation::{CloseHandle, INVALID_HANDLE_VALUE}, System::Diagnostics::ToolHelp::*};
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == INVALID_HANDLE_VALUE { return false; }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = false;
+        let mut more = Process32FirstW(list, &mut entry) != 0;
+        while more && !found {
+            let name = entry.szExeFile.split(|c| *c == 0).next().unwrap_or_default();
+            found = String::from_utf16_lossy(name).eq_ignore_ascii_case(program);
+            more = Process32NextW(list, &mut entry) != 0;
+        }
+        CloseHandle(list);
+        found
+    }
+}
+
+#[cfg(not(windows))]
+fn running(program: &str) -> bool {
+    cfg!(target_os = "macos") && std::process::Command::new("pgrep").args(["-x", program]).output().is_ok_and(|o| o.status.success())
 }
 
 /// Otwiera Studio, a z `game` od razu tę grę.
@@ -1117,6 +1168,29 @@ mod tests {
 
 #[cfg(test)]
 mod integrations {
+    #[cfg(windows)]
+    #[test]
+    fn sees_open_programs() {
+        let own = std::env::current_exe().unwrap();
+        assert!(super::running(own.file_name().unwrap().to_str().unwrap()));
+        assert!(!super::running("koordo-no-such-program.exe"));
+    }
+
+    #[test]
+    fn reads_the_studio_account() {
+        assert_eq!(super::account_names(r#"{"1":{"username":"demo","profilePicUrl":"x"}};"#).as_deref(), Some("demo"));
+        assert_eq!(super::account_names("{};"), None);
+        assert_eq!(super::account_names("zepsute"), None);
+    }
+
+    /// Wymaga zainstalowanego Roblox Studio; bez otwartego miejsca lista sesji jest pusta, a nie błędna.
+    #[test]
+    #[ignore]
+    fn live_studio_answers() {
+        assert!(super::roblox_status()["account"].is_string(), "zaloguj się w Studio");
+        println!("{:?}", super::editor_check("roblox").unwrap());
+    }
+
     use super::*;
 
     #[test]
@@ -1147,11 +1221,11 @@ mod integrations {
             let replies = format!("{{\"id\":1,\"result\":{{}}}}\n{{\"id\":2,\"result\":{{\"tools\":{tools}}}}}\n{{\"id\":3,\"result\":{result}}}\n");
             let mut input = Vec::new();
             let outcome = probe_studio(&mut input, replies.as_bytes(), 3);
-            assert_eq!(String::from_utf8(input).unwrap().contains("tools/call"), tools != json!([]));
             outcome
         };
         let tools = json!([{"name":"list_roblox_studios"}]);
-        assert!(run(json!([]), Value::Null).unwrap_err().contains("list_roblox_studios"));
+        assert_eq!(run(json!([]), json!({"content":[{"text":"{\"studios\":[]}"}]})), Ok(vec![]));
+        assert!(run(json!([]), json!({"structuredContent":{"studios":[{"name":"Farma"}]}})).unwrap_err().contains("list_roblox_studios"));
         assert_eq!(run(tools.clone(), json!({"content":[{"text":"{\"studios\":[]}"}]})), Ok(vec![]));
         assert_eq!(run(tools.clone(), json!({"structuredContent":{"studios":[{"name":"Farma"},{"placeName":"Mapa"},{}]}})),
             Ok(vec!["Farma".to_string(), "Mapa".to_string(), "Roblox Studio".to_string()]));

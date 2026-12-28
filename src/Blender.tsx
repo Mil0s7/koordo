@@ -1,7 +1,7 @@
 // Karta Blendera w oknie MCP: instalacja, dodatek z serwerem od Blender Lab i otwarcie programu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { EditorConnection, editorAccess } from './EditorConnection.tsx';
+import { EditorConnection, editorAccess, useConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
@@ -15,6 +15,7 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
   const [status, setStatus] = useState<Status>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const { online } = useConnection('blender', enabled && !!status?.ready);
   const read = () => void invoke<Status>('blender_status').then(setStatus, (e) => setError(String(e)));
   useEffect(() => {
     read();
@@ -22,12 +23,13 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
     const timer = setInterval(read, 3000);
     return () => clearInterval(timer);
   }, []);
-  const connect = async () => {
+  /** `access`: po samej instalacji programu dodatek dochodzi od razu, ale dostęp włączasz osobno. */
+  const connect = async (access: boolean) => {
     setError('');
     setWorking(true);
     try {
       if (!status?.ready) await invoke('blender_connect');
-      editorAccess(folder, 'blender', true);
+      if (access) editorAccess(folder, 'blender', true);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -50,19 +52,16 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
           </div>
           {status && (
             <>
-              <SupabaseStep pending={!status.installed} icon={icons.download} title={t('Program', 'Program', 'Programa')} detail={status.installed ? t('Blender installed', 'Blender zainstalowany', 'Blender instalado') : t('Install Blender 5.1 or newer', 'Zainstaluj Blendera 5.1 lub nowszego', 'Instala Blender 5.1 o posterior')}>
-                {!status.installed && <Get program="blender" done={read} />}
+              <SupabaseStep pending={!status.installed} icon={icons.download} title={t('Program', 'Program', 'Programa')} detail={online ? t('Blender is open', 'Blender jest otwarty', 'Blender está abierto') : status.installed ? t('Blender installed', 'Blender zainstalowany', 'Blender instalado') : t('Install Blender 5.1 or newer', 'Zainstaluj Blendera 5.1 lub nowszego', 'Instala Blender 5.1 o posterior')}>
+                {!status.installed && <Get program="blender" done={() => void connect(false)} />}
+                {status.ready && !online && <button className="action" onClick={() => { setError(''); void invoke('blender_open').catch((e) => setError(String(e))); }}>
+                  {t('Open Blender', 'Otwórz Blendera', 'Abrir Blender')}
+                </button>}
               </SupabaseStep>
-              {status.installed && (
-                <SupabaseStep pending={!status.ready} icon={icons.bolt} title={t('Blender Lab add-on', 'Dodatek Blender Lab', 'Complemento Blender Lab')}
-                  detail={working ? t('Connecting…', 'Łączę…', 'Conectando…') : status.ready
-                    ? t('Koordo can open Blender when an agent needs the scene.', 'Koordo może otworzyć Blendera, gdy agent potrzebuje sceny.', 'Koordo puede abrir Blender cuando el agente necesite la escena.')
-                    : t('Close Blender first. Koordo installs the add-on, MCP server and uv if needed.', 'Najpierw zamknij Blendera. Koordo zainstaluje dodatek, serwer MCP i w razie potrzeby uv.', 'Cierra Blender primero. Koordo instala el complemento, el servidor MCP y uv si hace falta.')}>
-                  {status.ready && !working
-                    ? <button className="action" onClick={() => { setError(''); void invoke('blender_open').catch((e) => setError(String(e))); }}>
-                        {t('Open Blender', 'Otwórz Blendera', 'Abrir Blender')}
-                      </button>
-                    : <button className={working ? 'action spinning' : 'action'} aria-busy={working} disabled={working} onClick={connect}>{t('Install and connect', 'Zainstaluj i połącz', 'Instalar y conectar')}</button>}
+              {(status.installed || working) && !status.ready && (
+                <SupabaseStep pending icon={icons.bolt} title={t('Blender Lab add-on', 'Dodatek Blender Lab', 'Complemento Blender Lab')}
+                  detail={working ? t('Connecting…', 'Łączę…', 'Conectando…') : t('Close Blender first. Koordo installs the add-on, MCP server and uv if needed.', 'Najpierw zamknij Blendera. Koordo zainstaluje dodatek, serwer MCP i w razie potrzeby uv.', 'Cierra Blender primero. Koordo instala el complemento, el servidor MCP y uv si hace falta.')}>
+                  <button className={working ? 'action spinning' : 'action'} aria-busy={working} disabled={working} onClick={() => connect(true)}>{t('Install and connect', 'Zainstaluj i połącz', 'Instalar y conectar')}</button>
                 </SupabaseStep>
               )}
               <EditorConnection folder={folder} editor="blender" enabled={enabled} ready={status.ready}

@@ -12,13 +12,22 @@ import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 const GUIDE = 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio';
 
-type Status = { supported: boolean; installed: boolean; ready: boolean };
+type Status = { supported: boolean; installed: boolean; ready: boolean; running: boolean; account?: string | null };
 
 export function Roblox({ folder, enabled, close }: { folder: string; enabled: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState('');
   // połączona sesja znaczy, że Studio jest otwarte i ma włączony serwer MCP
   const { online } = useConnection('roblox', enabled && !!status?.ready);
+  // okno pojawia się po kilku sekundach; do tego czasu przycisk nie otwiera drugiego
+  const [opening, setOpening] = useState(false);
+  const open = online || !!status?.running;
+  useEffect(() => {
+    if (!opening) return;
+    if (open) return setOpening(false);
+    const timer = setTimeout(() => setOpening(false), 20000);
+    return () => clearTimeout(timer);
+  }, [opening, open]);
   const read = () => void invoke<Status>('roblox_status').then(setStatus, (e) => setError(String(e)));
   useEffect(() => {
     read();
@@ -51,15 +60,18 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
                 {!status.installed && <Get program="roblox" done={read} />}
               </SupabaseStep>
               {status.installed && <>
-                <SupabaseStep pending={!online} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={online ? t('Studio is open', 'Studio jest otwarte', 'Studio está abierto') : t('Open Studio and sign in', 'Otwórz Studio i zaloguj się', 'Abre Studio e inicia sesión')}>
-                  {!online && <button className="action" onClick={() => run('roblox_open')}>
+                <SupabaseStep pending={!status.account && !online} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={status.account ? `${t('Signed in as', 'Zalogowano jako', 'Sesión iniciada como')} ${status.account}` : online ? t('Studio is open', 'Studio jest otwarte', 'Studio está abierto') : open ? t('Studio is open. Sign in there if it asks.', 'Studio jest otwarte. Zaloguj się w nim, jeśli o to poprosi.', 'Studio está abierto. Inicia sesión allí si te lo pide.') : t('Open Studio and sign in', 'Otwórz Studio i zaloguj się', 'Abre Studio e inicia sesión')}>
+                  {!open && <button className={opening ? 'action spinning' : 'action'} aria-busy={opening} disabled={opening} onClick={() => {
+                    setError('');
+                    setOpening(true);
+                    void invoke('roblox_open').catch((e) => (setOpening(false), setError(String(e))));
+                  }}>
                     {t('Open Studio', 'Otwórz Studio', 'Abrir Studio')}
                   </button>}
                 </SupabaseStep>
                 <SupabaseStep pending={!online} icon={icons.bolt} title={t('MCP server in Studio', 'Serwer MCP w Studio', 'Servidor MCP en Studio')}
                   detail={online ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : status.ready ? <>
-                    {t('Turn it on in Studio:', 'Włącz go w Studio:', 'Actívalo en Studio:')}
-                    <br />Assistant → … → Manage MCP Servers → Enable Studio as MCP server
+                    {t('Open a place, such as Baseplate, then choose', 'Otwórz miejsce, np. Baseplate, i wybierz', 'Abre un lugar, como Baseplate, y elige')} Assistant → … → Manage MCP Servers → Enable Studio as MCP server
                   </> : t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')}>
                   {!online && status.ready && <button className="action quiet" onClick={() => run('open_url', { url: GUIDE })}>
                     {t('Instructions', 'Instrukcja', 'Instrucciones')}

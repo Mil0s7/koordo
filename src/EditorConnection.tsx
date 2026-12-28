@@ -90,9 +90,9 @@ export function EditorConnection({ folder, editor, enabled, ready, detail }: { f
     {enabled && ready && <>
       <div className="editor-status">
         <span role="status"><i className="editor-dot" data-state={status} />{online && t('Connected · ', 'Połączono · ', 'Conectado · ')}{label}</span>
-        <button className="action quiet" disabled={checking} onClick={check}>
+        {!online && <button className="action quiet" disabled={checking} onClick={check}>
           {checking ? t('Checking…', 'Sprawdzam…', 'Comprobando…') : t('Check connection', 'Sprawdź połączenie', 'Comprobar conexión')}
-        </button>
+        </button>}
       </div>
       {error && <pre>{error}</pre>}
     </>}
