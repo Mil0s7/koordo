@@ -396,7 +396,7 @@ fn blender_connect() -> Result<(), String> {
     mcp::blender_connect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn blender_open() -> Result<(), String> {
     mcp::blender_open()
 }
@@ -1630,6 +1630,9 @@ fn ui_report(app: tauri::AppHandle, text: String) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--blender-mcp") {
+        std::process::exit(mcp::blender_bridge());
+    }
     // ten sam program służy agentom jako strażnik poleceń
     if std::env::args().nth(1).as_deref() == Some("--guard") {
         engine::set_lang(std::env::args().nth(2).as_deref().unwrap_or_default());

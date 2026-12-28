@@ -805,7 +805,7 @@ function mcpRow({ config, change }: McpProps, tile = false) {
     const service = s.serviceOf(m);
     if (tile) return (
       <label key={m.name} title={`MCP: ${m.target}`}>
-        <Tile service={service} browser={s.isBrowser(m)} title={s.serverTitle(m)} hint={m.found ?? (service === 'roblox' ? t('also turn it on in Studio', 'włącz go też w Studio', 'actívalo también en Studio') : service === 'blender' ? t('works while Blender is open', 'działa, gdy Blender jest otwarty', 'funciona con Blender abierto') : s.categoryOf(m))}>
+        <Tile service={service} browser={s.isBrowser(m)} title={s.serverTitle(m)} hint={m.found ?? (service === 'roblox' ? t('also turn it on in Studio', 'włącz go też w Studio', 'actívalo también en Studio') : service === 'blender' ? t('opens automatically', 'otwiera się automatycznie', 'se abre automáticamente') : s.categoryOf(m))}>
           <input type="checkbox" role="switch" checked={isOn(m)} onChange={() => flip(m)} />
         </Tile>
       </label>

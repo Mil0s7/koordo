@@ -10,7 +10,7 @@ import { Mark } from './Mark.tsx';
 
 type Status = { installed: boolean; ready: boolean; connected: boolean };
 
-export function Blender({ close }: { close: () => void }) {
+export function Blender({ folder, enabled, close }: { folder: string; enabled: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -21,14 +21,18 @@ export function Blender({ close }: { close: () => void }) {
     const timer = setInterval(read, 3000);
     return () => clearInterval(timer);
   }, []);
-  const connect = () => {
+  const connect = async () => {
     setError('');
     setWorking(true);
-    void invoke('blender_connect').catch((e) => setError(String(e))).finally(() => (setWorking(false), read()));
-  };
-  const open = () => {
-    setError('');
-    void invoke('blender_open').catch((e) => setError(String(e)));
+    try {
+      if (!status?.ready) await invoke('blender_connect');
+      window.dispatchEvent(new CustomEvent('blender-linked', { detail: { folder } }));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setWorking(false);
+      read();
+    }
   };
   return (
     <article className="message" data-card="blender">
@@ -50,25 +54,21 @@ export function Blender({ close }: { close: () => void }) {
               <Row state={status.installed ? 'done' : 'wait'} text={status.installed ? t('Blender installed', 'Blender zainstalowany', 'Blender instalado') : t('Install Blender 5.1 or newer', 'Zainstaluj Blendera 5.1 lub nowszego', 'Instala Blender 5.1 o posterior')}>
                 {!status.installed && <Get program="blender" done={read} />}
               </Row>
-              <Row state={working ? 'now' : status.ready ? 'done' : 'wait'} text={working
-                ? t('Installing, this can take a few minutes…', 'Instaluję, to może potrwać kilka minut…', 'Instalando, puede tardar unos minutos…')
-                : status.ready ? t('Add-on and MCP server installed', 'Dodatek i serwer MCP zainstalowane', 'Complemento y servidor MCP instalados') : t('Close Blender and install the add-on with the MCP server', 'Zamknij Blendera i zainstaluj dodatek z serwerem MCP', 'Cierra Blender e instala el complemento con el servidor MCP')}>
-                {status.installed && !status.ready && !working && (
+              <Row state={working ? 'now' : status.ready && enabled ? 'done' : 'wait'} text={working
+                ? t('Connecting…', 'Łączę…', 'Conectando…')
+                : status.ready && enabled ? t('Blender MCP enabled for this project', 'Blender MCP włączony w tym projekcie', 'Blender MCP activado en este proyecto')
+                : status.ready ? t('Enable Blender MCP in this project', 'Włącz Blender MCP w tym projekcie', 'Activa Blender MCP en este proyecto')
+                : t('Close Blender before installing the add-on and MCP server', 'Zamknij Blendera przed instalacją dodatku i serwera MCP', 'Cierra Blender antes de instalar el complemento y el servidor MCP')}>
+                {status.installed && (!status.ready || !enabled) && !working && (
                   <button className="action" onClick={connect}>
-                    {t('Install', 'Zainstaluj', 'Instalar')}
+                    {t('Connect Blender', 'Połącz Blender', 'Conectar Blender')}
                   </button>
                 )}
               </Row>
-              {!status.ready && <small>{t('Both are official, from Blender Lab. Koordo also installs uv if it is missing.', 'Oba są oficjalne, od Blender Lab. Koordo doinstaluje też uv, jeśli go brakuje.', 'Ambos son oficiales, de Blender Lab. Koordo también instala uv si falta.')}</small>}
-              <Row state={status.connected ? 'done' : 'wait'} text={status.connected ? t('Blender is open and waiting for agents', 'Blender jest otwarty i czeka na agentów', 'Blender está abierto y espera a los agentes') : t('Open Blender', 'Otwórz Blendera', 'Abre Blender')}>
-                {status.ready && !status.connected && !working && (
-                  <button className="action" onClick={open}>
-                    {t('Open Blender', 'Otwórz Blendera', 'Abrir Blender')}
-                  </button>
-                )}
-              </Row>
-              {status.ready && !status.connected && <small>{t('If you open it yourself, first turn on Preferences → System → Network → Allow Online Access.', 'Jeśli otwierasz go sam, włącz najpierw Preferences → System → Network → Allow Online Access.', 'Si lo abres tú, activa antes Preferences → System → Network → Allow Online Access.')}</small>}
-              {status.ready && <Row state="wait" text={t('Now switch it on in the MCP window', 'Teraz włącz go w oknie MCP', 'Ahora actívalo en la ventana MCP')} />}
+              {!status.ready && <small>{t('Koordo installs the Blender Lab add-on, MCP server and uv if needed.', 'Koordo zainstaluje dodatek Blender Lab, serwer MCP i w razie potrzeby uv.', 'Koordo instala el complemento de Blender Lab, el servidor MCP y uv si hace falta.')}</small>}
+              {status.ready && enabled && <Row state="done" text={status.connected
+                ? t('Blender responded to MCP', 'Blender odpowiedział przez MCP', 'Blender respondió por MCP')
+                : t('Blender opens automatically when an agent needs the scene.', 'Blender otworzy się automatycznie, gdy agent będzie potrzebował sceny.', 'Blender se abrirá cuando un agente necesite la escena.')} />}
               <small>{t('Once it is on, agents run Python scripts in Blender with access to your files. Save your scene first.', 'Gdy go włączysz, agenci uruchamiają w Blenderze skrypty Pythona z dostępem do Twoich plików. Najpierw zapisz scenę.', 'Al activarlo, los agentes ejecutan scripts de Python en Blender con acceso a tus archivos. Guarda antes tu escena.')}</small>
             </>
           )}

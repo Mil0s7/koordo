@@ -28,7 +28,7 @@ export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; 
     case 'supabase': return <Supabase folder={folder} close={close} />;
     case 'gitlab': return <GitHub site="gitlab" folder={folder} commits={project.commits} busy={busy} close={close} />;
     case 'github': return <GitHub site="github" folder={folder} commits={project.commits} auto={project.auto} busy={busy} close={close} />;
-    case 'blender': return <Blender close={close} />;
+    case 'blender': return <Blender folder={project.config.folder} enabled={project.config.mcp.includes('blender') && !project.config.mcp.includes('!blender')} close={close} />;
     case 'roblox': return <Roblox close={close} />;
     default: return <OAuthCard service={kind} folder={folder} mcpEnabled={!mcp.includes(`!${kind}`)} close={close} />;
   }

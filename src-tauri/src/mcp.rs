@@ -211,15 +211,19 @@ fn blender_home() -> PathBuf {
     crate::engine::home(".local/share/koordo/blender")
 }
 
+fn blender_server() -> PathBuf {
+    blender_home().join("bin").join(format!("blender-mcp{}", std::env::consts::EXE_SUFFIX))
+}
+
 fn blender() -> Server {
-    let exe = blender_home().join("bin").join(format!("blender-mcp{}", std::env::consts::EXE_SUFFIX));
+    let exe = std::env::current_exe().expect("Koordo");
     let mut env = own_env();
     // tym plikiem serwer otwiera sceny w tle
     if let Some(app) = blender_app() {
         env.insert("BLENDER_PATH".into(), json!(app.to_string_lossy()));
     }
     env.insert(BLENDER_SCRIPTS.into(), json!(blender_home().join("scripts").to_string_lossy()));
-    Server { name: BLENDER.into(), url: None, command: vec![exe.to_string_lossy().into_owned()], headers: Map::new(), env, auto: false }
+    Server { name: BLENDER.into(), url: None, command: vec![exe.to_string_lossy().into_owned(), "--blender-mcp".into()], headers: Map::new(), env, auto: false }
 }
 
 /// Blender dolicza ten folder do swoich skryptów startowych, w oknie i w tle.
@@ -235,7 +239,7 @@ fn blender_english(home: &Path) -> Result<PathBuf, String> {
 }
 
 fn blender_ready() -> bool {
-    Path::new(&blender().command[0]).is_file()
+    blender_server().is_file()
 }
 
 /// Blender na tym komputerze; w jego stałym miejscu na Windowsie tylko 5.1 i nowszy, bo starszy nie przyjmie dodatku.
@@ -262,7 +266,7 @@ fn newest_blender(versions: &Path) -> Option<PathBuf> {
 
 /// `ready`: karta zainstalowała dodatek i serwer. `connected`: Blender jest otwarty i dodatek czeka na agentów.
 pub fn blender_status() -> Value {
-    json!({ "installed": blender_app().is_some(), "ready": blender_ready(), "connected": listens(9876) })
+    json!({ "installed": blender_app().is_some(), "ready": blender_ready(), "connected": blender_online().unwrap_or(false) })
 }
 
 /// Dodatek do Blendera, a po nim serwer: jego plik znaczy, że gotowe jest jedno i drugie.
@@ -300,12 +304,94 @@ fn blender_has(list: &str) -> (bool, bool) {
     (list.contains("(id=blender_lab)"), list.lines().any(|l| l.trim().starts_with("mcp [installed]")))
 }
 
-/// `--online-mode`: bez zgody na sieć dodatek nie otwiera nawet lokalnego portu; działa tylko w tym oknie Blendera.
+// Blender Lab rozdziela komunikaty bajtem NUL. Sam otwarty port nie potwierdza działania dodatku.
+fn blender_probe(mut socket: std::net::TcpStream) -> std::io::Result<bool> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let timeout = Some(std::time::Duration::from_secs(2));
+    socket.set_read_timeout(timeout)?;
+    socket.set_write_timeout(timeout)?;
+    let request = json!({"type":"execute","code":"import bpy\nresult = {'blender': bpy.app.version_string}","strict_json":true});
+    write!(socket, "{request}\0")?;
+    let mut reply = Vec::new();
+    BufReader::new(socket.take(8192)).read_until(0, &mut reply)?;
+    if reply.pop() != Some(0) {
+        return Ok(false);
+    }
+    let response: Value = serde_json::from_slice(&reply).unwrap_or_default();
+    Ok(response["status"] == "ok" && response["result"]["blender"].is_string())
+}
+
+fn blender_online() -> Result<bool, String> {
+    use std::net::TcpStream;
+    match TcpStream::connect_timeout(&([127, 0, 0, 1], 9876).into(), std::time::Duration::from_millis(250)) {
+        Ok(socket) => match blender_probe(socket) {
+            Ok(true) => Ok(true),
+            _ => Err("Blender MCP did not respond correctly on port 9876. Check the add-on in Preferences.".into()),
+        },
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut) => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+// Różni agenci mają osobne procesy MCP. Tylko jeden z nich otwiera okno.
 pub fn blender_open() -> Result<(), String> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let lock = std::fs::File::create(blender_home().join("startup.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    if blender_online()? {
+        return Ok(());
+    }
     let app = blender_app().ok_or_else(no_blender)?;
     // blender.exe otwiera obok okno konsoli
     let quiet = app.with_file_name("blender-launcher.exe");
-    std::process::Command::new(if quiet.is_file() { quiet } else { app }).arg("--online-mode").env(BLENDER_SCRIPTS, blender_english(&blender_home())?).spawn().map(drop).map_err(|e| e.to_string())
+    std::process::Command::new(if quiet.is_file() { quiet } else { app })
+        .arg("--online-mode").env(BLENDER_SCRIPTS, blender_english(&blender_home())?)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(300));
+        if blender_online()? {
+            return Ok(());
+        }
+    }
+    Err("Blender MCP did not start in 30s. Check Preferences → Add-ons → MCP and Allow Online Access.".into())
+}
+
+fn needs_scene(request: &Value) -> bool {
+    request["method"] == "tools/call" && request["params"]["name"].as_str().is_some_and(|name| {
+        !name.ends_with("_for_cli") && !matches!(name, "get_python_api_docs" | "search_api_docs" | "search_manual_docs")
+    })
+}
+
+// Inicjalizacja i lista narzędzi przechodzą od razu. Nigdy nie ponawiamy operacji na scenie.
+pub fn blender_bridge() -> i32 {
+    use std::io::{BufRead, Write};
+    let mut command = crate::engine::hidden(&blender_server().to_string_lossy());
+    command.stdin(std::process::Stdio::piped()).env("BLENDER_MCP_HOST", "127.0.0.1").env("BLENDER_MCP_PORT", "9876");
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("Blender MCP: {e}");
+            return 1;
+        }
+    };
+    let mut input = child.stdin.take().unwrap();
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        if let Ok(request) = serde_json::from_str::<Value>(&line) {
+            if needs_scene(&request) {
+                if let Err(message) = blender_open() {
+                    println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
+                    continue;
+                }
+            }
+        }
+        if writeln!(input, "{line}").is_err() {
+            break;
+        }
+    }
+    drop(input);
+    child.wait().ok().and_then(|status| status.code()).unwrap_or(1)
 }
 
 fn no_blender() -> String {
@@ -769,6 +855,35 @@ mod integrations {
         assert_eq!(enabled(&all, &["roblox".into()]), ["roblox"]);
         read_only(&mut all);
         assert!(all.is_empty());
+    }
+
+    #[test]
+    fn blender_opens_only_for_interactive_tools() {
+        assert!(!needs_scene(&json!({"method":"initialize"})));
+        assert!(!needs_scene(&json!({"method":"tools/list"})));
+        for (name, needed) in [("search_api_docs", false), ("execute_blender_code_for_cli", false), ("get_objects_summary", true), ("execute_blender_code", true)] {
+            assert_eq!(needs_scene(&json!({"method":"tools/call","params":{"name": name}})), needed);
+        }
+    }
+
+    #[test]
+    fn blender_requires_a_response_from_the_addon() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::{TcpListener, TcpStream};
+        for (response, expected) in [(json!({"status":"ok","result":{"blender":"5.3"}}), true), (json!({"status":"error"}), false), (json!({"status":"ok"}), false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                BufReader::new(&socket).read_until(0, &mut request).unwrap();
+                assert_eq!(request.pop(), Some(0));
+                assert_eq!(serde_json::from_slice::<Value>(&request).unwrap()["type"], "execute");
+                write!(socket, "{response}\0").unwrap();
+            });
+            assert_eq!(blender_probe(client).unwrap(), expected);
+            server.join().unwrap();
+        }
     }
 
     #[test]

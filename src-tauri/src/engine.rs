@@ -2259,6 +2259,13 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.", "Pide permiso antes de cambiar nada con ellas.")
         );
     }
+    if on.iter().any(|s| s.name == "blender" && s.command.get(1).is_some_and(|arg| arg == "--blender-mcp")) {
+        system += tr(
+            " For Blender scene work, use Blender MCP. Koordo opens Blender on the first scene tool call. Check access with get_objects_summary before suggesting manual setup or scripts.",
+            " Do pracy ze sceną używaj Blender MCP. Koordo otworzy Blendera przy pierwszym wywołaniu narzędzia sceny. Zanim zaproponujesz ręczną konfigurację lub skrypty, sprawdź dostęp przez get_objects_summary.",
+            " Para trabajar con escenas usa Blender MCP. Koordo abre Blender al llamar a la primera herramienta de escena. Comprueba el acceso con get_objects_summary antes de sugerir una configuración manual o scripts.",
+        );
+    }
     if guardian.is_some() {
         system += &format!(
             " {} {}",

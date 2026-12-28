@@ -718,6 +718,14 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.YELLOW, text, Date.now()));
     };
     window.addEventListener('actions-done', actions);
+    const blenderLinked = (event: Event) => {
+      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+      update(folder, (p) => ({
+        ...p,
+        config: { ...p.config, mcp: [...p.config.mcp.filter((name) => name !== '!blender' && name !== 'blender'), 'blender'] },
+      }));
+    };
+    window.addEventListener('blender-linked', blenderLinked);
     const signedIn = (event: Event) => {
       const { folder, service, title } = (event as CustomEvent<{ folder: string; service: string; title: string }>).detail;
       update(folder, (p) => ({
@@ -743,6 +751,7 @@ export function App() {
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('actions-done', actions);
       window.removeEventListener('oauth-linked', signedIn);
+      window.removeEventListener('blender-linked', blenderLinked);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('pushed', keys);
