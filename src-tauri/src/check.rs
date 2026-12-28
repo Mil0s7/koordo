@@ -382,9 +382,18 @@ fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Dur
     Check { name, ok: status.success(), output: output[start..].to_string() }
 }
 
+/// Same ukryte foldery (`.git`, `.netlify`): hosting przyjąłby takie wdrożenie i pokazał „Page not found”.
+fn empty(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| entries.flatten().all(|e| e.file_name().to_string_lossy().starts_with('.')))
+}
+
 /// Sprawdzenia przed wdrożeniem lub wysyłką, które Ty uruchomiłeś: brakujące paczki instalujemy,
 /// bo bez nich `typecheck` czy `build` padną z powodu braku programów, a nie błędu w kodzie.
 pub fn before_deploy(folder: &Path) -> Vec<Check> {
+    if empty(folder) {
+        let why = engine::tr("The project is empty. Ask an agent to create the site first.", "Projekt jest pusty. Najpierw poproś agenta o stworzenie strony.", "El proyecto está vacío. Pide primero a un agente que cree el sitio.");
+        return vec![Check { name: engine::tr("no files", "brak plików", "sin archivos").into(), ok: false, output: why.into() }];
+    }
     if needs_install(folder) {
         if !engine::npm() {
             return vec![Check { name: "npm install".into(), ok: false, output: no_node().into() }];
@@ -601,6 +610,16 @@ mod tests {
         assert_eq!(hung.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(10));
         assert_eq!(output(&mut Command::new("koordo-no-such-program"), 5).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn empty_project_is_not_deployed() {
+        let dir = std::env::temp_dir().join(format!("koordo-empty-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".netlify")).unwrap();
+        assert!(before_deploy(&dir).iter().any(|c| !c.ok));
+        std::fs::write(dir.join("index.html"), "x").unwrap();
+        assert!(before_deploy(&dir).iter().all(|c| c.ok));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
