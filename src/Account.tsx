@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 // „usługa folder”: wybór pamiętany do końca sesji programu
 const used = new Set<string>();
@@ -65,7 +66,16 @@ export function CliAccount({ service, folder, chosen, use, changed, children }: 
       ) : (
         // reszta karty (`children`) pojawia się razem z kontem, a nie przed nim
         <>
-          <AccountRow name={name} chosen={chosen} use={use} other={other} failed={!!error} />
+          {/* Sentry ma już nowy układ karty, Railway jeszcze stary */}
+          {service === 'sentry' ? (
+            <SupabaseStep pending={!!error} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
+              <button className="action" onClick={other}>
+                {t('Another account', 'Inne konto', 'Otra cuenta')}
+              </button>
+            </SupabaseStep>
+          ) : (
+            <AccountRow name={name} chosen={chosen} use={use} other={other} failed={!!error} />
+          )}
           {children}
         </>
       )}

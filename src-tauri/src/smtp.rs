@@ -45,6 +45,14 @@ pub struct Domain {
 }
 
 #[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    domain: Domain,
+    /// kto prowadzi DNS, o ile go rozpoznajemy
+    provider: Option<&'static str>,
+}
+
+#[derive(Serialize)]
 pub struct Details {
     #[serde(flatten)]
     domain: Domain,
@@ -153,9 +161,32 @@ fn read(value: &Value) -> Option<Domain> {
     Some(Domain { id: value["id"].as_str().filter(|id| is_id(id))?.into(), name: value["name"].as_str()?.into(), verified: value["status"] == "verified" })
 }
 
-pub fn domains(folder: &Path) -> Result<Vec<Domain>, String> {
+/// Dostawcy DNS, których logo mamy, i końcówka nazw ich serwerów.
+const PROVIDERS: [(&str, &str); 2] = [("cloudflare", ".ns.cloudflare.com"), ("hostido", ".hostido.net.pl")];
+
+/// Domeny i rozpoznani dostawcy ich DNS. Każda linia to odpowiedź na pytanie o rekord SOA jednej domeny.
+fn providers(output: &str) -> Vec<(String, &'static str)> {
+    let provider = |reply: &Value| ["Answer", "Authority"].iter().flat_map(|part| reply[part].as_array().into_iter().flatten())
+        .filter(|record| record["type"] == 6).find_map(|record| {
+            let server = record["data"].as_str()?.split_whitespace().next()?.trim_end_matches('.').to_ascii_lowercase();
+            PROVIDERS.iter().find(|(_, end)| server.ends_with(end)).map(|(name, _)| *name)
+        });
+    output.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|reply| Some((reply["Question"][0]["name"].as_str()?.trim_end_matches('.').to_ascii_lowercase(), provider(&reply)?))).collect()
+}
+
+/// Pyta publiczny DNS, bo lista z Resend nie podaje dostawcy. Bez odpowiedzi zostaje ogólne „DNS”.
+fn soa(names: &[&str]) -> String {
+    let urls = names.iter().filter(|name| is_domain(name)).map(|name| format!("https://cloudflare-dns.com/dns-query?type=SOA&name={name}"));
+    hidden("curl").args(["-q", "-s", "--proto", "=https", "--fail-early", "--max-time", "4", "-H", "accept: application/dns-json", "-w", "\n"]).args(urls)
+        .output().map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default()
+}
+
+pub fn domains(folder: &Path) -> Result<Vec<Listed>, String> {
     // ponytail: pierwsze 100 domen; stronicowanie, gdy ktoś będzie miał więcej
-    resend(folder, |call| Ok(call("GET", "/domains?limit=100", None).map_err(Failure::text)?["data"].as_array().into_iter().flatten().filter_map(read).collect()))
+    let found: Vec<Domain> = resend(folder, |call| Ok(call("GET", "/domains?limit=100", None).map_err(Failure::text)?["data"].as_array().into_iter().flatten().filter_map(read).collect()))?;
+    let known = providers(&soa(&found.iter().map(|d| d.name.as_str()).collect::<Vec<_>>()));
+    Ok(found.into_iter().map(|domain| Listed { provider: known.iter().find(|(name, _)| name.eq_ignore_ascii_case(&domain.name)).map(|(_, provider)| *provider), domain }).collect())
 }
 
 fn details(call: Call, id: &str) -> Result<Details, String> {
@@ -258,6 +289,22 @@ mod tests {
             assert_eq!(result.cloudflare, expected);
             assert_eq!(result.link.is_some(), !provider.is_empty());
         }
+    }
+
+    #[test]
+    fn dns_tells_who_runs_each_domain() {
+        let output = [
+            r#"{"Question":[{"name":"one.com","type":6}],"Answer":[{"type":6,"data":"amy.ns.cloudflare.com. dns.cloudflare.com. 1 2 3 4 5"}]}"#,
+            r#"{"Question":[{"name":"mail.two.com","type":6}],"Authority":[{"type":6,"data":"bob.ns.cloudflare.com. dns.cloudflare.com. 1 2 3 4 5"}]}"#,
+            r#"{"Question":[{"name":"three.com","type":6}],"Answer":[{"type":6,"data":"ns1.other.net. dns.cloudflare.com. 1 2 3 4 5"}]}"#,
+            r#"{"Question":[{"name":"four.pl","type":6}],"Answer":[{"type":6,"data":"ns1.hostido.net.pl. hostmaster.four.pl. 1 2 3 4 5"}]}"#,
+            r#"{"Question":[{"name":"five.pl","type":6}],"Answer":[{"type":6,"data":"ns1.nothostido.net.pl. hostmaster.five.pl. 1 2 3 4 5"}]}"#,
+            "oops", "",
+        ].join("\n");
+        let found = providers(&output);
+        let found: Vec<_> = found.iter().map(|(name, provider)| (name.as_str(), *provider)).collect();
+        assert_eq!(found, [("one.com", "cloudflare"), ("mail.two.com", "cloudflare"), ("four.pl", "hostido")]);
+        assert!(providers("").is_empty());
     }
 
     fn order(seen: Option<&str>) -> Order<'_> {

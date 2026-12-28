@@ -121,15 +121,15 @@ export function App() {
   const [host, setHost] = useState<string | null>(null);
   // okno „nowy czy istniejący projekt”
   const [adding, setAdding] = useState(false);
-  // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, Partial<Record<Card, boolean>>>>({});
+  // karty usług otwarte w czacie i kiedy, osobno dla każdego projektu; 0: zamknięta
+  const [cards, setCards] = useState<Record<string, Partial<Record<Card, number>>>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
   const card = (from: string, kind: Card, open: boolean) => {
     if (web) return;
     // wysyłka i konta należą do projektu, a nie do jego kolejnej rozmowy; tylko paczki aktualizuje się w jej kopii
     const dir = kind === 'update' ? from : s.mainOf(from);
-    const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value } }));
+    const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value ? Date.now() : 0 } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
     if (open && cardsNow.current[dir]?.[kind]) {
       set(false);

@@ -1,7 +1,7 @@
 // Karta Supabase w czacie: logowanie przez przeglądarkę z kodem, wybór istniejącego projektu albo założenie nowego, po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useState, useEffect } from 'react';
-import { IntegrationCard } from './IntegrationCard.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -84,9 +84,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
     <article className="message" data-card="supabase">
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
+        <CardHeader />
         <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service="supabase" />

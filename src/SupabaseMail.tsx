@@ -1,9 +1,10 @@
 // Wysyłanie maili logowania na karcie Supabase: Resend, domena, DNS i zapis w Supabase po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { SupabaseStep } from './SupabaseStep.tsx';
 import { t } from './i18n.ts';
+import hostido from './logos/hostido.png';
 import { Mark } from './Mark.tsx';
 import { mainOf } from './state.ts';
 
@@ -12,42 +13,22 @@ export const mailAsked = new Set<string>();
 
 type Status = { project: string; host: string | null; sender: string | null; localSite: boolean };
 type Domain = { id: string; name: string; verified: boolean };
+const PROVIDERS = { cloudflare: 'Cloudflare', hostido: 'Hostido' };
+type Provider = keyof typeof PROVIDERS;
+type Listed = Domain & { provider: Provider | null };
 type Details = Domain & { cloudflare: boolean; link: string | null; records: { kind: string; name: string; value: string; priority: number | null }[] };
 type Resend = { connected: boolean; logged_in?: boolean; loggedIn?: boolean };
 
-const Letter = () => <svg viewBox="0 0 20 15" aria-hidden><rect x="1" y="1" width="18" height="13" rx="2.5" /><path d="M2 3l8 5.5L18 3" /></svg>;
+const Dns = () => <svg viewBox="0 0 20 20"><circle cx="10" cy="4" r="2.2" /><circle cx="4" cy="15.5" r="2.2" /><circle cx="16" cy="15.5" r="2.2" /><path d="M9 6l-4 7.4M11 6l4 7.4M6.2 15.5h7.6" /></svg>;
 
-/** Trasa listu: cztery przystanki na jednej linii i koperta nad bieżącym. Zrobione, które można zmienić, są przyciskami. */
-function Route({ at, moving, change, cloudflare }: { at: number; moving: boolean; change: (() => void)[]; cloudflare: boolean }) {
-  const stops: [string, ReactNode][] = [
-    ['Resend', <Mark service="resend" />],
-    [t('Domain', 'Domena', 'Dominio'), <b>@</b>],
-    cloudflare ? ['Cloudflare', <Mark service="cloudflare" />] :
-      ['DNS', <svg viewBox="0 0 20 20"><circle cx="10" cy="4" r="2.2" /><circle cx="4" cy="15.5" r="2.2" /><circle cx="16" cy="15.5" r="2.2" /><path d="M9 6l-4 7.4M11 6l4 7.4M6.2 15.5h7.6" /></svg>],
-    ['Supabase', <Mark service="supabase" />],
-  ];
-  return (
-    <ol className={moving ? 'mail-route moving' : 'mail-route'}>
-      <span className="letter" aria-hidden><Letter /></span>
-      {stops.map(([label, icon], i) => {
-        const n = i + 1;
-        const edit = n < at && at <= 4 ? change[i] : undefined;
-        const look = <><span className="stop">{icon}{n < at && <svg className="ok" viewBox="0 0 16 16"><path d="M4 8.5l2.7 2.5L12 5.5" /></svg>}</span><small>{label}</small></>;
-        return (
-          <li key={label} className={n < at ? 'past' : n === at ? 'here' : ''} aria-current={n === at ? 'step' : undefined}>
-            {edit ? <button onClick={edit} title={t('Change', 'Zmień', 'Cambiar')} aria-label={`${label}: ${t('change', 'zmień', 'cambiar')}`}>{look}</button> : look}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+/** Logo dostawcy DNS; nierozpoznany dostaje ogólny znak. */
+const Logo = ({ of }: { of?: Provider | null }) => of === 'cloudflare' ? <Mark service="cloudflare" /> : of === 'hostido' ? <img className="mark hostido" src={hostido} alt="" /> : <Dns />;
 
 export function SupabaseMail({ folder, id }: { folder: string; id: string }) {
   const [status, setStatus] = useState<Status | null>();
   const [open, setOpen] = useState(false);
   const [resend, setResend] = useState<Resend>();
-  const [domains, setDomains] = useState<Domain[]>();
+  const [domains, setDomains] = useState<Listed[]>();
   const [domain, setDomain] = useState<Details>();
   const [added, setAdded] = useState('');
   const [local, setLocal] = useState('no-reply');
@@ -76,7 +57,7 @@ export function SupabaseMail({ folder, id }: { folder: string; id: string }) {
   const load = async () => {
     const account = await invoke<Resend>('resend_status', { folder });
     setResend(account);
-    if (account.connected) setDomains(await invoke<Domain[]>('smtp_domains', { folder }));
+    if (account.connected) setDomains(await invoke<Listed[]>('smtp_domains', { folder }));
   };
   useEffect(() => run(read), [folder]);
   // adres poprawiony w panelu Supabase: po powrocie do okna ostrzeżenie samo znika
@@ -163,16 +144,15 @@ export function SupabaseMail({ folder, id }: { folder: string; id: string }) {
         title={t('Sign-in emails', 'E-maile logowania', 'Correos de acceso')}
         detail={status.host
           ? status.sender ?? status.host
-          : t('Only your Supabase team can receive them.', 'Tylko dla zespołu Supabase.', 'Solo para tu equipo de Supabase.')}
+          : t('For now they only reach your Supabase team.', 'Dochodzą tylko do Twojego zespołu w Supabase.', 'Por ahora solo llegan a tu equipo de Supabase.')}
       >
-        <button className={open ? 'mail-quiet' : 'action'} disabled={busy && !signing} onClick={toggle}>
-          {open ? t('Cancel', 'Anuluj', 'Cancelar') : status.host ? t('Change', 'Zmień', 'Cambiar') : t('Turn on sending', 'Włącz wysyłanie', 'Activar envío')}
+        <button className={open ? 'action quiet' : 'action'} disabled={busy && !signing} onClick={toggle}>
+          {open ? t('Cancel', 'Anuluj', 'Cancelar') : status.host ? t('Change', 'Zmień', 'Cambiar') : t('Turn on', 'Włącz', 'Activar')}
         </button>
       </SupabaseStep>
 
       {((open && resend) || arrived) && (
-        <section className="mail" style={{ '--at': Math.min(at, 4) - 1 } as CSSProperties}>
-          <Route at={at} moving={busy || at === 3} cloudflare={!!domain?.cloudflare} change={[() => !busy && connect(true), () => !busy && setDomain(undefined)]} />
+        <section className="mail">
           {/* `key`: nowy krok wjeżdża, a nie podmienia tekst w miejscu */}
           <div className="mail-now" key={at} aria-live="polite">
             {at === 1 && (
@@ -187,26 +167,29 @@ export function SupabaseMail({ folder, id }: { folder: string; id: string }) {
             {at === 2 && (
               <>
                 <h4>{t('Which domain should e-mails come from?', 'Z której domeny mają wychodzić maile?', '¿Desde qué dominio saldrán los correos?')}</h4>
-                <div className="mail-domains">
-                  {domains?.map((d) => (
+                {!domains && busy && <Row state="now" text={t('Reading your domains…', 'Wczytuję domeny…', 'Leyendo tus dominios…')} />}
+                {domains && <div className="mail-domains">
+                  {domains.map((d) => (
                     <button key={d.id} disabled={busy} onClick={() => use(() => invoke<Details>('smtp_domain', { folder, id: d.id }))}>
+                      <span className="dns" role="img" aria-label={d.provider ? PROVIDERS[d.provider] : 'DNS'} title={d.provider ? PROVIDERS[d.provider] : undefined}><Logo of={d.provider} /></span>
                       <span>{d.name}</span>
                       <small className={d.verified ? 'ready' : undefined}>{d.verified ? t('ready', 'gotowa', 'listo') : t('needs DNS', 'czeka na DNS', 'falta DNS')}</small>
                     </button>
                   ))}
-                  {domains && (
-                    <form onSubmit={(e) => (e.preventDefault(), added.trim() && !busy && use(() => invoke<Details>('smtp_domain_add', { folder, name: added })))}>
-                      <input aria-label={t('Another domain', 'Inna domena', 'Otro dominio')} placeholder={t('Another domain, e.g. example.com', 'Inna domena, np. example.com', 'Otro dominio, p. ej. example.com')} value={added} onChange={(e) => setAdded(e.target.value)} />
-                      {added.trim() && <button className="mail-quiet" disabled={busy}>{t('Add', 'Dodaj', 'Añadir')}</button>}
-                    </form>
-                  )}
-                </div>
+                  <form onSubmit={(e) => (e.preventDefault(), added.trim() && !busy && use(() => invoke<Details>('smtp_domain_add', { folder, name: added })))}>
+                    <input aria-label={t('Another domain', 'Inna domena', 'Otro dominio')} placeholder={t('Another domain, e.g. example.com', 'Inna domena, np. example.com', 'Otro dominio, p. ej. example.com')} value={added} onChange={(e) => setAdded(e.target.value)} />
+                    {added.trim() && <button className="mail-quiet" disabled={busy}>{t('Add', 'Dodaj', 'Añadir')}</button>}
+                  </form>
+                </div>}
                 <p>{t('Not your domains?', 'To nie Twoje domeny?', '¿No son tus dominios?')} <button className="mail-link" disabled={busy} onClick={() => connect(true)}>{t('Use another Resend account', 'Użyj innego konta Resend', 'Usa otra cuenta de Resend')}</button></p>
               </>
             )}
             {at === 3 && domain && (
               <>
-                <h4>{t(`Confirm that ${domain.name} is yours`, `Potwierdź, że ${domain.name} jest Twoja`, `Confirma que ${domain.name} es tuyo`)}</h4>
+                <div className="mail-head">
+                  <h4>{t(`Confirm that ${domain.name} is yours`, `Potwierdź, że ${domain.name} jest Twoja`, `Confirma que ${domain.name} es tuyo`)}</h4>
+                  <div className="supabase-controls"><button className="action quiet" disabled={busy} onClick={() => setDomain(undefined)}>{t('Back', 'Wstecz', 'Atrás')}</button></div>
+                </div>
                 <p>{domain.link
                   ? t('Your DNS provider will show the records to add. I check every 10 seconds and move on by myself. You can close this card and come back.', 'Dostawca DNS pokaże rekordy do dodania. Sprawdzam co 10 sekund i sam przejdę dalej. Możesz zamknąć kartę i wrócić.', 'Tu proveedor de DNS mostrará los registros. Compruebo cada 10 segundos y avanzo solo. Puedes cerrar la tarjeta y volver.')
                   : t('Add these records at your DNS provider. I check every 10 seconds and move on by myself.', 'Dodaj te rekordy u dostawcy DNS. Sprawdzam co 10 sekund i sam przejdę dalej.', 'Añade estos registros en tu proveedor de DNS. Compruebo cada 10 segundos y avanzo solo.')}</p>
@@ -218,18 +201,21 @@ export function SupabaseMail({ folder, id }: { folder: string; id: string }) {
             )}
             {at === 4 && (
               <>
-                <h4>{t('This is how people will see it', 'Tak zobaczą to odbiorcy', 'Así lo verán los destinatarios')}</h4>
-                <div className="mail-preview">
-                  <i aria-hidden>{(name.trim()[0] ?? '?').toUpperCase()}</i>
-                  <div>
-                    <input className="who" aria-label={t('Sender name', 'Nazwa nadawcy', 'Nombre del remitente')} placeholder={t('Sender name', 'Nazwa nadawcy', 'Nombre del remitente')} value={name} onChange={(e) => setName(e.target.value)} />
-                    <label><input aria-label={t('Sender address', 'Adres nadawcy', 'Dirección del remitente')} size={Math.max(local.length, 4)} value={local} onChange={(e) => setLocal(e.target.value)} />@{domain?.name}</label>
-                    <span>{t('Confirm your e-mail address', 'Potwierdź swój adres e-mail', 'Confirma tu correo')}</span>
-                  </div>
+                <div className="mail-head">
+                  <h4>{t('Who are the e-mails from?', 'Od kogo mają przychodzić maile?', '¿De quién son los correos?')}</h4>
+                  <div className="supabase-controls"><button className="action quiet" disabled={busy} onClick={() => setDomain(undefined)}>{t('Back', 'Wstecz', 'Atrás')}</button></div>
                 </div>
-                <p>{status.host
-                  ? t(`Project ${status.project}: replaces ${status.host}. At least 30 e-mails an hour.`, `Projekt ${status.project}: zastąpi ${status.host}. Co najmniej 30 maili na godzinę.`, `Proyecto ${status.project}: reemplaza ${status.host}. Al menos 30 correos por hora.`)
-                  : t(`Project ${status.project}, at least 30 e-mails an hour. The key goes straight to Supabase; nobody sees it.`, `Projekt ${status.project}, co najmniej 30 maili na godzinę. Klucz trafi prosto do Supabase i nikt go nie zobaczy.`, `Proyecto ${status.project}, al menos 30 correos por hora. La clave va directa a Supabase y nadie la ve.`)}</p>
+                <div className="mail-from">
+                  <label>
+                    {t('Name', 'Nazwa', 'Nombre')}
+                    <input value={name} onChange={(e) => setName(e.target.value)} />
+                  </label>
+                  <label>
+                    {t('Address', 'Adres', 'Dirección')}
+                    <span><input value={local} onChange={(e) => setLocal(e.target.value)} />@{domain?.name}</span>
+                  </label>
+                </div>
+                <p>{status.host && t(`This replaces ${status.host}. `, `To zastąpi ${status.host}. `, `Esto reemplaza ${status.host}. `)}{t('Limit: 30 e-mails an hour or more. The key goes straight to Supabase.', 'Limit: 30 maili na godzinę lub więcej. Klucz trafi prosto do Supabase.', 'Límite: 30 correos por hora o más. La clave va directa a Supabase.')}</p>
                 <button className="mail-go" disabled={busy || !local.trim() || !name.trim()} title={sender} onClick={enable}>
                   {status.host ? t('Replace and turn on', 'Zastąp i włącz', 'Reemplazar y activar') : t('Turn on sending', 'Włącz wysyłanie', 'Activar envío')}
                 </button>

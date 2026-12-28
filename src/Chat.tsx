@@ -14,6 +14,7 @@ import { clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree 
 import { web } from './web.ts';
 import { Diagram } from './Diagram.tsx';
 import { Install } from './Install.tsx';
+import { Opened } from './IntegrationCard.tsx';
 import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
 import { SignIn } from './SignIn.tsx';
 import { Face } from './Face.tsx';
@@ -149,7 +150,10 @@ function Step({ step, done }: { step: string; done?: boolean }) {
         <span className="dots"><i /><i /><i /></span>
       )}
       {service && <Mark service={service} />}
-      <span className={done ? undefined : 'shimmer'} title={stepLabel(step)}>{stepLabel(step)}</span>
+      <span className={done ? undefined : 'shimmer'} title={stepLabel(step)}>
+        {/* długie polecenie łamie się po | i /, a nie spada w całości do następnej linii */}
+        {stepLabel(step).match(/[^|\\/]+[|\\/]*|[|\\/]+/g)?.map((part, i) => <Fragment key={i}>{part}<wbr /></Fragment>)}
+      </span>
     </div>
   );
 }
@@ -464,7 +468,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
 }
 
 /** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
-type Props = { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, boolean>>; closeCard: (kind: Card) => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -632,14 +636,6 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
     window.addEventListener('reply', start);
     return () => window.removeEventListener('reply', start);
   });
-  // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
-  const opened = useRef(new Map<string, Map<Card, number>>());
-  const places = opened.current.get(project.config.folder) ?? new Map<Card, number>();
-  opened.current.set(project.config.folder, places);
-  for (const kind of CARDS) {
-    if (!cards[kind]) places.delete(kind);
-    else if (!places.has(kind)) places.set(kind, project.posts.length);
-  }
   // „Trzeba się zalogować” stoi tam, gdzie pojawiło się pierwszy raz, więc nie przeskakuje, gdy zamykasz karty
   const notice = useRef(new Map<string, number>());
   const [, moved] = useState(0);
@@ -658,20 +654,25 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
     const out = [...rows];
     // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
     const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
-    const inserts: [number, React.ReactNode][] = [
-      ...(web ? [] : [[notice.current.get(project.config.folder)!, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} working={working.map((a) => a.name).join()} />] as [number, React.ReactNode]]),
-      [notice.current.get(project.config.folder)!, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
+    // miejsce między wiadomościami, godzina (rozstrzyga w tym samym miejscu), karta
+    const inserts: [number, number, React.ReactNode][] = [
+      ...(web ? [] : [[notice.current.get(project.config.folder)!, 0, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} working={working.map((a) => a.name).join()} />] as [number, number, React.ReactNode]]),
+      [notice.current.get(project.config.folder)!, 0, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
-    for (const [kind, post] of places) inserts.push([post, <ServiceCard key={`${kind} ${project.config.folder}`} kind={kind} project={project} openGithub={() => openCard('github')} close={() => closeCard(kind)} />]);
-    for (const run of actions.runs) inserts.push([placeOf(project.posts, run), <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
+    // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
+    for (const kind of CARDS) {
+      const at = cards[kind];
+      if (at) inserts.push([placeOf(project.posts, at), at, <Opened key={`${kind} ${project.config.folder}`} value={at}><ServiceCard kind={kind} project={project} openGithub={() => openCard('github')} close={() => closeCard(kind)} /></Opened>]);
+    }
+    for (const run of actions.runs) inserts.push([placeOf(project.posts, Date.parse(run.started)), Date.parse(run.started), <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
     for (const a of working) {
       const chat = project.chats[a.name];
-      inserts.push([pendingIndex(project.posts, chat),
+      inserts.push([pendingIndex(project.posts, chat), Infinity,
         <Pending key={chat.run} name={a.name} tool={a.tool} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
       ]);
     }
     // Od końca, żeby wstawienie jednej karty nie przesunęło miejsca następnej.
-    for (const [post, card] of inserts.sort(([a], [b]) => a - b).reverse()) out.splice(at(post), 0, card);
+    for (const [post, , card] of inserts.sort((a, b) => a[0] - b[0] || a[1] - b[1]).reverse()) out.splice(at(post), 0, card);
     return out;
   };
   // indeks ostatniej odpowiedzi każdego agenta

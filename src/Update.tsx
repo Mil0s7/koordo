@@ -1,7 +1,7 @@
 // Karta w czacie: kroki aktualizacji technologii (paczki, potem sprawdzenia projektu). Zleca ją panel „Technologie”.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { IntegrationCard } from './IntegrationCard.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { isMajor, reportRun, takePending, TechMark, type UpdateItem } from './Tech.tsx';
@@ -97,9 +97,7 @@ export function Update({ folder, close }: { folder: string; close: () => void })
     <article className="message" data-card="update">
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
+        <CardHeader />
         <IntegrationCard>
           <div className="title">
             {items[0] && <TechMark name={items[0].name} />}

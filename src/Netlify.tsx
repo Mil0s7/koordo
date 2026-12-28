@@ -2,7 +2,7 @@
 // ponytail: bez wdrażania po pushu (CLI pyta o repozytorium interaktywnie); dodać, gdy ktoś poprosi
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { IntegrationCard } from './IntegrationCard.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -74,9 +74,7 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
     <article className="message" data-card="netlify">
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
+        <CardHeader />
         <IntegrationCard>
           <div className="title">
             <Mark service="netlify" />

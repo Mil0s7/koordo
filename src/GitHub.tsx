@@ -1,8 +1,8 @@
 // Karta GitHub albo GitLab w czacie: konto, repozytorium, lista plików i wysyłka po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { IntegrationCard } from './IntegrationCard.tsx';
-import { AccountRow, useAccount } from './Account.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
+import { useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
@@ -11,6 +11,7 @@ import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
 import { McpLogin } from './McpLogin.tsx';
 import { commitMessage, type Commit, type Host } from './state.ts';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Status = {
   cli: boolean;
@@ -126,10 +127,8 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
     <article className="message" data-card={site}>
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
-        <IntegrationCard className="github">
+        <CardHeader />
+        <IntegrationCard className="supabase-card github">
           <div className="title">
             <Mark service={site} />
             {title}
@@ -139,109 +138,127 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
           </div>
 
           {!status && noGit ? (
-            <Row state="failed" text={t('Install Git first', 'Najpierw zainstaluj Git', 'Primero instala Git')}>
+            <SupabaseStep pending icon={icons.download} title="Git" detail={t('Not installed', 'Nie zainstalowano', 'No instalado')}>
               <Get program="git" done={read} />
-            </Row>
+            </SupabaseStep>
           ) : !status ? (
             <Row state={unread ? 'failed' : 'now'} text={unread ? t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta') : t('Checking your account…', 'Sprawdzam konto…', 'Comprobando tu cuenta…')} />
           ) : !status.cli ? (
-            <Row state="failed" text={`${t('Install first', 'Najpierw zainstaluj', 'Primero instala')}: ${cli}`}>
+            <SupabaseStep pending icon={icons.download} title={cli} detail={t('Not installed', 'Nie zainstalowano', 'No instalado')}>
               <Get program={program} done={read} />
-            </Row>
+            </SupabaseStep>
           ) : account && !previous ? (
-            <AccountRow name={account} chosen={chosen} use={use} other={() => (setPrevious(account), login())} />
+            <SupabaseStep pending={!chosen} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={account}>
+              <button className="action quiet" onClick={() => (setPrevious(account), login())}>
+                {t('Another account', 'Inne konto', 'Otra cuenta')}
+              </button>
+              {!chosen && (
+                <button className="action" onClick={use}>
+                  {t('Use this one', 'Użyj tego', 'Usar esta')}
+                </button>
+              )}
+            </SupabaseStep>
           ) : code ? (
-            <Row state="now" text={`${t('Enter this code', 'Wpisz ten kod', 'Introduce este código')}: ${code}`}>
-              <button className="action" onClick={() => void navigator.clipboard?.writeText(code).then(() => setCopied(true))}>
+            <SupabaseStep pending icon={icons.person} title={t('Enter this code', 'Wpisz ten kod', 'Introduce este código')} detail={<code className="login-code">{code}</code>}>
+              <button className="action quiet" onClick={() => void navigator.clipboard?.writeText(code).then(() => setCopied(true))}>
                 {copied ? t('Copied', 'Skopiowano', 'Copiado') : t('Copy', 'Kopiuj', 'Copiar')}
               </button>
               <button className="action" onClick={() => invoke('open_url', { url: device })}>
                 {`${t('Open', 'Otwórz', 'Abrir')} ${title}`}
               </button>
-            </Row>
+            </SupabaseStep>
           ) : (
-            <Row state={failed ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <SupabaseStep pending icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={failed ? t('Could not sign in', 'Nie udało się zalogować', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
-            </Row>
+            </SupabaseStep>
           )}
 
           {account && chosen && status && !sent && (
             <>
               {repo ? (
-                <Row state="done" text={repo} />
+                <SupabaseStep title={t('Repository', 'Repozytorium', 'Repositorio')} detail={repo}>
+                  <Web url={`https://${site}.com/${repo}`} />
+                </SupabaseStep>
               ) : (
-                <>
-                  <Row state="wait" text={t('New repository', 'Nowe repozytorium', 'Nuevo repositorio')} />
-                  <div className="fields">
-                    <input aria-label={t('Repository name', 'Nazwa repozytorium', 'Nombre del repositorio')} value={repoName} onChange={(e) => setName(e.target.value)} />
-                    <button
-                      className="pick"
-                      aria-label={t('Visibility', 'Widoczność', 'Visibilidad')}
-                      aria-haspopup="menu"
-                      onClick={(e) => {
-                        const box = e.currentTarget.getBoundingClientRect();
-                        setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items: () => [false, true].map((value) => ({ label: visibility(value), checked: value === open, onClick: () => setOpen(value) })) });
-                      }}
-                    >
-                      <span>{visibility(open)}</span>
-                      <span className="arrow">⌄</span>
-                    </button>
-                  </div>
-                </>
+                <SupabaseStep
+                  pending
+                  icon={icons.folder}
+                  title={t('New repository', 'Nowe repozytorium', 'Nuevo repositorio')}
+                  detail={
+                    <span className="fields">
+                      <input aria-label={t('Repository name', 'Nazwa repozytorium', 'Nombre del repositorio')} value={repoName} onChange={(e) => setName(e.target.value)} />
+                      <button
+                        className="pick"
+                        aria-label={t('Visibility', 'Widoczność', 'Visibilidad')}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          const box = e.currentTarget.getBoundingClientRect();
+                          setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items: () => [false, true].map((value) => ({ label: visibility(value), checked: value === open, onClick: () => setOpen(value) })) });
+                        }}
+                      >
+                        <span>{visibility(open)}</span>
+                        <span className="arrow">⌄</span>
+                      </button>
+                    </span>
+                  }
+                />
               )}
-              {files.length > 0 && (
-                <>
-                  <details className="files">
-                    <summary>
-                      {t('Files to send', 'Pliki do wysłania', 'Archivos a enviar')}: {files.length}
-                      {status.skipped > 0 && ` · ${t('kept private', 'zostaje u Ciebie', 'se quedan privados')}: ${status.skipped}`}
-                    </summary>
-                    <pre>{files.join('\n')}</pre>
-                  </details>
-                  <div className="fields">
-                    <textarea
-                      rows={Math.min(6, (message ?? suggested).split('\n').length)}
-                      aria-label={t('Commit message', 'Opis zmiany', 'Mensaje del commit')}
-                      placeholder={t('Commit message', 'Opis zmiany', 'Mensaje del commit')}
-                      value={message ?? suggested}
-                      onChange={(e) => setMessage(e.target.value)}
-                    />
-                  </div>
-                  {host && (
-                    <div className="row">
-                      <label className="step">
-                        <input type="checkbox" checked={deploy} onChange={(e) => (setDeploy(e.target.checked), setHeld(false))} />
-                        <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na', 'Actualizar el sitio publicado en')} <Mark service={host === 'Vercel' ? 'vercel' : 'cloudflare'} />{host}</span>
-                      </label>
-                    </div>
+              {(files.length > 0 || status.blocked.length > 0 || (open && status.ownEmail && !repo)) && (
+                <div className="repo-changes">
+                  {files.length > 0 && (
+                    <>
+                      <details className="files">
+                        <summary>
+                          {t('Files to send', 'Pliki do wysłania', 'Archivos a enviar')}: {files.length}
+                          {status.skipped > 0 && ` · ${t('kept private', 'zostaje u Ciebie', 'se quedan privados')}: ${status.skipped}`}
+                        </summary>
+                        <pre>{files.join('\n')}</pre>
+                      </details>
+                      <div className="fields">
+                        <textarea
+                          rows={Math.min(6, (message ?? suggested).split('\n').length)}
+                          aria-label={t('Commit message', 'Opis zmiany', 'Mensaje del commit')}
+                          placeholder={t('Commit message', 'Opis zmiany', 'Mensaje del commit')}
+                          value={message ?? suggested}
+                          onChange={(e) => setMessage(e.target.value)}
+                        />
+                      </div>
+                      {host && (
+                        <div className="row">
+                          <label className="step">
+                            <input type="checkbox" checked={deploy} onChange={(e) => (setDeploy(e.target.checked), setHeld(false))} />
+                            <span>{t('Update the live site on', 'Zaktualizuj od razu stronę na', 'Actualizar el sitio publicado en')} <Mark service={host === 'Vercel' ? 'vercel' : 'cloudflare'} />{host}</span>
+                          </label>
+                        </div>
+                      )}
+                      {held && <p className="hint">{t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.', 'Enviado a la rama koordo-preview. El sitio publicado no cambia.')}</p>}
+                    </>
                   )}
-                  {held && <p className="hint">{t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.', 'Enviado a la rama koordo-preview. El sitio publicado no cambia.')}</p>}
-                </>
-              )}
-              {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w', 'Parece que hay una clave en')}: ${status.blocked.join(', ')}`} />}
-              {open && status.ownEmail && !repo && (
-                <small>{t('Earlier commits carry your e-mail and will be public.', 'Wcześniejsze commity mają Twój e-mail i będą publiczne.', 'Los commits anteriores llevan tu correo y serán públicos.')}</small>
+                  {status.blocked.length > 0 && <Row state="failed" text={`${t('Looks like a key in', 'Wygląda na klucz w', 'Parece que hay una clave en')}: ${status.blocked.join(', ')}`} />}
+                  {open && status.ownEmail && !repo && (
+                    <small>{t('Earlier commits carry your e-mail and will be public.', 'Wcześniejsze commity mają Twój e-mail i będą publiczne.', 'Los commits anteriores llevan tu correo y serán públicos.')}</small>
+                  )}
+                </div>
               )}
             </>
           )}
 
-          {sending ? (
-            <Row state="now" text={t('Sending…', 'Wysyłam…', 'Enviando…')} />
-          ) : sent || nothing ? (
-            <Row state="done" text={sent ? t('Sent', 'Wysłane', 'Enviado') : t(`Everything is on ${title}`, `Wszystko jest na ${title}ie`, `Todo está en ${title}`)}>
-              <Web url={sent || `https://${site}.com/${repo}`} />
-            </Row>
+          {!sending && (sent || nothing) ? (
+            <SupabaseStep title={t('Changes', 'Zmiany', 'Cambios')} detail={sent ? t('Sent', 'Wysłane', 'Enviado') : t(`Everything is on ${title}`, `Wszystko jest na ${title}ie`, `Todo está en ${title}`)}>
+              {/* zwykle adres ma już wiersz repozytorium */}
+              {(sent || !account) && <Web url={sent || `https://${site}.com/${repo}`} />}
+            </SupabaseStep>
           ) : (
             account &&
             chosen &&
             status && (
-              <Row state={failed ? 'failed' : 'wait'} text={failed ? t('Not sent', 'Nie wysłano', 'No enviado') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Ready to send', 'Gotowe do wysłania', 'Listo para enviar')}>
-                <button className="action" disabled={busy || status.blocked.length > 0 || (!files.length && !status.unpushed)} onClick={publish}>
+              <SupabaseStep pending icon={icons.upload} title={t('Changes', 'Zmiany', 'Cambios')} detail={<span role="status">{sending ? t('Sending…', 'Wysyłam…', 'Enviando…') : failed ? t('Not sent', 'Nie wysłano', 'No enviado') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : status.blocked.length ? t('Remove the key first', 'Najpierw usuń klucz', 'Primero quita la clave') : t('Ready to send', 'Gotowe do wysłania', 'Listo para enviar')}</span>}>
+                <button className="action" disabled={sending || busy || status.blocked.length > 0 || (!files.length && !status.unpushed)} onClick={publish}>
                   {t('Send', 'Wyślij', 'Enviar')}
                 </button>
-              </Row>
+              </SupabaseStep>
             )
           )}
 

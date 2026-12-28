@@ -6,7 +6,7 @@ import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
-import { IntegrationCard } from './IntegrationCard.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Mark } from './Mark.tsx';
 
 const GUIDE = 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio';
@@ -31,9 +31,7 @@ export function Roblox({ close }: { close: () => void }) {
     <article className="message" data-card="roblox">
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
+        <CardHeader />
         <IntegrationCard>
           <div className="title">
             <Mark service="roblox" />

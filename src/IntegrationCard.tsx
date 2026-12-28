@@ -1,4 +1,18 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { clock } from './state.ts';
+
+/** Kiedy otwarto kartę w czacie; w oknie MCP nie ma godziny. */
+export const Opened = createContext(0);
+
+export function CardHeader() {
+  const at = useContext(Opened);
+  return (
+    <header>
+      <strong>koordo</strong>
+      {at > 0 && <time>{clock(at)}</time>}
+    </header>
+  );
+}
 
 export function IntegrationCard({ children, className = '' }: { children: ReactNode; className?: string }) {
   const rows = useRef<HTMLDivElement>(null);

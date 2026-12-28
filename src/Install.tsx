@@ -3,10 +3,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
-import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { needed, type Program, type Tool } from './state.ts';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { TechMark } from './Tech.tsx';
 
 const PROGRAMS: Record<Program, { name: string; url: string }> = {
@@ -54,6 +54,15 @@ export function Get({ program, done }: { program: Program; done: () => void }) {
     </button>
   );
 }
+
+/** Logo i nazwa, jak na liście domen: logo po lewej. */
+const label = (program: Program) => (
+  <>
+    {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' || program === 'roblox' || program === 'blender' ? <Mark service={program === 'gh' ? 'github' : program === 'glab' ? 'gitlab' : program} /> : <Avatar name={program} color="" tool={program} size={14} />}
+    {PROGRAMS[program].name}
+  </>
+);
+const detail = (text: string, title?: string | null) => <span title={title ?? text}>{text.charAt(0).toUpperCase() + text.slice(1)}</span>;
 
 const why = (program: Program) =>
   program === 'git'
@@ -164,8 +173,9 @@ export function Install({ folder, tools, working }: { folder: string; tools: Too
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <div className="card cloud supabase-card">
           <div className="title">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d={icons.download} /></svg>
             {!staleRows.length
               ? `${t('Programs to install', 'Programy do zainstalowania', 'Programas por instalar')}: ${wanted.length}`
               : !rows.length
@@ -179,60 +189,41 @@ export function Install({ folder, tools, working }: { folder: string; tools: Too
             const state = work[program];
             const failed = state !== undefined && !['now', 'done', 'restart'].includes(state);
             return (
-            <Row
-              key={program}
-              state={state === 'now' ? 'now' : state === 'done' || state === 'restart' ? 'done' : failed ? 'failed' : 'wait'}
-              text={
-                <>
-                  {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' || program === 'roblox' || program === 'blender' ? <Mark service={program === 'gh' ? 'github' : program === 'glab' ? 'gitlab' : program} /> : <Avatar name={program} color="" tool={program} size={17} />}
-                  {PROGRAMS[program].name}
-                  <small title={plans[program] ?? undefined}>
-                    {state === 'now'
-                      ? during(plans[program])
-                      : state === 'done'
-                        ? t('installed', 'zainstalowany', 'instalado')
-                        : state === 'restart'
-                          ? t('installed, restart Koordo so it sees it', 'zainstalowany, uruchom Koordo ponownie, żeby go widziało', 'instalado, reinicia Koordo para que lo vea')
-                          : failed
-                            ? state
-                            : why(program)}
-                  </small>
-                </>
-              }
-            >
-              {state === undefined && plans[program] ? (
+            <SupabaseStep key={program} pending={state !== 'done' && state !== 'restart'} icon={failed ? icons.alert : icons.download} title={label(program)}
+              detail={detail(state === 'now'
+                ? during(plans[program])
+                : state === 'done'
+                  ? t('installed', 'zainstalowany', 'instalado')
+                  : state === 'restart'
+                    ? t('installed, restart Koordo so it sees it', 'zainstalowany, uruchom Koordo ponownie, żeby go widziało', 'instalado, reinicia Koordo para que lo vea')
+                    : failed ? state : why(program), state === undefined ? plans[program] : undefined)}>
+              {(state === undefined || state === 'now') && plans[program] ? (
                 <button className="action" title={plans[program]!} disabled={busy} onClick={() => install(program)}>
-                  {t('Install', 'Zainstaluj', 'Instalar')}
+                  {state === 'now' ? t('Installing…', 'Instaluję…', 'Instalando…') : t('Install', 'Zainstaluj', 'Instalar')}
                 </button>
               ) : (state === undefined || failed) && <Download program={program} />}
-            </Row>
+            </SupabaseStep>
             );
           })}
           {staleRows.map((o) => {
             const state = updates[o.program];
             const failed = state !== undefined && state !== 'now' && state !== 'done';
+            const fixed = state === 'done' || o.fixed;
             return (
-              <Row key={`old ${o.program}`} state={state === 'now' ? 'now' : state === 'done' || o.fixed ? 'done' : failed ? 'failed' : 'wait'} text={
-                <>
-                  <TechMark name={o.program === 'node' ? 'Node.js' : 'Python'} />
-                  {PROGRAMS[o.program].name}
-                  <small>
-                    {state === 'now'
-                      ? t('updating…', 'aktualizuję…', 'actualizando…')
-                      : state === 'done' || o.fixed
-                        ? t('updated', 'zaktualizowany', 'actualizado')
-                        : failed
-                          ? state
-                          : `${t(`${o.version} is too old`, `${o.version} jest za stary`, `${o.version} es demasiado antiguo`)}: ${o.by || t('this project', 'ten projekt', 'este proyecto')} ${t('needs', 'wymaga', 'necesita')} ${o.need}`}
-                  </small>
-                </>
-              }>
-                {state === undefined && !o.fixed && plans[o.program] ? (
+              <SupabaseStep key={`old ${o.program}`} pending={!fixed} icon={failed ? icons.alert : icons.download} title={label(o.program)}
+                detail={detail(state === 'now'
+                  ? t('updating…', 'aktualizuję…', 'actualizando…')
+                  : fixed
+                    ? t('updated', 'zaktualizowany', 'actualizado')
+                    : failed
+                      ? state
+                      : `${t(`${o.version} is too old`, `${o.version} jest za stary`, `${o.version} es demasiado antiguo`)}: ${o.by || t('this project', 'ten projekt', 'este proyecto')} ${t('needs', 'wymaga', 'necesita')} ${o.need}`)}>
+                {fixed ? null : !failed && plans[o.program] ? (
                   <button className="action" title={plans[o.program]!} disabled={busy} onClick={() => update(o.program)}>
                     {t('Update', 'Aktualizuj', 'Actualizar')}
                   </button>
-                ) : (state === undefined || failed) && !o.fixed && <Download program={o.program} />}
-              </Row>
+                ) : state !== 'now' && <Download program={o.program} />}
+              </SupabaseStep>
             );
           })}
           {rows.length > 0 && <small>

@@ -42,9 +42,9 @@ export const dismiss = (watch: Watch, id: number): Watch => {
   return { mine, ended: watch.ended.filter((run) => run.id !== id), closed: [...watch.closed, id].slice(-50) };
 };
 
-/** Miejsce karty między wiadomościami: przed pierwszą napisaną po starcie przebiegu. Wpisy bez daty są starsze niż daty. */
-export const placeOf = (posts: { created?: number }[], run: Run) => {
-  const next = posts.findIndex((post) => (post.created ?? 0) > Date.parse(run.started));
+/** Miejsce karty między wiadomościami: przed pierwszą napisaną po jej otwarciu albo starcie przebiegu. Wpisy bez daty są starsze niż daty. */
+export const placeOf = (posts: { created?: number }[], at: number) => {
+  const next = posts.findIndex((post) => (post.created ?? 0) > at);
   return next < 0 ? posts.length : next;
 };
 

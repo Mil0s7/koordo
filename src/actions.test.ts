@@ -65,9 +65,9 @@ test('zadanie dostaje logo systemu po nazwie', () => {
 test('karta stoi tam, gdzie przebieg się zaczął, także po ponownym otwarciu', () => {
   const start = Date.parse(run(1, 'done').started);
   const posts = [{}, { created: start - 1 }, { created: start + 1 }, { created: start + 2 }];
-  assert.equal(placeOf(posts, run(1, 'done')), 2);
-  assert.equal(placeOf(posts.slice(0, 2), run(1, 'now')), 2);
-  assert.equal(placeOf([], run(1, 'now')), 0);
+  assert.equal(placeOf(posts, Date.parse(run(1, 'done').started)), 2);
+  assert.equal(placeOf(posts.slice(0, 2), Date.parse(run(1, 'now').started)), 2);
+  assert.equal(placeOf([], Date.parse(run(1, 'now').started)), 0);
   // zapis przeżywa JSON, a przebieg zakończony przy zamkniętym programie dostaje kartę i linię
   const saved = JSON.parse(JSON.stringify(advance(FRESH, [run(1, 'now')]).watch));
   const back = advance(saved, [run(1, 'done')]);

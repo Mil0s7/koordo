@@ -1,7 +1,7 @@
 // Karta Vercel w czacie, jak Cloudflare: logowanie, wdrożenie i wdrażanie po pushu po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { IntegrationCard } from './IntegrationCard.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -100,9 +100,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
     <article className="message" data-card="vercel">
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
+        <CardHeader />
         <IntegrationCard>
           <div className="title">
             <Mark service="vercel" />

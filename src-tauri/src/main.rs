@@ -719,7 +719,7 @@ fn smtp_status(folder: PathBuf) -> Result<Option<smtp::Status>, String> {
 }
 
 #[tauri::command(async)]
-fn smtp_domains(folder: PathBuf) -> Result<Vec<smtp::Domain>, String> {
+fn smtp_domains(folder: PathBuf) -> Result<Vec<smtp::Listed>, String> {
     smtp::domains(&folder)
 }
 

@@ -5,7 +5,7 @@ import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
-import { IntegrationCard } from './IntegrationCard.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Mark } from './Mark.tsx';
 
 type Status = { installed: boolean; ready: boolean; connected: boolean };
@@ -38,9 +38,7 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
     <article className="message" data-card="blender">
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
+        <CardHeader />
         <IntegrationCard>
           <div className="title">
             <Mark service="blender" />

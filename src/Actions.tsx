@@ -7,6 +7,7 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { TechMark } from './Tech.tsx';
+import { clock } from './state.ts';
 import { web } from './web.ts';
 
 // przeżywa zmianę projektu i zamknięcie programu, więc po powrocie widać, jak skończył się śledzony przebieg
@@ -73,6 +74,7 @@ export function Actions({ run, close }: { run: Run; close: () => void }) {
       <div className="body">
         <header>
           <strong>koordo</strong>
+          <time>{clock(Date.parse(run.started))}</time>
         </header>
         <div className="card cloud github">
           <div className="title">

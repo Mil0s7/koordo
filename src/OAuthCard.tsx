@@ -1,12 +1,12 @@
 // Karta Resend, Stripe, 21st.dev i Neon w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { IntegrationCard } from './IntegrationCard.tsx';
-import { AccountRow } from './Account.tsx';
+import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon';
 const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon' };
@@ -27,10 +27,16 @@ function Account({ service, folder, status, connect, login }: { service: OAuthSe
     };
   }, [known, folder]);
   return (
-    <>
-      <AccountRow name={name} chosen={status.connected} use={connect} other={login} />
-      <Row state="done" text={t('Connected via OAuth', 'Połączenie przez OAuth', 'Conexión mediante OAuth')} />
-    </>
+    <SupabaseStep pending={!status.connected} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
+      <button className="action quiet" onClick={login}>
+        {t('Another account', 'Inne konto', 'Otra cuenta')}
+      </button>
+      {!status.connected && (
+        <button className="action" onClick={connect}>
+          {t('Use this one', 'Użyj tego', 'Usar esta')}
+        </button>
+      )}
+    </SupabaseStep>
   );
 }
 
@@ -80,10 +86,8 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
     <article className="message" data-card={service}>
       <Avatar name="koordo" color="" />
       <div className="body">
-        <header>
-          <strong>koordo</strong>
-        </header>
-        <IntegrationCard>
+        <CardHeader />
+        <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service={service} />
             {title}
@@ -92,12 +96,16 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
             </button>
           </div>
 
+          {service === 'stripe' && status && (
+            <p className="gcloud-warning">{t('Agents can do whatever you allow on the Stripe page. Choose a sandbox there, not live mode. Signing in again disconnects your other projects.', 'Agenci mogą zrobić wszystko, na co pozwolisz na stronie Stripe. Wybierz tam piaskownicę (sandbox), nie tryb live. Ponowne logowanie odłącza Twoje inne projekty.', 'Los agentes pueden hacer todo lo que permitas en la página de Stripe. Elige allí un entorno de prueba (sandbox), no el modo live. Volver a iniciar sesión desconecta tus otros proyectos.')}</p>
+          )}
+
           {!status && error ? (
-            <Row state="failed" text={`${t('Could not load', 'Nie udało się wczytać', 'No se pudo cargar')} ${title}`}>
+            <SupabaseStep pending icon={icons.alert} title={t('Account', 'Konto', 'Cuenta')} detail={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
               <button className="action" onClick={() => { setError(''); void read(); }}>
-                {t('Try again', 'Spróbuj ponownie', 'Reintentar')}
+                {t('Try again', 'Ponów', 'Reintentar')}
               </button>
-            </Row>
+            </SupabaseStep>
           ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : waiting ? (
@@ -105,34 +113,24 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
           ) : status.loggedIn ? (
             <>
               <Account key={status.accountKey} service={service} folder={folder} status={status} connect={() => run(() => invoke('oauth_connect', { service, folder }), linked)} login={login} />
-              {status.connected && (
-                <Row state="done" text={status.sender
-                  ? `${t('Sender', 'Nadawca', 'Remitente')}: ${status.sender}`
-                  : t('Project connected', 'Projekt połączony', 'Proyecto conectado')}>
-                  <span className="after">
-                    <Web url={PANELS[service]} />
-                    <button className="action" onClick={() => run(() => invoke('oauth_disconnect', { service, folder }), () => window.dispatchEvent(new Event('project-changed')))}>
-                      {t('Disconnect', 'Rozłącz', 'Desconectar')}
-                    </button>
-                  </span>
-                </Row>
-              )}
-              {status.connected && (
-                <Row state={mcpEnabled ? 'done' : 'wait'} text={mcpEnabled
-                  ? `${title} MCP: ${t('on', 'włączone', 'activado')}`
-                  : `${title} MCP: ${t('off', 'wyłączone', 'desactivado')}`} />
-              )}
+              {status.connected && <>
+                <SupabaseStep title={t('Project', 'Projekt', 'Proyecto')} detail={status.sender ? `${t('Sender', 'Nadawca', 'Remitente')}: ${status.sender}` : t('Connected', 'Połączony', 'Conectado')}>
+                  <Web url={PANELS[service]} />
+                  <button className="action" onClick={() => run(() => invoke('oauth_disconnect', { service, folder }), () => window.dispatchEvent(new Event('project-changed')))}>
+                    {t('Disconnect', 'Rozłącz', 'Desconectar')}
+                  </button>
+                </SupabaseStep>
+                <SupabaseStep pending={!mcpEnabled} icon={icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')}
+                  detail={mcpEnabled ? `${title} MCP` : `${title} MCP: ${t('off', 'wyłączone', 'desactivado')}`} />
+              </>}
             </>
           ) : (
-            <Row state={error ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <SupabaseStep pending icon={error ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')}
+              detail={error ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
-            </Row>
-          )}
-
-          {service === 'stripe' && status && (
-            <Row state="wait" text={t('Agents can do whatever you allow on the Stripe page. Choose a sandbox there, not live mode. Signing in again disconnects your other projects.', 'Agenci mogą zrobić wszystko, na co pozwolisz na stronie Stripe. Wybierz tam piaskownicę (sandbox), nie tryb live. Ponowne logowanie odłącza Twoje inne projekty.', 'Los agentes pueden hacer todo lo que permitas en la página de Stripe. Elige allí un entorno de prueba (sandbox), no el modo live. Volver a iniciar sesión desconecta tus otros proyectos.')} />
+            </SupabaseStep>
           )}
 
           {error && <pre>{error}</pre>}

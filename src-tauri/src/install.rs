@@ -88,6 +88,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "gh" => "GitHub.cli",
                 "glab" => "GLab.GLab",
                 "node" => "OpenJS.NodeJS.LTS",
+                "gcloud" => "Google.CloudSDK",
                 "python" => "Python.Python.3.14",
                 "rust" => "Rustlang.Rustup",
                 "roblox" => "Roblox.RobloxStudio",
@@ -109,7 +110,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             Some(args)
         }
         "macos" => {
-            if let Some(cask) = match program { "roblox" => Some("robloxstudio"), "blender" => Some("blender"), _ => None } {
+            if let Some(cask) = match program { "roblox" => Some("robloxstudio"), "blender" => Some("blender"), "gcloud" => Some("gcloud-cli"), _ => None } {
                 return tool.map(|brew| words(&[&brew.to_string_lossy(), "install", "--cask", cask]));
             }
             let program = if program == "llamacpp" { "llama.cpp" } else { program };
@@ -127,6 +128,8 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             let Some(manager) = linux else { return package(program) };
             let names = match (program, manager) {
                 ("node", _) => "nodejs npm",
+                // Korzystamy z repozytoriów skonfigurowanych przez użytkownika.
+                ("gcloud", "apt-get" | "dnf") => "google-cloud-cli",
                 ("python", "pacman") => "python",
                 ("python", _) => "python3",
                 ("git", _) => program,
@@ -466,6 +469,17 @@ mod tests {
     fn live_replaces_llama() {
         let Some(dir) = std::env::var_os("KOORDO_TEST_LLAMA") else { return };
         super::replace_llama(Path::new(&dir), 13368).unwrap();
+    }
+
+    #[test]
+    fn google_cloud_uses_the_system_installer() {
+        let win = command("gcloud", "windows", Some(Path::new("winget.exe")), None).unwrap();
+        assert_eq!(&win[..6], ["winget", "install", "--id", "Google.CloudSDK", "-e", "--silent"]);
+        assert!(win.iter().any(|arg| arg == "--no-upgrade"));
+        assert!(command("gcloud", "windows", None, None).is_none());
+        assert_eq!(command("gcloud", "macos", Some(Path::new("brew")), None).unwrap(), ["brew", "install", "--cask", "gcloud-cli"]);
+        assert_eq!(command("gcloud", "linux", None, Some("dnf")).unwrap()[3], "dnf install -y google-cloud-cli");
+        assert!(command("gcloud", "linux", None, Some("pacman")).is_none());
     }
 
     #[test]

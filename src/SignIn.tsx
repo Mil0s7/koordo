@@ -43,7 +43,7 @@ const CHECKS: [Kind, string, (folder: string) => Promise<boolean>][] = [
 const dismissed = new Set<string>();
 
 /** `open`: karty usług otwarte na czacie; po ich zamknięciu sprawdzamy od nowa. */
-export function SignIn({ folder, open, openCard, count }: { folder: string; open: Partial<Record<Kind, boolean>>; openCard: (kind: Kind) => void; count: (logins: number) => void }) {
+export function SignIn({ folder, open, openCard, count }: { folder: string; open: Partial<Record<Kind, number>>; openCard: (kind: Kind) => void; count: (logins: number) => void }) {
   const [missing, setMissing] = useState<Kind[]>([]);
   const [closed, setClosed] = useState(dismissed.has(folder));
   const cards = Object.values(open).filter(Boolean).length;
