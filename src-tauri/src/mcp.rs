@@ -104,6 +104,12 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         server.env.insert("OPT_OUT_INSTRUMENTATION".into(), json!("true"));
         found.push(server);
     }
+    // shadcn/ui: szukanie komponentów w rejestrach z components.json, bez logowania; serwer sam nic nie instaluje
+    // ponytail: rejestry czyta z folderu, w którym działa (`--cwd` pomija), więc Cursor i Antigravity nie widzą tych dopisanych w projekcie
+    // jest w każdym projekcie, ale włączony sam tylko tam, gdzie projekt już używa shadcn
+    if found.iter().all(|s| s.name != "shadcn") {
+        found.push(Server { auto: folder.join("components.json").is_file(), ..npx("shadcn", &["shadcn@latest", "mcp"]) });
+    }
     // tylko w projektach na Cloudflare, jak inne hostingi; token dochodzi dopiero przy starcie agenta (w testach nie zależymy od konta na komputerze)
     if !cfg!(test) && crate::cloud::signed_in() && (crate::cloud::config_dir(folder).is_some() || crate::commands::hosting::turnstile(folder)) && found.iter().all(|s| s.name != "cloudflare") {
         found.push(Server { name: "cloudflare".into(), url: Some(crate::cloud::MCP_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
@@ -857,7 +863,7 @@ mod tests {
         std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"db":{"url":"https://inny"},"cli":{"type":"local","command":["npx","-y","srv"]}}}"#).unwrap();
         let all = servers(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(all.iter().filter(|s| s.name != BROWSER).map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
+        assert_eq!(all.iter().filter(|s| s.name != BROWSER && s.name != "shadcn").map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
         let all = &all[..2]; // dalej tylko serwery z plików projektu
         assert!(claude_args(&[]) == ["--no-chrome"] && codex_args(&[]).is_empty());
         assert_eq!(claude_args(&all[1..])[4], "mcp__cli");
@@ -1111,6 +1117,26 @@ mod integrations {
         // własny serwer projektu o tej nazwie ma pierwszeństwo i czeka na włączenie
         std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"shopify":{"command":"moj"}}}"#).unwrap();
         let own: Vec<_> = servers(&dir).into_iter().filter(|s| s.name == "shopify").collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(own.len() == 1 && !own[0].auto && own[0].command == ["moj"]);
+    }
+
+    #[test]
+    fn shadcn_project_gets_the_component_search() {
+        let dir = std::env::temp_dir().join(format!("koordo-shadcn-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // w każdym projekcie, także bez strony, czeka na włączenie
+        std::fs::write(dir.join("go.mod"), "module x").unwrap();
+        let any = servers(&dir);
+        assert!(any.iter().any(|s| s.name == "shadcn") && !enabled(&any, &[]).contains(&"shadcn".to_string()));
+        assert!(enabled(&any, &["shadcn".into()]).contains(&"shadcn".to_string()));
+        std::fs::write(dir.join("components.json"), "{}").unwrap();
+        let all = servers(&dir);
+        let found = all.iter().find(|s| s.name == "shadcn").unwrap();
+        assert!(found.auto && found.entry().target.ends_with("npx -y shadcn@latest mcp"));
+        // własny serwer projektu o tej nazwie ma pierwszeństwo i czeka na włączenie
+        std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"shadcn":{"command":"moj"}}}"#).unwrap();
+        let own: Vec<_> = servers(&dir).into_iter().filter(|s| s.name == "shadcn").collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(own.len() == 1 && !own[0].auto && own[0].command == ["moj"]);
     }

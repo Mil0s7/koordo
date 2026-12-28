@@ -8,7 +8,7 @@ import type { Item, MenuState } from './Menu.tsx';
 import { TechPage, TechRows, techGroups, updateAllLabel, useTech } from './Tech.tsx';
 import { Face } from './Face.tsx';
 import * as s from './state.ts';
-import { ServiceCard, type Card } from './ServiceCard.tsx';
+import type { Card } from './ServiceCard.tsx';
 import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
 
@@ -226,7 +226,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         onContextMenu={(e) => openMenu(e, agentMenu(agent))}
       >
         <span className="badge">
-          <Avatar name={agent.name} color={color} tool={agent.tool} size={32} />
+          <Avatar name={agent.name} color={color} tool={agent.tool} size={26} />
           <i className={working ? 'dot busy' : account?.loggedIn && !s.modelGone(agent, account) ? 'dot on' : 'dot'} />
         </span>
         <span className="who">
@@ -295,8 +295,8 @@ function Act({ label, onClick }: { label: string; onClick: () => void }) {
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
 function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openPage'>) {
   const [all, setServers] = useState<s.McpServer[]>([]);
-  // z innych programów na tym komputerze tylko te, które tu włączono; resztę pokazuje okno MCP
-  const servers = all.filter((m) => !m.found || config.mcp.includes(m.name));
+  // z innych programów na tym komputerze i z dostępnych wszędzie tylko te, które tu włączono; resztę pokazuje okno MCP
+  const servers = all.filter((m) => (!m.found || config.mcp.includes(m.name)) && !s.isWaiting(m, config.mcp));
   const [repo, setRepo] = useState<string | null>(null);
   const [code, setCode] = useState<'github' | 'gitlab'>('github');
   const [hosted, setHosted] = useState<string | null>(null);
@@ -663,7 +663,7 @@ function Skills({ folder }: { folder: string }) {
 }
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
-// kafel „Do podłączenia” otwiera kartę usługi w tym samym oknie
+// kafel „Do podłączenia” otwiera kartę usługi w czacie
 const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', roblox: 'roblox', blender: 'blender' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
@@ -700,21 +700,18 @@ const MCP_SECTIONS = () => [
   { id: 'mcp-more', name: t('Available to connect', 'Do podłączenia', 'Disponibles para conectar') },
 ];
 
-/** `start`: krok po utworzeniu projektu, z krótszą listą usług. `openCard`: karta usługi w czacie; bez niego otwiera się tutaj. */
-function McpPage({ config, change, project, start, openCard }: McpProps & { project?: s.Project; start?: boolean; openCard: (kind: Card) => void }) {
-  const [open, setOpen] = useState<Card>();
+/** `start`: krok po utworzeniu projektu, z krótszą listą usług. Tam kafle się zaznacza (`picked`), a `openCard` przełącza wybór; poza nim otwiera kartę usługi w czacie. */
+function McpPage({ config, change, project, start, picked, openCard }: McpProps & { project?: s.Project; start?: boolean; picked?: Card[]; openCard: (kind: Card) => void }) {
   const [logged, setLogged] = useState<Partial<Record<Card, boolean>>>({});
   const [servers, setServers] = useState<s.McpServer[] | null>();
   useEffect(() => {
-    if (open) return;
     let stale = false;
     invoke<s.McpServer[]>('mcp_servers', { folder: config.folder })
       .then((list) => !stale && setServers(list), () => !stale && setServers(null));
     // każde konto osobno, bo niektóre programy odpowiadają kilka sekund
     if (project) for (const kind of new Set(Object.values(CARD))) signedIn(kind, project.config.folder).then((yes) => !stale && setLogged((all) => ({ ...all, [kind]: yes })), () => {});
     return () => { stale = true; };
-    // po zamknięciu karty sprawdzamy od nowa
-  }, [config.folder, open]);
+  }, [config.folder]);
 
   const row = mcpRow({ config, change }, true);
   const group = (id: string, title: string, list: s.McpServer[]) => list.length > 0 && (
@@ -727,6 +724,7 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
   const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
   // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Blender i Roblox Studio obywają się bez logowania w Koordo, więc działają też z cudzych
   const found = servers?.filter((m) => m.found && (['blender', 'roblox'].includes(s.serviceOf(m)!) || !CARD[s.serviceOf(m)!])) ?? [];
+  const waiting = servers?.filter((m) => s.isWaiting(m, config.mcp)) ?? [];
   const hint = (k: s.Service) => {
     if (k === 'gcloud') return t('Choose a project', 'Wybierz projekt', 'Elige un proyecto');
     if (k === 'blender') return t('needs Blender', 'wymaga Blendera', 'requiere Blender');
@@ -736,24 +734,29 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
     const yes = logged[CARD[k]!];
     return yes === undefined ? t('not connected', 'niepodłączone', 'sin conectar') : yes ? t('signed in · connect', 'zalogowano · podłącz', 'sesión iniciada · conectar') : t('sign in', 'zaloguj się', 'iniciar sesión');
   };
+  const choice = (k: s.Service) => {
+    const kind = k === 'gcloud' ? 'gcloud' : CARD[k]!;
+    const on = !!picked?.includes(kind);
+    return (
+      <label key={k}>
+        <Tile off={!on} service={k} title={k === 'gcloud' ? 'Google Cloud' : s.serverTitle({ name: k, target: '' })} hint={hint(k)}>
+          <input type="checkbox" role="switch" checked={on} onChange={() => openCard(kind)} />
+        </Tile>
+      </label>
+    );
+  };
   const tile = (k: s.Service) => k === 'gcloud' ? (
     <Tile key={k} off service={k} title="Google Cloud" hint={hint(k)} onClick={() => openCard('gcloud')} />
   ) : (
-    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => (start ? setOpen : openCard)(CARD[k]!))} />
+    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => openCard(CARD[k]!))} />
   );
-  const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(tile)}</div>;
-  if (open && project) return (
-    <div className="scroll mcp-page">
-      <button type="button" className="link back-to" onClick={() => setOpen(undefined)}>← {start ? t('All services', 'Wszystkie usługi', 'Todos los servicios') : t('All MCP servers', 'Wszystkie serwery MCP', 'Todos los servidores MCP')}</button>
-      <ServiceCard key={open} kind={open} project={project} openGithub={() => setOpen('github')} close={() => setOpen(undefined)} />
-    </div>
-  );
+  const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(choice)}</div>;
   return (
     <div className="scroll mcp-page">
       {servers === undefined && <p>{t('Loading…', 'Ładowanie…', 'Cargando…')}</p>}
       {servers === null && <p className="error">{t('Could not load MCP servers.', 'Nie udało się wczytać serwerów MCP.', 'No se pudieron cargar los servidores MCP.')}</p>}
       {servers?.length === 0 && <p>{t('No MCP servers', 'Brak serwerów MCP', 'Sin servidores MCP')}</p>}
-      {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found))}
+      {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !waiting.includes(m)))}
       {servers?.some(m => !m.found && m.cloud_project) && (
         <button className="link" onClick={() => openCard('gcloud')}>{t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')}</button>
       )}
@@ -768,10 +771,11 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
       )}
       {servers && group('mcp-builtin', t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas'), servers.filter((m) => m.builtin))}
       {!start && group('mcp-found', t('Found on this computer', 'Znalezione na tym komputerze', 'Encontrados en este equipo'), found)}
-      {!start && servers && missing.length > 0 && (
+      {!start && servers && missing.length + waiting.length > 0 && (
         <section id="mcp-more">
           <h3>{t('Available to connect', 'Do podłączenia', 'Disponibles para conectar')}</h3>
           <div className="mcp-grid">
+            {waiting.map(row)}
             {missing.map(tile)}
           </div>
         </section>
@@ -781,7 +785,7 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#0084d6', firebase: '#ff9100' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#0084d6', firebase: '#ff9100' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
@@ -835,18 +839,19 @@ function mcpRow({ config, change }: McpProps, tile = false) {
   };
 }
 
-/** Krok po utworzeniu projektu: usługi, z których będzie korzystał. Wszystko można pominąć i podłączyć później w oknie MCP. */
+/** Krok po utworzeniu projektu: zaznaczasz usługi, a „Zacznij budować” otwiera ich karty w czacie. Wszystko można pominąć i podłączyć później w oknie MCP. */
 export function StartWindow({ project, change, close, openCard }: { openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void }) {
+  const [picked, setPicked] = useState<Card[]>([]);
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
   return (
     <div className="overlay">
       <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <div className="page">
           <header><span>{title}</span></header>
-          <McpPage start openCard={(kind) => { close(); openCard(kind); }} config={project.config} change={change} project={project} />
+          <McpPage start picked={picked} openCard={(kind) => setPicked((all) => all.includes(kind) ? all.filter((k) => k !== kind) : [...all, kind])} config={project.config} change={change} project={project} />
           <div className="buttons">
             <button type="button" onClick={close}>{t('Skip', 'Pomiń', 'Omitir')}</button>
-            <button type="button" autoFocus className="primary" onClick={close}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>
+            <button type="button" autoFocus className="primary" onClick={() => { close(); picked.forEach(openCard); }}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>
           </div>
         </div>
       </div>

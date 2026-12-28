@@ -193,5 +193,5 @@ export type SentryIssue = { id?: string; firstSeen?: string; title: string; culp
 /** Ile zleceń może paść po jednej Twojej wiadomości. */
 export const HANDOFFS = 6;
 export type ReviewChoice = 'light' | 'deep' | 'skip';
-export type Host = 'Cloudflare' | 'Vercel';
+export type Host = 'Cloudflare' | 'Vercel' | 'Netlify';
 export type Ci = { state: 'none' | 'waiting' | 'running' | 'passed' | 'failed'; name: string; url: string; log: string; host?: Host | '' };

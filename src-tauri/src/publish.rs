@@ -107,12 +107,17 @@ fn commit_api(folder: &Path, sha: &str, what: &str) -> serde_json::Value {
     out.and_then(|out| serde_json::from_slice(&out.stdout).ok()).unwrap_or_default()
 }
 
-/// Wdrożenia Cloudflare i Vercela dla commita oraz nazwa hostingu.
+/// Wdrożenia Cloudflare, Vercela albo Netlify dla commita oraz nazwa hostingu.
 fn hosting(folder: &Path, sha: &str) -> (Vec<serde_json::Value>, &'static str) {
     let mut runs = cloud_runs(&commit_api(folder, sha, "check-runs"));
     let cloud = !runs.is_empty();
     runs.extend(vercel_runs(&commit_api(folder, sha, "status")));
     let host = if cloud { "Cloudflare" } else if runs.is_empty() { "" } else { "Vercel" };
+    if host.is_empty() {
+        let builds = crate::netlify::builds(folder, sha);
+        let host = if builds.is_empty() { "" } else { "Netlify" };
+        return (builds, host);
+    }
     (runs, host)
 }
 
@@ -427,7 +432,7 @@ pub struct Ci {
     name: String,
     url: String,
     log: String,
-    /// hosting, który sam buduje i wdraża ten commit: "Cloudflare", "Vercel" albo żaden ("")
+    /// hosting, który sam buduje i wdraża ten commit: "Cloudflare", "Vercel", "Netlify" albo żaden ("")
     host: &'static str,
 }
 
@@ -479,6 +484,12 @@ fn judge(runs: &[serde_json::Value], workflows: bool) -> (Ci, Option<u64>) {
         None if runs.iter().any(|r| r["status"] != "completed") => (ci("running", None), None),
         None => (ci("passed", runs.first()), None),
     }
+}
+
+/// Wywołanie `gh api` z odpowiedzią JSON; pusta odpowiedź (np. po usunięciu) to `null`.
+pub(crate) fn github_api(folder: &Path, args: &[&str]) -> Result<serde_json::Value, String> {
+    let text = gh_text(folder, &[&["api"], args].concat())?;
+    if text.trim().is_empty() { Ok(serde_json::Value::Null) } else { serde_json::from_str(&text).map_err(|e| e.to_string()) }
 }
 
 fn gh_text(folder: &Path, args: &[&str]) -> Result<String, String> {

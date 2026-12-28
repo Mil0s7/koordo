@@ -61,7 +61,7 @@ const marked = (config: { agents: { name: string }[] }, text: string): { text: s
   return [...parts, { text: text.slice(last) }];
 };
 
-export function Avatar({ name, color, tool, size = 40 }: { name: string; color: string; tool?: Tool; size?: number }) {
+export function Avatar({ name, color, tool, size = 32 }: { name: string; color: string; tool?: Tool; size?: number }) {
   // wiadomości od samego programu mają jego logo
   if (name === 'koordo') return <img className="avatar" src={logo} alt="" style={{ width: size, height: size, background: 'none' }} />;
   return (
@@ -831,7 +831,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
                   state="now"
                   text={
                     <>
-                      <Mark service={project.auto === 'Vercel' ? 'vercel' : project.auto ? 'cloudflare' : 'github'} />
+                      <Mark service={project.auto ? (project.auto.toLowerCase() as Lowercase<Host>) : 'github'} />
                       {project.auto ? t(`${project.auto} is building and deploying…`, `${project.auto} buduje i wdraża…`, `${project.auto} está compilando y desplegando…`) : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
                     </>
                   }

@@ -28,7 +28,7 @@ export function Channels({ state, project, update, width, setWidth, channels, ch
   const { folder } = project.config;
   const open = project.notes.filter((n) => n.kind === 'decision' && !n.answer).length;
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(Math.min(420, Math.max(180, e.clientX - 72)));
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(Math.min(420, Math.max(180, e.clientX - e.currentTarget.parentElement!.getBoundingClientRect().left)));
   };
   return (
     <div className="channels" style={{ width }}>
@@ -81,7 +81,7 @@ export function Channels({ state, project, update, width, setWidth, channels, ch
           </div>
         </div>
       )}
-      <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} onDoubleClick={() => setWidth(240)} title={t('Drag to resize, double-click to reset', 'Przeciągnij, aby zmienić szerokość; dwuklik przywraca zwykłą', 'Arrastra para cambiar el ancho; doble clic para restablecer')} />
+      <div className="resize" onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} onDoubleClick={() => setWidth(208)} title={t('Drag to resize, double-click to reset', 'Przeciągnij, aby zmienić szerokość; dwuklik przywraca zwykłą', 'Arrastra para cambiar el ancho; doble clic para restablecer')} />
     </div>
   );
 }

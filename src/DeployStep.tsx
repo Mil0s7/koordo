@@ -13,7 +13,7 @@ export function DeployStep({ host, folder, deploy, held, change }: { host: Host;
   return (
     <SupabaseStep
       pending
-      title={<><Mark service={host === 'Vercel' ? 'vercel' : 'cloudflare'} />{host}</>}
+      title={<><Mark service={host.toLowerCase() as Lowercase<Host>} />{host}</>}
       detail={
         held ? t('Sent to the koordo-preview branch. The live site is unchanged.', 'Wysłane na gałąź koordo-preview. Działająca strona bez zmian.', 'Enviado a la rama koordo-preview. El sitio publicado no cambia.')
           : deploy ? t('Deploys the site by itself after sending', 'Sam wdroży stronę po wysłaniu', 'Despliega el sitio solo tras el envío')

@@ -43,7 +43,7 @@ export function workflow(config: Config, host?: Host, sentry = false, gitlab = f
   step([{ id: 'ready', title: t('Ready', 'Gotowe', 'Listo'), sub: reviewer && coders.length ? t('summary after review', 'podsumowanie po recenzji', 'resumen tras la revisión') : t('summary for you', 'podsumowanie dla Ciebie', 'resumen para ti') }], reviewer && coders.length ? 'OK' : undefined);
   if (lead && coders.length) edges.push({ from: 'ready', to: lead.name, label: t('report', 'raport', 'informe'), back: 'right' });
   step([{ id: 'github', title: gitlab ? 'GitLab' : 'GitHub', service: gitlab ? 'gitlab' : 'github', sub: t('you click “Send”', '„Wyślij” klikasz Ty', 'pulsas «Enviar» tú') }]);
-  if (host) step([{ id: 'host', title: host, service: host === 'Cloudflare' ? 'cloudflare' : 'vercel', sub: t('deploys by itself after push', 'wdraża się sam po pushu', 'se despliega solo tras el push') }]);
+  if (host) step([{ id: 'host', title: host, service: host.toLowerCase() as Lowercase<Host>, sub: t('deploys by itself after push', 'wdraża się sam po pushu', 'se despliega solo tras el push') }]);
   if (host && sentry) {
     step([{ id: 'sentry', title: 'Sentry', service: 'sentry', sub: t('new errors after deployment', 'nowe błędy po wdrożeniu', 'errores nuevos tras desplegar') }]);
     if (lead) edges.push({ from: 'sentry', to: lead.name, label: t('“Fix”: is it serious?', '„Napraw”: czy to poważne?', '«Arreglar»: ¿es grave?'), back: 'left' });

@@ -66,6 +66,121 @@ pub fn switch(folder: &Path) -> Result<(), String> {
     login(folder)
 }
 
+/// Numer strony, z którą CLI powiązało folder.
+fn site_id(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(crate::worktree::owner(folder).join(".netlify/state.json")).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?["siteId"].as_str().map(String::from)
+}
+
+/// Metoda API Netlify przez zalogowane CLI; tokenu program nie widzi.
+fn api(folder: &Path, method: &str, data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    check::run_json(folder, npx, &["--yes", "netlify-cli", "api", method, "--data", &data.to_string()], Duration::from_secs(60))
+        .ok_or_else(|| format!("{}: {method}", tr("Netlify refused or did not answer", "Netlify odmówiło albo nie odpowiedziało", "Netlify lo rechazó o no respondió")))
+}
+
+/// Powiadomienie GitHuba, które po pushu uruchamia budowanie na Netlify.
+fn has_hook(hooks: &serde_json::Value, url: &str) -> bool {
+    hooks.as_array().is_some_and(|all| all.iter().any(|h| h["active"] == true && h["config"]["url"] == url))
+}
+
+/// Czy push na GitHuba wdraża tę stronę: repozytorium w ustawieniach strony i działające powiadomienie.
+pub fn auto(folder: &Path) -> Result<bool, String> {
+    let Some(id) = site_id(folder) else { return Ok(false) };
+    let site = api(folder, "getSite", serde_json::json!({ "site_id": id }))?;
+    let build = &site["build_settings"];
+    let Some(repo) = build["repo_path"].as_str() else { return Ok(false) };
+    // połączone w panelu Netlify: pushe zgłasza ich aplikacja na GitHubie, bez powiadomienia w repozytorium
+    if build["installation_id"].is_number() {
+        return Ok(true);
+    }
+    let Some(url) = site["deploy_hook"].as_str() else { return Ok(false) };
+    Ok(has_hook(&crate::publish::github_api(folder, &[&format!("repos/{repo}/hooks?per_page=100")])?, url))
+}
+
+/// Skąd Netlify ma wiedzieć, jak zbudować stronę: z `netlify.toml`, a strona bez budowania idzie w całości.
+fn publish_dir(folder: &Path) -> Result<Option<&'static str>, String> {
+    if folder.join("netlify.toml").is_file() {
+        return Ok(None);
+    }
+    let package = std::fs::read_to_string(folder.join("package.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
+    if !package["scripts"]["build"].is_string() {
+        return Ok(Some("."));
+    }
+    // ponytail: bez zgadywania folderu wyniku po frameworku; dodać, gdy prośba o plik okaże się uciążliwa
+    Err(tr(
+        "Netlify needs netlify.toml to know how to build this site. Write to the team “add netlify.toml”, send the change to GitHub and try again.",
+        "Netlify potrzebuje pliku netlify.toml, żeby wiedzieć, jak zbudować tę stronę. Napisz do zespołu „dodaj netlify.toml”, wyślij zmianę na GitHuba i spróbuj ponownie.",
+        "Netlify necesita netlify.toml para saber cómo compilar este sitio. Escribe al equipo “añade netlify.toml”, envía el cambio a GitHub e inténtalo de nuevo.",
+    ).into())
+}
+
+/// Włącza wdrażanie po pushu, jak `netlify init`, tylko bez pytań w terminalu: klucz do odczytu tego repozytorium, ustawienia strony
+/// i powiadomienie na GitHubie. Token GitHuba nie trafia do Netlify (CLI oddaje go, żeby pisać statusy; my pytamy Netlify sami).
+/// `build`: kod właśnie wysłano, więc budujemy go od razu; inaczej strona zostaje bez zmian do następnego pushu.
+pub fn connect(folder: &Path, build: bool) -> Result<(), String> {
+    let id = site_id(folder).ok_or_else(|| tr("Deploy the site first.", "Najpierw wdróż stronę.", "Primero despliega el sitio."))?;
+    let gh = |args: &[&str]| crate::publish::github_api(folder, args);
+    let repo = gh(&["repos/{owner}/{repo}"])?;
+    let (path, branch) = (repo["full_name"].as_str().unwrap_or_default(), repo["default_branch"].as_str().unwrap_or("main"));
+    let mut site = api(folder, "getSite", serde_json::json!({ "site_id": id }))?;
+    match site["build_settings"]["repo_path"].as_str() {
+        Some(linked) if linked.eq_ignore_ascii_case(path) => {}
+        Some(linked) => return Err(format!("{}: {linked}", tr("This site already builds from another repository", "Ta strona buduje się już z innego repozytorium", "Este sitio ya se compila desde otro repositorio"))),
+        None => {
+            let dir = publish_dir(folder)?;
+            let base = crate::update::git(folder, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+            let key = api(folder, "createDeployKey", serde_json::json!({}))?;
+            let public = format!("key={}", key["public_key"].as_str().unwrap_or_default().trim());
+            let added = gh(&[&format!("repos/{path}/keys"), "-f", "title=Netlify Deploy Key", "-f", &public, "-F", "read_only=true"])?;
+            let mut settings = serde_json::json!({ "id": repo["id"], "provider": "github", "repo_path": path, "repo_branch": branch, "allowed_branches": [branch], "deploy_key_id": key["id"] });
+            if let Some(dir) = dir {
+                settings["dir"] = dir.into();
+            }
+            let base = base.trim().trim_end_matches('/');
+            if !base.is_empty() {
+                settings["base"] = base.into();
+            }
+            site = api(folder, "updateSite", serde_json::json!({ "site_id": id, "body": { "repo": settings } })).inspect_err(|_| {
+                // nieużyty klucz nie zostaje w repozytorium
+                let _ = gh(&["-X", "DELETE", &format!("repos/{path}/keys/{}", added["id"])]);
+            })?;
+        }
+    }
+    if !site["build_settings"]["installation_id"].is_number() {
+        let url = site["deploy_hook"].as_str().ok_or_else(|| tr("Netlify gave no address for GitHub to notify.", "Netlify nie podało adresu, który GitHub ma powiadamiać.", "Netlify no dio la dirección que GitHub debe notificar."))?;
+        if !has_hook(&gh(&[&format!("repos/{path}/hooks?per_page=100")])?, url) {
+            gh(&[&format!("repos/{path}/hooks"), "-f", "name=web", "-F", "active=true", "-f", "events[]=push", "-f", "events[]=pull_request", "-f", "events[]=delete", "-f", &format!("config[url]={url}"), "-f", "config[content_type]=json"])?;
+        }
+    }
+    // budowanie z GitHuba nie ma plików .env, więc publiczne klucze muszą być w ustawieniach strony
+    crate::hostenv::sync_public(crate::hostenv::Host::Netlify, folder);
+    if build {
+        api(folder, "createSiteBuild", serde_json::json!({ "site_id": id }))?;
+    }
+    Ok(())
+}
+
+/// Budowanie tego commita w kształcie przebiegu Actions; Netlify nie zgłasza go na GitHubie, więc pytamy samo Netlify.
+pub fn builds(folder: &Path, sha: &str) -> Vec<serde_json::Value> {
+    let Some(id) = site_id(folder) else { return vec![] };
+    api(folder, "listSiteDeploys", serde_json::json!({ "site_id": id, "per_page": 20 })).map_or(vec![], |all| build_of(&all, sha))
+}
+
+fn build_of(deploys: &serde_json::Value, sha: &str) -> Vec<serde_json::Value> {
+    // najnowsze są pierwsze; ponowione budowanie zastępuje nieudane
+    let found = deploys.as_array().into_iter().flatten().find(|d| d["commit_ref"] == sha && d["context"] == "production");
+    found.map(|d| {
+        let (status, conclusion) = match d["state"].as_str() {
+            Some("ready") => ("completed", "success"),
+            Some("error" | "rejected") => ("completed", "failure"),
+            _ => ("in_progress", ""),
+        };
+        let url = format!("{}/deploys/{}", d["admin_url"].as_str().unwrap_or_default(), d["id"].as_str().unwrap_or_default());
+        serde_json::json!({ "status": status, "conclusion": conclusion, "name": "Netlify", "url": url })
+    }).into_iter().collect()
+}
+
 #[derive(Serialize)]
 pub struct Deploy {
     ok: bool,
@@ -121,6 +236,31 @@ pub fn deploy(folder: &Path) -> Result<Deploy, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_builds_and_hooks() {
+        let deploy = |state: &str, sha: &str, context: &str| serde_json::json!({ "id": "d1", "state": state, "commit_ref": sha, "context": context, "admin_url": "https://app.netlify.com/projects/x" });
+        let all = serde_json::json!([deploy("ready", "b", "production"), deploy("ready", "a", "deploy-preview"), deploy("error", "a", "production"), deploy("ready", "a", "production"), { "state": "ready", "commit_ref": null, "context": "production" }]);
+        assert_eq!(build_of(&all, "a"), [serde_json::json!({ "status": "completed", "conclusion": "failure", "name": "Netlify", "url": "https://app.netlify.com/projects/x/deploys/d1" })]);
+        assert_eq!(build_of(&all, "b")[0]["conclusion"], "success");
+        assert_eq!(build_of(&serde_json::json!([deploy("building", "c", "production")]), "c")[0]["status"], "in_progress");
+        assert!(build_of(&all, "z").is_empty() && build_of(&serde_json::Value::Null, "a").is_empty());
+        let hooks = serde_json::json!([{ "active": true, "config": { "url": "https://n/1" } }, { "active": false, "config": { "url": "https://n/2" } }]);
+        assert!(has_hook(&hooks, "https://n/1") && !has_hook(&hooks, "https://n/2") && !has_hook(&serde_json::Value::Null, "https://n/1"));
+    }
+
+    #[test]
+    fn asks_for_netlify_toml_only_when_the_site_is_built() {
+        let dir = std::env::temp_dir().join(format!("koordo-netlify-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(publish_dir(&dir), Ok(Some(".")));
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"build":"astro build"}}"#).unwrap();
+        assert!(publish_dir(&dir).is_err());
+        std::fs::write(dir.join("netlify.toml"), "").unwrap();
+        assert_eq!(publish_dir(&dir), Ok(None));
+        assert_eq!(auto(&dir), Ok(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_status_and_address() {

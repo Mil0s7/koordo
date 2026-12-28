@@ -221,7 +221,7 @@ function Account() {
 /** Strona „Wygląd”. */
 function Appearance() {
   const [picked, setPicked] = useState<Theme>(theme);
-  const names: Record<Theme, string> = { dark: t('Dark', 'Ciemny', 'Oscuro'), plum: t('Plum', 'Śliwkowy', 'Ciruela'), light: t('Light', 'Jasny', 'Claro') };
+  const names: Record<Theme, string> = { dark: t('Dark', 'Ciemny', 'Oscuro'), plum: t('Plum', 'Śliwkowy', 'Ciruela'), gray: t('Gray', 'Szary', 'Gris'), light: t('Light', 'Jasny', 'Claro') };
   return (
     <div className="row lang">
       <div>

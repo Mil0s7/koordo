@@ -10,7 +10,7 @@ function useSaved<T>(key: string, empty: T) {
 
 /** Rozmieszczenie okna: szerokości paneli, schowane panele i ułożenie rozmów obok siebie. */
 export function useLayout() {
-  const [width, setRawWidth] = useState(() => Number(localStorage.getItem('channels')) || 240);
+  const [width, setRawWidth] = useState(() => Number(localStorage.getItem('channels')) || 208);
   const setWidth = (next: number) => {
     setRawWidth(next);
     localStorage.setItem('channels', String(next));

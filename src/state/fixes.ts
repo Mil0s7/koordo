@@ -194,7 +194,7 @@ export function ciResult(project: Project, sha: string, result: Ci, now: number)
   }
   const fails = (project.ciFails ?? 0) + 1;
   // nieudany może być test z Actions; wtedy to nie hosting
-  const host = /^(Workers Builds|Cloudflare)/.test(result.name) ? 'Cloudflare' : result.name.startsWith('Vercel') ? 'Vercel' : '';
+  const host = /^(Workers Builds|Cloudflare)/.test(result.name) ? 'Cloudflare' : result.name.startsWith('Vercel') ? 'Vercel' : result.name === 'Netlify' ? 'Netlify' : '';
   const failed = { ...note(RED, host ? `✗ ${result.name}` : `✗ GitHub: ${result.name}`), ciFails: fails };
   if (host && !result.log) {
     return note(RED, `${t(`The checks pass on this computer, so the cause is on the ${host} side. Details`, `Na tym komputerze sprawdzenia przechodzą, więc przyczyna jest po stronie ${host}. Szczegóły`, `Las comprobaciones pasan en este equipo, así que la causa está en ${host}. Detalles`)}: ${result.url}`, failed);

@@ -855,6 +855,10 @@ test('prośba o Stripe otwiera kartę, a „strip” nie', () => {
   for (const text of ['jak działa stripe?', 'use strip to clean the text', 'add a strike style', 'add stripes to the table']) assert.ok(!s.wantsStripe(text), text);
   assert.equal(s.stepService('mcp__stripe__stripe_api_read'), 'stripe');
   assert.equal(s.serverTitle({ name: 'shopify', target: 'npx -y @shopify/dev-mcp@latest' }), 'Shopify');
+  const shadcn = { name: 'shadcn', target: 'npx -y shadcn@latest mcp' };
+  assert.equal(s.serverTitle(shadcn), 'shadcn/ui');
+  // w panelu dopiero po włączeniu; w projekcie z components.json (`auto`) od razu
+  assert.deepEqual([s.isWaiting(shadcn, []), s.isWaiting(shadcn, ['shadcn']), s.isWaiting({ ...shadcn, auto: true }, []), s.isWaiting({ name: 'db', target: 'x' }, [])], [true, false, false, false]);
 });
 
 test('GitLab i GitHub to osobne karty', () => {
@@ -927,6 +931,8 @@ test('wynik Cloudflare po pushu: wdrożone, a bez lokalnego błędu sam link', (
   assert.equal(s.ciResult({ ...p, auto: 'Cloudflare' }, 'a', { ...build, state: 'none', host: '' }, 90_000).auto, undefined);
   const vercel = s.ciResult(p, 'a', { ...build, name: 'Vercel', host: 'Vercel', state: 'failed' }, 1);
   assert.deepEqual([vercel.auto, vercel.posts.at(-1)!.text.includes('Vercel. ')], ['Vercel', true]);
+  const netlify = s.ciResult(p, 'a', { ...build, name: 'Netlify', host: 'Netlify', state: 'failed' }, 1);
+  assert.deepEqual([netlify.auto, netlify.posts.at(-1)!.text.includes('Netlify. ')], ['Netlify', true]);
 });
 
 test('po udanej recenzji czekają przyciski wysyłki', () => {

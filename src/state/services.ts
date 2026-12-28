@@ -17,6 +17,7 @@ export const SERVICES = {
   resend: { category: ['E-mail', 'E-maile', 'Correo'], color: 'var(--text)' },
   shopify: { category: ['Shopify docs', 'Dokumentacja Shopify', 'Documentación de Shopify'], color: '#7ab55c' },
   stripe: { category: ['Payments', 'Płatności', 'Pagos'], color: '#7a73ff' },
+  shadcn: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: 'var(--text)' },
   magic: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: '#0040ff' },
   neon: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#00e599' },
   firebase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#ff9100' },
@@ -37,13 +38,16 @@ export const serviceOf = ({ name, target }: McpServer): Service | undefined => {
   return (Object.keys(SERVICES) as Service[]).find((key) => text.includes(key));
 };
 
+/** Dostępny w każdym projekcie, ale jeszcze niewłączony: czeka w oknie MCP w „Do podłączenia”, a nie w panelu projektu. */
+export const isWaiting = (m: McpServer, on: string[]) => !m.auto && !m.found && ['shadcn', 'blender', 'roblox'].includes(m.name) && !on.includes(m.name);
+
 /** Wbudowana przeglądarka (mcp.rs): Claude in Chrome dla Claude, Playwright dla pozostałych. */
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */

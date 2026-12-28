@@ -23,7 +23,7 @@ export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; 
     case 'gcloud': return <GoogleCloud folder={folder} enabled={mcp.includes('gcloud')} close={close} />;
     case 'cloud': return <Cloud folder={folder} auto={project.auto === 'Cloudflare'} mcpEnabled={mcp.includes('cloudflare')} busy={busy} close={close} />;
     case 'vercel': return <Vercel folder={folder} openGithub={openGithub} busy={busy} close={close} />;
-    case 'netlify': return <Netlify folder={folder} busy={busy} close={close} />;
+    case 'netlify': return <Netlify folder={folder} busy={busy} openGithub={openGithub} close={close} />;
     case 'update': return <Update folder={folder} close={close} />;
     case 'sentry': return <Sentry folder={folder} busy={busy || (!project.paused && project.queue.length > 0)} close={close} />;
     case 'railway': return <Railway folder={folder} busy={busy} close={close} />;

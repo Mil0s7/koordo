@@ -67,7 +67,7 @@
 - Paste or drop images into the chat.
 - **Usage and cost** in Settings: tokens per day and per model for the last 30 days, and what they would cost at public API prices. It is counted on your computer from the logs Claude Code, Codex, OpenCode and Qwen Code keep there; only the price list is downloaded, from models.dev.
 - Shows the project's MCP servers, skills, and usage limits: Codex from its logs on your computer, Claude by asking Anthropic with your Claude Code sign-in (Windows and Linux; the token is sent only to api.anthropic.com), OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, Firebase in Firebase projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
-- English, Polish and Spanish interface, with dark, plum and light themes.
+- English, Polish and Spanish interface, with dark, plum, gray and light themes.
 - Tells you when a new version is out. One click installs it and restarts the app; the Linux `.deb` asks for your password first.
 - Tells you when an agent CLI has an update and runs it for you.
 - **Settings → Agents** installs any supported agent and signs you in to it. Each agent runs its own sign-in and keeps its keys in its own files; Koordo does not store them. Qwen Code finishes its sign-in in a terminal window.

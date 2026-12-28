@@ -94,7 +94,7 @@ export function Usage({ running }: { running: number }) {
         return (
           <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} onClick={(e) => e.currentTarget.focus()} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna', 'de la ventana')} ${windowName(top.minutes)}`}>
             <span className="ring" style={{ background: `conic-gradient(${tone(top.pct)} ${top.pct}%, var(--active) 0)` }}>
-              <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={30} />
+              <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={24} />
             </span>
             <small style={{ color: tone(top.pct) }}>{Math.round(top.pct)}%</small>
             <div className="limit-card">

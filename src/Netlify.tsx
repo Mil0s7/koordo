@@ -1,5 +1,4 @@
-// Karta Netlify w czacie, jak Vercel: logowanie i wdrożenie po Twoim kliknięciu.
-// ponytail: bez wdrażania po pushu (CLI pyta o repozytorium interaktywnie); dodać, gdy ktoś poprosi
+// Karta Netlify w czacie, jak Vercel: logowanie, wdrożenie i wdrażanie po pushu po Twoim kliknięciu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
@@ -12,6 +11,7 @@ import { HostSecrets } from './HostSecrets.tsx';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
+type Step = 'login' | 'deploy' | 'connect';
 type Deploy = { ok: boolean; url: string | null; log: string };
 type Status = { account: string | null; loggedIn: boolean; linked: boolean; url: string | null };
 
@@ -24,12 +24,16 @@ async function readStatus(folder: string): Promise<Status> {
   return { account: login.account, loggedIn: login.loggedIn, linked: project !== null, url: project || null };
 }
 
-export function Netlify({ folder, busy, close }: { folder: string; busy: boolean; close: () => void }) {
+export function Netlify({ folder, busy, openGithub, close }: { folder: string; busy: boolean; openGithub: () => void; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [loadError, setLoadError] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [doing, setDoing] = useState<'login' | 'deploy' | ''>('');
-  const [failed, setFailed] = useState<{ step: 'login' | 'deploy'; log: string }>();
+  const [doing, setDoing] = useState<Step | ''>('');
+  const [failed, setFailed] = useState<{ step: Step; log: string }>();
+  // puste: jeszcze sprawdzamy
+  const [connected, setConnected] = useState<boolean>();
+  // projekt bez repozytorium: najpierw karta GitHub, po wysyłce łączymy dalej
+  const [waiting, setWaiting] = useState(false);
   const [accountSelected, use] = useAccount('netlify', folder);
   const loggedIn = status?.loggedIn;
   const url = status?.url ?? null;
@@ -45,7 +49,21 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
     return () => { active = false; };
   }, [folder, refresh]);
 
-  const run = (step: 'login' | 'deploy', action: () => Promise<void>) => {
+  const deployed = !!loggedIn && chosen && url !== null;
+  useEffect(() => {
+    if (!deployed) return;
+    let active = true;
+    const found = (on: boolean) => {
+      if (!active) return;
+      setConnected(on);
+      if (on) window.dispatchEvent(new CustomEvent('connected', { detail: { folder, host: 'Netlify' } }));
+    };
+    // bez odpowiedzi pokazujemy „Włącz”: ponowne łączenie niczego nie zdubluje
+    invoke<boolean>('netlify_auto', { folder }).then(found, () => found(false));
+    return () => { active = false; };
+  }, [folder, deployed]);
+
+  const run = (step: Step, action: () => Promise<void>) => {
     setDoing(step);
     setFailed(undefined);
     action()
@@ -70,6 +88,26 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
       setStatus((old) => old && { ...old, linked: true, url: result.url ?? '' });
       window.dispatchEvent(new Event('project-changed'));
     });
+  const connect = (build: boolean) =>
+    run('connect', async () => {
+      setWaiting(false);
+      await invoke('netlify_connect', { folder, build });
+      setConnected(true);
+      window.dispatchEvent(new CustomEvent('connected', { detail: { folder, host: 'Netlify' } }));
+    });
+  const turnOn = async () => {
+    if (await invoke<string | null>('github', { folder })) return connect(false);
+    if (await invoke<string | null>('gitlab', { folder })) {
+      return setFailed({ step: 'connect', log: t('From here I can connect only GitHub for now. Connect a GitLab project in the Netlify dashboard.', 'Stąd na razie łączę tylko GitHuba. Projekt z GitLaba połącz w panelu Netlify.', 'Por ahora desde aquí solo conecto GitHub. Conecta el proyecto de GitLab en el panel de Netlify.') });
+    }
+    setWaiting(true);
+    openGithub();
+  };
+  useEffect(() => {
+    const pushed = (e: Event) => (e as CustomEvent<{ folder: string }>).detail.folder === folder && waiting && connect(true);
+    window.addEventListener('pushed', pushed);
+    return () => window.removeEventListener('pushed', pushed);
+  });
 
   return (
     <article className="message" data-card="netlify">
@@ -105,6 +143,24 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
               </button>
             </SupabaseStep>
           )}
+
+          {deployed && (waiting ? (
+            <Row state="now" text={t('Waiting for the GitHub repository…', 'Czekam na repozytorium na GitHubie…', 'Esperando el repositorio de GitHub…')} />
+          ) : doing === 'connect' ? (
+            <Row state="now" text={t('Connecting the repository…', 'Łączę repozytorium…', 'Conectando el repositorio…')} />
+          ) : connected === undefined ? (
+            <Row state="now" text={t('Checking the repository…', 'Sprawdzam repozytorium…', 'Comprobando el repositorio…')} />
+          ) : (
+            <SupabaseStep pending={!connected} icon={failed?.step === 'connect' ? icons.alert : icons.upload} title={t('Deploy after a push', 'Wdrażanie po pushu', 'Desplegar tras un push')}
+              detail={connected ? t('On, from GitHub', 'Włączone, z GitHuba', 'Activado, desde GitHub')
+                : failed?.step === 'connect' ? t('Could not connect the repository', 'Nie udało się połączyć repozytorium', 'No se pudo conectar el repositorio') : t('Off', 'Wyłączone', 'Desactivado')}>
+              {!connected && (
+                <button className="action quiet" onClick={turnOn}>
+                  {failed?.step === 'connect' ? t('Try again', 'Ponów', 'Reintentar') : t('Turn on', 'Włącz', 'Activar')}
+                </button>
+              )}
+            </SupabaseStep>
+          ))}
 
           {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="netlify" title="Netlify" folder={folder} />}
 

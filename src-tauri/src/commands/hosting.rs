@@ -62,6 +62,29 @@ pub(crate) struct CloudStatus {
     connect: Option<String>,
 }
 
+/// Foldery w trakcie wdrażania. Dwa wdrożenia naraz budują w tym samym `dist` i kasują sobie pliki, a karta otwarta od nowa nie wie o pierwszym.
+static DEPLOYING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct Deploying(String);
+
+impl Deploying {
+    fn start(folder: &Path) -> Result<Self, String> {
+        let key = worktree::key(folder);
+        let mut all = DEPLOYING.lock().unwrap_or_else(|e| e.into_inner());
+        if all.contains(&key) {
+            return Err(crate::engine::tr("This project is already being deployed. Wait for it to finish.", "Ten projekt już się wdraża. Poczekaj, aż skończy.", "Este proyecto ya se está desplegando. Espera a que termine.").into());
+        }
+        all.push(key.clone());
+        Ok(Self(key))
+    }
+}
+
+impl Drop for Deploying {
+    fn drop(&mut self) {
+        DEPLOYING.lock().unwrap_or_else(|e| e.into_inner()).retain(|key| *key != self.0);
+    }
+}
+
 #[tauri::command(async)]
 pub(crate) fn cloud_status(folder: PathBuf) -> CloudStatus {
     let (logged_in, email, auth_type) = cloud::identity(&folder);
@@ -120,6 +143,7 @@ pub(crate) fn railway_login(folder: PathBuf) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub(crate) fn railway_deploy(held: State<Held>, folder: PathBuf) -> Result<railway::Deploy, String> {
+    let _one = Deploying::start(&folder)?;
     held.accept(&folder);
     let done = railway::deploy(&folder);
     // nowa strona: Sentry przyjmuje błędy tylko z niej (bez Sentry albo bez uprawnienia nic się nie dzieje)
@@ -143,8 +167,20 @@ pub(crate) fn netlify_login(folder: PathBuf) -> Result<(), String> {
     netlify::login(&folder)
 }
 
+/// Czy push na GitHuba sam wdraża stronę na Netlify.
+#[tauri::command(async)]
+pub(crate) fn netlify_auto(folder: PathBuf) -> Result<bool, String> {
+    netlify::auto(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn netlify_connect(folder: PathBuf, build: bool) -> Result<(), String> {
+    netlify::connect(&folder, build)
+}
+
 #[tauri::command(async)]
 pub(crate) fn netlify_deploy(held: State<Held>, folder: PathBuf) -> Result<netlify::Deploy, String> {
+    let _one = Deploying::start(&folder)?;
     held.accept(&folder);
     let done = netlify::deploy(&folder);
     // nowa strona: Sentry przyjmuje błędy tylko z niej (bez Sentry albo bez uprawnienia nic się nie dzieje)
@@ -201,6 +237,7 @@ pub(crate) fn vercel_login(folder: PathBuf) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub(crate) fn vercel_deploy(held: State<Held>, folder: PathBuf) -> Result<vercel::Deploy, String> {
+    let _one = Deploying::start(&folder)?;
     held.accept(&folder);
     let done = vercel::deploy(&folder);
     // nowa strona: Sentry przyjmuje błędy tylko z niej (bez Sentry albo bez uprawnienia nic się nie dzieje)
@@ -251,6 +288,7 @@ pub(crate) fn cloud_login(folder: PathBuf) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub(crate) fn cloud_deploy(held: State<Held>, folder: PathBuf) -> Result<cloud::Deploy, String> {
+    let _one = Deploying::start(&folder)?;
     held.accept(&folder);
     let done = cloud::deploy(&folder);
     // nowa strona: Sentry przyjmuje błędy tylko z niej (bez Sentry albo bez uprawnienia nic się nie dzieje)
@@ -260,6 +298,15 @@ pub(crate) fn cloud_deploy(held: State<Held>, folder: PathBuf) -> Result<cloud::
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_deploy_per_project_at_a_time() {
+        let (a, b) = (std::path::Path::new("deploy-a"), std::path::Path::new("deploy-b"));
+        let first = super::Deploying::start(a).unwrap();
+        assert!(super::Deploying::start(a).is_err() && super::Deploying::start(b).is_ok());
+        drop(first);
+        assert!(super::Deploying::start(a).is_ok());
+    }
+
     #[test]
     fn project_prepared_for_vercel() {
         let dir = std::env::temp_dir().join(format!("koordo-vercel-{}", std::process::id()));
