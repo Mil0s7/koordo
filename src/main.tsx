@@ -5,7 +5,6 @@ import { App } from './App.tsx';
 import { t } from './i18n.ts';
 import { Card } from './Notices.tsx';
 import './styles.css';
-import './graphite.css';
 import { applyTheme } from './theme.ts';
 
 applyTheme();
