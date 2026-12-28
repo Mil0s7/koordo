@@ -318,13 +318,11 @@ fn sum(tool: &'static str, mut calls: Vec<Call>, prices: &Prices) -> Vec<Row> {
 
 pub fn read() -> Spending {
     let since = SystemTime::now() - Duration::from_secs(DAYS * 86400);
-    let db = home(".local/share/opencode/opencode.db");
     let (prices, claude, codex, qwen, opencode) = std::thread::scope(|s| {
         let prices = s.spawn(prices);
         let opencode = s.spawn(|| {
             let days = DAYS.to_string();
-            let out = db.exists().then(|| crate::check::output(hidden("node").args(["--no-warnings", "-e", OPENCODE]).arg(&db).arg(days), 30).ok()).flatten();
-            out.map(|o| opencode(&o.stdout)).unwrap_or_default()
+            crate::engine::opencode_db(OPENCODE, &[&days], 30).map(|out| opencode(&out)).unwrap_or_default()
         });
         let logs = (scan(&home(".claude/projects"), since, claude), scan(&home(".codex/sessions"), since, codex), scan(&home(".qwen/projects"), since, qwen));
         (prices.join().ok().flatten(), logs.0, logs.1, logs.2, opencode.join().unwrap_or_default())

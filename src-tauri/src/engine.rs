@@ -1430,10 +1430,25 @@ pub fn hidden(program: &str) -> Command {
     command
 }
 
+/// Wynik skryptu na bazie OpenCode. Bez Node (albo ze starszym, bez `node:sqlite`) uruchamia go samo OpenCode, które ma w sobie Bun.
+pub(crate) fn opencode_db(script: &str, args: &[&str], secs: u64) -> Option<Vec<u8>> {
+    let db = home(".local/share/opencode/opencode.db");
+    if !db.is_file() {
+        return None;
+    }
+    let mut own = command(Tool::OpenCode);
+    own.env("BUN_BE_BUN", "1");
+    [hidden("node"), own].into_iter().find_map(|run| read_db(run, script, &db, args, secs))
+}
+
+fn read_db(mut run: Command, script: &str, db: &Path, args: &[&str], secs: u64) -> Option<Vec<u8>> {
+    let out = crate::check::output(run.args(["--no-warnings", "-e", script]).arg(db).args(args), secs).ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
 /// Pyta opencode.ai o zużycie planu Go. Klucz idzie przez stdin, żeby nie było go widać na liście procesów.
 fn opencode_usage() -> Option<String> {
-    let db = crate::check::output(hidden("node").args(["--no-warnings", "-e", OPENCODE_CREDENTIAL]).arg(home(".local/share/opencode/opencode.db")), 15).ok();
-    let row = db.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let row = opencode_db(OPENCODE_CREDENTIAL, &[], 15).map(|out| String::from_utf8_lossy(&out).into_owned());
     let key = opencode_key(row.as_deref(), &home_file(".local/share/opencode/auth.json"))?;
     let mut child = hidden("curl")
         .args(["-s", "--max-time", "5", "-A", "Koordo", "-K", "-", "https://opencode.ai/zen/go/v1/usage"])
@@ -2789,6 +2804,17 @@ mod tests {
         let start = Instant::now();
         assert_eq!(claude_usage(), Some(text));
         assert!(start.elapsed() < Duration::from_millis(50), "drugi odczyt ma być z pamięci");
+    }
+
+    #[test]
+    #[ignore] // KOORDO_OPENCODE wskazuje program OpenCode V2; czyta prawdziwą bazę, klucza nie wypisuje
+    fn opencode_reads_its_database_without_node() {
+        let db = home(".local/share/opencode/opencode.db");
+        let mut own = hidden(&std::env::var("KOORDO_OPENCODE").unwrap());
+        own.env("BUN_BE_BUN", "1");
+        let own = read_db(own, OPENCODE_CREDENTIAL, &db, &[], 15).expect("OpenCode nie odczytało bazy");
+        assert!(read_db(hidden("node"), OPENCODE_CREDENTIAL, &db, &[], 15) == Some(own), "Node i OpenCode czytają co innego");
+        assert!(read_db(hidden("koordo-no-such-program"), OPENCODE_CREDENTIAL, &db, &[], 15).is_none());
     }
 
     #[test]
