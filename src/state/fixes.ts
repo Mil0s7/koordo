@@ -107,6 +107,32 @@ export function sentryWire(project: Project, dsn: string, now: number): Project 
   return unpause({ ...said, queue: [...said.queue, { from: 'koordo', to: lead.name, text, left: HANDOFFS }] });
 }
 
+/** Agent czeka na rekordy DNS; `pending`: domeny, które widzieliśmy jako niepotwierdzone. */
+export type DnsWait = { agent: string; since: number; pending: string[]; show?: boolean };
+
+/** Jedno sprawdzenie: `ready` to domena, która właśnie zadziałała; bez `next` przestajemy pytać. */
+export function dnsStep(wait: DnsWait, domains: { id: string; name: string; verified: boolean }[] | undefined, now: number): { ready?: string; next?: DnsWait } {
+  const ready = domains?.find((d) => d.verified && wait.pending.includes(d.id))?.name;
+  if (ready) return { ready };
+  const pending = [...new Set([...wait.pending, ...(domains ?? []).filter((d) => !d.verified).map((d) => d.id)])];
+  // agent mógł dopiero zacząć dodawać domenę, więc przez 5 minut czekamy, aż w ogóle się pojawi
+  return now - wait.since < (pending.length ? 6 * 3_600_000 : 300_000) ? { next: { ...wait, pending } } : {};
+}
+
+/** Rekordy zadziałały: agent, który na nie czekał, rusza dalej sam. */
+export function dnsReady(project: Project, agent: string, domain: string, now: number): Project {
+  const { agents } = project.config;
+  const to = (agents.find((a) => a.name === agent) ?? agents.find((a) => isRole(a.role, 'coordinator')) ?? agents[0])?.name;
+  if (!to) return project;
+  const text = t(
+    `The DNS records of ${domain} are confirmed: Resend now shows the domain as verified. Check it with your tools and go on with the work that was waiting for it. Do not ask the user to confirm this. If the next step belongs to the user, give just that one step with a link.`,
+    `Rekordy DNS domeny ${domain} są potwierdzone: Resend pokazuje ją już jako zweryfikowaną. Sprawdź to swoimi narzędziami i prowadź dalej pracę, która na to czekała. Nie proś użytkownika o potwierdzenie. Jeśli następny krok należy do użytkownika, podaj tylko ten jeden krok z linkiem.`,
+    `Los registros DNS de ${domain} están confirmados: Resend ya muestra el dominio como verificado. Compruébalo con tus herramientas y sigue con el trabajo que lo esperaba. No pidas confirmación al usuario. Si el siguiente paso es del usuario, da solo ese paso con un enlace.`,
+  );
+  const said = say(project, 'koordo', YELLOW, `✓ ${t(`DNS records of ${domain} work. @${to} goes on.`, `Rekordy DNS domeny ${domain} działają. @${to} idzie dalej.`, `Los registros DNS de ${domain} funcionan. @${to} continúa.`)}`, now);
+  return { ...said, queue: [...said.queue, { from: 'koordo', to, text, left: HANDOFFS }] };
+}
+
 export type TechItem = { name: string; from: string | null; to: string };
 
 /** Zlecenie „Napraw” po nieudanej aktualizacji technologii: dowodzący ocenia log i wraca do poprzedniej wersji albo poprawia kod. Log to dane z narzędzia, nie polecenia. */

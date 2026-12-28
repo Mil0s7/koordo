@@ -16,6 +16,7 @@ import * as remote from './remote.ts';
 import { sender } from './send.ts';
 import { Settings } from './Settings.tsx';
 import { mailAsked } from './SupabaseMail.tsx';
+import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -210,7 +211,13 @@ export function App() {
         const { run } = e.payload;
         const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === run));
         mailRuns.current.add(run);
-        if (project) void openMail(project.config.folder);
+        if (project) {
+          const { folder } = project.config;
+          // Supabase już wysyła maile, więc agentowi chodzi o coś innego (np. odbieranie poczty): rekordy zatwierdza się na karcie Resend
+          void invoke<{ host: string | null } | null>('smtp_status', { folder })
+            .then((mail) => !mail?.host && openMail(folder), () => openMail(folder))
+            .then((steps) => awaitDns(folder, Object.entries(project.chats).find(([, c]) => c.run === run)![0], !steps));
+        }
       }
       setState((st) => st && s.applyEvent(st, e.payload, Date.now()));
     });
@@ -310,6 +317,7 @@ export function App() {
   }, [accounts, ready]);
 
   const launch = useWork({ state, setState, update, accounts, card, latest, installing, pendingStarts });
+  useDnsWait(update, card);
   useAppEvents({ setState, update, setAccounts, setSettings, card, loginDone, latest });
 
   // flow log: new messages (not the agents' own, the backend logs those raw) and every order entering the queue

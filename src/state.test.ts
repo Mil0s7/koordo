@@ -749,6 +749,29 @@ test('połączona usługa: karta tylko do łączenia i zmiany projektu', () => {
   for (const text of ['Decyzja w sprawie „Czy utworzyć w Supabase notatnik ze statystykami?”: dodajmy zakładkę', 'dodaj tabelę w supabase']) assert.ok(!s.aboutConnection(text), text);
 });
 
+test('a connected service keeps its card closed while another one is missing', () => {
+  const text = 'Decyzja w sprawie „Czy zezwalasz na utworzenie projektu Koordo w Google Cloud i konfigurację logowania Google w Supabase?”: Tak, skonfiguruj wszystko';
+  assert.deepEqual(s.logins(text).filter((x) => s.opensCard(x, ['gcloud'], text)), ['gcloud']);
+  assert.ok(s.opensCard('supabase', [], 'zmień projekt w supabase'));
+  assert.ok(!s.opensCard('supabase', [], 'dodaj tabelę w supabase'));
+});
+
+test('working DNS records resume the agent that was waiting for them', () => {
+  const d = (verified: boolean) => [{ id: 'a', name: 'x.dev', verified }, { id: 'b', name: 'old.dev', verified: true }];
+  const start: s.DnsWait = { agent: 'Claude', since: 0, pending: [] };
+  assert.deepEqual(s.dnsStep(start, d(true), 1), { next: start }, 'nothing was pending');
+  const { next } = s.dnsStep(start, d(false), 1);
+  assert.deepEqual(next!.pending, ['a']);
+  assert.deepEqual(s.dnsStep(next!, undefined, 2), { next }, 'offline');
+  assert.deepEqual(s.dnsStep(next!, d(true), 3), { ready: 'x.dev' });
+  assert.deepEqual([s.dnsStep(start, d(true), 300_000), s.dnsStep(next!, d(false), 6 * 3_600_000)], [{}, {}]);
+  const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
+  const p = s.newProject({ folder: 'p', mcp: [], roles: [], agents: [agent('Claude', ''), agent('B', '')] });
+  const after = s.dnsReady(p, 'B', 'x.dev', 0);
+  assert.deepEqual([after.queue.length, after.queue[0].to, after.queue[0].from], [1, 'B', 'koordo']);
+  assert.equal(s.dnsReady(p, 'gone', 'x.dev', 0).queue[0].to, 'Claude');
+});
+
 test('karta recenzji przeżywa przeładowanie, a skończona praca nie wraca jako przerwana', () => {
   const project = s.newProject({ folder: 'p', mcp: [], roles: [], agents: [] });
   const asking = { from: 'OpenCode', to: 'ChatGPT', text: 'sprawdź', left: 0 };

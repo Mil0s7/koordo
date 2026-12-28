@@ -2110,7 +2110,7 @@ The app has the channels ideas, build and decisions. When the conversation bring
 ```koordo
 {"pomysly":["a loose suggestion"],"zadania":["what the user asks for and you have not done yet"],"decyzje":[{"pytanie":"what you need the user to answer","opcje":["A","B"]}]}
 ```
-The app reads the block and the user does not see it, so do not mention it, and also write what you are asking in your answer. After asking, stop: do not start or hand off any work that depends on the answer, the user answers with buttons under your message and you continue then. Small talk needs no block. Do not repeat things already saved."#;
+The app reads the block and the user does not see it, so do not mention it, and also write what you are asking in your answer. After asking, stop: do not start or hand off any work that depends on the answer, the user answers with buttons under your message and you continue then. When the next step belongs to the user outside the app (creating an account, approving something on a website), give only that step and end with a question about it with ready answers, e.g. "opcje":["Done","Something went wrong"]; never ask the user to type a set phrase. Ask for consent, e.g. to terms, as a separate question that names what they agree to. Small talk needs no block. Do not repeat things already saved."#;
 
 const SERVER_EN: &str = r#"
 When the user wants to start, run or see the project or the site, do NOT start the server yourself: not in the background, not in a separate window, not in a browser. The app starts it (the dev or start script from package.json), shows it on the right under "Project" as "Site" with its address, and it is stopped there. Write one sentence and end with the block:
@@ -2157,7 +2157,7 @@ Program ma kanały pomysły, budowa i decyzje. Gdy z rozmowy wynika coś nowego 
 ```koordo
 {"pomysly":["luźna propozycja"],"zadania":["to, o co prosi użytkownik, a czego jeszcze nie zrobiłeś"],"decyzje":[{"pytanie":"na co potrzebujesz jego odpowiedzi","opcje":["A","B"]}]}
 ```
-Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Po zadaniu pytania zatrzymaj się: nie zaczynaj ani nie zlecaj pracy zależnej od odpowiedzi, użytkownik odpowiada przyciskami pod Twoją wiadomością i dopiero wtedy kontynuujesz. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
+Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Po zadaniu pytania zatrzymaj się: nie zaczynaj ani nie zlecaj pracy zależnej od odpowiedzi, użytkownik odpowiada przyciskami pod Twoją wiadomością i dopiero wtedy kontynuujesz. Gdy następny krok należy do użytkownika poza programem (założenie konta, zatwierdzenie czegoś na stronie), podaj tylko ten krok i zakończ pytaniem o niego z gotowymi odpowiedziami, np. "opcje":["Gotowe","Coś nie działa"]; nigdy nie proś o wpisanie ustalonego hasła. O zgodę, np. na regulamin, pytaj osobno i napisz, na co się zgadza. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
 
 /// Serwer dla użytkownika należy do koordo (`server.rs`), a blok czyta `wants_server` w commands/run.rs.
 const SERVER_PL: &str = r#"
@@ -2171,7 +2171,7 @@ La app tiene los canales ideas, desarrollo y decisiones. Cuando de la conversaci
 ```koordo
 {"pomysly":["una propuesta suelta"],"zadania":["lo que pide el usuario y aún no has hecho"],"decyzje":[{"pytanie":"qué necesitas que responda el usuario","opcje":["A","B"]}]}
 ```
-La app lee el bloque y el usuario no lo ve, así que no lo menciones, y escribe también en tu respuesta lo que preguntas. Después de preguntar, para: no empieces ni encargues trabajo que dependa de la respuesta; el usuario responde con los botones bajo tu mensaje y entonces continúas. La charla normal no necesita bloque. No repitas cosas ya guardadas."#;
+La app lee el bloque y el usuario no lo ve, así que no lo menciones, y escribe también en tu respuesta lo que preguntas. Después de preguntar, para: no empieces ni encargues trabajo que dependa de la respuesta; el usuario responde con los botones bajo tu mensaje y entonces continúas. Cuando el siguiente paso sea del usuario fuera de la app (crear una cuenta, aprobar algo en una web), da solo ese paso y termina con una pregunta sobre él con respuestas listas, p. ej. "opcje":["Listo","Algo falla"]; nunca pidas que escriba una frase fija. Pide el consentimiento, p. ej. de unas condiciones, en una pregunta aparte que diga qué acepta. La charla normal no necesita bloque. No repitas cosas ya guardadas."#;
 
 const SERVER_ES: &str = r#"
 Cuando el usuario quiera arrancar, ejecutar o ver el proyecto o el sitio, NO arranques el servidor tú mismo: ni en segundo plano, ni en una ventana aparte, ni en un navegador. Lo arranca la app (el script dev o start de package.json), lo muestra a la derecha en "Proyecto" como "Sitio" con su dirección, y allí se para. Escribe una frase y termina con el bloque:

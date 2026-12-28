@@ -32,8 +32,8 @@ export function forAgent(text: string): string {
   }
   if (wantsResend(text)) {
     const resend = t(
-      'do NOT ask for a Resend API key and do not sign in yourself. The user signs in with the button in the Resend card of the app. Once connected you have the resend tools. Never send an e-mail to anyone without their permission.',
-      'NIE proś o klucz API Resend i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila.', 'NO pidas una clave de API de Resend ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Resend de la app. Una vez conectado tienes las herramientas de resend. Nunca envíes un correo a nadie sin su permiso.',
+      'do NOT ask for a Resend API key and do not sign in yourself. The user signs in with the button in the Resend card of the app. Once connected you have the resend tools. Never send an e-mail to anyone without their permission. When DNS records need approval, the user does it on the Resend card and the app resumes you by itself once they work, so do not ask them to write back.',
+      'NIE proś o klucz API Resend i nie loguj się sam. Użytkownik loguje się przyciskiem na karcie Resend w programie. Po połączeniu masz narzędzia resend. Bez jego zgody nie wysyłaj do nikogo e-maila. Gdy rekordy DNS wymagają zatwierdzenia, użytkownik robi to na karcie Resend, a program sam Cię wznowi, gdy zadziałają, więc nie proś go o odpisanie.', 'NO pidas una clave de API de Resend ni inicies sesión tú mismo. El usuario inicia sesión con el botón de la tarjeta de Resend de la app. Una vez conectado tienes las herramientas de resend. Nunca envíes un correo a nadie sin su permiso. Si hay que aprobar registros DNS, el usuario lo hace en la tarjeta de Resend y la app te reanuda sola cuando funcionen, así que no le pidas que te responda.',
     );
     return `${text}\n\n[koordo: ${resend} ${onCard('Resend', '')}]`;
   }

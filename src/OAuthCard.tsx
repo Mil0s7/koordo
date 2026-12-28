@@ -1,6 +1,6 @@
 // Karta Resend, Stripe, 21st.dev i Neon w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
@@ -15,17 +15,20 @@ const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/email
 type Status = { connected: boolean; loggedIn: boolean; sender?: string | null; accountKey?: string | null };
 
 function Account({ service, folder, status, connect, login }: { service: OAuthService; folder: string; status: Status; connect: () => void; login: () => void }) {
-  // Resend nie podaje e-maila konta, więc poznaje się je po domenach
+  // 21st.dev podaje e-mail konta, a Resend nie, więc tam poznaje się je po domenach
   const [name, setName] = useState('');
-  const known = service === 'resend' && status.connected;
+  const known = service === 'magic' || (service === 'resend' && status.connected);
   useEffect(() => {
     if (!known) return;
     let stale = false;
-    invoke<{ name: string }[]>('smtp_domains', { folder }).then((all) => !stale && setName(all.map((d) => d.name).join(', ')), () => {});
+    const ask = service === 'magic'
+      ? invoke<string | null>('magic_email').then((email) => email ?? '')
+      : invoke<{ name: string }[]>('smtp_domains', { folder }).then((all) => all.map((d) => d.name).join(', '));
+    ask.then((found) => !stale && setName(found), () => {});
     return () => {
       stale = true;
     };
-  }, [known, folder]);
+  }, [known, service, folder]);
   return (
     <SupabaseStep pending={!status.connected} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
       <button className="action quiet" onClick={login}>
@@ -37,6 +40,79 @@ function Account({ service, folder, status, connect, login }: { service: OAuthSe
         </button>
       )}
     </SupabaseStep>
+  );
+}
+
+type Domain = { id: string; name: string; verified: boolean };
+type Dns = { id: string; link: string | null; records: { kind: string; name: string; value: string; priority: number | null }[] };
+
+/** Domeny, którym brakuje rekordów DNS: zatwierdzasz je u dostawcy, a karta sama sprawdza, czy już działają. */
+function Domains({ folder }: { folder: string }) {
+  const [domains, setDomains] = useState<Domain[]>([]);
+  // domena, która czekała przy otwartej karcie, zostaje na niej z ptaszkiem
+  const [seen, setSeen] = useState<string[]>([]);
+  const [dns, setDns] = useState<Dns>();
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const pending = domains.some((d) => !d.verified);
+  useEffect(() => {
+    let stale = false;
+    let left = 12;
+    const read = () => invoke<Domain[]>('smtp_domains', { folder }).then((all) => {
+      if (stale) return;
+      setDomains(all);
+      setSeen((old) => [...new Set([...old, ...all.filter((d) => !d.verified).map((d) => d.id)])]);
+    }, () => {});
+    void read();
+    // agent mógł dopiero zacząć dodawać domenę, więc przez pierwsze 2 minuty pytamy także wtedy, gdy nic nie czeka
+    const timer = setInterval(() => (pending || left-- > 0) && void read(), 10_000);
+    window.addEventListener('focus', read);
+    return () => {
+      stale = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', read);
+    };
+  }, [folder, pending]);
+  const approve = async (id: string) => {
+    setBusy(id);
+    setError('');
+    try {
+      const found = await invoke<Dns>('smtp_domain', { folder, id });
+      setDns(found);
+      if (found.link) await invoke('open_url', { url: found.link });
+      await invoke('smtp_domain_verify', { folder, id });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <>
+      {domains.filter((d) => seen.includes(d.id)).map((d) => {
+        const opened = !d.verified && dns?.id === d.id ? dns : undefined;
+        return (
+          <Fragment key={d.id}>
+            <SupabaseStep pending={!d.verified} icon={icons.shield} title={`${t('DNS records', 'Rekordy DNS', 'Registros DNS')}: ${d.name}`}
+              detail={<span role="status">{d.verified
+                ? t('Confirmed', 'Potwierdzone', 'Confirmados')
+                : opened
+                  ? opened.link
+                    ? t('Approve them in the browser. I check every 10 seconds.', 'Zatwierdź je w przeglądarce. Sprawdzam co 10 sekund.', 'Apruébalos en el navegador. Compruebo cada 10 segundos.')
+                    : t('Add these records at your DNS provider. I check every 10 seconds.', 'Dodaj te rekordy u dostawcy DNS. Sprawdzam co 10 sekund.', 'Añade estos registros en tu proveedor de DNS. Compruebo cada 10 segundos.')
+                  : t('Waiting for your approval', 'Czekają na Twoje zatwierdzenie', 'Esperan tu aprobación')}</span>}>
+              {!d.verified && (
+                <button className={busy === d.id ? 'action spinning' : 'action'} disabled={!!busy} aria-busy={busy === d.id} onClick={() => approve(d.id)}>
+                  {opened && !opened.link ? t('Check', 'Sprawdź', 'Comprobar') : t('Approve', 'Zatwierdź', 'Aprobar')}
+                </button>
+              )}
+            </SupabaseStep>
+            {opened && !opened.link && <pre>{opened.records.map((r) => `${r.kind}  ${r.name}\n${r.value}${r.priority === null ? '' : `  (${r.priority})`}`).join('\n\n')}</pre>}
+          </Fragment>
+        );
+      })}
+      {error && <pre role="alert">{error}</pre>}
+    </>
   );
 }
 
@@ -122,6 +198,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
                 </SupabaseStep>
                 <SupabaseStep pending={!mcpEnabled} icon={icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')}
                   detail={mcpEnabled ? `${title} MCP` : `${title} MCP: ${t('off', 'wyłączone', 'desactivado')}`} />
+                {service === 'resend' && <Domains folder={folder} />}
               </>}
             </>
           ) : (
