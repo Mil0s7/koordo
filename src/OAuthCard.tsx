@@ -14,12 +14,21 @@ const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/email
 
 type Status = { connected: boolean; loggedIn: boolean; sender?: string | null; accountKey?: string | null };
 
-function Account({ status, connect, login }: { status: Status; connect: () => void; login: () => void }) {
-  const key = status.accountKey ? `resend.email.${status.accountKey}` : null;
-  const email = key ? localStorage.getItem(key) : null;
+function Account({ service, folder, status, connect, login }: { service: OAuthService; folder: string; status: Status; connect: () => void; login: () => void }) {
+  // Resend nie podaje e-maila konta, więc poznaje się je po domenach
+  const [name, setName] = useState('');
+  const known = service === 'resend' && status.connected;
+  useEffect(() => {
+    if (!known) return;
+    let stale = false;
+    invoke<{ name: string }[]>('smtp_domains', { folder }).then((all) => !stale && setName(all.map((d) => d.name).join(', ')), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [known, folder]);
   return (
     <>
-      <AccountRow name={email} chosen={status.connected} use={connect} other={login} />
+      <AccountRow name={name} chosen={status.connected} use={connect} other={login} />
       <Row state="done" text={t('Connected via OAuth', 'Połączenie przez OAuth', 'Conexión mediante OAuth')} />
     </>
   );
@@ -95,7 +104,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : status.loggedIn ? (
             <>
-              <Account key={status.accountKey} status={status} connect={() => run(() => invoke('oauth_connect', { service, folder }), linked)} login={login} />
+              <Account key={status.accountKey} service={service} folder={folder} status={status} connect={() => run(() => invoke('oauth_connect', { service, folder }), linked)} login={login} />
               {status.connected && (
                 <Row state="done" text={status.sender
                   ? `${t('Sender', 'Nadawca', 'Remitente')}: ${status.sender}`

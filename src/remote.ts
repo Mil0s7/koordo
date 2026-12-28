@@ -5,6 +5,7 @@ import { createClient, type RealtimeChannel, type Session, type SupabaseClient }
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
+import { accountLogin, type Provider } from './accountLogin.ts';
 import { t } from './i18n.ts';
 import { collector, split, type Part } from './wire.ts';
 
@@ -19,6 +20,7 @@ const set = (patch: Partial<Remote>) => {
 export const useRemote = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => status);
 
 let client: SupabaseClient | undefined;
+let server: { url: string; anonKey: string };
 let channel: RealtimeChannel | undefined;
 let source: (() => string) | undefined;
 /** Kliknięcia z przeglądarki, które zmieniają stan okna. */
@@ -131,12 +133,34 @@ export async function init(onAct: (name: string, args: unknown[]) => void, open:
       throw e;
     }
   }) : undefined;
+  server = config;
   client = createClient(config.url, config.anonKey, { auth: { storage } });
   set({ config: true });
   client.auth.onAuthStateChange((_event, session) => {
     set({ email: session?.user.email ?? null });
     void sync(session);
   });
+}
+
+export async function availableProviders(signal: AbortSignal) {
+  const response = await fetch(server.url + '/auth/v1/settings', { signal, headers: { apikey: server.anonKey } });
+  if (!response.ok) throw new Error();
+  const { external } = await response.json();
+  return { github: external.github === true, google: external.google === true };
+}
+
+export async function socialSignIn(provider: Provider, signal: AbortSignal) {
+  // Osobny klient trzyma PKCE w pamięci, bez zmiany obsługi potwierdzeń e-mail.
+  const { auth } = createClient(server.url, server.anonKey, { auth: {
+    flowType: 'pkce', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'koordo-account',
+  } });
+  const session = await accountLogin(provider, auth, {
+    start: () => invoke('account_start'), open: (url) => invoke('open_url', { url }),
+    wait: () => invoke('account_wait'), cancel: () => invoke('account_cancel'),
+  }, signal);
+  signal.throwIfAborted();
+  const { error } = await client!.auth.setSession(session);
+  if (error) throw error;
 }
 
 export async function signIn(email: string, password: string) {

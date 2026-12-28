@@ -671,7 +671,7 @@ const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.c
 
 // nowy projekt: najpierw to, co zmienia sam kod; hosting i błędy przydają się dopiero, gdy jest co wdrożyć
 const START: s.Service[] = ['github', 'supabase', 'neon', 'stripe', 'resend', 'magic'];
-const LATER: s.Service[] = ['vercel', 'netlify', 'cloudflare', 'railway', 'sentry', 'gitlab'];
+const LATER: s.Service[] = ['vercel', 'netlify', 'cloudflare', 'gcloud', 'railway', 'sentry', 'gitlab'];
 
 /** Czy na tym komputerze jest już konto tej usługi; brak odpowiedzi to „nie wiadomo”. */
 const signedIn = async (kind: Card, folder: string): Promise<boolean> => {
@@ -701,7 +701,7 @@ const MCP_SECTIONS = () => [
 ];
 
 /** `start`: krok po utworzeniu projektu, z krótszą listą usług. `openCard`: karta usługi w czacie; bez niego otwiera się tutaj. */
-function McpPage({ config, change, project, start, openCard }: McpProps & { project?: s.Project; start?: boolean; openCard?: (kind: Card) => void }) {
+function McpPage({ config, change, project, start, openCard }: McpProps & { project?: s.Project; start?: boolean; openCard: (kind: Card) => void }) {
   const [open, setOpen] = useState<Card>();
   const [logged, setLogged] = useState<Partial<Record<Card, boolean>>>({});
   const [servers, setServers] = useState<s.McpServer[] | null>();
@@ -728,6 +728,7 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
   // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Blender i Roblox Studio obywają się bez logowania w Koordo, więc działają też z cudzych
   const found = servers?.filter((m) => m.found && (['blender', 'roblox'].includes(s.serviceOf(m)!) || !CARD[s.serviceOf(m)!])) ?? [];
   const hint = (k: s.Service) => {
+    if (k === 'gcloud') return t('Choose a project', 'Wybierz projekt', 'Elige un proyecto');
     if (k === 'blender') return t('needs Blender', 'wymaga Blendera', 'requiere Blender');
     if (k === 'roblox') return t('needs Studio', 'wymaga Studio', 'requiere Studio');
     if (k === 'figma') return t('needs the Figma app', 'wymaga aplikacji Figma', 'requiere la app de Figma');
@@ -735,8 +736,10 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
     const yes = logged[CARD[k]!];
     return yes === undefined ? t('not connected', 'niepodłączone', 'sin conectar') : yes ? t('signed in · connect', 'zalogowano · podłącz', 'sesión iniciada · conectar') : t('sign in', 'zaloguj się', 'iniciar sesión');
   };
-  const tile = (k: s.Service) => (
-    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => (openCard ?? setOpen)(CARD[k]!))} />
+  const tile = (k: s.Service) => k === 'gcloud' ? (
+    <Tile key={k} off service={k} title="Google Cloud" hint={hint(k)} onClick={() => openCard('gcloud')} />
+  ) : (
+    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => (start ? setOpen : openCard)(CARD[k]!))} />
   );
   const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(tile)}</div>;
   if (open && project) return (
@@ -751,6 +754,9 @@ function McpPage({ config, change, project, start, openCard }: McpProps & { proj
       {servers === null && <p className="error">{t('Could not load MCP servers.', 'Nie udało się wczytać serwerów MCP.', 'No se pudieron cargar los servidores MCP.')}</p>}
       {servers?.length === 0 && <p>{t('No MCP servers', 'Brak serwerów MCP', 'Sin servidores MCP')}</p>}
       {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found))}
+      {servers?.some(m => !m.found && m.cloud_project) && (
+        <button className="link" onClick={() => openCard('gcloud')}>{t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')}</button>
+      )}
       {start && servers && (
         <>
           {pick(START)}
@@ -781,7 +787,7 @@ const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a'
 function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
   const click = onClick && { role: 'button', tabIndex: 0, title: service && GUIDE[service] ? t('Open the instructions', 'Otwórz instrukcję', 'Abrir las instrucciones') : t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onClick() };
   return (
-    <div className={(off ? 'mcp-tile off' : 'mcp-tile') + (onClick ? ' link' : '')} style={{ '--brand': (service && BRAND[service]) || '#2a2a2e' } as CSSProperties} {...click}>
+    <div className={(off ? 'mcp-tile off' : 'mcp-tile') + (onClick ? ' link' : '')} style={{ '--brand': (service && (BRAND[service] || s.SERVICES[service].color)) || '#2a2a2e' } as CSSProperties} {...click}>
       <span className="art">
         {browser ? (
           <svg className="globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" /><ellipse cx="8" cy="8" rx="2.8" ry="6.4" /><path d="M1.6 8h12.8" /></svg>
@@ -830,14 +836,14 @@ function mcpRow({ config, change }: McpProps, tile = false) {
 }
 
 /** Krok po utworzeniu projektu: usługi, z których będzie korzystał. Wszystko można pominąć i podłączyć później w oknie MCP. */
-export function StartWindow({ project, change, close }: { project: s.Project; change: (c: s.Config) => void; close: () => void }) {
+export function StartWindow({ project, change, close, openCard }: { openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void }) {
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
   return (
     <div className="overlay">
       <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <div className="page">
           <header><span>{title}</span></header>
-          <McpPage start config={project.config} change={change} project={project} />
+          <McpPage start openCard={(kind) => { close(); openCard(kind); }} config={project.config} change={change} project={project} />
           <div className="buttons">
             <button type="button" onClick={close}>{t('Skip', 'Pomiń', 'Omitir')}</button>
             <button type="button" autoFocus className="primary" onClick={close}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>

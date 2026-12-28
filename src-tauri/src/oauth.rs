@@ -8,7 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -288,6 +288,70 @@ fn answer(line: &str, state: &str) -> Option<Result<String, String>> {
     Some(get("code").map(String::from).ok_or_else(|| get("error").unwrap_or_default().to_string()))
 }
 
+/// Czeka do 5 minut na odpowiedź z przeglądarki, którą rozpozna `find`; obce zapytania odrzuca. `None` po czasie albo anulowaniu.
+fn receive<T>(listener: &TcpListener, cancelled: impl Fn() -> bool, find: impl Fn(&str) -> Option<T>) -> Option<(TcpStream, T)> {
+    let until = Instant::now() + Duration::from_secs(300);
+    while Instant::now() < until && !cancelled() {
+        let Ok((mut stream, _)) = listener.accept() else {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut line = String::new();
+        let _ = std::io::Read::take(BufReader::new(&stream), 8192).read_line(&mut line);
+        if let Some(found) = find(&line) {
+            return Some((stream, found));
+        }
+        let _ = write!(stream, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    }
+    None
+}
+
+fn reply(mut stream: TcpStream, text: &str) {
+    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{text}");
+}
+
+/// Sesję i PKCE trzyma okno (accountLogin.ts), tu jest tylko odbiór odpowiedzi.
+#[derive(Default)]
+pub struct Account {
+    pending: Mutex<Option<(TcpListener, String)>>,
+    attempt: AtomicU32,
+}
+
+impl Account {
+    /// Adres powrotu z losową ścieżką, żeby inna strona nie podrzuciła własnej odpowiedzi.
+    pub fn start(&self) -> Result<String, String> {
+        self.cancel();
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let path = format!("/account/{}", random()?);
+        let redirect = format!("http://127.0.0.1:{}{path}", listener.local_addr().map_err(|e| e.to_string())?.port());
+        *self.pending.lock().map_err(|e| e.to_string())? = Some((listener, path));
+        Ok(redirect)
+    }
+
+    /// Parametry z adresu powrotu; pusty tekst po czasie albo anulowaniu.
+    pub fn wait(&self) -> Result<String, String> {
+        let attempt = self.attempt.load(Ordering::SeqCst);
+        let Some((listener, path)) = self.pending.lock().map_err(|e| e.to_string())?.take() else { return Ok(String::new()) };
+        let Some((stream, query)) = receive(&listener, || self.attempt.load(Ordering::SeqCst) != attempt, |line| account_query(line, &path)) else { return Ok(String::new()) };
+        reply(stream, tr("You can return to Koordo.", "Możesz wrócić do Koordo.", "Puedes volver a Koordo."));
+        Ok(query)
+    }
+
+    pub fn cancel(&self) {
+        self.attempt.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut pending) = self.pending.lock() {
+            *pending = None;
+        }
+    }
+}
+
+fn account_query(line: &str, path: &str) -> Option<String> {
+    line.strip_prefix("GET ")?.split_whitespace().next()?.strip_prefix(path)?.strip_prefix('?').filter(|q| !q.is_empty()).map(String::from)
+}
+
 impl Service {
     // Caller holds `held` across a read/modify/write, including the first migration.
     fn load(&self) -> Result<Store, String> {
@@ -431,32 +495,14 @@ impl Service {
     pub fn login_wait(&self, folder: &Path) -> Result<(), String> {
         let attempt = self.attempt.load(Ordering::SeqCst);
         let pending = self.pending.lock().map_err(|e| e.to_string())?.take().ok_or_else(|| self.failed(""))?;
-        let until = Instant::now() + Duration::from_secs(300);
-        let (mut stream, answer) = loop {
-            if Instant::now() > until || self.attempt.load(Ordering::SeqCst) != attempt {
-                return Err(self.failed(""));
-            }
-            let Ok((mut stream, _)) = pending.listener.accept() else {
-                std::thread::sleep(Duration::from_millis(200));
-                continue;
-            };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut line = String::new();
-            let _ = BufReader::new(&stream).read_line(&mut line);
-            if let Some(found) = answer(&line, &pending.state) {
-                break (stream, found);
-            }
-            let _ = write!(stream, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-        };
+        let (stream, answer) = receive(&pending.listener, || self.attempt.load(Ordering::SeqCst) != attempt, |line| answer(line, &pending.state)).ok_or_else(|| self.failed(""))?;
         let result = answer.map_err(|why| self.failed(&why)).and_then(|code| self.finish_login(folder, &pending, &code));
         let text = if result.is_ok() {
             tr("{} connected. You can return to Koordo.", "Połączono z {}. Możesz wrócić do Koordo.", "{} conectado. Puedes volver a Koordo.")
         } else {
             tr("Sign-in failed. Return to Koordo.", "Logowanie nie powiodło się. Wróć do Koordo.", "El inicio de sesión falló. Vuelve a Koordo.")
         };
-        let text = text.replace("{}", self.title);
-        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{text}");
+        reply(stream, &text.replace("{}", self.title));
         result
     }
 
@@ -516,6 +562,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
         crate::vault::remove_test_key(&target);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn account_answer_needs_the_secret_path_and_can_be_cancelled() {
+        use std::io::Read;
+        let account = Account::default();
+        let ask = |url: &str, path: &str| {
+            let mut stream = TcpStream::connect(url.trim_start_matches("http://").split('/').next().unwrap()).unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\n\r\n").unwrap();
+            let mut text = String::new();
+            let _ = stream.read_to_string(&mut text);
+            text
+        };
+        let url = account.start().unwrap();
+        let path = url[url.find("/account/").unwrap()..].to_string();
+        std::thread::scope(|scope| {
+            let wait = scope.spawn(|| account.wait());
+            assert!(ask(&url, "/account/obcy?code=zly").contains("400"));
+            assert!(ask(&url, &format!("{path}?code=abc")).contains("200 OK"));
+            assert_eq!(wait.join().unwrap().unwrap(), "code=abc");
+        });
+        account.start().unwrap();
+        std::thread::scope(|scope| {
+            let wait = scope.spawn(|| account.wait());
+            std::thread::sleep(Duration::from_millis(100));
+            account.cancel();
+            assert_eq!(wait.join().unwrap().unwrap(), "");
+        });
     }
 
     #[test]

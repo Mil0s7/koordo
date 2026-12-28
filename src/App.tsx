@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddProject } from './AddProject.tsx';
+import type { Card } from './ServiceCard.tsx';
 import type { Site } from './GitHub.tsx';
 import { ProjectMemory } from './ProjectMemory.tsx';
 import { contextFor, readMemory } from './memory.ts';
@@ -14,6 +15,7 @@ import { Face } from './Face.tsx';
 import { LANGS, lang, switchLang, t } from './i18n.ts';
 import * as remote from './remote.ts';
 import { Settings, UpdateToasts } from './Settings.tsx';
+import { mailAsked } from './SupabaseMail.tsx';
 import { Notices } from './Notices.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
@@ -120,10 +122,10 @@ export function App() {
   // okno „nowy czy istniejący projekt”
   const [adding, setAdding] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean; roblox?: boolean; blender?: boolean }>>({});
+  const [cards, setCards] = useState<Record<string, Partial<Record<Card, boolean>>>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
-  const card = (from: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon' | 'roblox' | 'blender', open: boolean) => {
+  const card = (from: string, kind: Card, open: boolean) => {
     if (web) return;
     // wysyłka i konta należą do projektu, a nie do jego kolejnej rozmowy; tylko paczki aktualizuje się w jej kopii
     const dir = kind === 'update' ? from : s.mainOf(from);
@@ -135,6 +137,17 @@ export function App() {
     } else set(open);
     if (open) setTimeout(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
   };
+  /** Karta Supabase od razu z krokami wysyłania maili; `false`, gdy projekt nie używa Supabase albo system tego nie obsługuje (smtp.rs). */
+  const openMail = (folder: string) =>
+    web || !navigator.userAgent.includes('Windows')
+      ? Promise.resolve(false)
+      : invoke<{ prepared: boolean; linked: unknown }>('supabase_linked', { folder }).then((base) => {
+          if (!base.prepared && !base.linked) return false;
+          mailAsked.add(s.mainOf(folder));
+          card(folder, 'supabase', true);
+          return true;
+        }, () => false);
+  const mailRuns = useRef(new Set<number>());
   // logowanie należy do projektu, więc rusza też to, co czeka w jego innych rozmowach
   const loginDone = useCallback((from: string, service: string, connected: boolean) =>
     setState((st) => st && { ...st, projects: st.projects.map((p) => (s.mainOf(p.config.folder) === s.mainOf(from) ? s.loginDone(p, service, connected) : p)) }), []);
@@ -275,6 +288,13 @@ export function App() {
         const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === e.payload.run));
         const parsed = s.sortOut(e.payload.data, '', 0);
         if (project) trace(project.config.folder, 'parsed', { run: e.payload.run, notes: parsed.notes.map((n) => [n.kind, n.text]), orders: parsed.orders, commit: parsed.commit, blockLeftInText: /```koordo/.test(parsed.text) });
+      }
+      // agent zaczął ustawiać domenę sam: raz na jego pracę pokazujemy kroki
+      if (e.payload.kind === 'activity' && s.mailStep(e.payload.data) && !mailRuns.current.has(e.payload.run)) {
+        const { run } = e.payload;
+        const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === run));
+        mailRuns.current.add(run);
+        if (project) void openMail(project.config.folder);
       }
       setState((st) => st && s.applyEvent(st, e.payload, Date.now()));
     });
@@ -719,6 +739,15 @@ export function App() {
       update(folder, (p) => s.say(p, 'koordo', s.YELLOW, text, Date.now()));
     };
     window.addEventListener('actions-done', actions);
+    const googleAccess = (event: Event) => {
+      const { folder, enabled } = (event as CustomEvent<{ folder: string; enabled: boolean }>).detail;
+      update(folder, (p) => {
+        const mcp = p.config.mcp.filter((name) => name !== 'gcloud' && name !== '!gcloud');
+        if (enabled) mcp.push('gcloud');
+        return { ...p, config: { ...p.config, mcp } };
+      });
+    };
+    window.addEventListener('gcloud-access', googleAccess);
     const blenderLinked = (event: Event) => {
       const { folder } = (event as CustomEvent<{ folder: string }>).detail;
       update(folder, (p) => ({
@@ -752,6 +781,7 @@ export function App() {
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('actions-done', actions);
       window.removeEventListener('oauth-linked', signedIn);
+      window.removeEventListener('gcloud-access', googleAccess);
       window.removeEventListener('blender-linked', blenderLinked);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
@@ -921,20 +951,28 @@ export function App() {
       }
       launch(project, agent, prompt, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
     };
-    const wanted = s.logins(text);
-    if (!wanted.length) {
+    const logins = s.logins(text);
+    const mail = s.wantsMail(text);
+    if (!logins.length && !mail) {
       deliver(text);
       return true;
     }
     // praca z usługą, której nie połączono, czeka na kartę; połączonej agent po prostu używa
     const connected = (service: s.Login) =>
-      invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => true);
-    void Promise.all(wanted.map(connected)).then((ok) => {
+      service === 'gcloud'
+        ? project.config.mcp.includes('gcloud') && invoke<s.McpServer[]>('mcp_servers', { folder: s.mainOf(folder) })
+          .then((servers) => servers.some((server) => server.name === 'gcloud' && !!server.cloud_project), () => false)
+        : invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => true);
+    void (mail ? openMail(folder) : Promise.resolve(false)).then(async (steps) => {
+      // kroki na karcie Supabase obejmują też logowanie do Resend
+      const wanted = steps ? logins.filter((service) => service !== 'resend') : logins;
+      const ok = await Promise.all(wanted.map(connected));
       const missing = wanted.filter((_, i) => !ok[i]);
       const linked = wanted.filter((_, i) => ok[i]);
       if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply));
-      else deliver(s.withLogins(text, linked));
-      for (const service of wanted) if (missing.includes(service) || s.aboutConnection(text)) card(folder, service, true);
+      else deliver(steps ? s.withMail(s.withLogins(text, linked)) : s.withLogins(text, linked));
+      for (const service of wanted) if (steps && service === 'supabase') continue;
+      else if (missing.includes(service) || s.aboutConnection(text)) card(folder, service, true);
     });
     return true;
   };
@@ -1557,7 +1595,7 @@ export function App() {
       {settings && (
         <Settings project={project} start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role === 'start' && <StartWindow key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
+      {role === 'start' && <StartWindow openCard={openCard} key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
       {role && role !== 'start' && <RoleWindow openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
     </div>
   );

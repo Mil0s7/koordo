@@ -11,6 +11,8 @@ import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, ty
 import { setTheme, theme, type Theme } from './theme.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
+import { providers, type Provider } from './accountLogin.ts';
+import githubMark from './logos/github.svg';
 import { act, web } from './web.ts';
 import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Accounts, type Cli, type HourFormat, type Project, type Tool } from './state.ts';
 import { updateAllLabel } from './Tech.tsx';
@@ -48,6 +50,17 @@ function LangFlag({ id }: { id: Lang }) {
 
 /** Formularz logowania na konto Supabase, na stronie „Konto” w ustawieniach. */
 function RemoteWork() {
+  const [available, setAvailable] = useState<Record<Provider, boolean> | null>();
+  const [pending, setPending] = useState<AbortController>();
+  const [confirmed, setConfirmed] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    void remote.availableProviders(request.signal).then(setAvailable, () => {
+      if (!request.signal.aborted) setAvailable(null);
+    });
+    return () => request.abort();
+  }, []);
+  useEffect(() => () => pending?.abort(), [pending]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
@@ -55,13 +68,26 @@ function RemoteWork() {
   const [up, setUp] = useState(false);
   const [show, setShow] = useState(false);
   const go = (action: () => Promise<string | void>) => {
+    if (busy) return;
     setBusy(true);
+    setConfirmed(false);
     setMessage('');
     action()
-      .then((text) => text && setMessage(text))
+      .then((text) => { if (text) { setConfirmed(true); setMessage(text); setPassword(''); } })
       .catch((error) => setMessage(String(error.message ?? error)))
       .finally(() => setBusy(false));
   };
+  const social = (provider: Provider) => go(async () => {
+    const request = new AbortController();
+    setPending(request);
+    try {
+      await remote.socialSignIn(provider, request.signal);
+    } catch (error) {
+      if (!request.signal.aborted) throw error;
+    } finally {
+      setPending(undefined);
+    }
+  });
   const eye = show ? (
     <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22" />
   ) : (
@@ -83,24 +109,46 @@ function RemoteWork() {
       <img src={logo} alt="" />
       <h2>{up ? t('Create an account', 'Załóż konto', 'Crea una cuenta') : t('Welcome back!', 'Witaj ponownie!', '¡Hola de nuevo!')}</h2>
       <p className="sub">{up ? t('One account for the app and your browser.', 'Jedno konto dla aplikacji i przeglądarki.', 'Una sola cuenta para la app y tu navegador.') : t('Sign in to chat with Koordo from anywhere.', 'Zaloguj się, żeby rozmawiać z Koordo z dowolnego miejsca.', 'Inicia sesión para chatear con Koordo desde cualquier lugar.')}</p>
+      <div className="providers">
+        {(['github', 'google'] as const).map((provider) => (
+          <button key={provider} type="button" disabled={busy || !available?.[provider]} onClick={() => social(provider)}>
+            {provider === 'github' ? <i className="mark" style={{ maskImage: `url("${githubMark}")` }} /> : (
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z" />
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.23 1.05-3.71 1.05-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z" />
+                <path fill="#FBBC05" d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.15a11 11 0 0 0 0 9.88Z" />
+                <path fill="#EA4335" d="M12 5.37c1.62 0 3.07.56 4.21 1.65l3.15-3.15A10.54 10.54 0 0 0 12 1a11 11 0 0 0-9.85 6.06L5.84 9.9C6.71 7.3 9.14 5.37 12 5.37Z" />
+              </svg>
+            )}
+            {t('Continue with', 'Kontynuuj przez', 'Continuar con')} {providers[provider]}
+          </button>
+        ))}
+      </div>
+      {pending ? <p className="switch" role="status">
+        {t('Finish signing in in your browser.', 'Dokończ logowanie w przeglądarce.', 'Completa el inicio de sesión en tu navegador.')}{' '}
+        <button type="button" onClick={() => pending.abort()}>{t('Cancel', 'Anuluj', 'Cancelar')}</button>
+      </p> : available !== undefined && (!available?.github || !available.google) && (
+        <p className="provider-note">{available ? t('Currently unavailable', 'Obecnie niedostępne', 'No disponible') + ' · ' + (['github', 'google'] as const).filter(p => !available[p]).map(p => providers[p]).join(', ') : t('Could not check sign-in options.', 'Nie udało się sprawdzić metod logowania.', 'No se pudieron comprobar las opciones de acceso.')}</p>
+      )}
+      <div className="login-divider">{t('or', 'lub', 'o')}</div>
       <label>
         <span>E-mail <i>*</i></span>
-        <input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input type="email" autoComplete="email" required value={email} onChange={(e) => { setEmail(e.target.value); setMessage(''); }} />
       </label>
       <label>
         <span>{t('Password', 'Hasło', 'Contraseña')} <i>*</i></span>
         <div className="secret">
-          <input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input type={show ? 'text' : 'password'} autoComplete={up ? 'new-password' : 'current-password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
           <button type="button" aria-label={show ? t('Hide password', 'Ukryj hasło', 'Ocultar contraseña') : t('Show password', 'Pokaż hasło', 'Mostrar contraseña')} onClick={() => setShow(!show)}>
             <svg viewBox="0 0 24 24">{eye}</svg>
           </button>
         </div>
       </label>
-      {message && <p className="message">{message}</p>}
+      {message && <p className={confirmed ? 'login-note success' : 'login-note'} role="status">{message}</p>}
       <button className="submit" disabled={busy || !email || !password}>{up ? t('Create account', 'Załóż konto', 'Crear cuenta') : t('Sign in', 'Zaloguj się', 'Iniciar sesión')}</button>
       <p className="switch">
         {up ? t('Already have an account?', 'Masz już konto?', '¿Ya tienes cuenta?') : t('Need an account?', 'Potrzebujesz konta?', '¿Necesitas una cuenta?')}{' '}
-        <button type="button" onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się', 'Iniciar sesión') : t('Register', 'Zarejestruj się', 'Registrarse')}</button>
+        <button type="button" disabled={busy} onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się', 'Iniciar sesión') : t('Register', 'Zarejestruj się', 'Registrarse')}</button>
       </p>
     </form>
   );
@@ -124,13 +172,13 @@ function Account() {
   const state = { off: t('Off', 'Wyłączone', 'Desactivado'), connecting: t('Connecting…', 'Łączę…', 'Conectando…'), online: t('Online. Open koordo.dev/remote and sign in with this account.', 'Połączono. Otwórz koordo.dev/remote i zaloguj się tym kontem.', 'En línea. Abre koordo.dev/remote e inicia sesión con esta cuenta.'), error: `${t('Error', 'Błąd', 'Error')}: ${r.error}` }[r.state];
   return (
     <>
-      <div className="profile">
+      {(r.email || !r.config) && <div className="profile">
         <Profile email={r.email} size={72} />
         <div>
           <b>{userName(r.email)}</b>
           <small>{r.email ? t('Signed in', 'Zalogowano', 'Sesión iniciada') : t('Not signed in', 'Niezalogowany', 'Sin sesión iniciada')}</small>
         </div>
-      </div>
+      </div>}
       {r.email ? (
         <>
           <h4>{t('Account details', 'Informacje o koncie', 'Datos de la cuenta')}</h4>

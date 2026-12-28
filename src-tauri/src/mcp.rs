@@ -19,6 +19,8 @@ pub struct Server {
 /// Pozycja na liście w oknie: widać, co zostanie uruchomione lub dokąd pójdą zapytania.
 #[derive(Serialize)]
 pub struct Entry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cloud_project: Option<String>,
     name: String,
     target: String,
     /// wbudowany: włączony sam, wyłącza się go w oknie pod „⋯”
@@ -32,7 +34,9 @@ pub struct Entry {
 
 impl Server {
     pub fn entry(&self) -> Entry {
-        Entry { name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
+        let cloud_project = self.env.get("CLOUDSDK_CORE_PROJECT").and_then(Value::as_str)
+            .filter(|id| self.name == "gcloud" && *self == gcloud(id)).map(String::from);
+        Entry { cloud_project, name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
     }
 
     fn from_value(name: &str, v: &Value) -> Option<Self> {
@@ -132,6 +136,11 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     // Blender: oficjalny serwer Blender Lab, gdy zainstalowała go karta; włączasz go sam, bo agent uruchamia w Blenderze skrypty Pythona
     if !cfg!(test) && blender_ready() && found.iter().all(|s| s.name != BLENDER) {
         found.push(blender());
+    }
+    if found.iter().all(|s| s.name != "gcloud") {
+        if let Some(project) = crate::gcloud::linked(folder) {
+            found.push(gcloud(&project));
+        }
     }
     // Roblox Studio: serwer wbudowany w Studio, na jego logowaniu; włączasz go sam, bo agent dosięga każdej gry, którą możesz otworzyć
     if let Some(server) = roblox().filter(|s| !cfg!(test) && Path::new(&s.command[s.command.len() - 1]).is_file() && found.iter().all(|f| f.name != s.name)) {
@@ -491,6 +500,7 @@ pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
             return true;
         }
         let editor = s.name.eq_ignore_ascii_case(BLENDER) || s.name.eq_ignore_ascii_case("roblox")
+            || s.name.eq_ignore_ascii_case("gcloud") || s.command.iter().any(|arg| arg.starts_with("@google-cloud/gcloud-mcp"))
             || s.command.iter().any(|arg| arg == "--blender-mcp");
         if editor && on.contains(&s.name) {
             blocked.push(s.name.clone());
@@ -507,6 +517,28 @@ const FIGMA_URL: &str = "http://127.0.0.1:3845/mcp";
 pub const GITHUB_URL: &str = "https://api.githubcopilot.com/mcp/readonly";
 
 /// Serwer uruchamiany przez npx dla podłączonej integracji.
+fn gcloud(project: &str) -> Server {
+    let mut server = npx("gcloud", &["@google-cloud/gcloud-mcp@0.5.3"]);
+    server.auto = false;
+    server.env.insert("CLOUDSDK_CORE_PROJECT".into(), json!(project));
+    server.env.insert("CLOUDSDK_CORE_DISABLE_PROMPTS".into(), json!("1"));
+    server
+}
+
+#[test]
+fn gcloud_is_opt_in_and_excluded_from_read_only_runs() {
+    let mut all = vec![gcloud("test-project")];
+    assert!(enabled(&all, &[]).is_empty());
+    let picked = vec!["gcloud".to_string()];
+    assert_eq!(enabled(&all, &picked), picked);
+    assert_eq!(all[0].env["CLOUDSDK_CORE_PROJECT"], "test-project");
+    assert_eq!(all[0].entry().cloud_project.as_deref(), Some("test-project"));
+    assert!(!all[0].entry().builtin);
+    assert!(claude_args(&all).join(" ").contains("@google-cloud/gcloud-mcp@0.5.3"));
+    assert_eq!(read_only(&mut all, &picked), picked);
+    assert!(all.is_empty());
+}
+
 fn npx(name: &str, args: &[&str]) -> Server {
     let run = ["npx", "-y"].iter().chain(args).map(|w| w.to_string());
     // Windows uruchamia npx przez cmd

@@ -5,9 +5,12 @@ import { IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
+import { mailAsked, SupabaseMail } from './SupabaseMail.tsx';
+import { SupabaseStep } from './SupabaseStep.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
+import { mainOf } from './state.ts';
 
 type Project = { id: string; name: string };
 type Status = { projects: Project[] | null; account: string | null; linked: Project | null };
@@ -51,7 +54,8 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           window.dispatchEvent(new Event('project-changed'));
           // ślad na czacie, jak przy wdrożeniu na Cloudflare
           window.dispatchEvent(new CustomEvent('supabase-linked', { detail: { folder, name: (result as Project).name, created: step === 'create' } }));
-          setTimeout(close, 4000);
+          // przy krokach maili połączenie projektu to dopiero początek
+          if (!mailAsked.has(mainOf(folder))) setTimeout(close, 4000);
         }
       })
       // np. projekt założył się, ale połączenie nie wyszło: odświeżona lista pokazuje go do wybrania
@@ -83,7 +87,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
         <header>
           <strong>koordo</strong>
         </header>
-        <IntegrationCard>
+        <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service="supabase" />
             Supabase
@@ -98,6 +102,10 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
             </Row>
           ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
+          ) : status.projects && !form && chosen ? (
+            <SupabaseStep title={t('Account', 'Konto', 'Cuenta')} detail={status.account || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
+              <button className="action" onClick={() => setOther(true)}>{t('Another account', 'Inne konto', 'Otra cuenta')}</button>
+            </SupabaseStep>
           ) : status.projects && !form ? (
             <AccountRow name={status.account} chosen={chosen} use={use} other={() => setOther(true)} />
           ) : (
@@ -125,14 +133,12 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
 
           {status?.projects && !form && chosen &&
             (linked ? (
-              <Row state="done" text={linked.name}>
-                <span className="after">
-                  <Web url={`https://supabase.com/dashboard/project/${linked.id}`} />
-                  <button className="action" onClick={() => setChanging(true)}>
-                    {t('Change', 'Zmień', 'Cambiar')}
-                  </button>
-                </span>
-              </Row>
+              <SupabaseStep title={t('Project', 'Projekt', 'Proyecto')} detail={linked.name}>
+                <Web url={`https://supabase.com/dashboard/project/${linked.id}`} />
+                <button className="action" onClick={() => setChanging(true)}>
+                  {t('Change', 'Zmień', 'Cambiar')}
+                </button>
+              </SupabaseStep>
             ) : (
               <>
                 {projects.length > 0 && (
@@ -166,6 +172,8 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
                 </div>
               </>
             ))}
+
+          {status?.projects && !form && chosen && linked && <SupabaseMail key={linked.id} folder={folder} id={linked.id} />}
 
           {error && <pre>{error}</pre>}
         </IntegrationCard>

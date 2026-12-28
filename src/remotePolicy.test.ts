@@ -51,3 +51,8 @@ test('I5: obie drogi obsługują tylko jawne operacje w otwartym projekcie', () 
     {act:'stop',args:['x']}, {act:'send',args:['p',{},[]]}, {act:'send',args:['p','msg',['local.txt']]},
     {cmd:'github',args:{folder:'p',extra:1}}]) assert.equal(ok(body), false);
 });
+
+test('e-mail setup works only on the computer', () => {
+  for (const cmd of ['smtp_status', 'smtp_domains', 'smtp_domain', 'smtp_domain_add', 'smtp_domain_verify', 'smtp_enable'])
+    assert.equal(allowed({ cmd, args: { folder: 'C:/open' } }, () => true), false, cmd);
+});

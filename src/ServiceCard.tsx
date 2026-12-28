@@ -1,6 +1,7 @@
 // Karta jednej usługi (logowanie, wybór projektu, wdrożenie). Stoi w czacie albo w oknie MCP.
 import { Blender } from './Blender.tsx';
 import { Cloud } from './Cloud.tsx';
+import { GoogleCloud } from './GoogleCloud.tsx';
 import { GitHub } from './GitHub.tsx';
 import { Netlify } from './Netlify.tsx';
 import { OAuthCard } from './OAuthCard.tsx';
@@ -12,13 +13,14 @@ import { Supabase } from './Supabase.tsx';
 import { Update } from './Update.tsx';
 import { Vercel } from './Vercel.tsx';
 
-export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github', 'roblox', 'blender'] as const;
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud'] as const;
 export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
   const { folder, mcp } = project.config;
   const busy = project.config.agents.some((a) => project.chats[a.name]?.run !== undefined) || !!project.checking;
   switch (kind) {
+    case 'gcloud': return <GoogleCloud folder={folder} enabled={mcp.includes('gcloud')} close={close} />;
     case 'cloud': return <Cloud folder={folder} auto={project.auto === 'Cloudflare'} mcpEnabled={mcp.includes('cloudflare')} busy={busy} close={close} />;
     case 'vercel': return <Vercel folder={folder} openGithub={openGithub} busy={busy} close={close} />;
     case 'netlify': return <Netlify folder={folder} busy={busy} close={close} />;

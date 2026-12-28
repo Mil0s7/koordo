@@ -41,13 +41,14 @@ export type Config = { folder: string; roles: Role[]; agents: Agent[]; mcp: stri
   /** foldery spoza projektu, które wyłączyłeś w panelu (klucze z `folderKey`) */
   closed?: string[] };
 /** `builtin`: włączony, dopóki w `config.mcp` nie ma „!nazwa”. */
-export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean;
+export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean; cloud_project?: string;
   /** z ustawień innego programu na tym komputerze (jego nazwa); wyłączony, dopóki go nie włączysz */
   found?: string };
 export type Skill = { name: string; description: string; project: boolean };
 
 /** Znane usługi: kategoria na liście i kolor znaku (czarne marki dostają kolor tekstu). */
 export const SERVICES = {
+  gcloud: { category: ['Google Cloud CLI', 'Google Cloud CLI', 'Google Cloud CLI'], color: '#4285f4' },
   context7: { category: ['Current library docs', 'Aktualne dokumentacje', 'Documentación actual de librerías'], color: '#059669' },
   supabase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#3ecf8e' },
   railway: { category: ['Hosting', 'Hosting', 'Hosting'], color: 'var(--text)' },
@@ -84,6 +85,7 @@ export const serviceOf = ({ name, target }: McpServer): Service | undefined => {
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
+  gcloud: 'Google Cloud',
   context7: 'Context7',
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
@@ -96,6 +98,7 @@ export function serverTitle(server: McpServer): string {
 }
 
 export function categoryOf(server: McpServer): string {
+  if (server.cloud_project) return server.cloud_project;
   if (isBrowser(server)) return t('sees the site', 'ogląda stronę', 've el sitio');
   const service = serviceOf(server);
   if (!service) return t('MCP server', 'serwer MCP', 'servidor MCP');
@@ -522,7 +525,13 @@ export function shared(before: State | undefined, after: State | undefined): Sta
     const { folder } = p.config;
     const was = old.get(folder);
     if (!was || (was.notes === p.notes && was.memory === p.memory && was.config.mcp === p.config.mcp)) continue;
-    projects = projects.map((x) => (x.config.folder === folder || mainOf(x.config.folder) !== mainOf(folder) ? x : shareWith(x, p)));
+    // Dostęp można włączyć na karcie w czacie albo przełącznikiem MCP.
+    const googleEnabled = !was.config.mcp.includes('gcloud') && p.config.mcp.includes('gcloud');
+    projects = projects.map((x) => {
+      if (mainOf(x.config.folder) !== mainOf(folder)) return x;
+      const next = x.config.folder === folder ? x : shareWith(x, p);
+      return googleEnabled ? loginDone(next, 'gcloud', true) : next;
+    });
   }
   return projects === after.projects ? after : { ...after, projects };
 }
@@ -809,9 +818,9 @@ export function queueMine(project: Project, to: string, text: string, images: st
 }
 
 /** Usługi, które dają agentom narzędzia dopiero po połączeniu, więc praca na nie czeka. Hosting tu nie należy: wdraża się go po pracy. */
-export type Login = 'supabase' | 'resend' | 'stripe' | 'magic' | 'neon';
+export type Login = 'gcloud' | 'supabase' | 'resend' | 'stripe' | 'magic' | 'neon';
 export const logins = (text: string): Login[] =>
-  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
+  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['gcloud', wantsGoogleCloud]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
 
 const titles_ = (services: Login[]) => services.map((x) => TITLES_OF_SERVICES[x]).join(', ');
 /** Dopisek dla agenta: co jest połączone, a z czego użytkownik zrezygnował. */
@@ -948,6 +957,10 @@ export const wantsGithub = (text: string) => wants('github', text);
 export const wantsGitlab = (text: string) => wants('gitlab', text);
 
 /** Prośba o wrzucenie na Cloudflare albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
+export const wantsGoogleCloud = (text: string) => {
+  const request = text.replace(/\b(?:google\s*cloud|gcloud|gcp)\b/gi, 'googlecloud');
+  return /\bgooglecloud\b/i.test(request) && wants('googlecloud', request);
+};
 export const wantsCloud = (text: string) => wants('cloudflare', text);
 
 /** Prośba o wrzucenie na Vercel albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
@@ -964,6 +977,24 @@ export const wantsSupabase = (text: string) => wants('supabase', text);
 
 /** Prośba o podłączenie Resend. Otwiera tylko kartę; logujesz się Ty. */
 export const wantsResend = (text: string) => wants('resend', text);
+
+/** Prośba o wysyłanie maili logowania. O tym, czy projekt ma Supabase, decyduje dopiero program (App.tsx). */
+export const wantsMail = (text: string) => {
+  const m = plain(text);
+  const sends = /\b(wysyl|docho|przycho|wlacz|ustaw|skonfig|dodaj|podlacz|napraw|send|arriv|receiv|turn on|enable|set ?up|configur|fix|add|envi|lleg|activ|arregl)/.test(m);
+  const mail = /\bsmtp\b/.test(m) || (/\b(e-?)?(mail|correo)/.test(m) && /\b(potwierdz|logowan|rejestrac|supabase|confirm|verif|sign ?(in|up)|auth|registr)/.test(m));
+  // „połącz resend z supabase” to też ta prośba, nawet bez słowa o mailach
+  return (((sends || acts(m)) && mail) || (wantsResend(text) && wantsSupabase(text))) && !OPINION.test(m) && !EXPLAIN.test(m);
+};
+/** Agent zaczął sam ustawiać domenę do wysyłania; od tego miejsca prowadzą kroki na karcie. */
+export const mailStep = (step: string) => /(^|_)resend: (create-domain|get-domain-connect-link|verify-domain)\b/.test(step);
+/** Dopisek dla agenta, gdy na czacie stoi karta z krokami. */
+export const withMail = (text: string) =>
+  `${text}\n\n[koordo: ${t(
+    'The app has just shown the Supabase card in this chat with numbered steps for sign-in e-mails: Resend account, domain, DNS records, turning on SMTP in Supabase. The user does it there. Do NOT add a domain, create a Resend API key or ask for one, and do not repeat the steps; point to the card and do the rest of the task.',
+    'Program właśnie pokazał w tym czacie kartę Supabase z numerowanymi krokami wysyłania maili logowania: konto Resend, domena, rekordy DNS, włączenie SMTP w Supabase. Robi to na niej użytkownik. NIE dodawaj domeny, NIE twórz klucza API Resend ani o niego nie proś i nie powtarzaj kroków; wskaż kartę i zrób resztę zadania.',
+    'La app acaba de mostrar en este chat la tarjeta de Supabase con pasos numerados para los correos de acceso: cuenta de Resend, dominio, registros DNS y activar SMTP en Supabase. Lo hace el usuario allí. NO añadas un dominio, NO crees ni pidas una clave API de Resend y no repitas los pasos; señala la tarjeta y haz el resto de la tarea.',
+  )}]`;
 
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */

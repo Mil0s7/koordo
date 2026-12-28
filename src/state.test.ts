@@ -4,6 +4,28 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as s from './state.ts';
 
+test('Google Cloud requests wait for explicit access alongside other services', () => {
+  assert.deepEqual(s.logins('Połącz Google Cloud i Stripe'), ['stripe', 'gcloud']);
+  assert.deepEqual(s.logins('Connect gcloud'), ['gcloud']);
+  assert.deepEqual(s.logins('Połącz Cloudflare'), []);
+  assert.deepEqual(s.logins('Jak działa Google Cloud?'), []);
+  assert.deepEqual(s.logins('Dodaj logo Google Cloud'), []);
+  const waiting = s.awaitLogin(s.newProject(config), 'Claude', 'Połącz Google Cloud', [], 0, ['gcloud'], []);
+  assert.ok(s.held(waiting, waiting.queue[0]));
+  const before = { projects: [waiting], current: 0 };
+  const enabled = { ...waiting, config: { ...waiting.config, mcp: ['gcloud'] } };
+  const ready = s.shared(before, { projects: [enabled], current: 0 })!.projects[0];
+  assert.ok(!s.held(ready, ready.queue[0]));
+  assert.match(ready.queue[0].text, /serwer: gcloud/);
+});
+
+test('Google Cloud MCP shows the selected project and keeps custom server names', () => {
+  const server = { name: 'gcloud', target: 'npx -y @google-cloud/gcloud-mcp@0.5.3', cloud_project: 'project-demo' };
+  assert.equal(s.serverTitle(server), 'Google Cloud');
+  assert.equal(s.categoryOf(server), 'project-demo');
+  assert.equal(s.serverTitle({ ...server, name: 'custom-cloud' }), 'custom-cloud');
+});
+
 // dawne testy sprawdzają polskie teksty
 setLang('pl');
 
@@ -1637,4 +1659,12 @@ test('a problem report has errors but no paths, keys, e-mails or chat', () => {
   assert.ok(s.problemReport(undefined, '1', 'x').startsWith('Koordo 1'));
   const url = s.issueUrl('Title\nrest', 'ż😀'.repeat(5000));
   assert.ok(url.length <= 7000 && new URL(url).searchParams.get('title') === 'Title');
+});
+
+test('sign-in e-mails open the steps on the Supabase card', () => {
+  for (const text of ['czy jestes w stanie polaczyc resend z naszym suapabse smtp', 'połącz resend z supabase', 'connect resend to supabase smtp', 'ustaw smtp', 'włącz wysyłanie maili w supabase', 'maile potwierdzające nie dochodzą', 'set up confirmation emails', 'configura los correos de confirmación']) assert.ok(s.wantsMail(text), text);
+  for (const text of ['jak działa smtp?', 'dodaj maila do stopki', 'dodaj bazę supabase', 'czy warto wysyłać maile z supabase?']) assert.ok(!s.wantsMail(text), text);
+  assert.ok(s.mailStep('resend: create-domain') && s.mailStep('koordo_resend: verify-domain') && !s.mailStep('resend: list-domains'));
+  // drugi dopisek o karcie Resend by temu przeczył
+  assert.equal(s.forAgent(s.withMail('ustaw smtp w resend')), s.withMail('ustaw smtp w resend'));
 });
