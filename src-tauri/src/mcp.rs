@@ -364,9 +364,30 @@ fn needs_scene(request: &Value) -> bool {
     })
 }
 
+pub const PREVIEW: &str = "--preview";
+
+// Zwracamy odpowiedź lokalną albo przekazujemy sprawdzone żądanie do Blender Lab.
+fn preview_request(request: &mut Value) -> Option<Value> {
+    let id = &request["id"];
+    match request["method"].as_str() {
+        Some("initialize" | "notifications/initialized" | "ping") => None,
+        Some("tools/list") => Some(json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{
+            "name":"get_objects_summary","description":"Inspect objects in the current Blender scene.",
+            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+        }]}})),
+        Some("tools/call") if request["params"]["name"] == "get_objects_summary"
+            && request["params"].get("arguments").is_none_or(|args| args == &json!({})) => {
+            *request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"get_objects_summary","arguments":{}}});
+            None
+        }
+        _ => Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Blender preview only. Delegate scene changes to the programmer."}})),
+    }
+}
+
 // Inicjalizacja i lista narzędzi przechodzą od razu. Nigdy nie ponawiamy operacji na scenie.
 pub fn blender_bridge() -> i32 {
     use std::io::{BufRead, Write};
+    let preview = std::env::args().nth(2).as_deref() == Some(PREVIEW);
     let mut command = crate::engine::hidden(&blender_server().to_string_lossy());
     command.stdin(std::process::Stdio::piped()).env("BLENDER_MCP_HOST", "127.0.0.1").env("BLENDER_MCP_PORT", "9876");
     let mut child = match command.spawn() {
@@ -378,14 +399,22 @@ pub fn blender_bridge() -> i32 {
     };
     let mut input = child.stdin.take().unwrap();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        if let Ok(request) = serde_json::from_str::<Value>(&line) {
-            if needs_scene(&request) {
-                if let Err(message) = blender_open() {
-                    println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
-                    continue;
+        let Ok(mut request) = serde_json::from_str::<Value>(&line) else { continue };
+        if preview {
+            if let Some(reply) = preview_request(&mut request) {
+                if request.get("id").is_some() {
+                    println!("{reply}");
                 }
+                continue;
             }
         }
+        if needs_scene(&request) {
+            if let Err(message) = blender_open() {
+                println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
+                continue;
+            }
+        }
+        let line = if preview { request.to_string() } else { line };
         if writeln!(input, "{line}").is_err() {
             break;
         }
@@ -451,13 +480,27 @@ const FIREBASE_READ: &[&str] = &[
 ];
 const FIREBASE_WRITE: &[&str] = &["firestore_add_document", "firestore_update_document", "firestore_delete_document", "dataconnect_execute_graphql"];
 
-/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania, a Blendera i Roblox Studio wcale: skrypt może w nich zmienić scenę albo grę.
-pub fn read_only(all: &mut Vec<Server>) {
-    let editors = [Some(blender()), roblox()];
-    all.retain(|s| !editors.iter().flatten().any(|e| e == s));
+/// Tylko wbudowany most Blendera potrafi wymusić podgląd sceny.
+pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
+    let bridge = blender();
+    let on = enabled(all, picked);
+    let mut blocked = Vec::new();
+    all.retain_mut(|s| {
+        if *s == bridge {
+            s.command.push(PREVIEW.into());
+            return true;
+        }
+        let editor = s.name.eq_ignore_ascii_case(BLENDER) || s.name.eq_ignore_ascii_case("roblox")
+            || s.command.iter().any(|arg| arg == "--blender-mcp");
+        if editor && on.contains(&s.name) {
+            blocked.push(s.name.clone());
+        }
+        !editor
+    });
     for s in all.iter_mut().filter(|s| s.auto && s.name == FIREBASE) {
         *s.command.last_mut().expect("lista narzędzi") = FIREBASE_READ.join(",");
     }
+    blocked
 }
 
 const FIGMA_URL: &str = "http://127.0.0.1:3845/mcp";
@@ -853,7 +896,7 @@ mod integrations {
         assert_eq!(all.len(), usize::from(cfg!(any(windows, target_os = "macos"))));
         assert!(enabled(&all, &[]).is_empty());
         assert_eq!(enabled(&all, &["roblox".into()]), ["roblox"]);
-        read_only(&mut all);
+        read_only(&mut all, &[]);
         assert!(all.is_empty());
     }
 
@@ -891,8 +934,33 @@ mod integrations {
         let mut all = vec![blender()];
         assert!(enabled(&all, &[]).is_empty());
         assert_eq!(enabled(&all, &["blender".into()]), ["blender"]);
-        read_only(&mut all);
-        assert!(all.is_empty());
+        assert!(read_only(&mut all, &["blender".into()]).is_empty());
+        assert_eq!(all[0].command[2], PREVIEW);
+        assert!(enabled(&all, &[]).is_empty());
+        let mut custom = vec![npx("blender", &["other"])];
+        assert_eq!(read_only(&mut custom, &["blender".into()]), ["blender"]);
+        assert!(custom.is_empty());
+        assert!(read_only(&mut vec![blender()], &[]).is_empty());
+        assert!(read_only(&mut vec![blender()], &["blender".into(), "!blender".into()]).is_empty());
+    }
+
+    #[test]
+    fn preview_only_passes_an_empty_summary_call() {
+        let mut list = json!({"id":1,"method":"tools/list"});
+        let reply = preview_request(&mut list).unwrap();
+        let tools = reply["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "get_objects_summary");
+        let mut call = json!({"id":2,"method":"tools/call","params":{"name":"get_objects_summary"}});
+        assert!(preview_request(&mut call).is_none());
+        assert_eq!(call["params"]["arguments"], json!({}));
+        call["params"]["arguments"] = json!({"code":"x"});
+        assert!(preview_request(&mut call).unwrap()["error"].is_object());
+        call["params"]["arguments"] = json!({});
+        for name in ["execute_blender_code", "execute_blender_code_for_cli", "unknown"] {
+            call["params"]["name"] = json!(name);
+            assert!(preview_request(&mut call).unwrap()["error"].is_object());
+        }
     }
 
     #[test]
@@ -987,13 +1055,13 @@ mod integrations {
         let mut all = servers(&dir);
         let tools = |all: &[Server]| all.iter().find(|s| s.name == FIREBASE).unwrap().command.last().unwrap().clone();
         assert!(tools(&all).contains("firestore_update_document") && !tools(&all).contains("firebase_deploy,") && !tools(&all).contains("delete_database"));
-        read_only(&mut all);
+        read_only(&mut all, &[]);
         assert!(tools(&all).contains("firestore_query_collection"));
         assert!(FIREBASE_WRITE.iter().all(|name| !tools(&all).split(',').any(|t| t == *name)));
         // własny serwer projektu o tej nazwie zostaje, jaki jest
         std::fs::write(dir.join(".mcp.json"), r#"{"mcpServers":{"firebase":{"command":"moj"}}}"#).unwrap();
         let mut own = servers(&dir);
-        read_only(&mut own);
+        read_only(&mut own, &[]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(tools(&own), "moj");
     }

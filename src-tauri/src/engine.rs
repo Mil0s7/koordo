@@ -2190,9 +2190,7 @@ pub fn start(
     // z innych programów tylko wybrane, bo ich wpisy mogą nieść klucze
     let found = mcp::elsewhere(&all, &home(""));
     all.extend(found.into_iter().map(|(s, _)| s).filter(|s| enabled.contains(&s.name)));
-    if read_only {
-        mcp::read_only(&mut all);
-    }
+    let blocked_editors = if read_only { mcp::read_only(&mut all, enabled) } else { Vec::new() };
     // strażnik danych: rola opcjonalna, więc serwer jest tylko wtedy, gdy przyszedł znacznik
     let guardian = enabled.iter().find_map(|n| n.strip_prefix(crate::private::MARK)).and_then(|m| m.split_once('|'));
     if let Some((tool, model)) = guardian {
@@ -2250,6 +2248,13 @@ pub fn start(
     if tool == Tool::OpenCode && !read_only {
         system += tr(DELETE_EN, DELETE_PL, DELETE_ES);
     }
+    if !blocked_editors.is_empty() {
+        system += &format!(" {}. {}", blocked_editors.join(", "), tr(
+            "Koordo enabled these MCP servers for the project but withheld them from your read-only role. For work with these editors, ask the programmer to test access directly. Do not suggest adding .mcp.json or reinstalling them because they are absent here.",
+            "Te serwery MCP są włączone w projekcie, ale Koordo ukrywa je przed Twoją rolą tylko do odczytu. Do pracy z tymi edytorami poproś Programistę o sprawdzenie dostępu bezpośrednio przez MCP. Nie proponuj dodawania .mcp.json ani ponownej instalacji z powodu ich braku u Ciebie.",
+            "Koordo habilitó estos servidores MCP en el proyecto pero los ocultó por tu rol de solo lectura. Para trabajar con estos editores, pide al programador que compruebe el acceso por MCP. No sugieras añadir .mcp.json ni reinstalarlos por su ausencia aquí.",
+        ));
+    }
     if !on.is_empty() {
         let names: Vec<&str> = on.iter().map(|s| s.name.as_str()).collect();
         system += &format!(
@@ -2259,7 +2264,13 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.", "Pide permiso antes de cambiar nada con ellas.")
         );
     }
-    if on.iter().any(|s| s.name == "blender" && s.command.get(1).is_some_and(|arg| arg == "--blender-mcp")) {
+    if read_only && on.iter().any(|s| s.name == "blender" && s.command.get(2).is_some_and(|arg| arg == mcp::PREVIEW)) {
+        system += tr(
+            " Blender MCP is for inspection only. Call get_objects_summary with no arguments. Delegate all scene creation and edits to the programmer. Never use scripts, shell commands or another connection to make changes yourself.",
+            " Blender MCP służy Ci tylko do podglądu. Wywołuj get_objects_summary bez argumentów. Tworzenie i zmiany sceny zawsze zlecaj Programiście. Nie wykonuj ich samodzielnie przez skrypty, polecenia ani inne połączenia.",
+            " Blender MCP solo permite inspeccionar. Llama a get_objects_summary sin argumentos. Delega la creación y edición de escenas al programador. No las hagas mediante scripts, comandos ni otras conexiones.",
+        );
+    } else if on.iter().any(|s| s.name == "blender" && s.command.get(1).is_some_and(|arg| arg == "--blender-mcp")) {
         system += tr(
             " For Blender scene work, use Blender MCP. Koordo opens Blender on the first scene tool call. Check access with get_objects_summary before suggesting manual setup or scripts.",
             " Do pracy ze sceną używaj Blender MCP. Koordo otworzy Blendera przy pierwszym wywołaniu narzędzia sceny. Zanim zaproponujesz ręczną konfigurację lub skrypty, sprawdź dostęp przez get_objects_summary.",

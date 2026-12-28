@@ -476,6 +476,10 @@ test('uruchomienie agenta: prawo zapisu, foldery i przeglądarka', () => {
   const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: `rola ${name}` }));
   const team = (...agents: s.Agent[]) => s.newProject({ folder: 'p', mcp: ['x'], roles, agents });
   const all = team(szef, koder, rec);
+  const reordered = { ...all.config, roles: [roles[1], roles[0], roles[2]] };
+  assert.equal(s.readOnly(reordered, 'Szef'), true);
+  assert.equal(s.readOnly(reordered, 'Koder'), false);
+  assert.match(s.remind(reordered, 'Szef'), /"komu":"Koder"/);
   assert.deepEqual([szef, koder, rec].map((a) => s.sendArgs(all, a, 'zrób', { run: 1 }).readOnly), [true, false, true]);
   const review = { task: 'x', author: 'Koder', left: 0, round: 0, review: true };
   assert.equal(s.sendArgs(team(szef, rec), rec, 'oceń', { run: 1 }).readOnly, false);

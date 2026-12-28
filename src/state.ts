@@ -1266,7 +1266,8 @@ export function findAgent(agents: Agent[], key: string): Agent | undefined {
 /** Dowodzi pierwsza rola na liście. */
 const leads = (config: Config, name: string) => {
   const role = config.agents.find((a) => a.name === name)?.role;
-  return !!role && role === config.roles[0]?.name;
+  return !!role && (isRole(role, 'coordinator') ||
+    (role === config.roles[0]?.name && !config.agents.some((a) => isRole(a.role, 'coordinator'))));
 };
 
 /** Zdanie dla modelu. O samych uprawnieniach decyduje `readOnly`. */
