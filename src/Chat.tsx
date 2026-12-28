@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Actions, useActions } from './Actions.tsx';
+import { AgentWave } from './AgentWave.tsx';
 import { live, placeOf } from './actions.ts';
 import { Answer } from './Answer.tsx';
 import { Row } from './Cloud.tsx';
@@ -856,6 +857,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}
       {server && server.kind !== 'console' && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
+      {working.length > 1 && <AgentWave agents={working} logos={LOGOS} />}
       <div className="composer">
         {(images.length > 0 || problem) && (
           <div className="attached">
@@ -938,7 +940,9 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
           }}
         />
         </div>
-        <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} onClick={submit}>➤</button>
+        <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={!draft.trim() && !images.length} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
+        </button>
         {(working.length > 0 || project.checking || project.paused) && (
           <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onClick={stopAll}>
             ■
