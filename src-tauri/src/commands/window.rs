@@ -150,6 +150,17 @@ pub(crate) fn paint_title_bar(window: &impl raw_window_handle::HasWindowHandle, 
 #[cfg(feature = "ui-test")]
 #[tauri::command]
 pub(crate) fn ui_report(app: tauri::AppHandle, text: String) {
+    // Test czeka na tę odpowiedź przed wysłaniem drop. Schowek ustawiony przed startem okna bywa już wtedy pusty.
+    #[cfg(target_os = "macos")]
+    if text == "DROP" {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardNameDrag, NSPasteboardTypeFileURL};
+        use objc2_foundation::NSString;
+        let url = NSString::from_str(&std::env::var("KOORDO_UI_DROP_URL").expect("UI test folder URL"));
+        // SAFETY: obie stałe AppKit są dostępne po otwarciu okna.
+        let (board, kind) = unsafe { (NSPasteboard::pasteboardWithName(NSPasteboardNameDrag), NSPasteboardTypeFileURL) };
+        board.clearContents();
+        assert!(board.setString_forType(&url, kind), "Could not prepare the drag pasteboard");
+    }
     println!("UI {text}");
     if text.starts_with("DONE") || text.starts_with("FAIL") {
         app.exit(i32::from(text.starts_with("FAIL")));

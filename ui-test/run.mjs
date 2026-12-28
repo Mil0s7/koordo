@@ -6,7 +6,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PORT = 43117;
 const home = mkdtempSync(join(tmpdir(), 'koordo-ui-'));
@@ -21,10 +21,7 @@ const open = () => new Promise((done) => {
 });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
-if (process.platform === 'darwin') {
-  // what Finder leaves for the app during a drag
-  execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const b = $.NSPasteboard.pasteboardWithName('Apple CFPasteboard drag'); b.clearContents; b.setStringForType($.NSURL.fileURLWithPath(${JSON.stringify(dropped)}).absoluteString, 'public.file-url')`]);
-}
+if (process.platform === 'darwin') process.env.KOORDO_UI_DROP_URL = pathToFileURL(dropped).href;
 
 async function drag() {
   // without a window manager X11 does not tell a drag which window is under the pointer
