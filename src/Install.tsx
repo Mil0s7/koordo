@@ -49,7 +49,7 @@ export function Get({ program, done }: { program: Program; done: () => void }) {
     void invoke('install_program', { program }).then(() => setState(''), (e) => setState(String(e))).finally(done);
   };
   return (
-    <button className="action" title={plan} disabled={state === 'now'} onClick={install}>
+    <button className={state === 'now' ? 'action spinning' : 'action'} aria-busy={state === 'now'} title={plan} disabled={state === 'now'} onClick={install}>
       {state === 'now' ? t('Installing…', 'Instaluję…', 'Instalando…') : t('Install', 'Zainstaluj', 'Instalar')}
     </button>
   );
@@ -198,7 +198,7 @@ export function Install({ folder, tools, working }: { folder: string; tools: Too
                     ? t('installed, restart Koordo so it sees it', 'zainstalowany, uruchom Koordo ponownie, żeby go widziało', 'instalado, reinicia Koordo para que lo vea')
                     : failed ? state : why(program), state === undefined ? plans[program] : undefined)}>
               {(state === undefined || state === 'now') && plans[program] ? (
-                <button className="action" title={plans[program]!} disabled={busy} onClick={() => install(program)}>
+                <button className={state === 'now' ? 'action spinning' : 'action'} aria-busy={state === 'now'} title={plans[program]!} disabled={busy} onClick={() => install(program)}>
                   {state === 'now' ? t('Installing…', 'Instaluję…', 'Instalando…') : t('Install', 'Zainstaluj', 'Instalar')}
                 </button>
               ) : (state === undefined || failed) && <Download program={program} />}
@@ -219,7 +219,7 @@ export function Install({ folder, tools, working }: { folder: string; tools: Too
                       ? state
                       : `${t(`${o.version} is too old`, `${o.version} jest za stary`, `${o.version} es demasiado antiguo`)}: ${o.by || t('this project', 'ten projekt', 'este proyecto')} ${t('needs', 'wymaga', 'necesita')} ${o.need}`)}>
                 {fixed ? null : !failed && plans[o.program] ? (
-                  <button className="action" title={plans[o.program]!} disabled={busy} onClick={() => update(o.program)}>
+                  <button className={state === 'now' ? 'action spinning' : 'action'} aria-busy={state === 'now'} title={plans[o.program]!} disabled={busy} onClick={() => update(o.program)}>
                     {t('Update', 'Aktualizuj', 'Actualizar')}
                   </button>
                 ) : state !== 'now' && <Download program={o.program} />}

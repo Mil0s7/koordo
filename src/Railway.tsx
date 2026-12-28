@@ -69,15 +69,11 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
           {!status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : !status.installed ? (
-            doing === 'install' ? (
-              <Row state="now" text={t('Installing the Railway CLI…', 'Instaluję CLI Railway…', 'Instalando Railway CLI…')} />
-            ) : (
-              <SupabaseStep pending icon={failed?.step === 'install' ? icons.alert : icons.download} title="Railway CLI" detail={failed?.step === 'install' ? t('Installation failed', 'Instalacja nie wyszła', 'La instalación falló') : t('Not installed', 'Nie zainstalowano', 'No instalado')}>
-                <button className="action" onClick={install}>
+              <SupabaseStep pending icon={failed?.step === 'install' ? icons.alert : icons.download} title="Railway CLI" detail={doing === 'install' ? t('Installing the Railway CLI…', 'Instaluję CLI Railway…', 'Instalando Railway CLI…') : failed?.step === 'install' ? t('Installation failed', 'Instalacja nie wyszła', 'La instalación falló') : t('Not installed', 'Nie zainstalowano', 'No instalado')}>
+                <button className={doing === 'install' ? 'action spinning' : 'action'} aria-busy={doing === 'install'} disabled={doing === 'install'} onClick={install}>
                   {t('Install', 'Zainstaluj', 'Instalar')}
                 </button>
               </SupabaseStep>
-            )
           ) : status.loggedIn ? (
             <CliAccount service="railway" folder={folder} chosen={chosen} use={use} changed={() => void invoke<Status>('railway_status', { folder }).then(setStatus)} />
           ) : doing === 'login' ? (

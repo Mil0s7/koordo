@@ -61,9 +61,9 @@ export function Agents({ accounts, clis, recheck, open }: { accounts: Accounts; 
               <small>{status}</small>
               {errors[tool] && <em>{errors[tool]}</em>}
             </div>
-            {!account || state === 'install' ? null : missing ? (
+            {!account ? null : missing || state === 'install' ? (
               plans[tool] ? (
-                <button className="act primary" title={plans[tool]!} onClick={() => go(tool, 'install', () => invoke('install_program', { program: tool }))}>
+                <button className={state === 'install' ? 'act primary spinning' : 'act primary'} aria-busy={state === 'install'} disabled={state === 'install'} title={plans[tool]!} onClick={() => go(tool, 'install', () => invoke('install_program', { program: tool }))}>
                   {errors[tool] ? t('Try again', 'Ponów', 'Reintentar') : t('Install', 'Zainstaluj', 'Instalar')}
                 </button>
               ) : tool in plans && <Download program={tool} />

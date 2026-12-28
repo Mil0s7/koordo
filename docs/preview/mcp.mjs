@@ -64,7 +64,7 @@ const deploying = (key, ready, live, steps = []) => [
 
 /** Access switch and live connection shared by the local editors. */
 const editing = (editor, ready, open, closed) => [
-  state('Dostęp wyłączony', 'Dostęp agentów w projekcie', { linked: true, replies: ready }),
+  state('Dostęp wyłączony', 'Dostęp agentów', { linked: true, replies: ready }),
   state('Włączanie dostępu', `Połączono · ${open}`, { linked: true, replies: { ...ready, editor_check: [open] }, steps: [{ press: '.editor-connection input' }] }),
   state('Edytor zamknięty', closed, { linked: true, mcp: [editor], replies: ready }),
   state('Połączono', `Połączono · ${open}`, { linked: true, mcp: [editor], replies: { ...ready, editor_check: [open] } }),

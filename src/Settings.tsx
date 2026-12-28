@@ -403,7 +403,7 @@ export function UpdateToasts({ busy, clis, updating, waiting, updateCli }: { bus
           {row.done ? (
             <span className="ok">✓ {t('Done', 'Gotowe', 'Hecho')}</span>
           ) : (
-            <button className="go" disabled={!!working || now(row) || waits(row) || (!row.tool && (busy || updating.length > 0))} onClick={() => run(row)}>
+            <button className={now(row) ? 'go spinning' : 'go'} aria-busy={now(row)} disabled={!!working || now(row) || waits(row) || (!row.tool && (busy || updating.length > 0))} onClick={() => run(row)}>
               {errors[row.key] ? t('Try again', 'Ponów', 'Reintentar') : row.button}
             </button>
           )}
@@ -412,7 +412,7 @@ export function UpdateToasts({ busy, clis, updating, waiting, updateCli }: { bus
       ))}
       {left.length > 1 && (
         <footer>
-          <button disabled={!!working || !idle.some((row) => row.tool)} onClick={() => void all()}>
+          <button className={idle.some((row) => row.tool) ? undefined : 'spinning'} disabled={!!working || !idle.some((row) => row.tool)} onClick={() => void all()}>
             {idle.some((row) => row.tool) ? updateAllLabel(idle.length) : t('Updating…', 'Aktualizuję…', 'Actualizando…')}
           </button>
         </footer>
@@ -566,7 +566,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
                       <small>{update?.current ?? '…'}</small>
                     </div>
                     {update?.news.length ? (
-                      <button className="act primary" disabled={busy || updating.length > 0 || working} onClick={apply}>
+                      <button className={working && !checking ? 'act primary spinning' : 'act primary'} aria-busy={working && !checking} disabled={busy || updating.length > 0 || working} onClick={apply}>
                         {t('Update and restart', 'Zaktualizuj i uruchom ponownie', 'Actualizar y reiniciar')}
                       </button>
                     ) : (
@@ -609,10 +609,8 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
                         <AgentLimits tool={c.tool} usage={usage} />
                       </div>
                       {!web && <LimitSwitch tool={c.tool} />}
-                      {updating.includes(c.tool) && !waiting.includes(c.tool) ? (
-                        <span className="dots"><i /><i /><i /></span>
-                      ) : c.newer ? (
-                        <button className="act primary" disabled={updating.includes(c.tool) || working} onClick={() => updateAgent(c.tool)}>
+                      {c.newer || updating.includes(c.tool) ? (
+                        <button className={updating.includes(c.tool) && !waiting.includes(c.tool) ? 'act primary spinning' : 'act primary'} aria-busy={updating.includes(c.tool) && !waiting.includes(c.tool)} disabled={updating.includes(c.tool) || working} onClick={() => updateAgent(c.tool)}>
                           {failed[c.tool] ? t('Try again', 'Ponów', 'Reintentar') : t('Update', 'Zaktualizuj', 'Actualizar')}
                         </button>
                       ) : (

@@ -112,7 +112,7 @@ export function TechRows({ tech }: { tech: TechState }) {
               </span>
             </span>
             {newer[x.name] && (
-              <button type="button" className="tag" disabled={!!updating} title={t('Update to the newest version. Changes package.json and the lockfile.', 'Zaktualizuj do najnowszej wersji. Zmienia package.json i lockfile.', 'Actualizar a la versión más nueva. Cambia package.json y el lockfile.')} onClick={() => update([x.name])}>
+              <button type="button" className={updating === x.name || updating === '*' ? 'tag spinning' : 'tag'} aria-busy={updating === x.name || updating === '*'} disabled={!!updating} title={t('Update to the newest version. Changes package.json and the lockfile.', 'Zaktualizuj do najnowszej wersji. Zmienia package.json i lockfile.', 'Actualizar a la versión más nueva. Cambia package.json y el lockfile.')} onClick={() => update([x.name])}>
                 {updating === x.name || updating === '*' ? t('Updating…', 'Aktualizuję…', 'Actualizando…') : `↑ ${newer[x.name]}`}
               </button>
             )}
@@ -136,7 +136,7 @@ export function TechPage({ folder, close }: { folder: string; close: () => void 
       <div className="tech-head">
         <span>{tech.stack.length ? `${tech.stack.length} ${t('technologies detected in the project files', 'technologii wykrytych w plikach projektu', 'tecnologías detectadas en los archivos del proyecto')}` : t('No technologies detected in the project files.', 'Nie wykryto technologii w plikach projektu.', 'No se detectaron tecnologías en los archivos del proyecto.')}</span>
         {tech.outdated.length > 0 && (
-          <button type="button" className="primary" disabled={!!tech.updating} onClick={() => tech.update(tech.outdated)}>
+          <button type="button" className={tech.updating === '*' ? 'primary spinning' : 'primary'} aria-busy={tech.updating === '*'} disabled={!!tech.updating} onClick={() => tech.update(tech.outdated)}>
             {tech.updating === '*' ? t('Updating…', 'Aktualizuję…', 'Actualizando…') : updateAllLabel(tech.outdated.length)}
           </button>
         )}
@@ -150,7 +150,7 @@ export function TechPage({ folder, close }: { folder: string; close: () => void 
                 <span className="art">
                   <TechMark name={x.name} white />
                   {tech.newer[x.name] && (
-                    <button type="button" className="tag" disabled={!!tech.updating} onClick={() => tech.update([x.name])}>
+                    <button type="button" className={tech.updating === x.name || tech.updating === '*' ? 'tag spinning' : 'tag'} aria-busy={tech.updating === x.name || tech.updating === '*'} disabled={!!tech.updating} onClick={() => tech.update([x.name])}>
                       {tech.updating === x.name || tech.updating === '*' ? t('Updating…', 'Aktualizuję…', 'Actualizando…') : `↑ ${tech.newer[x.name]}`}
                     </button>
                   )}

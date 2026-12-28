@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { editorTitle, type Editor } from './editors.ts';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { web } from './web.ts';
 
 type State = { checking: boolean; names?: string[]; error?: string };
@@ -49,7 +50,7 @@ function monitor(editor: Editor) {
 }
 const monitors = { roblox: monitor('roblox'), blender: monitor('blender') };
 
-function useConnection(editor: Editor, enabled: boolean) {
+export function useConnection(editor: Editor, enabled: boolean) {
   const source = monitors[editor];
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   useEffect(() => enabled ? source.start() : undefined, [source, enabled]);
@@ -77,21 +78,23 @@ export function editorAccess(folder: string, editor: Editor, enabled: boolean) {
   window.dispatchEvent(new Event('project-changed'));
 }
 
-export function EditorConnection({ folder, editor, enabled, ready }: { folder: string; editor: Editor; enabled: boolean; ready: boolean }) {
+export function EditorConnection({ folder, editor, enabled, ready, detail }: { folder: string; editor: Editor; enabled: boolean; ready: boolean; detail: ReactNode }) {
   const { status, label, error, checking, check, online } = useConnection(editor, enabled && ready);
+  // włączony dostęp da się odebrać także wtedy, gdy edytor zniknął z komputera
+  if (!ready && !enabled) return null;
+  const title = t('Agent access', 'Dostęp agentów', 'Acceso de agentes');
   return <div className="editor-connection">
-    <label>
-      {t('Agent access in this project', 'Dostęp agentów w projekcie', 'Acceso de agentes al proyecto')}
-      <input type="checkbox" role="switch" checked={enabled} disabled={!ready && !enabled}
-        onChange={(e) => editorAccess(folder, editor, e.target.checked)} />
-    </label>
-    <small>{t('Coordinator and Reviewer can inspect. Programmer can edit and delete.', 'Koordynator i Recenzent mogą czytać. Programista może edytować i usuwać.', 'Coordinador y Revisor pueden leer. Programador puede editar y eliminar.')}</small>
+    <SupabaseStep pending={!enabled} icon={icons.shield} title={title} detail={detail}>
+      <input type="checkbox" role="switch" aria-label={title} checked={enabled} onChange={(e) => editorAccess(folder, editor, e.target.checked)} />
+    </SupabaseStep>
     {enabled && ready && <>
-      <div role="status"><i className="editor-dot" data-state={status} />{online && t('Connected · ', 'Połączono · ', 'Conectado · ')}{label}</div>
+      <div className="editor-status">
+        <span role="status"><i className="editor-dot" data-state={status} />{online && t('Connected · ', 'Połączono · ', 'Conectado · ')}{label}</span>
+        <button className="action quiet" disabled={checking} onClick={check}>
+          {checking ? t('Checking…', 'Sprawdzam…', 'Comprobando…') : t('Check connection', 'Sprawdź połączenie', 'Comprobar conexión')}
+        </button>
+      </div>
       {error && <pre>{error}</pre>}
-      <button className="action quiet" disabled={checking} onClick={check}>
-        {checking ? t('Checking…', 'Sprawdzam…', 'Comprobando…') : t('Check connection', 'Sprawdź połączenie', 'Comprobar conexión')}
-      </button>
     </>}
   </div>;
 }

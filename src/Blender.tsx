@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { EditorConnection, editorAccess } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';
-import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
@@ -54,21 +53,21 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
               <SupabaseStep pending={!status.installed} icon={icons.download} title={t('Program', 'Program', 'Programa')} detail={status.installed ? t('Blender installed', 'Blender zainstalowany', 'Blender instalado') : t('Install Blender 5.1 or newer', 'Zainstaluj Blendera 5.1 lub nowszego', 'Instala Blender 5.1 o posterior')}>
                 {!status.installed && <Get program="blender" done={read} />}
               </SupabaseStep>
-              {working ? <Row state="now" text={t('Connecting…', 'Łączę…', 'Conectando…')} /> : (
+              {status.installed && (
                 <SupabaseStep pending={!status.ready} icon={icons.bolt} title={t('Blender Lab add-on', 'Dodatek Blender Lab', 'Complemento Blender Lab')}
-                  detail={status.ready
+                  detail={working ? t('Connecting…', 'Łączę…', 'Conectando…') : status.ready
                     ? t('Koordo can open Blender when an agent needs the scene.', 'Koordo może otworzyć Blendera, gdy agent potrzebuje sceny.', 'Koordo puede abrir Blender cuando el agente necesite la escena.')
-                    : t('Close Blender before installing the add-on.', 'Zamknij Blendera przed instalacją dodatku.', 'Cierra Blender antes de instalar el complemento.')}>
-                  {status.installed && (status.ready
+                    : t('Close Blender first. Koordo installs the add-on, MCP server and uv if needed.', 'Najpierw zamknij Blendera. Koordo zainstaluje dodatek, serwer MCP i w razie potrzeby uv.', 'Cierra Blender primero. Koordo instala el complemento, el servidor MCP y uv si hace falta.')}>
+                  {status.ready && !working
                     ? <button className="action" onClick={() => { setError(''); void invoke('blender_open').catch((e) => setError(String(e))); }}>
                         {t('Open Blender', 'Otwórz Blendera', 'Abrir Blender')}
                       </button>
-                    : <button className="action" onClick={connect}>{t('Install and connect', 'Zainstaluj i połącz', 'Instalar y conectar')}</button>)}
+                    : <button className={working ? 'action spinning' : 'action'} aria-busy={working} disabled={working} onClick={connect}>{t('Install and connect', 'Zainstaluj i połącz', 'Instalar y conectar')}</button>}
                 </SupabaseStep>
               )}
-              <EditorConnection folder={folder} editor="blender" enabled={enabled} ready={status.ready} />
-              {!status.ready && <p className="gcloud-warning">{t('Koordo installs the Blender Lab add-on, MCP server and uv if needed.', 'Koordo zainstaluje dodatek Blender Lab, serwer MCP i w razie potrzeby uv.', 'Koordo instala el complemento de Blender Lab, el servidor MCP y uv si hace falta.')}</p>}
-              <p className="gcloud-warning">{t('Once it is on, agents run Python scripts in Blender with access to your files. Save your scene first.', 'Gdy go włączysz, agenci uruchamiają w Blenderze skrypty Pythona z dostępem do Twoich plików. Najpierw zapisz scenę.', 'Al activarlo, los agentes ejecutan scripts de Python en Blender con acceso a tus archivos. Guarda antes tu escena.')}</p>
+              <EditorConnection folder={folder} editor="blender" enabled={enabled} ready={status.ready}
+                detail={t('Coordinator and Reviewer only read. Programmer can edit and delete.', 'Koordynator i Recenzent tylko czytają. Programista może edytować i usuwać.', 'Coordinador y Revisor solo leen. Programador puede editar y eliminar.')} />
+              {status.installed && <p className="gcloud-warning">{t('With access on, agents run Python scripts in Blender with access to your files. Save your scene first.', 'Po włączeniu dostępu agenci uruchamiają w Blenderze skrypty Pythona z dostępem do Twoich plików. Najpierw zapisz scenę.', 'Con el acceso activado, los agentes ejecutan scripts de Python en Blender con acceso a tus archivos. Guarda antes tu escena.')}</p>}
             </>
           )}
           {error && <pre>{error}</pre>}
