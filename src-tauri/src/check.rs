@@ -331,6 +331,9 @@ fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Dur
 /// bo bez nich `typecheck` czy `build` padną z powodu braku programów, a nie błędu w kodzie.
 pub fn before_deploy(folder: &Path) -> Vec<Check> {
     if needs_install(folder) {
+        if !engine::npm() {
+            return vec![Check { name: "npm install".into(), ok: false, output: no_node().into() }];
+        }
         let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
         let install = run(folder, npm, &["install"], true, Duration::from_secs(600));
         if !install.ok {
@@ -425,8 +428,15 @@ fn python_files(folder: &Path) -> Option<Vec<String>> {
     (!found.is_empty()).then_some(found)
 }
 
+fn no_node() -> &'static str {
+    engine::tr("The code was not checked: Node.js is not on this computer. Install it with the card in the chat.", "Kod nie został sprawdzony: na tym komputerze nie ma Node.js. Zainstaluj go na karcie w czacie.", "El código no se comprobó: Node.js no está en este equipo. Instálalo con la tarjeta del chat.")
+}
+
 /// Dlaczego kodu nie da się tu sprawdzić, choć jest co sprawdzać.
 fn unable(folder: &Path) -> Option<&'static str> {
+    if folder.join("package.json").is_file() && !engine::npm() {
+        return Some(no_node());
+    }
     if (folder.join("Cargo.toml").is_file() || folder.join("src-tauri/Cargo.toml").is_file()) && !engine::cargo() {
         return Some(engine::tr("The code was not checked: Rust is not on this computer. Install it with the card in the chat.", "Kod nie został sprawdzony: na tym komputerze nie ma Rusta. Zainstaluj go na karcie w czacie.", "El código no se comprobó: Rust no está en este equipo. Instálalo con la tarjeta del chat."));
     }

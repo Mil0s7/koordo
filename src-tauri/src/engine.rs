@@ -982,11 +982,14 @@ fn present(tool: Tool) -> bool {
 /// Programy, których Koordo używa, a nie ma ich na PATH: git, GitHub CLI, GitLab CLI, agenci,
 /// a gdy projekt ich potrzebuje, także Node.js, Python, Rust i Roblox Studio.
 pub fn missing(folder: Option<&Path>) -> Vec<Value> {
+    let needs = folder.map(runs_on).unwrap_or_default();
+    // przed odczytem PATH, bo `npm()` może go uzupełnić
+    let npm = !needs.contains(&"node") || npm();
     let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     let found = |name: &str| dirs.iter().any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
     let others = ["git", "gh", "glab"].into_iter().filter(|name| !found(name));
-    let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| match *name {
-        "node" => !(found("node") && npm()),
+    let runtimes = needs.into_iter().filter(|name| match *name {
+        "node" => !(found("node") && npm),
         "rust" => !cargo(),
         // na Linuksa Studia nie ma, więc nie ma czego instalować
         "roblox" => cfg!(any(windows, target_os = "macos")) && crate::mcp::studio().is_none(),
@@ -997,9 +1000,14 @@ pub fn missing(folder: Option<&Path>) -> Vec<Value> {
 }
 
 /// Czy jest npm; w Debianie i Ubuntu to osobna paczka, więc sam Node nie wystarcza.
+/// Node zainstalowany ze strony, gdy Koordo już działało, jest tylko w PATH systemu, więc zaglądamy też tam.
 pub fn npm() -> bool {
     let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(name).is_file())
+    let there = || path_dirs().iter().any(|dir| dir.join(name).is_file());
+    there() || {
+        crate::install::refresh_path();
+        there()
+    }
 }
 
 fn path_dirs() -> Vec<PathBuf> {

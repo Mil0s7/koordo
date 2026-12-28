@@ -846,6 +846,10 @@ export function App() {
         .then((result) => {
           verifying.current.delete(check.run);
           update(folder, (now) => s.checked(now, check.run, result, Date.now()));
+          // nie było czym sprawdzić: karta z „Zainstaluj” wraca pod tę wiadomość, także zamknięta
+          if (result.note && !result.checks.length) void invoke<s.Program[]>('missing_programs', { folder }).then((missing) => {
+            if (missing.some((program) => program === 'node' || program === 'python' || program === 'rust')) window.dispatchEvent(new Event('programs-needed'));
+          }, () => {});
         });
     }
   }, [state]);
