@@ -760,10 +760,11 @@ pub fn opencode_config(all: &[Server], on: &[String], read_only: bool, folder: &
     let list: Map<String, Value> = all
         .iter()
         .map(|s| {
-            let enabled = on.contains(&s.name);
+            // OpenCode 2 zna tylko `disabled`; pole `enabled` pomija i włącza wszystko
+            let disabled = !on.contains(&s.name);
             let mut v = match &s.url {
-                Some(url) => json!({ "type": "remote", "url": url, "headers": s.headers, "enabled": enabled }),
-                None => json!({ "type": "local", "command": s.command, "environment": s.env, "enabled": enabled }),
+                Some(url) => json!({ "type": "remote", "url": url, "headers": s.headers, "disabled": disabled }),
+                None => json!({ "type": "local", "command": s.command, "environment": s.env, "disabled": disabled }),
             };
             // Ograniczamy pojedyncze wywołanie Playwright, także gdy browser_evaluate czeka na zgodę.
             if built_in_browser(s) {
@@ -813,7 +814,7 @@ mod tests {
         assert_eq!(config["mcp"]["servers"][BROWSER]["timeout"]["execution"], 45_000);
         let off = enabled(&all, &["!browser".into()]);
         let recovery: Value = serde_json::from_str(&opencode_config(&all, &off, false, &dir, &[])).unwrap();
-        assert_eq!(recovery["mcp"]["servers"][BROWSER]["enabled"], false);
+        assert_eq!(recovery["mcp"]["servers"][BROWSER]["disabled"], true);
     }
 
     #[test]
@@ -874,7 +875,7 @@ mod tests {
         assert!(!path.exists() && agy_dir(&[]).unwrap().is_none());
         let config: Value = serde_json::from_str(&opencode_config(all, &["cli".into()], false, Path::new("p"), &[])).unwrap();
         let servers = &config["mcp"]["servers"];
-        assert_eq!((&servers["db"]["enabled"], &servers["cli"]["enabled"]), (&json!(false), &json!(true)));
+        assert_eq!((&servers["db"]["disabled"], &servers["cli"]["disabled"]), (&json!(true), &json!(false)));
         assert!(servers["cli"].get("timeout").is_none());
         let locked: Value = serde_json::from_str(&opencode_config(all, &[], true, Path::new("p"), &[])).unwrap();
         assert_eq!((&locked["permission"]["edit"], &config["permission"]["edit"]), (&json!("deny"), &json!({ "*": "allow" })));
@@ -912,7 +913,7 @@ mod integrations {
         // wyłączenie usługi nie przywraca starego wpisu, a OpenCode dostaje go jako wyłączony
         assert!(enabled(&all, &["21st".into(), "!magic".into()]).iter().all(|name| name != "21st" && name != "magic"));
         let config: Value = serde_json::from_str(&opencode_config(&all, &enabled(&all, &picked), false, Path::new("."), &[])).unwrap();
-        assert_eq!((&config["mcp"]["servers"]["21st"]["enabled"], &config["mcp"]["servers"]["magic"]["enabled"]), (&json!(false), &json!(true)));
+        assert_eq!((&config["mcp"]["servers"]["21st"]["disabled"], &config["mcp"]["servers"]["magic"]["disabled"]), (&json!(true), &json!(false)));
     }
 
     #[test]

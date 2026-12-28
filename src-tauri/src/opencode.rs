@@ -51,7 +51,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// Adres, hasło i treść (a w niej klucz API) idą przez stdin, żeby nie było ich widać na liście procesów.
-fn ask(port: u16, password: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+pub(crate) fn ask(port: u16, password: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
     let mut config = format!("url = \"http://127.0.0.1:{port}/api/{path}\"\nuser = \"opencode:{password}\"\nrequest = \"{method}\"\nnoproxy = \"*\"\n");
     if let Some(body) = body {
         config += &format!("header = \"content-type: application/json\"\ndata-raw = {}\n", quoted(&body.to_string()));

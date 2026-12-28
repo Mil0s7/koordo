@@ -401,6 +401,7 @@ fn opencode_live(line: &str, heard: &mut Heard) -> Option<Event> {
 /// Prywatny serwer OpenCode i nasłuch jego zdarzeń. `opencode run` sam zgłasza narzędzie dopiero po fakcie.
 struct Watcher {
     url: String,
+    port: u16,
     password: String,
     children: Vec<Child>,
     events: BufReader<std::process::ChildStdout>,
@@ -445,7 +446,7 @@ impl Watcher {
             let _ = tx.send(ok.then_some(events));
         });
         match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(Some(events)) if asked => Some(Self { url, password, children: vec![server, curl], events }),
+            Ok(Some(events)) if asked => Some(Self { url, port, password, children: vec![server, curl], events }),
             _ => {
                 kill_tree(&mut curl);
                 kill_tree(&mut server);
@@ -453,6 +454,38 @@ impl Watcher {
             }
         }
     }
+
+    /// Czeka, aż serwery MCP się połączą: OpenCode robi to w tle, a model widzi tylko te, które zdążyły przed pierwszym pytaniem.
+    /// Zwraca te, które nie działają, z powodem.
+    fn broken_mcp(&self, names: &[&str]) -> Vec<(String, String)> {
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let Ok(list) = crate::opencode::ask(self.port, &self.password, "GET", "mcp", None) else { return Vec::new() };
+            let (waiting, broken) = mcp_state(&list, names);
+            if !waiting || Instant::now() > until {
+                return broken;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+}
+
+/// Czy któryś z serwerów jeszcze się łączy i które nie działają (łączący się też, na wypadek końca czekania).
+fn mcp_state(list: &Value, names: &[&str]) -> (bool, Vec<(String, String)>) {
+    let mut waiting = false;
+    let mut broken = Vec::new();
+    for name in names {
+        let status = list.as_array().into_iter().flatten().find(|s| s["name"] == *name).map_or(&Value::Null, |s| &s["status"]);
+        match status["status"].as_str() {
+            Some("connected") => {}
+            None | Some("pending") => {
+                waiting = true;
+                broken.push((name.to_string(), tr("no answer yet", "jeszcze nie odpowiada", "aún no responde").into()));
+            }
+            Some(other) => broken.push((name.to_string(), status["error"].as_str().unwrap_or(other).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect())),
+        }
+    }
+    (waiting, broken)
 }
 
 /// Samo polecenie, bez powłoki, w którą opakowuje je Codex (`"…\powershell.exe" -Command '…'`, `bash -lc '…'`).
@@ -1319,6 +1352,10 @@ fn with_local(config: String, model: &str, local: &Local) -> String {
     });
     // mały model sięga po Twoje globalne skille („TDD”, „brainstorming”) i gubi przy tym zadanie
     v["permission"]["skill"] = "deny".into();
+    // domyślnie OpenCode pokazuje samą nazwę serwera, a narzędzi trzeba szukać skryptem w `execute`; mały model uznaje wtedy, że ich nie ma
+    for server in v["mcp"]["servers"].as_object_mut().into_iter().flat_map(|list| list.values_mut()) {
+        server["codemode"] = false.into();
+    }
     v.to_string()
 }
 
@@ -2485,7 +2522,7 @@ pub fn start(
         }
     }
     // folder roboczy Cursora to tymczasowy z serwerami, więc bez podpowiedzi szuka plików nie tam, gdzie trzeba
-    let prompt = if tool == Tool::Cursor && agy.is_some() {
+    let mut prompt = if tool == Tool::Cursor && agy.is_some() {
         format!("{}: {}\n\n{prompt}", tr("The project folder (your current directory) is", "Folder projektu (Twój bieżący katalog) to", "La carpeta del proyecto (tu directorio actual) es"), folder.display())
     } else {
         prompt
@@ -2506,6 +2543,13 @@ pub fn start(
         if let (Some(w), Some(at)) = (&watcher, arguments.iter().position(|a| a == "--standalone")) {
             arguments.splice(at..=at, ["--server".to_string(), w.url.clone()]);
             process.env("OPENCODE_SERVER_PASSWORD", &w.password);
+        }
+        let names: Vec<&str> = on.iter().map(|s| s.name.as_str()).collect();
+        let broken = watcher.as_ref().filter(|_| !names.is_empty()).map(|w| w.broken_mcp(&names)).unwrap_or_default();
+        for (name, why) in &broken {
+            on_event(Event::Activity(format!("MCP {name}: {} ({why})", tr("not connected", "brak połączenia", "sin conexión"))));
+            let studio = if name == "roblox" { tr(" The user must open Roblox Studio and turn on Assistant → … → Manage MCP Servers → Enable Studio as MCP server.", " Użytkownik musi otworzyć Roblox Studio i włączyć Assistant → … → Manage MCP Servers → Enable Studio as MCP server.", " El usuario debe abrir Roblox Studio y activar Assistant → … → Manage MCP Servers → Enable Studio as MCP server.") } else { "" };
+            prompt += &format!("\n\n[Koordo: MCP {name} {}: {why}.{studio}]", tr("is enabled but did not connect", "jest włączony, ale się nie połączył", "está activado pero no se conectó"));
         }
         process.env("OPENCODE_CONFIG_CONTENT", config);
     }
@@ -2947,6 +2991,56 @@ mod tests {
         let config = super::with_local(r#"{"mcp":{}}"#.into(), &models[0].id, &local);
         assert!(config.contains(r#""qwen3:8b""#) && config.contains("11434/v1") && config.contains(r#""mcp""#) && config.contains(r#""skill":"deny""#));
         assert_eq!(super::with_local("{}".into(), "opencode/x", &local), "{}");
+        let config: Value = serde_json::from_str(&super::with_local(r#"{"mcp":{"servers":{"roblox":{"disabled":false}}}}"#.into(), &models[0].id, &local)).unwrap();
+        assert_eq!(config["mcp"]["servers"]["roblox"], json!({ "disabled": false, "codemode": false }));
+    }
+
+    #[test]
+    fn waits_for_mcp_and_names_the_broken_ones() {
+        let list = json!([{ "name": "a", "status": { "status": "connected" } }, { "name": "b", "status": { "status": "pending" } }, { "name": "c", "status": { "status": "failed", "error": "boom" } }]);
+        assert_eq!(super::mcp_state(&list, &["a"]), (false, vec![]));
+        assert_eq!(super::mcp_state(&list, &["a", "c"]), (false, vec![("c".into(), "boom".into())]));
+        assert!(super::mcp_state(&list, &["a", "b"]).0);
+        // tuż po starcie lista jest pusta
+        assert!(super::mcp_state(&json!([]), &["a"]).0);
+    }
+
+    /// Udawana Strata na 8080, prawdziwy OpenCode i wolny serwer MCP: `cargo test -- --ignored live_local_model_calls_slow_mcp`
+    #[test]
+    #[ignore]
+    fn live_local_model_calls_slow_mcp() {
+        let dir = std::env::temp_dir().join(format!("koordo-local-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let slow = r#"require('readline').createInterface({input:process.stdin}).on('line',l=>{const m=JSON.parse(l);if(m.id===undefined)return;
+const result=m.method==='initialize'?{protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'t',version:'1'}}
+:m.method==='tools/list'?{tools:[{name:'get_game',description:'Open game',inputSchema:{type:'object',properties:{}}}]}
+:m.method==='tools/call'?{content:[{type:'text',text:'pelikan'}]}:{};
+setTimeout(()=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\n'),m.method==='initialize'?5000:0)})"#;
+        // model woła narzędzie tylko wtedy, gdy dostał je wprost, a potem powtarza jego wynik i to, co Koordo dopisało o zepsutym serwerze
+        let model = r#"require('http').createServer((q,r)=>{let b='';q.on('data',d=>b+=d).on('end',()=>{
+if(q.url==='/v1/models')return r.end(JSON.stringify({data:[{id:'qwen4-35b',owned_by:'strata'}]}));
+if(q.url!=='/v1/chat/completions')return r.end(JSON.stringify({default_generation_settings:{n_ctx:32768}}));
+const j=JSON.parse(b),last=j.messages.at(-1),has=(j.tools||[]).some(t=>t.function.name==='slow_get_game');
+r.writeHead(200,{'content-type':'text/event-stream'});
+const c=(delta,finish_reason)=>r.write('data: '+JSON.stringify({id:'x',object:'chat.completion.chunk',created:1,model:'m',choices:[{index:0,delta,finish_reason}]})+'\n\n');
+if(last.role!=='tool'&&has){c({role:'assistant',tool_calls:[{index:0,id:'c1',type:'function',function:{name:'slow_get_game',arguments:'{}'}}]},null);c({},'tool_calls')}
+else{c({role:'assistant',content:last.role==='tool'?'wynik '+JSON.stringify(last.content)+(JSON.stringify(j.messages).includes('MCP broken')?' zepsuty zgłoszony':''):'brak narzędzia'},null);c({},'stop')}
+r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
+        std::fs::write(dir.join("slow.js"), slow).unwrap();
+        std::fs::write(dir.join("model.js"), model).unwrap();
+        let path = dir.join("slow.js").to_string_lossy().into_owned();
+        std::fs::write(dir.join(".mcp.json"), json!({ "mcpServers": { "slow": { "command": "node", "args": [path] }, "broken": { "command": "node", "args": ["nie-ma.js"] } } }).to_string()).unwrap();
+        let mut fake = std::process::Command::new("node").arg(dir.join("model.js")).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let agent = Agent { name: "Test".into(), tool: Tool::LlamaCpp, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+        let (tx, events) = std::sync::mpsc::channel();
+        let run = start(&dir, &agent, false, "", "Podaj nazwę gry", None, &["slow".into(), "broken".into()], &[], move |event| drop(tx.send(event)));
+        let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
+        let _ = fake.kill();
+        println!("{log:?}");
+        assert!(run.is_ok());
+        assert!(log.iter().any(|e| matches!(e, Event::Activity(t) if t.starts_with("MCP broken"))));
+        assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan") && t.contains("zepsuty zgłoszony"))));
     }
 
     #[test]
