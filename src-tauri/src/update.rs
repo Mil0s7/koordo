@@ -257,7 +257,8 @@ pub fn apply(root: &Path) -> Result<(), String> {
 /// Budowanie czeka, aż ten program się zamknie, bo działającego pliku .exe nie da się podmienić.
 /// Na Windowsie w osobnym oknie (start.bat), na macOS i Linuksie w tle (start.sh, przebieg w src-tauri/target/update.log).
 pub fn rebuild(root: &Path) -> Result<(), String> {
-    let (program, script): (&str, &[&str]) = if cfg!(windows) { ("cmd", &["/c", "start.bat"]) } else { ("sh", &["start.sh"]) };
+    // „.\”, bo z NoDefaultCurrentDirectoryInExePath cmd nie szuka programów w bieżącym folderze
+    let (program, script): (&str, &[&str]) = if cfg!(windows) { ("cmd", &["/c", ".\\start.bat"]) } else { ("sh", &["start.sh"]) };
     let mut command = Command::new(program);
     command.args(script).args(["-Wait", &std::process::id().to_string()]).current_dir(root);
     #[cfg(windows)]
