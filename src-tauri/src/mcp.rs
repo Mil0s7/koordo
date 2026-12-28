@@ -211,7 +211,7 @@ fn roblox() -> Option<Server> {
 }
 
 /// Program Roblox Studio na tym komputerze. Na Windowsie każda wersja ma własny folder, więc bierzemy najnowszy.
-fn studio() -> Option<PathBuf> {
+pub fn studio() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(PathBuf::from("/Applications/RobloxStudio.app")).filter(|app| app.is_dir());
     }

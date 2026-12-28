@@ -944,7 +944,7 @@ fn present(tool: Tool) -> bool {
 }
 
 /// Programy, których Koordo używa, a nie ma ich na PATH: git, GitHub CLI, GitLab CLI, agenci,
-/// a gdy projekt ich potrzebuje, także Node.js i Python.
+/// a gdy projekt ich potrzebuje, także Node.js, Python, Rust i Roblox Studio.
 pub fn missing(folder: Option<&Path>) -> Vec<Value> {
     let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     let found = |name: &str| dirs.iter().any(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file());
@@ -952,6 +952,8 @@ pub fn missing(folder: Option<&Path>) -> Vec<Value> {
     let runtimes = folder.map(runs_on).unwrap_or_default().into_iter().filter(|name| match *name {
         "node" => !(found("node") && npm()),
         "rust" => !cargo(),
+        // na Linuksa Studia nie ma, więc nie ma czego instalować
+        "roblox" => cfg!(any(windows, target_os = "macos")) && crate::mcp::studio().is_none(),
         _ => python(&dirs).is_none(),
     });
     let agents = [Tool::Claude, Tool::Codex, Tool::OpenCode, Tool::Agy, Tool::Qwen, Tool::Cursor].into_iter().filter(|tool| !present(*tool));
@@ -991,13 +993,14 @@ pub fn absent() -> String {
     ))
 }
 
-/// Na czym działa projekt: Node.js (package.json), Python albo Rust.
+/// Na czym działa projekt: Node.js (package.json), Python, Rust albo Roblox Studio (plik gry lub projekt Rojo).
 fn runs_on(folder: &Path) -> Vec<&'static str> {
     let has = |name: &str| folder.join(name).is_file();
-    let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f))
-        || std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "py"));
+    let ext = |names: &[&str]| std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| names.iter().any(|n| x.eq_ignore_ascii_case(n))));
+    let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f)) || ext(&["py"]);
+    let roblox = has("default.project.json") || ext(&["rbxl", "rbxlx"]);
     let rust = has("Cargo.toml") || has("src-tauri/Cargo.toml");
-    [("node", has("package.json")), ("python", py), ("rust", rust)].into_iter().filter(|(_, yes)| *yes).map(|(name, _)| name).collect()
+    [("node", has("package.json")), ("python", py), ("rust", rust), ("roblox", roblox)].into_iter().filter(|(_, yes)| *yes).map(|(name, _)| name).collect()
 }
 
 /// Windows ma w WindowsApps zaślepkę `python.exe`, która tylko otwiera Sklep. Prawdziwy Python ze Sklepu
@@ -2982,6 +2985,11 @@ mod tests {
         std::fs::create_dir_all(project.join("src-tauri")).unwrap();
         std::fs::write(project.join("src-tauri/Cargo.toml"), "").unwrap();
         assert_eq!(runs_on(&project), ["node", "python", "rust"]);
+        for file in ["default.project.json", "gra.rbxl", "gra.rbxlx"] {
+            std::fs::write(project.join(file), "").unwrap();
+            assert_eq!(runs_on(&project), ["node", "python", "rust", "roblox"], "{file}");
+            std::fs::remove_file(project.join(file)).unwrap();
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

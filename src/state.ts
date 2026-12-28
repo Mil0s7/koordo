@@ -113,8 +113,8 @@ export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | 'robl
 /** Których brakujących programów potrzebuje ten zespół; git przydaje się każdemu, a GitHub CLI każdemu poza projektami z GitLaba. */
 export function needed(missing: Program[], tools: Tool[], gitlab = false): Program[] {
   const used = tools.map((tool) => (tool === 'ollama' || tool === 'llamacpp' ? 'opencode' : tool));
-  // Node, Pythona i Rusta zaplecze zgłasza tylko wtedy, gdy projekt ich potrzebuje
-  return missing.filter((program) => program === 'git' || program === 'node' || program === 'python' || program === 'rust' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
+  // Node, Pythona, Rusta i Roblox Studio zaplecze zgłasza tylko wtedy, gdy projekt ich potrzebuje
+  return missing.filter((program) => program === 'git' || program === 'node' || program === 'python' || program === 'rust' || program === 'roblox' || program === (gitlab ? 'glab' : 'gh') || used.some((tool) => tool === program));
 }
 
 /** Pomocnik, którego agent uruchomił sam w swojej turze. */

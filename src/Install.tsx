@@ -67,6 +67,8 @@ const why = (program: Program) =>
             ? t('runs the Python code of this project', 'uruchamia kod w Pythonie z tego projektu', 'ejecuta el código Python de este proyecto')
             : program === 'rust'
             ? t('compiles this app', 'kompiluje tę aplikację', 'compila esta aplicación')
+            : program === 'roblox'
+            ? t('opens and tests this game', 'otwiera i testuje tę grę', 'abre y prueba este juego')
             : t('for an agent on this team', 'dla agenta z zespołu', 'para un agente del equipo');
 
 // zamknięta karta wraca po ponownym uruchomieniu; zamknięta na zawsze chowała programy, o które potem nikt już nie pytał

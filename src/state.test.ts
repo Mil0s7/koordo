@@ -733,7 +733,7 @@ test('prośba o Resend otwiera kartę', () => {
 test('karta instalacji pokazuje tylko programy potrzebne temu zespołowi', () => {
   assert.deepEqual(s.needed(['git', 'gh', 'claude', 'opencode', 'qwen'], ['claude', 'ollama']), ['git', 'gh', 'claude', 'opencode']);
   assert.deepEqual(s.needed(['qwen', 'cursor'], ['claude']), []);
-  assert.deepEqual(s.needed(['node', 'python', 'qwen'], ['claude']), ['node', 'python']);
+  assert.deepEqual(s.needed(['node', 'python', 'roblox', 'qwen'], ['claude']), ['node', 'python', 'roblox']);
   // projekt z GitLaba potrzebuje jego programu, a nie GitHuba
   assert.deepEqual([s.needed(['gh', 'glab'], ['claude']), s.needed(['gh', 'glab'], ['claude'], true)], [['gh'], ['glab']]);
 });
