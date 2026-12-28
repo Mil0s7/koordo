@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { t } from './i18n.ts';
 import { Card } from './Notices.tsx';
+import { reportWindow, startReports } from './reports.ts';
+import { web } from './web.ts';
 import './styles.css';
 import { applyTheme } from './theme.ts';
 
@@ -14,6 +16,9 @@ class Crash extends Component<{ children: ReactNode }, { error?: string }> {
   state: { error?: string } = {};
   static getDerivedStateFromError(error: unknown) {
     return { error: String(error) };
+  }
+  componentDidCatch(error: unknown) {
+    if (!web) reportWindow(error);
   }
   render() {
     if (this.state.error === undefined) return this.props.children;
@@ -29,5 +34,6 @@ class Crash extends Component<{ children: ReactNode }, { error?: string }> {
 }
 
 // okienko w rogu ekranu to ten sam program; Rust mówi mu, co pokazać
+if (!web) startReports();
 const card = (window as { __CARD__?: Parameters<typeof Card>[0] }).__CARD__;
 createRoot(document.getElementById('root')!).render(card ? <Card {...card} /> : <Crash><App /></Crash>);

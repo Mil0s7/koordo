@@ -6,6 +6,7 @@ import type { Site } from './GitHub.tsx';
 import { ProjectMemory } from './ProjectMemory.tsx';
 import { contextFor, readMemory } from './memory.ts';
 import { Board, BOARDS, channelName } from './Board.tsx';
+import { AskReports } from './ReportConsent.tsx';
 import { WhatsNew } from './WhatsNew.tsx';
 import { Avatar, Chat } from './Chat.tsx';
 import { dropPaths, hasFiles } from './drop.ts';
@@ -1539,6 +1540,7 @@ export function App() {
           {offline && <p className="offline">{offline}</p>}
         </>
       )}
+      {!web && <AskReports />}
       {!web && <WhatsNew returning={state.projects.some((p) => p.posts.length > 0)} />}
       {menu && <Menu menu={menu} close={closeMenu} />}
       {addWindow}

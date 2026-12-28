@@ -1,0 +1,180 @@
+//! Raporty o błędach Koordo do Sentry, tylko za zgodą. Wychodzą wyłącznie ustalone słowa (rodzaj, agent, powód, miejsce w kodzie Koordo),
+//! nigdy treść komunikatu, bo może w niej być ścieżka, nazwa projektu albo klucz.
+
+use crate::engine::{hidden, Tool};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::Write;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+/// Adres projektu w Sentry wpisany przy budowaniu instalatora. Bez niego pytania o zgodę nie ma i nic nie wychodzi.
+const DSN: Option<&str> = option_env!("KOORDO_SENTRY_DSN");
+
+static ALLOWED: AtomicBool = AtomicBool::new(false);
+static VERSION: Mutex<String> = Mutex::new(String::new());
+/// Ten sam błąd raz na uruchomienie, żeby pętla nie zalała Sentry.
+static SENT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+const MOST: usize = 20;
+
+pub fn ready() -> bool {
+    DSN.and_then(target).is_some()
+}
+
+/// Zgoda z okna. Cofnięta działa od razu.
+pub fn allow(on: bool, version: String) {
+    if let Ok(mut saved) = VERSION.lock() {
+        *saved = version;
+    }
+    ALLOWED.store(on && ready(), Ordering::SeqCst);
+}
+
+/// Adres i klucz publiczny z DSN: `https://klucz@o1.ingest.de.sentry.io/123`.
+fn target(dsn: &str) -> Option<(String, String)> {
+    let url = tauri::Url::parse(dsn).ok()?;
+    let (host, key, project) = (url.host_str()?, url.username(), url.path().trim_matches('/'));
+    let good = url.scheme() == "https" && host.ends_with(".sentry.io") && !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric()) && !project.is_empty() && project.chars().all(|c| c.is_ascii_digit());
+    good.then(|| (format!("https://{host}/api/{project}/envelope/"), key.to_string()))
+}
+
+/// Powód błędu agenta z krótkiej listy; `None`, gdy to zwykły limit konta, a nie usterka.
+fn reason(error: &str) -> Option<&'static str> {
+    let text = error.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if has(&["usage limit", "rate limit", "rate_limit", "quota", "credit", "429"]) {
+        None
+    } else if has(&["not logged in", "log in", "login", "unauthorized", "authentication", "401"]) {
+        Some("signin")
+    } else if has(&["no conversation found", "no saved session"]) {
+        Some("session")
+    } else if has(&["network", "timed out", "timeout", "econn", "enotfound", "connection"]) {
+        Some("network")
+    } else if has(&["enoent", "no such file", "not recognized", "command not found"]) {
+        Some("missing")
+    } else {
+        Some("other")
+    }
+}
+
+/// Tylko krótkie słowa i `plik.js:1:2`; cokolwiek innego wypada.
+fn plain(word: &str) -> bool {
+    !word.is_empty() && word.len() <= 80 && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:".contains(c))
+}
+
+fn event(id: &str, now: u64, version: &str, kind: &str, words: &[&str]) -> Value {
+    let words: Vec<&str> = words.iter().copied().filter(|w| plain(w)).collect();
+    let print: Vec<&str> = std::iter::once(kind).chain(words.iter().copied()).collect();
+    json!({
+        "event_id": id, "timestamp": now, "platform": "other", "level": "error", "logger": "koordo",
+        "release": format!("koordo@{version}"),
+        "message": { "formatted": print.join(" · ") },
+        "fingerprint": print,
+        "tags": { "kind": kind, "os": std::env::consts::OS, "arch": std::env::consts::ARCH },
+        // Sentry ma nie dopisywać adresu IP
+        "sdk": { "name": "koordo", "version": version, "settings": { "infer_ip": "never" } },
+    })
+}
+
+/// Przygotowany raport; `None` bez zgody, bez DSN, po raz drugi albo ponad limit.
+fn prepare(kind: &str, words: &[&str]) -> Option<(String, String, String)> {
+    if !ALLOWED.load(Ordering::SeqCst) {
+        return None;
+    }
+    let (url, key) = target(DSN?)?;
+    {
+        let mut sent = SENT.lock().ok()?;
+        let sent = sent.get_or_insert_with(HashSet::new);
+        if sent.len() >= MOST || !sent.insert(format!("{kind} {}", words.join(" "))) {
+            return None;
+        }
+    }
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let now = std::time::UNIX_EPOCH.elapsed().ok()?.as_secs();
+    let version = VERSION.lock().ok()?.clone();
+    Some((url, key, format!("{}\n{}\n{}\n", json!({ "event_id": id }), json!({ "type": "event" }), event(&id, now, &version, kind, words))))
+}
+
+fn post((url, key, body): (String, String, String)) -> Option<std::process::Child> {
+    let auth = format!("X-Sentry-Auth: Sentry sentry_version=7, sentry_client=koordo/1, sentry_key={key}");
+    let mut child = hidden("curl")
+        .args(["-sf", "--max-time", "10", "-A", "Koordo", "-H", &auth, "-H", "Content-Type: application/x-sentry-envelope", "--data-binary", "@-", &url])
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+    child.stdin.take()?.write_all(body.as_bytes()).ok()?;
+    Some(child)
+}
+
+/// Raport w tle: nigdy nie przeszkadza w pracy, a własne błędy pomija.
+pub fn send(kind: &'static str, words: &[&str]) {
+    if let Some(report) = prepare(kind, words) {
+        std::thread::spawn(move || post(report).map(|mut child| child.wait()));
+    }
+}
+
+pub fn agent(tool: Tool, error: &str) {
+    if let (Some(why), Ok(Value::String(tool))) = (reason(error), serde_json::to_value(tool)) {
+        send("agent", &[&tool, why]);
+    }
+}
+
+/// Błąd w samym programie: tylko plik i wiersz.
+pub fn watch_panics() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        before(info);
+        if let Some(at) = info.location() {
+            let file = at.file().rsplit(['/', '\\']).next().unwrap_or_default();
+            // bez wątku: program może się zaraz zamknąć
+            let _ = prepare("panic", &[&format!("{file}:{}", at.line())]).and_then(post);
+        }
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_sentry_address_is_accepted() {
+        assert_eq!(target("https://abc1@o1.ingest.de.sentry.io/42"), Some(("https://o1.ingest.de.sentry.io/api/42/envelope/".into(), "abc1".into())));
+        for bad in ["", "http://a@o1.sentry.io/1", "https://a@evil.com/1", "https://o1.sentry.io/1", "https://a@o1.sentry.io/x"] {
+            assert_eq!(target(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_report_never_carries_the_message() {
+        let private = r"C:\Users\Jan\gra sekret jan@example.com";
+        let text = event("1", 2, "0.0.1", "window", &["TypeError", private, "index-a1.js:1:20"]).to_string();
+        assert!(text.contains("TypeError") && text.contains("index-a1.js:1:20") && text.contains("koordo@0.0.1"));
+        assert!(!text.contains("Jan") && !text.contains("sekret"));
+    }
+
+    #[test]
+    fn agent_errors_become_one_word() {
+        assert_eq!(reason("Claude usage limit reached"), None);
+        assert_eq!(reason("Not logged in. Please run /login"), Some("signin"));
+        assert_eq!(reason("connect ECONNREFUSED 1.2.3.4"), Some("network"));
+        assert_eq!(reason(r"boom in C:\Users\Jan"), Some("other"));
+    }
+
+    /// Wysyła jeden prawdziwy raport: `KOORDO_SENTRY_DSN=… cargo test -- --ignored live_report`
+    #[test]
+    #[ignore]
+    fn live_report_reaches_sentry() {
+        assert!(ready(), "zbuduj z KOORDO_SENTRY_DSN");
+        allow(true, "0.0.0-test".into());
+        let report = prepare("test", &["hello"]).unwrap();
+        assert!(prepare("test", &["hello"]).is_none(), "ten sam błąd tylko raz");
+        assert!(post(report).unwrap().wait().unwrap().success());
+        allow(false, String::new());
+        assert!(prepare("test", &["again"]).is_none(), "cofnięta zgoda");
+    }
+
+    #[test]
+    fn nothing_goes_out_without_consent() {
+        assert!(prepare("start", &[]).is_none());
+    }
+}

@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { t } from './i18n.ts';
+import { ReportSwitch } from './ReportConsent.tsx';
 import { issueUrl, problemReport, type Project } from './state.ts';
 
 export function Report({ project, version }: { project?: Project; version?: string }) {
@@ -15,7 +16,8 @@ export function Report({ project, version }: { project?: Project; version?: stri
   const failed = (error: unknown) => setNote(String(error));
   return (
     <div className="report">
-      <p className="note">{t('Koordo sends nothing by itself. Check the text, then copy it or open it on GitHub.', 'Koordo samo nic nie wysyła. Sprawdź tekst, a potem go skopiuj albo otwórz na GitHubie.', 'Koordo no envía nada por sí solo. Revisa el texto y luego cópialo o ábrelo en GitHub.')}</p>
+      <ReportSwitch />
+      <p className="note">{t('Nothing on this form is sent by itself. Check the text, then copy it or open it on GitHub.', 'Ten formularz sam nic nie wysyła. Sprawdź tekst, a potem go skopiuj albo otwórz na GitHubie.', 'Este formulario no envía nada por sí solo. Revisa el texto y luego cópialo o ábrelo en GitHub.')}</p>
       <label>
         <b>{t('What happened?', 'Co się stało?', '¿Qué ha pasado?')}</b>
         <textarea rows={4} value={what} onChange={(e) => setWhat(e.target.value)} placeholder={t('What you did, what you expected and what you saw', 'Co robisz, co miało się stać i co widzisz', 'Qué hiciste, qué esperabas y qué viste')} />

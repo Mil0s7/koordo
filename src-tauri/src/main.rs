@@ -19,6 +19,7 @@ mod resend;
 mod oauth;
 mod opencode;
 mod remove;
+mod reports;
 mod update;
 mod mcp;
 mod hostenv;
@@ -165,8 +166,29 @@ fn update_check(app: tauri::AppHandle) -> Result<update::Update, String> {
     update::check(".".as_ref(), &app.package_info().version.to_string())
 }
 
+#[tauri::command]
+fn reports_ready() -> bool {
+    reports::ready()
+}
+
+#[tauri::command]
+fn reports_allow(on: bool, version: String) {
+    reports::allow(on, version);
+}
+
+/// Błąd okna: nazwa i miejsca w plikach Koordo.
+#[tauri::command]
+fn report_window(name: String, frames: Vec<String>) {
+    let words: Vec<&str> = std::iter::once(&name).chain(frames.iter().take(3)).map(String::as_str).collect();
+    reports::send("window", &words);
+}
+
 #[tauri::command(async)]
 fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
+    apply_update(app).inspect_err(|_| reports::send("update", &[]))
+}
+
+fn apply_update(app: tauri::AppHandle) -> Result<(), String> {
     // zainstalowany z instalatora: pobieramy nowy instalator i zamykamy program
     if !update::installed_from_git(".".as_ref()) {
         // zbudowany samemu na Linuksie: nie ma czego podmienić, więc otwieramy stronę z wydaniem
@@ -293,7 +315,7 @@ fn install_plan(program: String) -> Option<String> {
 
 #[tauri::command(async)]
 fn install_program(program: String, update: Option<bool>) -> Result<(), String> {
-    install::run(&program, update.unwrap_or(false))
+    install::run(&program, update.unwrap_or(false)).inspect_err(|_| reports::send(if update == Some(true) { "program-update" } else { "install" }, &[&program]))
 }
 
 /// Node albo Python w wersji, której ten projekt nie przyjmie.
@@ -1217,7 +1239,7 @@ fn server_status(servers: State<Servers>, folders: Vec<PathBuf>) -> Vec<server::
 #[tauri::command(async)]
 fn server_start(servers: State<Servers>, held: State<Held>, folder: PathBuf) -> Result<(), String> {
     held.accept(&folder);
-    servers.start(&folder)
+    servers.start(&folder).inspect_err(|_| reports::send("start", &[]))
 }
 
 #[tauri::command(async)]
@@ -1379,6 +1401,7 @@ fn send(
     let baseline = held.get(&folder).unwrap_or_else(|| check::scripts(&folder));
     let accepted = baseline.clone();
     held.keep(&folder, &baseline);
+    let tool = agent.tool;
     let on_event = move |event: Event| {
         if matches!(event, Event::Text(_) | Event::Done) {
             tree.refresh();
@@ -1386,6 +1409,9 @@ fn send(
         let _ = handle.emit("agent", AgentEvent { run, event: &event });
         if !matches!(event, Event::Live(_)) {
             trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
+        }
+        if let Event::Error(error) = &event {
+            reports::agent(tool, error);
         }
         if let Event::Text(text) = &event {
             if let Some(note) = removes.then(|| remove::apply(&project, text)).flatten() {
@@ -1413,7 +1439,7 @@ fn send(
     };
     held.begin(run, &folder, baseline);
     trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
-    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event)?;
+    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event).inspect_err(|error| reports::agent(tool, error))?;
     running.insert(run, process);
     Ok(())
 }
@@ -1580,6 +1606,7 @@ fn main() {
             return;
         }
     }
+    reports::watch_panics();
     // cmd szuka programów najpierw w bieżącym folderze, więc `npx.bat` albo `node.exe` z obcego projektu zastąpiłby
     // prawdziwe. Ta zmienna to wyłącza, a dziedziczą ją wszyscy uruchamiani stąd agenci i ich serwery MCP.
     // bezpieczne: to pierwsze linie programu, przed jakimkolwiek wątkiem
@@ -1626,7 +1653,7 @@ fn main() {
         .manage(Servers::default())
         .manage(lan::Lan::default())
         .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, opencode_providers, opencode_key, opencode_oauth, opencode_oauth_code, opencode_oauth_wait, opencode_oauth_cancel, opencode_close, cli_update, usage, spending, mcp_servers, roblox_status, roblox_open, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
+        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, opencode_providers, opencode_key, opencode_oauth, opencode_oauth_code, opencode_oauth_wait, opencode_oauth_cancel, opencode_close, cli_update, usage, spending, mcp_servers, roblox_status, roblox_open, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, reports_ready, reports_allow, report_window, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+env:
+  # public address of the Sentry project; without it the app has no error reports
+  KOORDO_SENTRY_DSN: ${{ vars.KOORDO_SENTRY_DSN }}
+
 jobs:
   test:
     uses: ./.github/workflows/test.yml
