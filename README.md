@@ -33,7 +33,7 @@
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
 | Ship | One click to GitHub or GitLab and to Cloudflare, plus a Supabase card |
 | Remote | Work from your phone or another computer on the same network |
-| Accounts | Your own, through the CLIs. It runs no server for you |
+| Accounts | Your own, through the CLIs. A Koordo account is optional |
 | Platform | Windows 10 / 11, macOS, Linux (early alpha) |
 | License | [PolyForm Shield 1.0.0](LICENSE.md), source-available |
 
@@ -98,7 +98,9 @@ Click the phone icon, choose **Locally** and scan the QR code on the same truste
 
 **Credential storage.** On Windows, Koordo protects Resend and Stripe data and the desktop Supabase remote session with [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Windows Credential Manager holds separate protection secrets for Koordo/Resend, Koordo/Stripe and Koordo/Remote. The encrypted data remains in `resend.json`, `stripe-login.json` and WebView storage. Migration runs on startup for Resend and on session access for Supabase. Keep the Windows profile and credential entries intact. Older versions cannot read migrated data. On macOS and Linux the same data is encrypted with AES-256-GCM and its keys are in the macOS Keychain or, through `secret-tool`, in the Linux keyring. On Linux without a keyring or `secret-tool` (package `libsecret-tools`), the files stay unencrypted and only your user can read them. The browser site's login, project environment files, chat history and third-party CLI credentials are separate.
 
-**From anywhere (experimental, not in the installers).** The same can run through your own Supabase project: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
+**Koordo account (optional).** Settings → Account signs you in with an e-mail and password on the Koordo project in Supabase, also in a copy cloned from GitHub. The address and key in the code are public by design; access is limited by the database rules. Koordo works without an account.
+
+**From anywhere (experimental).** Sign in under Settings → Account and turn on browser access there. To use your own Supabase project instead: run [`docs/remote.sql`](docs/remote.sql) in it, put `{"url": "https://<project>.supabase.co", "anonKey": "<public anon key>"}` in `remote.json` next to `koordo.json`, build the web version with `npm run build:site`, and serve `dist-site/` at `/remote/` on a site whose sign-in page is `/login` and uses the same Supabase project. Only your signed-in account can reach your computer.
 
 ## Install
 
@@ -106,7 +108,7 @@ Download the Windows installer (or the macOS `.dmg`, Apple Silicon or Intel, or 
 
 You need at least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs/en/overview), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [Qwen Code](https://github.com/QwenLM/qwen-code). Windows 10 or 11 with WebView2 (already there on Windows 11).
 
-Koordo uses your own accounts through those command-line tools. It runs no server for you: the optional remote access is served by your own computer, or goes through a Supabase project you set up.
+Koordo uses your own accounts through those command-line tools. The optional remote access is served by your own computer, or goes through Supabase: the Koordo project by default, or one you set up.
 
 ## Run it from source
 

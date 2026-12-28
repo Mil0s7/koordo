@@ -579,10 +579,22 @@ fn supabase_linked(folder: PathBuf) -> SupabaseSide {
     SupabaseSide { prepared: supabase::prepared(&folder), linked: supabase::linked(&folder) }
 }
 
-/// Adres i klucz publiczny (anon) Supabase, przez który komputer łączy się z przeglądarką. Z pliku obok koordo.json, nie z kodu.
+/// Konta Koordo. Klucz jest jawny (ten sam wysyła koordo.dev), a dostępu pilnują reguły w bazie. Nigdy nie wpisuj tu `sb_secret_` ani `service_role`.
+const ACCOUNTS: &str = r#"{"url":"https://ojhgrbcfranralodgjao.supabase.co","anonKey":"sb_publishable_1onb76eWBJfb7iw-WadlXw_aTZHUmfs"}"#;
+
+/// Adres i klucz publiczny Supabase, przez który komputer łączy się z przeglądarką. `remote.json` obok koordo.json wskazuje własny projekt.
 #[tauri::command(async)]
 fn remote_config() -> Option<Value> {
-    let config: Value = serde_json::from_str(&std::fs::read_to_string("remote.json").ok()?).ok()?;
+    remote_from(std::fs::read_to_string("remote.json"))
+}
+
+/// Tylko brak pliku oznacza konta Koordo: zepsuty plik nie może po cichu przełączyć na cudzy serwer.
+fn remote_from(file: std::io::Result<String>) -> Option<Value> {
+    let text = match file {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ACCOUNTS.to_string(),
+        other => other.ok()?,
+    };
+    let config: Value = serde_json::from_str(&text).ok()?;
     let url = config["url"].as_str().filter(|u| u.starts_with("https://") && u.ends_with(".supabase.co"))?;
     Some(serde_json::json!({ "url": url, "anonKey": config["anonKey"].as_str()?, "vault": vault::available(REMOTE) }))
 }
@@ -1103,6 +1115,16 @@ fn origin_repo(config: &str, domain: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn clone_signs_in_without_remote_json() {
+        let own = super::remote_from(Err(std::io::ErrorKind::NotFound.into())).unwrap();
+        assert!(own["anonKey"].as_str().unwrap().starts_with("sb_publishable_"));
+        let other = super::remote_from(Ok(r#"{"url":"https://x.supabase.co","anonKey":"k"}"#.into())).unwrap();
+        assert_eq!(other["url"], "https://x.supabase.co");
+        assert!(super::remote_from(Ok("{".into())).is_none());
+        assert!(super::remote_from(Err(std::io::ErrorKind::PermissionDenied.into())).is_none());
+    }
     #[test]
     fn creates_a_new_project_folder_only_once() {
         let parent = std::env::temp_dir().join(format!("koordo-new-{}", std::process::id()));
