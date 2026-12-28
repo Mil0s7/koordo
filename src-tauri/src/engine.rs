@@ -1145,9 +1145,9 @@ fn ollama_widened(model: &str) -> Result<String, String> {
 
 /// Własna nazwa dostawcy llama.cpp w OpenCode.
 const LLAMA: &str = "koordo-llamacpp";
-/// Domyślny port llama-server i ten z przykładów llama.cpp.
-/// ponytail: dwa stałe porty; dodać pole z adresem w ustawieniach, gdy ktoś ma serwer gdzie indziej
-const LLAMA_URLS: [&str; 2] = ["http://127.0.0.1:8080", "http://127.0.0.1:8033"];
+/// Porty sprawdzane najpierw: domyślny llama-server (i Straty z terminala), ten z przykładów llama.cpp i aplikacji Strata.
+/// Gdy żaden nie odpowiada, `llama_server` szuka po wszystkich otwartych.
+const LLAMA_PORTS: [u16; 3] = [8080, 8033, 47831];
 /// Mniej nie pomieści instrukcji OpenCode i odpowiedzi.
 const LLAMA_MIN_CONTEXT: u32 = 16384;
 
@@ -1175,9 +1175,86 @@ fn llama_models(list: &str) -> Vec<Model> {
         .collect()
 }
 
+/// Porty TCP, na których coś słucha na tym komputerze: z `netstat` (Windows, macOS) albo `/proc/net/tcp` (Linux).
+/// Stan w `netstat` na Windows jest po polsku albo po hiszpańsku, więc nasłuch poznajemy po obcym adresie z portem 0.
+fn listening(table: &str) -> Vec<u16> {
+    let port = |line: &str| {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        let (host, port) = match cols[..] {
+            ["TCP", local, foreign, ..] if foreign.ends_with(":0") => local.rsplit_once(':')?,
+            [proto, _, _, local, _, "LISTEN", ..] if proto.starts_with("tcp") => local.rsplit_once('.')?,
+            [_, local, _, "0A", ..] => {
+                let (host, port) = local.split_once(':')?;
+                let port = u16::from_str_radix(port, 16).ok()?;
+                return (host == "00000000" || host.ends_with("7F")).then_some(port);
+            }
+            _ => return None,
+        };
+        (host == "*" || host == "0.0.0.0" || host.starts_with("127.")).then(|| port.parse().ok())?
+    };
+    // poniżej 1024 siedzą usługi systemu
+    let mut ports: Vec<u16> = table.lines().filter_map(port).filter(|p| *p >= 1024).collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+fn open_ports() -> Vec<u16> {
+    if cfg!(target_os = "linux") {
+        return listening(&std::fs::read_to_string("/proc/net/tcp").unwrap_or_default());
+    }
+    let args: &[&str] = if cfg!(windows) { &["-ano", "-p", "TCP"] } else { &["-anp", "tcp"] };
+    let output = crate::check::output(hidden("netstat").args(args), 5);
+    listening(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
+}
+
+/// Odpowiedź portu na pytanie o modele. Bez curl, bo pytamy kilkadziesiąt portów naraz, a obcy program może milczeć albo nadawać bez końca.
+fn probe(port: u16) -> String {
+    let wait = Duration::from_secs(1);
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), wait) else { return String::new() };
+    let _ = (stream.set_read_timeout(Some(wait)), stream.set_write_timeout(Some(wait)));
+    // jednym zapisem: w kawałkach serwer mógłby odpowiedzieć i zamknąć połączenie przed końcem pytania
+    if stream.write_all(format!("GET /v1/models HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).is_err() {
+        return String::new();
+    }
+    let (end, mut answer, mut part) = (Instant::now() + 2 * wait, Vec::new(), [0; 4096]);
+    while Instant::now() < end && answer.len() < 1 << 20 {
+        match stream.read(&mut part) {
+            Ok(n @ 1..) => answer.extend_from_slice(&part[..n]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// Porty z listą modeli. Koordo pyta przy każdym powrocie do okna, więc portów, które odpowiedziały czymś innym
+/// (np. podgląd strony), nie zaczepia drugi raz, dopóki się nie zamkną.
+fn model_ports(open: Vec<u16>) -> Vec<u16> {
+    static OTHERS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    let mut others = OTHERS.lock().unwrap_or_else(|e| e.into_inner());
+    others.retain(|p| open.contains(p));
+    let asked: Vec<_> = open.into_iter().filter(|p| !LLAMA_PORTS.contains(p) && !others.contains(p)).map(|p| (p, std::thread::spawn(move || probe(p)))).collect();
+    let mut found = Vec::new();
+    for (port, thread) in asked {
+        let answer = thread.join().unwrap_or_default();
+        if answer.contains("\"owned_by\"") {
+            found.push(port);
+        } else if !answer.is_empty() && !answer.contains("\"data\"") && !answer.contains("\"error\"") {
+            // „data” i „error” to serwer modeli, który jeszcze żadnego nie wczytał
+            others.push(port);
+        }
+    }
+    found
+}
+
 /// Pierwszy działający llama-server: adres i jego modele.
-fn llama_server() -> Option<(&'static str, Vec<Model>)> {
-    LLAMA_URLS.into_iter().map(|url| (url, llama_models(&get(&format!("{url}/v1/models"))))).find(|(_, models)| !models.is_empty())
+fn llama_server() -> Option<(String, Vec<Model>)> {
+    let ask = |port: u16| {
+        let url = format!("http://127.0.0.1:{port}");
+        let models = llama_models(&get(&format!("{url}/v1/models")));
+        (!models.is_empty()).then_some((url, models))
+    };
+    LLAMA_PORTS.into_iter().find_map(ask).or_else(|| model_ports(open_ports()).into_iter().find_map(ask))
 }
 
 /// Modele dla strażnika danych (private.rs): nazwy takie, jakie zna sam serwer.
@@ -1185,23 +1262,27 @@ pub(crate) fn first_ollama() -> Option<String> {
     ollama_installed().into_iter().next().and_then(|m| m.id.strip_prefix(OLLAMA).map(|id| id.trim_start_matches('/').to_string()))
 }
 
-pub(crate) fn first_llama() -> Option<(&'static str, String)> {
+pub(crate) fn first_llama() -> Option<(String, String)> {
     let (url, models) = llama_server()?;
     let id = models.into_iter().next()?.id;
     Some((url, id.strip_prefix(LLAMA)?.trim_start_matches('/').to_string()))
 }
 
-/// Okno, z jakim serwer załadował model (`-c`); gdy go nie podaje (tryb wielu modeli), zakładamy 32k.
-fn llama_context(props: &str) -> u32 {
-    let v: Value = serde_json::from_str(props).unwrap_or_default();
-    v["default_generation_settings"]["n_ctx"].as_u64().filter(|n| *n > 0).map_or(32768, |n| n as u32)
+/// Okno, z jakim serwer załadował model (`-c`). Aplikacja Strata nie ma `/props` i podaje je na liście modeli.
+/// Gdy nie ma go nigdzie (tryb wielu modeli), zakładamy 32k.
+fn llama_context(props: &str, list: &str, model: &str) -> u32 {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
+    let (props, list) = (parse(props), parse(list));
+    let id = model.strip_prefix(LLAMA).and_then(|m| m.strip_prefix('/')).unwrap_or(model);
+    let listed = list["data"].as_array().into_iter().flatten().find(|m| m["id"] == id).and_then(|m| m["context_length"].as_u64());
+    props["default_generation_settings"]["n_ctx"].as_u64().or(listed).filter(|n| *n > 0).map_or(32768, |n| n as u32)
 }
 
 /// Model z serwera na tym komputerze, którego OpenCode ani Qwen nie znają.
 struct Local {
     provider: &'static str,
     title: &'static str,
-    url: &'static str,
+    url: String,
     context: u32,
 }
 
@@ -2216,15 +2297,15 @@ pub fn start(
             agent.model = ollama_installed().into_iter().next().map(|m| m.id).ok_or_else(|| tr("Ollama is not running or has no model. Start it and download one, e.g. ollama pull qwen3-coder", "Ollama nie działa albo nie ma modelu. Uruchom ją i pobierz jakiś, np. ollama pull qwen3-coder", "Ollama no está en marcha o no tiene ningún modelo. Arráncala y descarga uno, p. ej. ollama pull qwen3-coder").to_string())?;
         }
         agent.model = ollama_widened(&agent.model)?;
-        local = Some(Local { provider: OLLAMA, title: "Ollama", url: OLLAMA_URL, context: OLLAMA_CONTEXT });
+        local = Some(Local { provider: OLLAMA, title: "Ollama", url: OLLAMA_URL.into(), context: OLLAMA_CONTEXT });
     }
     if agent.tool == Tool::LlamaCpp {
         agent.tool = engine;
-        let (url, models) = llama_server().ok_or_else(|| tr("llama-server is not running. Start it on port 8080 or 8033, e.g. llama-server -m model.gguf -c 32768", "llama-server nie działa. Uruchom go na porcie 8080 albo 8033, np. llama-server -m model.gguf -c 32768", "llama-server no está en marcha. Arráncalo en el puerto 8080 u 8033, p. ej. llama-server -m model.gguf -c 32768").to_string())?;
+        let (url, models) = llama_server().ok_or_else(|| tr("No running llama.cpp model was found on this computer. Start one, e.g. llama-server -m model.gguf -c 32768, or load a model in the Strata app", "Nie znaleziono na tym komputerze działającego modelu llama.cpp. Uruchom go, np. llama-server -m model.gguf -c 32768, albo wczytaj model w aplikacji Strata", "No se encontró en este ordenador ningún modelo de llama.cpp en marcha. Arranca uno, p. ej. llama-server -m model.gguf -c 32768, o carga un modelo en la aplicación Strata").to_string())?;
         if agent.model.is_empty() {
             agent.model = models.into_iter().next().map(|m| m.id).unwrap_or_default();
         }
-        let context = llama_context(&get(&format!("{url}/props")));
+        let context = llama_context(&get(&format!("{url}/props")), &get(&format!("{url}/v1/models")), &agent.model);
         if context < LLAMA_MIN_CONTEXT {
             return Err(format!("{} ({context}). {}", tr("The llama-server context window is too small", "Okno kontekstu llama-server jest za małe", "La ventana de contexto de llama-server es demasiado pequeña"), tr("Restart it with -c 32768", "Uruchom go z -c 32768", "Reinícialo con -c 32768")));
         }
@@ -2652,7 +2733,7 @@ mod tests {
         assert_eq!(agent(Tool::Ollama, None).engine(), Tool::OpenCode);
         assert_eq!(agent(Tool::LlamaCpp, Some(Tool::Qwen)).engine(), Tool::Qwen);
         assert_eq!(agent(Tool::Claude, Some(Tool::Qwen)).engine(), Tool::Claude, "wybór dotyczy tylko lokalnych modeli");
-        let local = Local { provider: LLAMA, title: "llama.cpp", url: LLAMA_URLS[0], context: 16384 };
+        let local = Local { provider: LLAMA, title: "llama.cpp", url: "http://127.0.0.1:8080".into(), context: 16384 };
         assert_eq!(local.bare("koordo-llamacpp/org/m.gguf"), "org/m.gguf");
         assert!(local.qwen_args().join(" ").contains("--openai-base-url http://127.0.0.1:8080/v1 --openai-api-key local"));
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(local.qwen_defaults().unwrap()).unwrap()).unwrap();
@@ -2862,10 +2943,42 @@ mod tests {
         let models = super::ollama_models(r#"{"models":[{"name":"koordo-qwen3:8b"},{"name":"qwen3:8b"}]}"#);
         assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("koordo-ollama/qwen3:8b", "qwen3:8b"));
         assert!(super::ollama_models("").is_empty());
-        let local = super::Local { provider: super::OLLAMA, title: "Ollama", url: super::OLLAMA_URL, context: super::OLLAMA_CONTEXT };
+        let local = super::Local { provider: super::OLLAMA, title: "Ollama", url: super::OLLAMA_URL.into(), context: super::OLLAMA_CONTEXT };
         let config = super::with_local(r#"{"mcp":{}}"#.into(), &models[0].id, &local);
         assert!(config.contains(r#""qwen3:8b""#) && config.contains("11434/v1") && config.contains(r#""mcp""#) && config.contains(r#""skill":"deny""#));
         assert_eq!(super::with_local("{}".into(), "opencode/x", &local), "{}");
+    }
+
+    #[test]
+    fn finds_listening_ports() {
+        let windows = "  Proto  Adres lokalny  Obcy adres  Stan  PID\n  TCP    0.0.0.0:445    0.0.0.0:0    NASŁUCHIWANIE    4\n  TCP    127.0.0.1:47831    0.0.0.0:0    NASŁUCHIWANIE    9\n  TCP    192.168.1.2:5000    0.0.0.0:0    NASŁUCHIWANIE    9\n  TCP    127.0.0.1:50001    127.0.0.1:47831    USTANOWIONO    9\n";
+        assert_eq!(super::listening(windows), [47831]);
+        let mac = "tcp4  0  0  127.0.0.1.9001  *.*  LISTEN\ntcp46  0  0  *.9002  *.*  LISTEN\ntcp4  0  0  127.0.0.1.50001  127.0.0.1.9001  ESTABLISHED\n";
+        assert_eq!(super::listening(mac), [9001, 9002]);
+        let linux = "  sl  local_address rem_address   st\n   0: 0100007F:1F90 00000000:0000 0A 0:0\n   1: 0100007F:C351 0100007F:1F90 01 0:0\n";
+        assert_eq!(super::listening(linux), [8080]);
+    }
+
+    /// Serwer na przypadkowym porcie: tak działa Strata z innym portem w ustawieniach.
+    #[test]
+    fn finds_a_model_on_any_port() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                let _ = stream.read(&mut [0; 1024]);
+                let body = r#"{"object":"list","data":[{"id":"a","owned_by":"strata"}]}"#;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(super::open_ports().contains(&port));
+        assert_eq!(super::model_ports(vec![port, silent.local_addr().unwrap().port()]), [port]);
+        // na komputerze z włączonym modelem wygrywa tamten, byle jakiś się znalazł
+        let begun = std::time::Instant::now();
+        assert!(super::llama_server().is_some());
+        println!("scan: {:?}", begun.elapsed());
     }
 
     #[test]
@@ -2876,8 +2989,10 @@ mod tests {
         assert_eq!((models[0].id.as_str(), models[0].label.as_str()), ("koordo-llamacpp/C:\\m\\qwen.gguf", "qwen"));
         assert_eq!(super::readable("local-server/Q-IQ4_XS-00001-of-00002.gguf"), "local-server/Q IQ4_XS");
         assert_eq!(super::readable("opencode-go/deepseek-v4"), "opencode-go/deepseek-v4");
-        assert_eq!(super::llama_context(r#"{"default_generation_settings":{"n_ctx":8192}}"#), 8192);
-        assert_eq!(super::llama_context(""), 32768);
+        assert_eq!(super::llama_context(r#"{"default_generation_settings":{"n_ctx":8192}}"#, "", "x"), 8192);
+        assert_eq!(super::llama_context("", "", "x"), 32768);
+        let strata = r#"{"data":[{"id":"a","owned_by":"strata","context_length":65536},{"id":"b","owned_by":"strata","context_length":8192}]}"#;
+        assert_eq!(super::llama_context("<!doctype html>", strata, "koordo-llamacpp/b"), 8192);
     }
 
     #[test]
@@ -3346,7 +3461,7 @@ mod tests {
         local_model_reads_and_writes(Tool::Ollama, None);
     }
 
-    /// To samo przez llama-server na porcie 8080 albo 8033: `cargo test -- --ignored llamacpp`
+    /// To samo przez działający llama-server albo Stratę: `cargo test -- --ignored llamacpp`
     #[test]
     #[ignore]
     fn live_llamacpp_reads_and_writes() {
