@@ -68,7 +68,7 @@ export function EditorRow({ editor, enabled, open }: { editor: Editor; enabled: 
   return <button className="mcp editor-row" onClick={open} title={error || label}>
     <span className="service"><Mark service={editor} /><i className="editor-dot" data-state={status} /></span>
     <span className="who"><b>{editorTitle[editor]}</b><small>{label}</small></span>
-    <span aria-hidden="true">›</span>
+    <span className="act launch" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4.5 3l9 5-9 5z" /></svg></span>
   </button>;
 }
 
