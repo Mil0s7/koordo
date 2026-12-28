@@ -4,13 +4,14 @@ import { GitHub } from './GitHub.tsx';
 import { Netlify } from './Netlify.tsx';
 import { OAuthCard } from './OAuthCard.tsx';
 import { Railway } from './Railway.tsx';
+import { Roblox } from './Roblox.tsx';
 import { Sentry } from './Sentry.tsx';
 import type { Project } from './state.ts';
 import { Supabase } from './Supabase.tsx';
 import { Update } from './Update.tsx';
 import { Vercel } from './Vercel.tsx';
 
-export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github'] as const;
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github', 'roblox'] as const;
 export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
@@ -26,6 +27,7 @@ export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; 
     case 'supabase': return <Supabase folder={folder} close={close} />;
     case 'gitlab': return <GitHub site="gitlab" folder={folder} commits={project.commits} busy={busy} close={close} />;
     case 'github': return <GitHub site="github" folder={folder} commits={project.commits} auto={project.auto} busy={busy} close={close} />;
+    case 'roblox': return <Roblox close={close} />;
     default: return <OAuthCard service={kind} folder={folder} mcpEnabled={!mcp.includes(`!${kind}`)} close={close} />;
   }
 }

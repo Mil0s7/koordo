@@ -662,10 +662,10 @@ function Skills({ folder }: { folder: string }) {
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w tym samym oknie
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', roblox: 'roblox' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
-const GUIDE: Partial<Record<s.Service, string>> = { roblox: 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio', figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
+const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
 
 // nowy projekt: najpierw to, co zmienia sam kod; hosting i błędy przydają się dopiero, gdy jest co wdrożyć
 const START: s.Service[] = ['github', 'supabase', 'neon', 'stripe', 'resend', 'magic'];
@@ -723,8 +723,8 @@ function McpPage({ config, change, project, start }: McpProps & { project?: s.Pr
   );
   // wszystkie usługi, które Koordo umie podłączyć; te bez serwera czekają na podłączenie w swojej karcie. Blender ma tu tylko logo, dla serwera, który ktoś dodał sam
   const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => k !== 'blender' && servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
-  // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania
-  const found = servers?.filter((m) => m.found && !CARD[s.serviceOf(m)!]) ?? [];
+  // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Roblox Studio loguje się samo, więc działa też z cudzych
+  const found = servers?.filter((m) => m.found && (s.serviceOf(m) === 'roblox' || !CARD[s.serviceOf(m)!])) ?? [];
   const hint = (k: s.Service) => {
     if (k === 'roblox') return t('needs Studio', 'wymaga Studio', 'requiere Studio');
     if (k === 'figma') return t('needs the Figma app', 'wymaga aplikacji Figma', 'requiere la app de Figma');
@@ -802,7 +802,7 @@ function mcpRow({ config, change }: McpProps, tile = false) {
     const service = s.serviceOf(m);
     if (tile) return (
       <label key={m.name} title={`MCP: ${m.target}`}>
-        <Tile service={service} browser={s.isBrowser(m)} title={s.serverTitle(m)} hint={m.found ?? s.categoryOf(m)}>
+        <Tile service={service} browser={s.isBrowser(m)} title={s.serverTitle(m)} hint={m.found ?? (service === 'roblox' ? t('also turn it on in Studio', 'włącz go też w Studio', 'actívalo también en Studio') : s.categoryOf(m))}>
           <input type="checkbox" role="switch" checked={isOn(m)} onChange={() => flip(m)} />
         </Tile>
       </label>

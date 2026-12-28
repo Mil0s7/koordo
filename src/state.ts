@@ -109,7 +109,7 @@ export type Account = { loggedIn: boolean; missing?: boolean; models: Model[] };
 export type Accounts = Partial<Record<Tool, Account>>;
 
 /** Programy, których szuka Koordo. Ollama i llama.cpp działają przez OpenCode. */
-export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | Exclude<Tool, 'ollama' | 'llamacpp'>;
+export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | 'roblox' | Exclude<Tool, 'ollama' | 'llamacpp'>;
 /** Których brakujących programów potrzebuje ten zespół; git przydaje się każdemu, a GitHub CLI każdemu poza projektami z GitLaba. */
 export function needed(missing: Program[], tools: Tool[], gitlab = false): Program[] {
   const used = tools.map((tool) => (tool === 'ollama' || tool === 'llamacpp' ? 'opencode' : tool));

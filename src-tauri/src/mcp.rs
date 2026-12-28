@@ -210,6 +210,34 @@ fn roblox() -> Option<Server> {
     Some(Server { name: "roblox".into(), url: None, command, headers: Map::new(), env: own_env(), auto: false })
 }
 
+/// Program Roblox Studio na tym komputerze. Na Windowsie każda wersja ma własny folder, więc bierzemy najnowszy.
+fn studio() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return Some(PathBuf::from("/Applications/RobloxStudio.app")).filter(|app| app.is_dir());
+    }
+    ["LOCALAPPDATA", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os).find_map(|dir| newest_studio(&PathBuf::from(dir).join("Roblox").join("Versions")))
+}
+
+fn newest_studio(versions: &Path) -> Option<PathBuf> {
+    let exes = std::fs::read_dir(versions).ok()?.flatten().map(|dir| dir.path().join("RobloxStudioBeta.exe"));
+    exes.filter_map(|exe| Some((exe.metadata().ok()?.modified().ok()?, exe))).max().map(|(_, exe)| exe)
+}
+
+/// `ready`: jest plik, którym agent uruchamia serwer. Nie mówi, czy serwer jest włączony w Studio, bo tego Studio nie zdradza.
+pub fn roblox_status() -> Value {
+    let ready = roblox().is_some_and(|s| Path::new(&s.command[s.command.len() - 1]).is_file());
+    json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": ready })
+}
+
+pub fn roblox_open() -> Result<(), String> {
+    let app = studio().ok_or_else(|| crate::engine::tr("Roblox Studio is not on this computer.", "Na tym komputerze nie ma Roblox Studio.", "Roblox Studio no está en este equipo."))?;
+    let mut command = if cfg!(target_os = "macos") { std::process::Command::new("open") } else { std::process::Command::new(&app) };
+    if cfg!(target_os = "macos") {
+        command.arg(&app);
+    }
+    command.spawn().map(drop).map_err(|e| e.to_string())
+}
+
 pub const FIREBASE: &str = "firebase";
 /// Serwer daje też wdrażanie, kasowanie baz i kopii, wysyłkę powiadomień, zmianę konta i listę wszystkich projektów.
 /// `--tools` wyłącza wszystko, czego tu nie ma, więc agent czyta i zmienia same dane, a resztę robi użytkownik.
@@ -624,6 +652,22 @@ mod integrations {
         assert_eq!(enabled(&all, &["roblox".into()]), ["roblox"]);
         read_only(&mut all);
         assert!(all.is_empty());
+    }
+
+    #[test]
+    fn finds_the_newest_roblox_studio() {
+        let dir = std::env::temp_dir().join(format!("koordo-studio-{}", std::process::id()));
+        // folder gracza nie ma Studio
+        std::fs::create_dir_all(dir.join("version-player")).unwrap();
+        assert_eq!(newest_studio(&dir), None);
+        for (name, age) in [("version-b", 60), ("version-a", 0)] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            let exe = std::fs::File::create(dir.join(name).join("RobloxStudioBeta.exe")).unwrap();
+            exe.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+        }
+        let found = newest_studio(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, Some(dir.join("version-a").join("RobloxStudioBeta.exe")));
     }
 
     #[test]

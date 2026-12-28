@@ -87,6 +87,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "node" => "OpenJS.NodeJS.LTS",
                 "python" => "Python.Python.3.14",
                 "rust" => "Rustlang.Rustup",
+                "roblox" => "Roblox.RobloxStudio",
                 _ => return None,
             };
             // --no-upgrade: kliknięcie niczego nie aktualizuje, gdy program już jest, tylko nie było go na PATH
@@ -98,6 +99,9 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             Some(args)
         }
         "macos" => {
+            if program == "roblox" {
+                return tool.map(|brew| words(&[&brew.to_string_lossy(), "install", "--cask", "robloxstudio"]));
+            }
             if !matches!(program, "git" | "gh" | "glab" | "node" | "python" | "rust") {
                 return None;
             }
@@ -346,6 +350,10 @@ mod tests {
         assert_eq!(command("glab", "linux", None, Some("apt-get")).unwrap()[3], "glab");
         assert!(command("node", "linux", None, None).is_some() && command("gh", "windows", None, None).is_none());
         assert_eq!(command("node", "linux", None, Some("apt-get")).unwrap()[3], "apt-get update && apt-get install -y nodejs npm");
+        // Roblox Studio jest tylko na Windowsa i macOS
+        assert!(command("roblox", "windows", Some(Path::new("winget.exe")), None).unwrap().contains(&"Roblox.RobloxStudio".to_string()));
+        assert_eq!(command("roblox", "macos", Some(brew), None).unwrap()[1..], ["install", "--cask", "robloxstudio"]);
+        assert!(command("roblox", "macos", None, None).is_none() && command("roblox", "linux", None, Some("apt-get")).is_none());
         // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie własną paczką
         assert!(command("agy", "windows", None, None).unwrap()[5].contains("antigravity.google/cli/install.ps1"));
         assert!(command("claude", "macos", None, None).unwrap()[2].contains("https://claude.ai/install.sh"));
