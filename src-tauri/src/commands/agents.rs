@@ -124,6 +124,11 @@ pub(crate) fn roblox_status() -> Value {
     mcp::roblox_status()
 }
 
+#[tauri::command(async)]
+pub(crate) fn roblox_check() -> Result<usize, String> {
+    mcp::roblox_check()
+}
+
 #[tauri::command]
 pub(crate) fn roblox_open() -> Result<(), String> {
     mcp::roblox_open(None)

@@ -488,17 +488,30 @@ fn no_blender() -> String {
     crate::engine::tr("Blender 5.1 or newer is not on this computer.", "Na tym komputerze nie ma Blendera 5.1 ani nowszego.", "Blender 5.1 o posterior no está en este equipo.").into()
 }
 
+fn studio_mcp(local: &Path, editor: Option<PathBuf>) -> Option<PathBuf> {
+    let flat = local.join("Roblox Studio/StudioMCP.exe");
+    if flat.is_file() { return Some(flat); }
+    editor.map(|exe| exe.with_file_name("StudioMCP.exe")).filter(|exe| exe.is_file())
+}
+
 /// Studio jest tylko na Windowsa i macOS.
 fn roblox() -> Option<Server> {
+    let mut env = own_env();
     let command = if cfg!(windows) {
-        let bat = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Roblox").join("mcp.bat");
-        vec!["cmd".into(), "/c".into(), bat.to_string_lossy().into_owned()]
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+        env.insert("LOCALAPPDATA".into(), json!(local));
+        if let Some(exe) = studio_mcp(&local, studio()) {
+            vec![exe.to_string_lossy().into_owned()]
+        } else {
+            let bat = local.join("Roblox").join("mcp.bat");
+            vec!["cmd".into(), "/d".into(), "/c".into(), bat.to_string_lossy().into_owned()]
+        }
     } else if cfg!(target_os = "macos") {
         vec!["/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP".into()]
     } else {
         return None;
     };
-    Some(Server { name: "roblox".into(), url: None, command, headers: Map::new(), env: own_env(), auto: false })
+    Some(Server { name: "roblox".into(), url: None, command, headers: Map::new(), env, auto: false })
 }
 
 /// Program Roblox Studio na tym komputerze. Na Windowsie każda wersja ma własny folder, więc bierzemy najnowszy.
@@ -506,7 +519,11 @@ pub fn studio() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(PathBuf::from("/Applications/RobloxStudio.app")).filter(|app| app.is_dir());
     }
-    ["LOCALAPPDATA", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os).find_map(|dir| newest_studio(&PathBuf::from(dir).join("Roblox").join("Versions")))
+    ["LOCALAPPDATA", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os).find_map(|dir| {
+        let root = PathBuf::from(dir);
+        let flat = root.join("Roblox Studio/RobloxStudioBeta.exe");
+        if flat.is_file() { Some(flat) } else { newest_studio(&root.join("Roblox/Versions")) }
+    })
 }
 
 fn newest_studio(versions: &Path) -> Option<PathBuf> {
@@ -514,7 +531,61 @@ fn newest_studio(versions: &Path) -> Option<PathBuf> {
     exes.filter_map(|exe| Some((exe.metadata().ok()?.modified().ok()?, exe))).max().map(|(_, exe)| exe)
 }
 
-/// `ready`: jest plik, którym agent uruchamia serwer. Nie mówi, czy serwer jest włączony w Studio, bo tego Studio nie zdradza.
+fn studio_sessions(result: &Value) -> Result<usize, String> {
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    if result["isError"] == true {
+        return Err(format!("list_roblox_studios: {}", text.chars().take(300).collect::<String>()));
+    }
+    let parsed = serde_json::from_str::<Value>(text).unwrap_or_default();
+    [&result["structuredContent"], &parsed].into_iter()
+        .find_map(|data| data["studios"].as_array().or_else(|| data.as_array()))
+        .map(Vec::len).ok_or_else(|| crate::engine::tr("Unknown Studio response", "Nieznany format odpowiedzi Studio", "Respuesta de Studio desconocida").into())
+}
+
+fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead) -> Result<usize, String> {
+    use crate::engine::tr;
+    let mut lines = output.lines();
+    let mut rpc = |id: u32, method: &str, params: Value| -> Result<Value, String> {
+        let mut msg = json!({"jsonrpc":"2.0","method":method,"params":params});
+        if id != 0 { msg["id"] = id.into(); }
+        writeln!(input, "{msg}").map_err(|e| format!("{method}: {e}"))?;
+        if id == 0 { return Ok(Value::Null); }
+        for line in lines.by_ref() {
+            let line = line.map_err(|e| format!("{method}: {e}"))?;
+            let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
+            if reply["id"] != id { continue; }
+            if let Some(error) = reply["error"]["message"].as_str() {
+                return Err(format!("{method}: {}", error.chars().take(300).collect::<String>()));
+            }
+            return Ok(reply["result"].clone());
+        }
+        Err(format!("{method}: {}", tr("Server stopped", "Serwer zakończył pracę", "El servidor se detuvo")))
+    };
+    rpc(1, "initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Koordo","version":env!("CARGO_PKG_VERSION")}}))?;
+    rpc(0, "notifications/initialized", json!({}))?;
+    let list = rpc(2, "tools/list", json!({}))?;
+    if !list["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "list_roblox_studios")) {
+        return Err(tr("MCP does not expose list_roblox_studios", "Serwer MCP nie udostępnia list_roblox_studios", "MCP no ofrece list_roblox_studios").into());
+    }
+    studio_sessions(&rpc(3, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?)
+}
+
+pub fn roblox_check() -> Result<usize, String> {
+    use std::process::Stdio;
+    let server = roblox().ok_or("StudioMCP")?;
+    let mut child = crate::engine::hidden(&server.command[0]).args(&server.command[1..])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("StudioMCP: {e}"))?;
+    let input = child.stdin.take().unwrap();
+    let output = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = tx.send(probe_studio(input, output)); });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30));
+    crate::engine::kill_tree(&mut child);
+    let _ = child.wait();
+    result.map_err(|_| crate::engine::tr("No MCP reply after 30 s", "Brak odpowiedzi MCP po 30 s", "MCP no respondió en 30 s"))?
+}
+
+/// Gotowość plików sprawdzamy cyklicznie, połączenie wyłącznie na żądanie.
 pub fn roblox_status() -> Value {
     let ready = roblox().is_some_and(|s| Path::new(&s.command[s.command.len() - 1]).is_file());
     json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": ready })
@@ -803,6 +874,9 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
             }
         }
         set("default_tools_approval_mode", "\"approve\"".into());
+        if s.name == "roblox" {
+            set("startup_timeout_sec", "30".into());
+        }
         // mały model na procesorze potrafi myśleć kilka minut
         if s.name == crate::private::SERVER {
             set("tool_timeout_sec", "600".into());
@@ -981,6 +1055,35 @@ mod integrations {
         let all = vec![npx("sentry", &["sentry", "mcp"])];
         assert_eq!(enabled(&all, &[]), ["sentry"]);
         assert!(!enabled(&all, &["!sentry".to_string()]).contains(&"sentry".to_string()));
+    }
+
+    #[test]
+    fn roblox_probe_distinguishes_a_missing_tool_from_an_empty_session_list() {
+        let run = |tools: Value, result: Value| {
+            let replies = format!("{{\"id\":1,\"result\":{{}}}}\n{{\"id\":2,\"result\":{{\"tools\":{tools}}}}}\n{{\"id\":3,\"result\":{result}}}\n");
+            let mut input = Vec::new();
+            let outcome = probe_studio(&mut input, replies.as_bytes());
+            assert_eq!(String::from_utf8(input).unwrap().contains("tools/call"), tools != json!([]));
+            outcome
+        };
+        let tools = json!([{"name":"list_roblox_studios"}]);
+        assert!(run(json!([]), Value::Null).unwrap_err().contains("list_roblox_studios"));
+        assert_eq!(run(tools.clone(), json!({"content":[{"text":"{\"studios\":[]}"}]})), Ok(0));
+        assert_eq!(run(tools.clone(), json!({"structuredContent":{"studios":[{}]}})), Ok(1));
+        assert!(run(tools, json!({"isError":true,"content":[{"text":"offline"}]})).unwrap_err().contains("offline"));
+    }
+
+    #[test]
+    fn roblox_finds_native_server_in_both_windows_layouts() {
+        let root = std::env::temp_dir().join(format!("koordo-mcp-test-{}", std::process::id()));
+        let editor = root.join("version-1/RobloxStudioBeta.exe");
+        let flat = root.join("Roblox Studio/StudioMCP.exe");
+        for path in [editor.with_file_name("StudioMCP.exe"), flat] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path).unwrap();
+            assert_eq!(studio_mcp(&root, Some(editor.clone())), Some(path));
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
