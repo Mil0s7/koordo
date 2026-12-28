@@ -415,6 +415,7 @@ export function parentOf(folder: string): string {
 const CHAT_FOLDER = /^(.+)[\\/]\.koordo[\\/]chats[\\/](\d+)$/;
 /** Folder projektu, do którego należy rozmowa; dla samego projektu on sam. */
 export const mainOf = (folder: string) => CHAT_FOLDER.exec(folder)?.[1] ?? folder;
+export const isMain = (folder: string) => mainOf(folder) === folder;
 /** Numer kopii plików rozmowy, tylko do kolejności; główna ma 1. */
 const chatNumber = (folder: string) => Number(CHAT_FOLDER.exec(folder)?.[2] ?? 1);
 export const folderName = (folder: string): string => {
@@ -947,7 +948,7 @@ const SHOWN = /\b(logo|loga|logos|logotyp\w*|logotip\w*|ikon\w*|icons?|iconos?|b
 const ACCOUNT = /\b(zalog|podlacz|podepn|polacz|zintegruj|logowa|login|log ?in|sign ?in|connect|conect|integrate|wdroz|wypch|wypush|push|deploy|despleg|despliega|opublikuj|publish|publica|hostuj)/;
 const isTarget = (m: string, service: string) => [...m.matchAll(/\b(?:na|to|on|en|a) ([a-z]+)/g)].some(([, word]) => isName(word, service));
 
-// odpowiedź na pytanie agenta niesie całe pytanie (answerIn w App.tsx), a to są jego słowa, nie Twoje
+// odpowiedź na pytanie agenta niesie całe pytanie (answerIn w send.ts), a to są jego słowa, nie Twoje
 const DECISION = /\b(?:decision on|decyzja w sprawie|decision sobre) [“„]([^]*)”: ([^]*)$/;
 const REFUSAL = /^(nie|no|not|don't|dont)\b/;
 
@@ -985,7 +986,7 @@ export const wantsSupabase = (text: string) => wants('supabase', text);
 /** Prośba o podłączenie Resend. Otwiera tylko kartę; logujesz się Ty. */
 export const wantsResend = (text: string) => wants('resend', text);
 
-/** Prośba o wysyłanie maili logowania. O tym, czy projekt ma Supabase, decyduje dopiero program (App.tsx). */
+/** Prośba o wysyłanie maili logowania. O tym, czy projekt ma Supabase, decyduje dopiero program (send.ts). */
 export const wantsMail = (text: string) => {
   const m = plain(text);
   const sends = /\b(wysyl|docho|przycho|wlacz|ustaw|skonfig|dodaj|podlacz|napraw|send|arriv|receiv|turn on|enable|set ?up|configur|fix|add|envi|lleg|activ|arregl)/.test(m);
@@ -1910,7 +1911,7 @@ export function checked(project: Project, run: number, result: Verified, now: nu
 
 export type ReviewChoice = 'light' | 'deep' | 'skip';
 
-/** Lekka recenzja to ten sam recenzent na niskim wysiłku (App.tsx), który czyta tylko różnicę. */
+/** Lekka recenzja to ten sam recenzent na niskim wysiłku (useWork.ts), który czyta tylko różnicę. */
 const sized = (base: Order, light: boolean): Order => {
   const order = { ...base, text: base.text + instructions(light) };
   return light
