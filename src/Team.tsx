@@ -757,6 +757,9 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
       {servers === null && <p className="error">{t('Could not load MCP servers.', 'Nie udało się wczytać serwerów MCP.', 'No se pudieron cargar los servidores MCP.')}</p>}
       {servers?.length === 0 && <p>{t('No MCP servers', 'Brak serwerów MCP', 'Sin servidores MCP')}</p>}
       {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !waiting.includes(m)))}
+      {project && !start && servers?.some(m => !m.found && m.name === 'roblox') && (
+        <button className="link" onClick={() => openCard('roblox')}>{t('Roblox Studio connection test', 'Sprawdź połączenie z Roblox Studio', 'Comprobar conexión con Roblox Studio')}</button>
+      )}
       {servers?.some(m => !m.found && m.cloud_project) && (
         <button className="link" onClick={() => openCard('gcloud')}>{t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')}</button>
       )}

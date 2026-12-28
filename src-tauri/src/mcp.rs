@@ -762,10 +762,14 @@ pub fn claude_args(on: &[Server]) -> Vec<String> {
     let list: Map<String, Value> = on
         .iter()
         .map(|s| {
-            let v = match &s.url {
+            let mut v = match &s.url {
                 Some(url) => json!({ "type": "http", "url": url, "headers": s.headers }),
                 None => json!({ "command": s.command[0], "args": s.command[1..], "env": s.env }),
             };
+            // Claude działa z ograniczoną listą narzędzi bez ToolSearch.
+            if s.name == "roblox" {
+                v["alwaysLoad"] = true.into();
+            }
             (s.name.clone(), v)
         })
         .collect();
@@ -1084,6 +1088,20 @@ mod integrations {
             assert_eq!(studio_mcp(&root, Some(editor.clone())), Some(path));
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn claude_loads_studio_tools_without_tool_search() {
+        let Some(server) = roblox() else { return };
+        let mut all = vec![server, blender()];
+        for preview in [false, true] {
+            if preview { read_only(&mut all, &["roblox".into()]); }
+            let args = claude_args(&all);
+            let index = args.iter().position(|a| a == "--mcp-config").unwrap();
+            let config: Value = serde_json::from_str(&args[index + 1]).unwrap();
+            assert_eq!(config["mcpServers"]["roblox"]["alwaysLoad"], true);
+            assert!(config["mcpServers"]["blender"].get("alwaysLoad").is_none());
+        }
     }
 
     #[test]
