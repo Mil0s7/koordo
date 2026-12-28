@@ -12,6 +12,7 @@ import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
 import { clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree } from './state.ts';
 import { web } from './web.ts';
+import { Diagram } from './Diagram.tsx';
 import { Install } from './Install.tsx';
 import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
 import { SignIn } from './SignIn.tsx';
@@ -229,7 +230,11 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
               </a>
             ),
             img: ({ alt }) => <span>{alt}</span>,
-            pre: ({ node: _, children }) => <CodeBlock>{children}</CodeBlock>,
+            pre: ({ node: _, children }) => {
+              const code = <CodeBlock>{children}</CodeBlock>;
+              const { className, children: source } = (children as React.ReactElement<{ className?: string; children?: React.ReactNode }>).props;
+              return className === 'language-mermaid' ? <Diagram source={String(source)}>{code}</Diagram> : code;
+            },
             // tabela w takiej samej karcie jak kroki, ale bez zwijania, bo to część odpowiedzi
             table: ({ children }) => (
               <div className="card sheet">

@@ -8,6 +8,8 @@ export const theme = (): Theme => THEMES.find((id) => id === localStorage.getIte
 
 export function applyTheme() {
   document.documentElement.dataset.theme = theme();
+  // diagramy w czacie rysują się w kolorach motywu
+  window.dispatchEvent(new Event('theme'));
   if (!web) invoke('set_theme', { theme: theme() }).catch(console.error);
 }
 
