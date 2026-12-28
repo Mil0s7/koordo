@@ -5,6 +5,7 @@ import { t } from './i18n.ts';
 import * as s from './state.ts';
 import type { SetCard, SetState, Update } from './useWork.ts';
 import { web } from './web.ts';
+import { setEditor, type Editor } from './editors.ts';
 
 /** Zdarzenia z kart w czacie, które zmieniają stan; z przeglądarki idą do komputera. */
 export function useAppEvents({ setState, update, setAccounts, setSettings, card, loginDone, latest }: {
@@ -218,14 +219,14 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       });
     };
     window.addEventListener('gcloud-access', googleAccess);
-    const blenderLinked = (event: Event) => {
-      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+    const editorAccess = (event: Event) => {
+      const { folder, editor, enabled } = (event as CustomEvent<{ folder: string; editor: Editor; enabled: boolean }>).detail;
       update(folder, (p) => ({
         ...p,
-        config: { ...p.config, mcp: [...p.config.mcp.filter((name) => name !== '!blender' && name !== 'blender'), 'blender'] },
+        config: { ...p.config, mcp: setEditor(p.config.mcp, editor, enabled) },
       }));
     };
-    window.addEventListener('blender-linked', blenderLinked);
+    window.addEventListener('editor-access', editorAccess);
     const signedIn = (event: Event) => {
       const { folder, service, title } = (event as CustomEvent<{ folder: string; service: string; title: string }>).detail;
       update(folder, (p) => ({
@@ -252,7 +253,7 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       window.removeEventListener('actions-done', actions);
       window.removeEventListener('oauth-linked', signedIn);
       window.removeEventListener('gcloud-access', googleAccess);
-      window.removeEventListener('blender-linked', blenderLinked);
+      window.removeEventListener('editor-access', editorAccess);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('pushed', keys);

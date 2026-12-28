@@ -30,7 +30,7 @@ export type Config = { folder: string; roles: Role[]; agents: Agent[]; mcp: stri
   closed?: string[] };
 
 /** `builtin`: włączony, dopóki w `config.mcp` nie ma „!nazwa”. */
-export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean; cloud_project?: string;
+export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean; editor?: boolean; cloud_project?: string;
   /** z ustawień innego programu na tym komputerze (jego nazwa); wyłączony, dopóki go nie włączysz */
   found?: string };
 export type Skill = { name: string; description: string; project: boolean };

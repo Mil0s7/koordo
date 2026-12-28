@@ -2,6 +2,7 @@
 // Nie ma tu logowania w Koordo: użytkownik loguje się w samym Studio, a włączyć serwer też może tylko tam.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
+import { EditorConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
@@ -13,23 +14,9 @@ const GUIDE = 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-i
 
 type Status = { supported: boolean; installed: boolean; ready: boolean };
 
-export function Roblox({ close }: { close: () => void }) {
+export function Roblox({ folder, enabled, close }: { folder: string; enabled: boolean; close: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState('');
-  const [checking, setChecking] = useState(false);
-  const [sessions, setSessions] = useState<number>();
-  const check = async () => {
-    setChecking(true);
-    setSessions(undefined);
-    setError('');
-    try {
-      setSessions(await invoke<number>('roblox_check'));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setChecking(false);
-    }
-  };
   const read = () => void invoke<Status>('roblox_status').then(setStatus, (e) => setError(String(e)));
   useEffect(() => {
     read();
@@ -68,23 +55,18 @@ export function Roblox({ close }: { close: () => void }) {
                   </button>
                 )}
               </SupabaseStep>
-              <SupabaseStep pending={!sessions || !status.ready} icon={icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')}
+              <SupabaseStep pending={!status.ready} icon={icons.bolt} title={t('MCP server in Studio', 'Serwer MCP w Studio', 'Servidor MCP en Studio')}
                 detail={<>
                   {status.ready
                     ? t('Turn on the MCP server in Studio:', 'Włącz serwer MCP w Studio:', 'Activa el servidor MCP en Studio:')
                     : t('Waiting for the Studio files… Then turn on the MCP server:', 'Czekam na pliki Studio… Potem włącz serwer MCP:', 'Esperando los archivos de Studio… Después activa el servidor MCP:')}
                   <br />Assistant → … → Manage MCP Servers → Enable Studio as MCP server
-                  {status.ready && sessions !== undefined && <div role="status">{sessions === 0
-                    ? t('MCP responded, but no Studio session is connected.', 'MCP odpowiada, ale nie ma połączonej sesji Studio.', 'MCP responde, pero no hay sesiones de Studio conectadas.')
-                    : t(`Connected Studio sessions: ${sessions}`, `Połączone sesje Studio: ${sessions}`, `Sesiones de Studio conectadas: ${sessions}`)}</div>}
                 </>}>
-                {status.ready && <button className="action" disabled={checking} onClick={check}>
-                  {checking ? t('Checking…', 'Sprawdzam…', 'Comprobando…') : t('Check connection', 'Sprawdź połączenie', 'Comprobar conexión')}
-                </button>}
                 <button className="action quiet" onClick={() => run('open_url', { url: GUIDE })}>
                   {t('Instructions', 'Instrukcja', 'Instrucciones')}
                 </button>
               </SupabaseStep>
+              <EditorConnection folder={folder} editor="roblox" enabled={enabled} ready={status.ready} />
               <p className="gcloud-warning">{t('Once it is on, agents can change any game you can open in Studio.', 'Gdy go włączysz, agenci mogą zmieniać każdą grę, którą możesz otworzyć w Studio.', 'Al activarlo, los agentes pueden cambiar cualquier juego que puedas abrir en Studio.')}</p>
             </>
           )}

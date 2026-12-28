@@ -19,6 +19,7 @@ pub struct Server {
 /// Pozycja na liście w oknie: widać, co zostanie uruchomione lub dokąd pójdą zapytania.
 #[derive(Serialize)]
 pub struct Entry {
+    pub editor: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     cloud_project: Option<String>,
     name: String,
@@ -33,10 +34,18 @@ pub struct Entry {
 }
 
 impl Server {
+    pub fn editor(&self) -> bool {
+        match self.name.as_str() {
+            "roblox" => roblox().as_ref() == Some(self),
+            BLENDER => *self == blender(),
+            _ => false,
+        }
+    }
+
     pub fn entry(&self) -> Entry {
         let cloud_project = self.env.get("CLOUDSDK_CORE_PROJECT").and_then(Value::as_str)
             .filter(|id| self.name == "gcloud" && *self == gcloud(id)).map(String::from);
-        Entry { cloud_project, name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
+        Entry { editor: self.editor(), cloud_project, name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
     }
 
     fn from_value(name: &str, v: &Value) -> Option<Self> {
@@ -281,7 +290,7 @@ fn newest_blender(versions: &Path) -> Option<PathBuf> {
 
 /// `ready`: karta zainstalowała dodatek i serwer. `connected`: Blender jest otwarty i dodatek czeka na agentów.
 pub fn blender_status() -> Value {
-    json!({ "installed": blender_app().is_some(), "ready": blender_ready(), "connected": blender_online().unwrap_or(false) })
+    json!({ "installed": blender_app().is_some(), "ready": blender_ready() })
 }
 
 /// Dodatek do Blendera, a po nim serwer: jego plik znaczy, że gotowe jest jedno i drugie.
@@ -320,30 +329,31 @@ fn blender_has(list: &str) -> (bool, bool) {
 }
 
 // Blender Lab rozdziela komunikaty bajtem NUL. Sam otwarty port nie potwierdza działania dodatku.
-fn blender_probe(mut socket: std::net::TcpStream) -> std::io::Result<bool> {
+fn blender_probe(mut socket: std::net::TcpStream) -> std::io::Result<Option<String>> {
     use std::io::{BufRead, BufReader, Read, Write};
     let timeout = Some(std::time::Duration::from_secs(2));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
-    let request = json!({"type":"execute","code":"import bpy\nresult = {'blender': bpy.app.version_string}","strict_json":true});
+    let request = json!({"type":"execute","code":"import bpy, os\nresult = {'blender': bpy.app.version_string, 'file': os.path.basename(bpy.data.filepath) or bpy.context.scene.name}","strict_json":true});
     write!(socket, "{request}\0")?;
     let mut reply = Vec::new();
     BufReader::new(socket.take(8192)).read_until(0, &mut reply)?;
     if reply.pop() != Some(0) {
-        return Ok(false);
+        return Ok(None);
     }
     let response: Value = serde_json::from_slice(&reply).unwrap_or_default();
-    Ok(response["status"] == "ok" && response["result"]["blender"].is_string())
+    let valid = response["status"] == "ok" && response["result"]["blender"].is_string();
+    Ok(valid.then(|| response["result"]["file"].as_str().unwrap_or("Blender").to_owned()))
 }
 
-fn blender_online() -> Result<bool, String> {
+fn blender_scene() -> Result<Option<String>, String> {
     use std::net::TcpStream;
     match TcpStream::connect_timeout(&([127, 0, 0, 1], 9876).into(), std::time::Duration::from_millis(250)) {
         Ok(socket) => match blender_probe(socket) {
-            Ok(true) => Ok(true),
+            Ok(Some(scene)) => Ok(Some(scene)),
             _ => Err("Blender MCP did not respond correctly on port 9876. Check the add-on in Preferences.".into()),
         },
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut) => Ok(false),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -354,7 +364,7 @@ pub fn blender_open() -> Result<(), String> {
     use std::time::{Duration, Instant};
     let lock = std::fs::File::create(blender_home().join("startup.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
-    if blender_online()? {
+    if blender_scene()?.is_some() {
         return Ok(());
     }
     let app = blender_app().ok_or_else(no_blender)?;
@@ -366,7 +376,7 @@ pub fn blender_open() -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(300));
-        if blender_online()? {
+        if blender_scene()?.is_some() {
             return Ok(());
         }
     }
@@ -531,7 +541,7 @@ fn newest_studio(versions: &Path) -> Option<PathBuf> {
     exes.filter_map(|exe| Some((exe.metadata().ok()?.modified().ok()?, exe))).max().map(|(_, exe)| exe)
 }
 
-fn studio_sessions(result: &Value) -> Result<usize, String> {
+fn studio_sessions(result: &Value) -> Result<Vec<String>, String> {
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     if result["isError"] == true {
         return Err(format!("list_roblox_studios: {}", text.chars().take(300).collect::<String>()));
@@ -539,10 +549,13 @@ fn studio_sessions(result: &Value) -> Result<usize, String> {
     let parsed = serde_json::from_str::<Value>(text).unwrap_or_default();
     [&result["structuredContent"], &parsed].into_iter()
         .find_map(|data| data["studios"].as_array().or_else(|| data.as_array()))
-        .map(Vec::len).ok_or_else(|| crate::engine::tr("Unknown Studio response", "Nieznany format odpowiedzi Studio", "Respuesta de Studio desconocida").into())
+        .map(|items| items.iter().map(|item| {
+            item["name"].as_str().or_else(|| item["placeName"].as_str()).or_else(|| item["studioName"].as_str())
+                .or_else(|| item.as_str()).unwrap_or("Roblox Studio").to_owned()
+        }).collect()).ok_or_else(|| crate::engine::tr("Unknown Studio response", "Nieznany format odpowiedzi Studio", "Respuesta de Studio desconocida").into())
 }
 
-fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead) -> Result<usize, String> {
+fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, id: u32) -> Result<Vec<String>, String> {
     use crate::engine::tr;
     let mut lines = output.lines();
     let mut rpc = |id: u32, method: &str, params: Value| -> Result<Value, String> {
@@ -561,6 +574,9 @@ fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead) -
         }
         Err(format!("{method}: {}", tr("Server stopped", "Serwer zakończył pracę", "El servidor se detuvo")))
     };
+    if id > 3 {
+        return studio_sessions(&rpc(id, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?);
+    }
     rpc(1, "initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Koordo","version":env!("CARGO_PKG_VERSION")}}))?;
     rpc(0, "notifications/initialized", json!({}))?;
     let list = rpc(2, "tools/list", json!({}))?;
@@ -570,19 +586,83 @@ fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead) -
     studio_sessions(&rpc(3, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?)
 }
 
-pub fn roblox_check() -> Result<usize, String> {
+type Sessions = Result<Vec<String>, String>;
+type Request = std::sync::mpsc::Sender<Sessions>;
+struct StudioMonitor {
+    requests: std::sync::mpsc::Sender<Request>,
+    process: std::sync::Arc<std::sync::Mutex<std::process::Child>>,
+}
+
+fn studio_monitor() -> Result<StudioMonitor, String> {
     use std::process::Stdio;
     let server = roblox().ok_or("StudioMCP")?;
     let mut child = crate::engine::hidden(&server.command[0]).args(&server.command[1..])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("StudioMCP: {e}"))?;
-    let input = child.stdin.take().unwrap();
-    let output = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut input = child.stdin.take().unwrap();
+    let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+    let process = std::sync::Arc::new(std::sync::Mutex::new(child));
+    let worker = process.clone();
+    let (requests, queue) = std::sync::mpsc::channel::<Request>();
+    std::thread::spawn(move || {
+        let mut id = 3;
+        // Po zamknięciu projektu panel przestaje pytać i zwalniamy pomocniczy proces.
+        while let Ok(reply) = queue.recv_timeout(std::time::Duration::from_secs(45)) {
+            let result = probe_studio(&mut input, &mut output, id);
+            let failed = result.is_err();
+            if reply.send(result).is_err() || failed { break; }
+            id += 1;
+        }
+        drop(input);
+        if let Ok(mut child) = worker.lock() {
+            crate::engine::kill_tree(&mut child);
+            let _ = child.wait();
+        }
+    });
+    Ok(StudioMonitor { requests, process })
+}
+
+fn roblox_check() -> Sessions {
+    static STUDIO: std::sync::Mutex<Option<StudioMonitor>> = std::sync::Mutex::new(None);
+    let mut slot = STUDIO.lock().map_err(|_| "StudioMCP")?;
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || { let _ = tx.send(probe_studio(input, output)); });
-    let result = rx.recv_timeout(std::time::Duration::from_secs(30));
-    crate::engine::kill_tree(&mut child);
-    let _ = child.wait();
-    result.map_err(|_| crate::engine::tr("No MCP reply after 30 s", "Brak odpowiedzi MCP po 30 s", "MCP no respondió en 30 s"))?
+    if !slot.as_ref().is_some_and(|s| s.requests.send(tx.clone()).is_ok()) {
+        let monitor = studio_monitor()?;
+        monitor.requests.send(tx).map_err(|_| "StudioMCP")?;
+        *slot = Some(monitor);
+    }
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap_or_else(|_| {
+        if let Some(monitor) = slot.as_ref() {
+            if let Ok(mut process) = monitor.process.lock() { crate::engine::kill_tree(&mut process); }
+        }
+        Err(crate::engine::tr("No MCP reply after 30 s", "Brak odpowiedzi MCP po 30 s", "MCP no respondió en 30 s").into())
+    });
+    if result.is_err() { *slot = None; }
+    result
+}
+
+type Snapshot = (std::time::Instant, Sessions);
+static EDITORS: std::sync::Mutex<std::collections::BTreeMap<String, Snapshot>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub fn editor_check(editor: &str) -> Sessions {
+    let result = match editor {
+        BLENDER => blender_scene().map(|scene| scene.into_iter().collect()),
+        "roblox" => roblox_check(),
+        _ => return Err("Unknown editor".into()),
+    };
+    if let Ok(mut cache) = EDITORS.lock() {
+        cache.insert(editor.to_string(), (std::time::Instant::now(), result.clone()));
+    }
+    result
+}
+
+pub fn editor_snapshot(editor: &str) -> Option<Value> {
+    let cache = EDITORS.lock().ok()?;
+    let (time, result) = cache.get(editor)?;
+    if time.elapsed().as_secs() > 25 { return None; }
+    Some(match result {
+        Ok(names) => json!({"editor": editor, "sessions": names.len(), "names": names.iter().take(6).map(|name| name.chars().take(100).collect::<String>()).collect::<Vec<_>>()}),
+        Err(_) => json!({"editor": editor, "status": "connection check failed"}),
+    })
 }
 
 /// Gotowość plików sprawdzamy cyklicznie, połączenie wyłącznie na żądanie.
@@ -1066,15 +1146,21 @@ mod integrations {
         let run = |tools: Value, result: Value| {
             let replies = format!("{{\"id\":1,\"result\":{{}}}}\n{{\"id\":2,\"result\":{{\"tools\":{tools}}}}}\n{{\"id\":3,\"result\":{result}}}\n");
             let mut input = Vec::new();
-            let outcome = probe_studio(&mut input, replies.as_bytes());
+            let outcome = probe_studio(&mut input, replies.as_bytes(), 3);
             assert_eq!(String::from_utf8(input).unwrap().contains("tools/call"), tools != json!([]));
             outcome
         };
         let tools = json!([{"name":"list_roblox_studios"}]);
         assert!(run(json!([]), Value::Null).unwrap_err().contains("list_roblox_studios"));
-        assert_eq!(run(tools.clone(), json!({"content":[{"text":"{\"studios\":[]}"}]})), Ok(0));
-        assert_eq!(run(tools.clone(), json!({"structuredContent":{"studios":[{}]}})), Ok(1));
+        assert_eq!(run(tools.clone(), json!({"content":[{"text":"{\"studios\":[]}"}]})), Ok(vec![]));
+        assert_eq!(run(tools.clone(), json!({"structuredContent":{"studios":[{"name":"Farma"},{"placeName":"Mapa"},{}]}})),
+            Ok(vec!["Farma".to_string(), "Mapa".to_string(), "Roblox Studio".to_string()]));
         assert!(run(tools, json!({"isError":true,"content":[{"text":"offline"}]})).unwrap_err().contains("offline"));
+        // kolejne sprawdzenie używa otwartego połączenia, bez ponownego initialize
+        let mut input = Vec::new();
+        let reply = b"{\"id\":4,\"result\":{\"structuredContent\":{\"studios\":[{\"name\":\"Farma\"}]}}}\n";
+        assert_eq!(probe_studio(&mut input, &reply[..], 4), Ok(vec!["Farma".to_string()]));
+        assert!(!String::from_utf8(input).unwrap().contains("initialize"));
     }
 
     #[test]
@@ -1178,7 +1264,7 @@ mod integrations {
                 assert_eq!(serde_json::from_slice::<Value>(&request).unwrap()["type"], "execute");
                 write!(socket, "{response}\0").unwrap();
             });
-            assert_eq!(blender_probe(client).unwrap(), expected);
+            assert_eq!(blender_probe(client).unwrap().is_some(), expected);
             server.join().unwrap();
         }
     }

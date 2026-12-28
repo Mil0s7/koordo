@@ -125,8 +125,8 @@ pub(crate) fn roblox_status() -> Value {
 }
 
 #[tauri::command(async)]
-pub(crate) fn roblox_check() -> Result<usize, String> {
-    mcp::roblox_check()
+pub(crate) fn editor_check(editor: String) -> Result<Vec<String>, String> {
+    mcp::editor_check(&editor)
 }
 
 #[tauri::command]

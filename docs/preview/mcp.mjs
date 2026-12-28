@@ -22,9 +22,9 @@ function service({ key, title, card, server, tile = title, base = {}, after = {}
   const page = (name, servers, on, mcp = []) => ({ name, see: tile, page: true, tile, on, mcp, replies: { ...base, mcp_servers: servers } });
   const pages = [
     ...(server.builtin || server.own ? [] : [page('Okno MCP: do podłączenia', [])]),
-    page('Okno MCP: włączony', [server], true, always ? [] : [server.name]),
-    page('Okno MCP: wyłączony', [server], false, always ? [`!${server.name}`] : []),
-    ...(found ? [page('Okno MCP: znaleziony w Cursorze', [{ ...server, auto: false, found: 'Cursor' }], false)] : []),
+    page('Okno MCP: włączony', [server], server.editor ? undefined : true, always ? [] : [server.name]),
+    page('Okno MCP: wyłączony', [server], server.editor ? undefined : false, always ? [`!${server.name}`] : []),
+    ...(found ? [page('Okno MCP: znaleziony w Cursorze', [{ ...server, auto: false, editor: false, found: 'Cursor' }], false)] : []),
   ];
   return { key, title, items: [...list, ...extra, ...pages].map((s, i) => ({ id: `${key}:${i}`, ...s })) };
 }
@@ -60,6 +60,15 @@ const deploying = (key, ready, live, steps = []) => [
   state('Błąd wdrożenia', 'Wdrożenie nie wyszło', { linked: true, replies: { ...ready, [`${key}_deploy`]: { ok: false, url: null, log } }, steps: [...steps, 'Wdróż'] }),
   state('npm blokuje paczkę', 'Zezwól w tym projekcie i ponów', { linked: true, replies: { ...ready, [`${key}_deploy`]: { ok: false, url: null, log: 'npm error code EALLOWGIT\nRefusing to fetch "github:demo/kit"' } }, steps: [...steps, 'Wdróż'] }),
   state('Wdrożone', 'Wdróż ponownie', { linked: true, replies: { ...ready, ...live }, steps }),
+];
+
+/** Access switch and live connection shared by the local editors. */
+const editing = (editor, ready, open, closed) => [
+  state('Dostęp wyłączony', 'Dostęp agentów w projekcie', { linked: true, replies: ready }),
+  state('Włączanie dostępu', `Połączono · ${open}`, { linked: true, replies: { ...ready, editor_check: [open] }, steps: [{ press: '.editor-connection input' }] }),
+  state('Edytor zamknięty', closed, { linked: true, mcp: [editor], replies: ready }),
+  state('Połączono', `Połączono · ${open}`, { linked: true, mcp: [editor], replies: { ...ready, editor_check: [open] } }),
+  state('Błąd połączenia', 'Brak odpowiedzi MCP', { linked: true, mcp: [editor], replies: { ...ready, editor_check: fail('Brak odpowiedzi MCP po 30 s') } }),
 ];
 
 const mcpLogin = (off, on, server) => [
@@ -296,23 +305,21 @@ export const mcp = [
     ],
   }),
   service({
-    key: 'blender', title: 'Blender', card: 'blender', found: true, server: { name: 'blender', target: 'koordo --blender-mcp' },
-    base: { blender_status: { installed: true, ready: false, connected: false }, install_plan: 'winget install BlenderFoundation.Blender' },
-    after: { install_program: { blender_status: { installed: true, ready: false, connected: false } }, blender_connect: { blender_status: { installed: true, ready: true, connected: false } } },
+    key: 'blender', title: 'Blender', card: 'blender', found: true, server: { name: 'blender', target: 'koordo --blender-mcp', editor: true },
+    base: { blender_status: { installed: true, ready: false }, editor_check: [], install_plan: 'winget install BlenderFoundation.Blender' },
+    after: { install_program: { blender_status: { installed: true, ready: false } }, blender_connect: { blender_status: { installed: true, ready: true } } },
     states: [
-      state('Brak Blendera', 'Zainstaluj Blendera 5.1', { replies: { blender_status: { installed: false, ready: false, connected: false } } }),
-      state('Instalowanie', 'Instaluję', { replies: { blender_status: { installed: false, ready: false, connected: false }, install_program: wait }, steps: ['Zainstaluj'] }),
-      state('Do połączenia', 'Połącz Blender'),
-      state('Łączenie', 'Łączę', { replies: { blender_connect: wait }, steps: ['Połącz Blender'] }),
-      state('Błąd łączenia', 'Zamknij Blendera i spróbuj', { replies: { blender_connect: fail('Zamknij Blendera i spróbuj ponownie.') }, steps: ['Połącz Blender'] }),
-      state('Do włączenia w projekcie', 'Włącz Blender MCP w tym projekcie', { linked: true, replies: { blender_status: { installed: true, ready: true, connected: false } } }),
-      state('MCP włączone', 'Blender otworzy się automatycznie', { linked: true, mcp: ['blender'], replies: { blender_status: { installed: true, ready: true, connected: false } } }),
-      state('Blender odpowiada', 'Blender odpowiedział przez MCP', { linked: true, mcp: ['blender'], replies: { blender_status: { installed: true, ready: true, connected: true } } }),
+      state('Brak Blendera', 'Zainstaluj Blendera 5.1', { replies: { blender_status: { installed: false, ready: false } } }),
+      state('Instalowanie', 'Instaluję', { replies: { blender_status: { installed: false, ready: false }, install_program: wait }, steps: ['Zainstaluj'] }),
+      state('Do połączenia', 'Zainstaluj i połącz'),
+      state('Łączenie', 'Łączę', { replies: { blender_connect: wait }, steps: ['Zainstaluj i połącz'] }),
+      state('Błąd łączenia', 'Zamknij Blendera i spróbuj', { replies: { blender_connect: fail('Zamknij Blendera i spróbuj ponownie.') }, steps: ['Zainstaluj i połącz'] }),
+      ...editing('blender', { blender_status: { installed: true, ready: true } }, 'modele.blend', 'Blender nie odpowiada'),
     ],
   }),
   service({
-    key: 'roblox', title: 'Roblox Studio', card: 'roblox', found: true, server: { name: 'roblox', target: 'StudioMCP --stdio' },
-    base: { roblox_status: { supported: true, installed: true, ready: false }, install_plan: 'winget install Roblox.RobloxStudio' },
+    key: 'roblox', title: 'Roblox Studio', card: 'roblox', found: true, server: { name: 'roblox', target: 'StudioMCP --stdio', editor: true },
+    base: { roblox_status: { supported: true, installed: true, ready: false }, editor_check: [], install_plan: 'winget install Roblox.RobloxStudio' },
     after: { install_program: { roblox_status: { supported: true, installed: true, ready: false } } },
     states: [
       state('Nieobsługiwany system', 'działa tylko na Windowsie i macOS', { replies: { roblox_status: { supported: false, installed: false, ready: false } } }),
@@ -320,7 +327,7 @@ export const mcp = [
       state('Instalowanie', 'Instaluję', { replies: { roblox_status: { supported: true, installed: false, ready: false }, install_program: wait }, steps: ['Zainstaluj'] }),
       state('Czekanie na pliki Studio', 'Czekam na pliki Studio'),
       state('Błąd otwierania', 'Nie udało się otworzyć Studio', { replies: { roblox_open: fail('Nie udało się otworzyć Studio.') }, steps: ['Otwórz Studio'] }),
-      state('Gotowe do włączenia', 'Teraz włącz go w oknie MCP', { linked: true, replies: { roblox_status: { supported: true, installed: true, ready: true } } }),
+      ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true } }, 'Farma.rbxl', 'Brak sesji Studio'),
     ],
   }),
   // These have no card in the app: only a tile with a switch, or a link to instructions.

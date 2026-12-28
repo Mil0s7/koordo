@@ -11,6 +11,8 @@ import * as s from './state.ts';
 import type { Card } from './ServiceCard.tsx';
 import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
+import { EditorRow } from './EditorConnection.tsx';
+import { enabledEditor, editorTitle, projectEditors } from './editors.ts';
 
 
 /** `original` pusty = nowa rola */
@@ -296,7 +298,9 @@ function Act({ label, onClick }: { label: string; onClick: () => void }) {
 function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openPage'>) {
   const [all, setServers] = useState<s.McpServer[]>([]);
   // z innych programów na tym komputerze i z dostępnych wszędzie tylko te, które tu włączono; resztę pokazuje okno MCP
-  const servers = all.filter((m) => (!m.found || config.mcp.includes(m.name)) && !s.isWaiting(m, config.mcp));
+  const servers = all.filter((m) => (!m.editor || m.found) && (!m.found || config.mcp.includes(m.name)) && !s.isWaiting(m, config.mcp));
+  // sam zainstalowany edytor nie należy jeszcze do projektu; włącza się go w oknie MCP
+  const apps = web ? [] : projectEditors(all, config.mcp).filter((editor) => enabledEditor(config.mcp, editor));
   const [repo, setRepo] = useState<string | null>(null);
   const [code, setCode] = useState<'github' | 'gitlab'>('github');
   const [hosted, setHosted] = useState<string | null>(null);
@@ -451,6 +455,9 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
           <Act label={t('Send', 'Wyślij', 'Enviar')} onClick={() => openCard('github')} />
         </div>
       )}
+      {apps.map((editor) => (
+        <EditorRow key={editor} editor={editor} enabled={enabledEditor(config.mcp, editor)} open={() => openCard(editor)} />
+      ))}
       {(hosted !== null || vercelUrl !== null) && (
         <div className="mcp repo">
           <span className="open" title={vercelUrl ?? undefined}>
@@ -568,7 +575,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
     </section>
   ) : null;
   const row = mcpRow({ config, change });
-  const mcp = servers.length > 0 ? (
+  const mcp = servers.length > 0 || !web ? (
     <section className="services">
       <h3>
         MCP
@@ -694,6 +701,7 @@ function Branch({ items, open }: { items: { id: string; name: string }[]; open: 
 }
 
 const MCP_SECTIONS = () => [
+  { id: 'project-editors', name: t('Project applications', 'Aplikacje projektu', 'Aplicaciones del proyecto') },
   { id: 'mcp-project', name: t('Project', 'Projekt', 'Proyecto') },
   { id: 'mcp-builtin', name: t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas') },
   { id: 'mcp-found', name: t('Found on this computer', 'Znalezione na tym komputerze', 'Encontrados en este equipo') },
@@ -724,7 +732,8 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
   const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
   // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Blender i Roblox Studio obywają się bez logowania w Koordo, więc działają też z cudzych
   const found = servers?.filter((m) => m.found && (['blender', 'roblox'].includes(s.serviceOf(m)!) || !CARD[s.serviceOf(m)!])) ?? [];
-  const waiting = servers?.filter((m) => s.isWaiting(m, config.mcp)) ?? [];
+  const apps = !start && project && !web && servers ? projectEditors(servers, []) : [];
+  const waiting = servers?.filter((m) => !apps.some((a) => a === m.name) && s.isWaiting(m, config.mcp)) ?? [];
   const hint = (k: s.Service) => {
     if (k === 'gcloud') return t('Choose a project', 'Wybierz projekt', 'Elige un proyecto');
     if (k === 'blender') return t('needs Blender', 'wymaga Blendera', 'requiere Blender');
@@ -756,10 +765,15 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
       {servers === undefined && <p>{t('Loading…', 'Ładowanie…', 'Cargando…')}</p>}
       {servers === null && <p className="error">{t('Could not load MCP servers.', 'Nie udało się wczytać serwerów MCP.', 'No se pudieron cargar los servidores MCP.')}</p>}
       {servers?.length === 0 && <p>{t('No MCP servers', 'Brak serwerów MCP', 'Sin servidores MCP')}</p>}
-      {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !waiting.includes(m)))}
-      {project && !start && servers?.some(m => !m.found && m.name === 'roblox') && (
-        <button className="link" onClick={() => openCard('roblox')}>{t('Roblox Studio connection test', 'Sprawdź połączenie z Roblox Studio', 'Comprobar conexión con Roblox Studio')}</button>
-      )}
+      {apps.length > 0 && <section id="project-editors">
+        <h3>{t('Project applications', 'Aplikacje projektu', 'Aplicaciones del proyecto')}</h3>
+        <div className="mcp-grid">{apps.map((editor) => (
+          <Tile key={editor} service={editor} title={editorTitle[editor]} off={!enabledEditor(config.mcp, editor)}
+            hint={enabledEditor(config.mcp, editor) ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')}
+            onClick={() => openCard(editor)} />
+        ))}</div>
+      </section>}
+      {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !apps.some((a) => a === m.name) && !waiting.includes(m)))}
       {servers?.some(m => !m.found && m.cloud_project) && (
         <button className="link" onClick={() => openCard('gcloud')}>{t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')}</button>
       )}
