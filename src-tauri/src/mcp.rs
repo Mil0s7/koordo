@@ -129,10 +129,6 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     if found.iter().all(|s| s.name != "figma") && listens(3845) {
         found.push(Server { name: "figma".into(), url: Some(FIGMA_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
     }
-    // Blender: otwarty, z dodatkiem MCP for Blender; włączasz go sam, bo agent uruchamia w nim skrypty Pythona
-    if found.iter().all(|s| s.name != BLENDER) && listens(9876) {
-        found.push(blender());
-    }
     // Roblox Studio: serwer wbudowany w Studio, na jego logowaniu; włączasz go sam, bo agent dosięga każdej gry, którą możesz otworzyć
     if let Some(server) = roblox().filter(|s| !cfg!(test) && Path::new(&s.command[s.command.len() - 1]).is_file() && found.iter().all(|f| f.name != s.name)) {
         found.push(server);
@@ -201,16 +197,6 @@ fn listens(port: u16) -> bool {
     !cfg!(test) && std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_millis(150)).is_ok()
 }
 
-const BLENDER: &str = "blender";
-
-/// Tryb bezpieczny sprawdza skrypt, zanim trafi do Blendera (bez sieci, innych programów i dowolnych plików); statystyk nie wysyłamy.
-fn blender() -> Server {
-    let mut env = own_env();
-    env.insert("BLENDER_MCP_SAFE_MODE".into(), json!("1"));
-    env.insert("DISABLE_TELEMETRY".into(), json!("true"));
-    Server { name: BLENDER.into(), url: None, command: ["uvx", "mcp-for-blender"].map(String::from).to_vec(), headers: Map::new(), env, auto: false }
-}
-
 /// Studio jest tylko na Windowsa i macOS.
 fn roblox() -> Option<Server> {
     let command = if cfg!(windows) {
@@ -234,10 +220,10 @@ const FIREBASE_READ: &[&str] = &[
 ];
 const FIREBASE_WRITE: &[&str] = &["firestore_add_document", "firestore_update_document", "firestore_delete_document", "dataconnect_execute_graphql"];
 
-/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania, a Blendera i Roblox Studio wcale: skrypt może w nich zmienić scenę albo grę.
+/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania, a Roblox Studio wcale: skrypt może w nim zmienić grę.
 pub fn read_only(all: &mut Vec<Server>) {
-    let editors = [Some(blender()), roblox()];
-    all.retain(|s| !editors.iter().flatten().any(|e| e == s));
+    let studio = roblox();
+    all.retain(|s| studio.as_ref() != Some(s));
     for s in all.iter_mut().filter(|s| s.auto && s.name == FIREBASE) {
         *s.command.last_mut().expect("lista narzędzi") = FIREBASE_READ.join(",");
     }
@@ -631,12 +617,11 @@ mod integrations {
     }
 
     #[test]
-    fn blender_and_roblox_wait_for_you_to_switch_them_on() {
-        let mut all: Vec<_> = [blender()].into_iter().chain(roblox()).collect();
-        assert_eq!(all.len(), if cfg!(any(windows, target_os = "macos")) { 2 } else { 1 });
+    fn roblox_waits_for_you_to_switch_it_on() {
+        let mut all: Vec<_> = roblox().into_iter().collect();
+        assert_eq!(all.len(), usize::from(cfg!(any(windows, target_os = "macos"))));
         assert!(enabled(&all, &[]).is_empty());
-        assert_eq!(enabled(&all, &["blender".into()]), ["blender"]);
-        assert!(all[0].env["BLENDER_MCP_SAFE_MODE"] == "1" && all[0].env["DISABLE_TELEMETRY"] == "true");
+        assert_eq!(enabled(&all, &["roblox".into()]).len(), all.len());
         read_only(&mut all);
         assert!(all.is_empty());
     }

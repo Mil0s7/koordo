@@ -10,7 +10,7 @@ import { TechMark } from './Tech.tsx';
 import { Review, Unproven } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
-import { clock, idle, isSilent, liveSteps, pendingIndex, pendingSince, thought, type Worktree } from './state.ts';
+import { clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree } from './state.ts';
 import { web } from './web.ts';
 import { Install } from './Install.tsx';
 import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
@@ -671,8 +671,9 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
   const busy = project.chats[to]?.run !== undefined;
   const actions = useActions(project.config.folder, project.ci?.sha);
+  // kto zaczął wcześniej, stoi wyżej; czas ostatniego komentarza przestawiałby karty w trakcie pracy
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
-    .sort((a, b) => pendingSince(project.chats[a.name]) - pendingSince(project.chats[b.name]));
+    .sort((a, b) => project.chats[a.name].started - project.chats[b.name].started);
 
   // trzymamy się dołu, dopóki sam nie przewiniesz w górę
   useLayoutEffect(() => {

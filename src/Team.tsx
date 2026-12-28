@@ -665,7 +665,7 @@ type McpProps = { config: s.Config; change: (c: s.Config) => void };
 const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
-const GUIDE: Partial<Record<s.Service, string>> = { blender: 'https://github.com/ahujasid/mcp-for-blender#installing-the-blender-addon', roblox: 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio', figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
+const GUIDE: Partial<Record<s.Service, string>> = { roblox: 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio', figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
 
 // nowy projekt: najpierw to, co zmienia sam kod; hosting i błędy przydają się dopiero, gdy jest co wdrożyć
 const START: s.Service[] = ['github', 'supabase', 'neon', 'stripe', 'resend', 'magic'];
@@ -721,12 +721,11 @@ function McpPage({ config, change, project, start }: McpProps & { project?: s.Pr
       <div className="mcp-grid">{list.map(row)}</div>
     </section>
   );
-  // wszystkie usługi, które Koordo umie podłączyć; te bez serwera czekają na podłączenie w swojej karcie
-  const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
+  // wszystkie usługi, które Koordo umie podłączyć; te bez serwera czekają na podłączenie w swojej karcie. Blender ma tu tylko logo, dla serwera, który ktoś dodał sam
+  const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => k !== 'blender' && servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
   // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania
   const found = servers?.filter((m) => m.found && !CARD[s.serviceOf(m)!]) ?? [];
   const hint = (k: s.Service) => {
-    if (k === 'blender') return t('needs an add-on', 'wymaga dodatku', 'requiere complemento');
     if (k === 'roblox') return t('needs Studio', 'wymaga Studio', 'requiere Studio');
     if (k === 'figma') return t('needs the Figma app', 'wymaga aplikacji Figma', 'requiere la app de Figma');
     if (!CARD[k]) return t('detected in the project', 'wykrywane w projekcie', 'se detecta en el proyecto');
