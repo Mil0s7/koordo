@@ -764,7 +764,7 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 /* sam globus zostaje w swojej kolumnie, po lewej od przycisków funkcji */
 .mcp.repo:not(:has(.act:not(.web), .run)) > .web:last-child { margin-right: 40px; }
 .cloud .after { flex: none; display: flex; align-items: center; gap: 6px; }
-[data-card='install'] .supabase-info b :is(.mark, .avatar) { display: inline-grid; margin: 0 6px 0 0; vertical-align: -3px; }
+.supabase-info b :is(.mark, .avatar) { display: inline-grid; margin: 0 6px 0 0; vertical-align: -3px; }
 /* opis błędu z instalatora bywa długi; całość widać po najechaniu */
 [data-card='install'] .supabase-info > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 [data-card='install'] .card.cloud > small { margin-top: 12px; color: var(--muted); white-space: normal; }
@@ -772,7 +772,10 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 [data-card='stripe'] .row > .step > span:not(.dots) { white-space: normal; overflow-wrap: anywhere; }
 .card.github { --role: var(--muted); }
 .cloud .gcloud-warning { margin: 0; padding: 12px 0 8px 34px; color: var(--muted); font-size: 13px; line-height: 1.5; }
-[data-card='gcloud'] .supabase-info input { width: 100%; box-sizing: border-box; margin-top: 2px; padding: 5px 8px; font: inherit; color: var(--text); background: var(--bar); border: 1px solid var(--line); border-radius: 6px; }
+.info-tip { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1; cursor: help; }
+.info-tip:is(:hover, :focus-visible) { color: var(--strong); }
+.info-tip:is(:hover, :focus-visible)::after { content: attr(data-tip) / ''; position: absolute; z-index: 10; top: calc(100% + 8px); left: 50%; translate: -50%; width: 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgb(0 0 0 / .35); }
+[data-card='gcloud'] .supabase-info .pick { height: 34px; padding: 0 10px; }
 .cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
 .cloud .fields input { flex: 1; min-width: 0; }
 .cloud .fields input:focus, .cloud .fields textarea:focus, .cloud .fields select:focus { outline: none; }
@@ -814,6 +817,10 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .supabase-step { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 0; }
 .supabase-card .title + .supabase-step { padding-top: 12px; }
 .supabase-step:last-child { padding-bottom: 0; }
+/* z polem wyboru przycisk stoi w linii pola, a ikona przy tytule */
+.supabase-step:has(.supabase-info :is(.pick, input)) { align-items: start; }
+.supabase-step:has(.supabase-info :is(.pick, input)) .supabase-controls { align-self: end; }
+.supabase-step:has(.supabase-info .pick) .action { height: 34px; }
 .supabase-status { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--green); background: color-mix(in srgb, currentColor 14%, transparent); }
 .supabase-status svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .supabase-step.pending .supabase-status { color: var(--yellow); }

@@ -84,7 +84,7 @@ export function sender({ update, card, servers, readServers, notStarted, openMai
       if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply));
       else deliver(steps ? s.withMail(s.withLogins(text, linked)) : s.withLogins(text, linked));
       for (const service of wanted) if (steps && service === 'supabase') continue;
-      else if (missing.includes(service) || s.aboutConnection(text)) card(folder, service, true);
+      else if (s.opensCard(service, missing, text)) card(folder, service, true);
     });
     return true;
   };

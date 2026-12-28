@@ -64,7 +64,12 @@ pub fn gcloud_status(folder: PathBuf, login: bool) -> Result<Value, String> {
         8,
     )
     .is_ok_and(|o| o.status.success());
-    let installed = run(&["--version"], 12).is_ok();
+    let found = || run(&["--version"], 12).is_ok();
+    // installed after Koordo started: its folder is only on the system PATH
+    let installed = found() || {
+        crate::install::refresh_path();
+        found()
+    };
     let mut status = json!({"node":node && npx, "installed":installed, "project":project});
     if !installed || !node || !npx {
         return Ok(status);

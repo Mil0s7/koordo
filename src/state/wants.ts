@@ -140,6 +140,9 @@ export const wantsStripe = (text: string) => /\bstripe(m|em)?\b/i.test(text) && 
 export const aboutConnection = (text: string) =>
   /\b(zalog|wylog|podlacz|podepn|polacz|rozlacz|odlacz|connect|disconnect|log ?(in|out)|sign ?(in|out)|conecta|desconecta|(iniciar?|cerrar|cierra) sesion)|\b(zmien|nowy|zaloz|stworz|utworz|new|change|switch|create|nuevo|cambia|crea)\w*( \w+)? (projekt|project|klucz|key|proyecto|clave)/.test(plain(text));
 
+/** Gdy czegoś brakuje, otwiera się tylko karta tego, czego brakuje: „utwórz projekt w Google Cloud i ustaw Supabase” nie mówi o połączeniu Supabase. */
+export const opensCard = (service: Login, missing: Login[], text: string) => (missing.length ? missing.includes(service) : aboutConnection(text));
+
 /** Sama prośba, bez drugiego zadania: agent nie jest potrzebny. */
 export function onlyRun(text: string): boolean {
   const t = plain(text);
