@@ -360,7 +360,8 @@ export function App() {
   const [install] = useState(() => s.oneByOne<s.Tool, void>((all, queued) => (setUpdating(all), setWaiting(queued))));
   const pendingStarts = useRef(new Set<number>());
   const updateCli = (tool: s.Tool) =>
-    install(tool, () => {
+    install(tool, async () => {
+      if (latest.current && s.localBusy(latest.current, tool)) throw t('An agent is using this model. Update when it finishes.', 'Agent używa teraz tego modelu. Zaktualizuj, gdy skończy.', 'Un agente está usando este modelo. Actualiza cuando termine.');
       const finished = invoke<s.Cli>('cli_update', { tool }).then((done) => {
         // Skan rozpoczęty przed instalacją może jeszcze zwrócić starą wersję.
         cliScan.current++;

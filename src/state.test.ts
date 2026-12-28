@@ -19,6 +19,14 @@ test('tylko nowe zadania aktualizowanego agenta czekają, anulowane nie startuj�
   assert.deepEqual(started, [3, 1]);
 });
 
+test('aktualizacja lokalnego modelu czeka, aż jego agent skończy', () => {
+  const project = running().projects[0];
+  const using = (tool: s.Tool) => ({ ...running(), projects: [{ ...project, config: { ...project.config, agents: [{ ...project.config.agents[0], tool }] } }] });
+  assert.equal(s.localBusy(using('ollama'), 'ollama'), true);
+  assert.equal(s.localBusy(using('ollama'), 'llamacpp'), false);
+  assert.equal(s.localBusy(using('claude'), 'claude'), false);
+});
+
 test('nieudana aktualizacja nie gubi następnego zadania', async () => {
   let started = false;
   await s.startAfterUpdate({ tool: 'qwen', finished: Promise.reject(new Error('update')) }, 'qwen', () => true, async () => { started = true; });

@@ -92,6 +92,8 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "rust" => "Rustlang.Rustup",
                 "roblox" => "Roblox.RobloxStudio",
                 "blender" => "BlenderFoundation.Blender",
+                "ollama" => "Ollama.Ollama",
+                "llamacpp" => "ggml.llamacpp",
                 _ => return None,
             };
             // --no-upgrade: kliknięcie niczego nie aktualizuje, gdy program już jest, tylko nie było go na PATH
@@ -110,7 +112,8 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             if let Some(cask) = match program { "roblox" => Some("robloxstudio"), "blender" => Some("blender"), _ => None } {
                 return tool.map(|brew| words(&[&brew.to_string_lossy(), "install", "--cask", cask]));
             }
-            if !matches!(program, "git" | "gh" | "glab" | "node" | "python" | "rust") {
+            let program = if program == "llamacpp" { "llama.cpp" } else { program };
+            if !matches!(program, "ollama" | "llama.cpp" | "git" | "gh" | "glab" | "node" | "python" | "rust") {
                 return None;
             }
             let Some(brew) = tool else { return package(program) };
@@ -139,6 +142,87 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
     }
 }
 
+/// Zainstalowana i nowsza wersja programu, którego pilnuje winget albo Homebrew. Pytamy ten sam menedżer, który potem
+/// aktualizuje: GitHub ma nowe llama.cpp kilka razy dziennie, a winget dopiero po czasie. `None`, gdy menedżer go nie zna.
+/// ponytail: na Linuksie nie sprawdzamy, bo Ollama i llama.cpp nie mają tam wspólnego menedżera
+fn managed(program: &str) -> Option<(String, Option<String>)> {
+    let plan = plan(program)?;
+    let ask = |args: &[&str]| {
+        let output = crate::check::output(hidden(&plan[0]).args(args), 20).ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    if cfg!(windows) {
+        let id = &plan[plan.iter().position(|w| w == "--id")? + 1];
+        return winget_versions(&ask(&["list", "--id", id, "-e", "--accept-source-agreements", "--disable-interactivity"])?, id);
+    }
+    let name = plan.last()?;
+    // „ollama 0.34.4_1”: po podkreślniku jest numer poprawki Homebrew
+    let current = ask(&["list", "--versions", name])?.split_whitespace().last()?.split('_').next()?.to_string();
+    let page = hidden("curl").args(["-s", "--max-time", "8", &format!("https://formulae.brew.sh/api/formula/{name}.json")]).output().ok()?;
+    let latest = serde_json::from_slice::<serde_json::Value>(&page.stdout).ok().and_then(|v| v["versions"]["stable"].as_str().map(String::from));
+    Some((current.clone(), latest.filter(|latest| *latest != current)))
+}
+
+/// Podmienia llama.cpp rozpakowane ręcznie; folder i wydanie dostaje w zmiennych.
+const GET_LLAMA: &str = include_str!("get-llama.ps1");
+
+/// Numer kompilacji llama.cpp: „version: 1.1.1-dev (build 12987, commit …)”, a w starszych „version: 5432 (abc)”.
+fn llama_build(text: &str) -> Option<u32> {
+    let rest = text.split_once("(build ").or_else(|| text.split_once("version: "))?.1;
+    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// llama.cpp z PATH, którego nie zna menedżer pakietów: folder, zainstalowana i nowsza kompilacja.
+/// ponytail: podmieniamy tylko oficjalną paczkę dla Windows x64; inną i własną kompilację tylko pokazujemy
+fn unpacked_llama() -> Option<(PathBuf, u32, Option<u32>)> {
+    // paczka nie dopisuje się do PATH, więc zaglądamy też tam, gdzie zwykle się ją rozpakowuje
+    let roots = [std::env::var_os("SystemDrive").map(|drive| PathBuf::from(drive).join("\\")), std::env::home_dir()];
+    let usual = roots.into_iter().flatten().flat_map(|root| ["llama", "llama.cpp"].map(|dir| root.join(dir).join(format!("llama-server{}", std::env::consts::EXE_SUFFIX))));
+    let server = on_path("llama-server").or_else(|| usual.into_iter().find(|path| path.is_file()))?;
+    let output = crate::check::output(hidden(&server.to_string_lossy()).arg("--version"), 20).ok()?;
+    let current = llama_build(&[output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n"))?;
+    let dir = server.parent()?.to_path_buf();
+    if !cfg!(windows) || !["ggml-base.dll", "ggml-cpu-x64.dll"].iter().all(|file| dir.join(file).is_file()) {
+        return Some((dir, current, None));
+    }
+    // kompilacje wychodzą kilka razy dziennie, więc liczy się ta, z której powstało ostatnie stabilne wydanie
+    let page = hidden("curl").args(["-sL", "--fail", "--max-time", "8", "https://github.com/ggml-org/llama.cpp/releases/latest/download/nightly-tag.txt"]).output().ok();
+    let latest = page.and_then(|page| String::from_utf8_lossy(&page.stdout).trim().strip_prefix('b')?.parse::<u32>().ok());
+    Some((dir, current, latest.filter(|latest| *latest > current)))
+}
+
+/// Zainstalowana i nowsza wersja Ollamy albo llama.cpp.
+pub fn local_versions(program: &str) -> Option<(String, Option<String>)> {
+    managed(program).or_else(|| {
+        let (_, current, newer) = (program == "llamacpp").then(unpacked_llama)??;
+        Some((format!("b{current}"), newer.map(|n| format!("b{n}"))))
+    })
+}
+
+/// Aktualizuje Ollamę albo llama.cpp tak, jak zostały zainstalowane.
+pub fn update_local(program: &str) -> Result<(), String> {
+    if program == "llamacpp" && managed(program).is_none() {
+        if let Some((dir, _, Some(newer))) = unpacked_llama() {
+            return replace_llama(&dir, newer);
+        }
+    }
+    run(program, true)
+}
+
+fn replace_llama(dir: &Path, build: u32) -> Result<(), String> {
+    let mut script = hidden("powershell");
+    script.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", GET_LLAMA]).env("KOORDO_LLAMA_DIR", dir).env("KOORDO_LLAMA_TAG", format!("b{build}"));
+    execute("llama.cpp", &mut script)
+}
+
+/// Wiersz `winget list`: „nazwa, id, wersja, [dostępna], źródło”. Nagłówki są w języku systemu, a nazwa miewa spacje, więc liczymy od id.
+fn winget_versions(list: &str, id: &str) -> Option<(String, Option<String>)> {
+    let row = list.lines().find_map(|line| line.split_once(&format!(" {id} ")))?.1;
+    // „< 1.2”: winget zna wersję tylko w przybliżeniu
+    let words: Vec<&str> = row.split_whitespace().filter(|w| !matches!(*w, "<" | ">")).collect();
+    Some((words.first()?.to_string(), (words.len() > 2).then(|| words[1].to_string())))
+}
+
 /// Instaluje (albo aktualizuje: `update`) i od razu dopisuje nowe foldery do PATH, żeby Koordo i agenci widzieli program bez ponownego uruchomienia.
 pub fn run(program: &str, update: bool) -> Result<(), String> {
     let mut plan = plan(program).ok_or_else(|| tr("There is no installer on this computer. Download the program from its page.", "Na tym komputerze nie ma czym zainstalować. Pobierz program ze strony.", "No hay con qué instalar en este equipo. Descarga el programa desde su página.").to_string())?;
@@ -149,8 +233,12 @@ pub fn run(program: &str, update: bool) -> Result<(), String> {
             plan[1] = "upgrade".into();
         }
     }
+    execute(program, hidden(&plan[0]).args(&plan[1..]))
+}
+
+fn execute(program: &str, command: &mut std::process::Command) -> Result<(), String> {
     // Koordo uruchomione z PowerShella 7 dostaje jego foldery modułów, a z nimi Windows PowerShell nie ma np. Get-FileHash
-    let output = crate::check::output(hidden(&plan[0]).args(&plan[1..]).env_remove("PSModulePath"), 1800).map_err(|e| e.to_string())?;
+    let output = crate::check::output(command.env_remove("PSModulePath"), 1800).map_err(|e| e.to_string())?;
     refresh_path();
     if output.status.success() {
         return Ok(());
@@ -345,6 +433,40 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn reads_versions_from_winget() {
+        let list = "Name                  Id            Version Available Source\n----\nOllama version 0.34.4 Ollama.Ollama 0.34.4  0.40.26   winget\n";
+        assert_eq!(super::winget_versions(list, "Ollama.Ollama"), Some(("0.34.4".into(), Some("0.40.26".into()))));
+        assert_eq!(super::winget_versions("llama.cpp ggml.llamacpp b13741 winget", "ggml.llamacpp"), Some(("b13741".into(), None)));
+        assert_eq!(super::winget_versions("No installed package found matching input criteria.", "ggml.llamacpp"), None);
+        assert!(command("llamacpp", "windows", Some(Path::new("winget")), None).unwrap().contains(&"ggml.llamacpp".to_string()));
+        assert_eq!(command("llamacpp", "macos", Some(Path::new("brew")), None).unwrap(), ["brew", "install", "llama.cpp"]);
+    }
+
+    /// `cargo test -- --ignored managed`
+    #[test]
+    #[ignore = "pyta prawdziwy menedżer pakietów"]
+    fn live_managed() {
+        for program in ["ollama", "llamacpp"] {
+            println!("{program}: {:?}", super::local_versions(program));
+        }
+    }
+
+    #[test]
+    fn reads_the_llama_build() {
+        assert_eq!(super::llama_build("version: 1.1.1-dev (build 12987, commit ef708d40d)\nbuilt with Clang 22.1.8"), Some(12987));
+        assert_eq!(super::llama_build("version: 5432 (abc1234)"), Some(5432));
+        assert_eq!(super::llama_build("command not found"), None);
+    }
+
+    /// Podmienia program w KOORDO_TEST_LLAMA, czyli w kopii: `cargo test -- --ignored replaces_llama`
+    #[test]
+    #[ignore = "pobiera prawdziwą paczkę"]
+    fn live_replaces_llama() {
+        let Some(dir) = std::env::var_os("KOORDO_TEST_LLAMA") else { return };
+        super::replace_llama(Path::new(&dir), 13368).unwrap();
+    }
 
     #[test]
     fn each_system_gets_its_own_command() {

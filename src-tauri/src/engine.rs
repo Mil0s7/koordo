@@ -740,7 +740,7 @@ pub struct Cli {
     pub(crate) current: String,
     /// `None`, gdy nie ma nowszej albo nie udało się sprawdzić
     newer: Option<String>,
-    /// zainstalowany przez npm, więc aktualizacja pisze do folderu wspólnego z innymi
+    /// zainstalowany przez npm albo menedżer pakietów, więc aktualizacja czeka na swoją kolej
     npm: bool,
 }
 
@@ -777,7 +777,7 @@ fn latest_version(tool: Tool) -> Option<String> {
         Tool::OpenCode => "https://registry.npmjs.org/@opencode/cli/latest",
         Tool::Qwen => "https://registry.npmjs.org/@qwen-code/qwen-code/latest",
         Tool::Agy => "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
-        // Ollama i llama.cpp nie mają polecenia aktualizacji, więc nie proponujemy nowszej
+        // o nowszą Ollamę i llama.cpp pyta install::local_versions
         Tool::Ollama | Tool::LlamaCpp | Tool::Cursor => return None,
     };
     let output = hidden("curl").args(["-s", "--max-time", "8", "-A", "Koordo", url]).output().ok()?;
@@ -787,6 +787,11 @@ fn latest_version(tool: Tool) -> Option<String> {
 
 /// `None`, gdy programu nie ma na tym komputerze.
 pub fn cli(tool: Tool) -> Option<Cli> {
+    if matches!(tool, Tool::Ollama | Tool::LlamaCpp) {
+        if let Some((current, newer)) = crate::install::local_versions(tool.name()) {
+            return Some(Cli { tool, current, newer, npm: true });
+        }
+    }
     let current = version(&output_within(command(tool).arg("--version"), 20)?)?;
     // program z aplikacji ChatGPT albo OpenCode aktualizuje sama aplikacja
     let path = program(tool);
@@ -831,6 +836,11 @@ pub fn cli_update(tool: Tool) -> Result<Cli, String> {
     if cfg!(windows) && tool == Tool::OpenCode && program(tool).starts_with(home(".opencode/bin")) {
         crate::install::run(tool.name(), true)?;
         return cli(tool).ok_or_else(|| format!("{} {}", tr("Could not update", "Nie udało się zaktualizować", "No se pudo actualizar"), tool.title()));
+    }
+    // nie mają własnego polecenia aktualizacji
+    if matches!(tool, Tool::Ollama | Tool::LlamaCpp) {
+        crate::install::update_local(tool.name())?;
+        return cli(tool).filter(|after| after.newer.is_none()).ok_or_else(|| format!("{} {}", tr("Could not update", "Nie udało się zaktualizować", "No se pudo actualizar"), tool.title()));
     }
     let mut update = npm_update(tool).unwrap_or_else(|| {
         let mut own = command(tool);

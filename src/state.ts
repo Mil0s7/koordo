@@ -1925,6 +1925,10 @@ function reviewed(project: Project, job: Job, verdict: string, now: number, revi
 export const runningIds = (state: State) =>
   state.projects.flatMap((p) => Object.values(p.chats).flatMap((c) => (c.run === undefined ? [] : [c.run])));
 
+/** Aktualizacja Ollamy albo llama.cpp zatrzymuje serwer modelu, więc nie może ruszyć w trakcie pracy jego agenta. */
+export const localBusy = (state: State, tool: Tool) =>
+  isLocal(tool) && state.projects.some((p) => p.config.agents.some((a) => a.tool === tool && p.chats[a.name]?.run !== undefined));
+
 /** Na co zespół czeka: wybór recenzji i pytania bez odpowiedzi. */
 export const waitingFor = (p: Project) => [
   ...(p.asking ? [t('Choose how to review the change', 'Wybierz, jak sprawdzić zmianę', 'Elige cómo revisar el cambio')] : []),
