@@ -392,12 +392,7 @@ pub fn publish(site: Site, folder: &Path, name: &str, private: bool, message: &s
             return Err(tr("Use letters, digits, . _ - in the repository name.", "W nazwie repozytorium użyj liter, cyfr, . _ -", "Usa letras, cifras, . _ - en el nombre del repositorio.").into());
         }
     }
-    if !changes.send.is_empty() {
-        for chunk in changes.send.chunks(50) {
-            let paths: Vec<&str> = chunk.iter().map(String::as_str).collect();
-            git(folder, &[&["--literal-pathspecs", "add", "-A", "--"][..], &paths[..]].concat())?;
-        }
-    }
+    crate::worktree::stage(folder, &changes.send)?;
     let staged = git(folder, &["-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=d"])?;
     let history = unsent(folder, &["--format=", "--name-only", "--diff-filter=d"]);
     if let Some(bad) = staged.lines().chain(history.lines()).find(|path| forbidden(path) || crate::memory::local_document(folder, path)) {

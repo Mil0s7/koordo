@@ -77,11 +77,26 @@ fn commit(folder: &Path, args: &[&str]) -> Result<String, String> {
     git(folder, &[&["-c", &name, "-c", &email, "-c", "commit.gpgsign=false"][..], args].concat())
 }
 
-fn stage_and_commit(folder: &Path, files: &[String], message: &str) -> Result<(), String> {
+/// Dodaje pliki do commita. Samo `add -A` odmawia, gdy plik jest już w gicie, a jego folder trafił potem do `.gitignore`,
+/// więc śledzone idą przez `-u`, a nowe osobno i bez ignorowanych.
+pub(crate) fn stage(folder: &Path, files: &[String]) -> Result<(), String> {
     for chunk in files.chunks(50) {
         let paths: Vec<&str> = chunk.iter().map(String::as_str).collect();
-        git(folder, &[&["--literal-pathspecs", "add", "-A", "--"][..], &paths[..]].concat())?;
+        let run = |args: &[&str], paths: &[&str]| git(folder, &[&["--literal-pathspecs"][..], args, &["--"], paths].concat());
+        let tracked = run(&["ls-files", "-z"], &paths)?;
+        let new = run(&["ls-files", "-z", "--others", "--exclude-standard"], &paths)?;
+        for (how, list) in [("-u", tracked), ("-A", new)] {
+            let list: Vec<&str> = list.split('\0').filter(|path| !path.is_empty()).collect();
+            if !list.is_empty() {
+                run(&["add", how], &list)?;
+            }
+        }
     }
+    Ok(())
+}
+
+fn stage_and_commit(folder: &Path, files: &[String], message: &str) -> Result<(), String> {
+    stage(folder, files)?;
     commit(folder, &["commit", "-q", "--no-verify", "-m", message]).map(drop)
 }
 
@@ -385,6 +400,32 @@ mod tests {
         assert!(task_start(&dir, "Coś nowego").unwrap().is_some());
         assert_eq!(head(), "main");
         assert_eq!(std::fs::read_to_string(dir.join("index.html")).unwrap(), "my draft");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_task_merges_when_a_tracked_folder_became_ignored() {
+        let dir = std::env::temp_dir().join(format!("koordo-ignored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        prepare(&dir, false).unwrap();
+        git(&dir, &["config", "core.autocrlf", "false"]).unwrap();
+        std::fs::create_dir_all(dir.join("tools/mod")).unwrap();
+        for file in ["edited", "removed", "untracked"] {
+            std::fs::write(dir.join("tools/mod").join(file), "1").unwrap();
+        }
+        task_start(&dir, "Start").unwrap();
+        task_finish(&dir, "Start").unwrap();
+        task_start(&dir, "Mod").unwrap();
+        std::fs::write(dir.join(".gitignore"), "tools/mod\n").unwrap();
+        std::fs::write(dir.join("tools/mod/edited"), "2").unwrap();
+        std::fs::write(dir.join("tools/mod/new"), "x").unwrap();
+        std::fs::write(dir.join("żółty [1].txt"), "y").unwrap();
+        std::fs::remove_file(dir.join("tools/mod/removed")).unwrap();
+        git(&dir, &["rm", "-q", "--cached", "tools/mod/untracked"]).unwrap();
+        assert!(task_finish(&dir, "Mod").unwrap().unwrap().contains("main: Mod"));
+        assert_eq!(git(&dir, &["show", "main:tools/mod/edited"]).unwrap(), "2");
+        assert_eq!(git(&dir, &["-c", "core.quotepath=false", "ls-files"]).unwrap().lines().collect::<Vec<_>>(), [".gitignore", "tools/mod/edited", "żółty [1].txt"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
