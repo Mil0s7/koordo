@@ -7,7 +7,7 @@ use crate::engine::{hidden, tr};
 use std::path::{Path, PathBuf};
 
 /// Program z PATH. Aliasy z WindowsApps (np. winget) nie dają się otworzyć, więc wystarczy, że istnieją.
-fn on_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|dir| dir.join(&exe)).find(|path| path.symlink_metadata().is_ok())
 }
@@ -44,6 +44,9 @@ fn agent_script(program: &str, windows: bool) -> Option<&'static str> {
         ("qwen", false) => "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh",
         ("cursor", true) => "https://cursor.com/install?win32=true",
         ("cursor", false) => "https://cursor.com/install",
+        // uv instaluje serwer Blendera (mcp.rs)
+        ("uv", true) => "https://astral.sh/uv/install.ps1",
+        ("uv", false) => "https://astral.sh/uv/install.sh",
         _ => return None,
     })
 }
@@ -88,10 +91,15 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "python" => "Python.Python.3.14",
                 "rust" => "Rustlang.Rustup",
                 "roblox" => "Roblox.RobloxStudio",
+                "blender" => "BlenderFoundation.Blender",
                 _ => return None,
             };
             // --no-upgrade: kliknięcie niczego nie aktualizuje, gdy program już jest, tylko nie było go na PATH
             let mut args = words(&["winget", "install", "--id", id, "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity", "--no-upgrade"]);
+            // karta pyta o Blendera także wtedy, gdy jest za stary
+            if program == "blender" {
+                args.retain(|w| w != "--no-upgrade");
+            }
             // bez PrependPath instalator Pythona nie dopisuje się do PATH i agenci go nie znajdą
             if program == "python" {
                 args.extend(words(&["--override", "/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1"]));
@@ -99,8 +107,8 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             Some(args)
         }
         "macos" => {
-            if program == "roblox" {
-                return tool.map(|brew| words(&[&brew.to_string_lossy(), "install", "--cask", "robloxstudio"]));
+            if let Some(cask) = match program { "roblox" => Some("robloxstudio"), "blender" => Some("blender"), _ => None } {
+                return tool.map(|brew| words(&[&brew.to_string_lossy(), "install", "--cask", cask]));
             }
             if !matches!(program, "git" | "gh" | "glab" | "node" | "python" | "rust") {
                 return None;
@@ -354,6 +362,11 @@ mod tests {
         assert!(command("roblox", "windows", Some(Path::new("winget.exe")), None).unwrap().contains(&"Roblox.RobloxStudio".to_string()));
         assert_eq!(command("roblox", "macos", Some(brew), None).unwrap()[1..], ["install", "--cask", "robloxstudio"]);
         assert!(command("roblox", "macos", None, None).is_none() && command("roblox", "linux", None, Some("apt-get")).is_none());
+        let blender = command("blender", "windows", Some(Path::new("winget.exe")), None).unwrap();
+        assert!(blender.contains(&"BlenderFoundation.Blender".to_string()) && !blender.contains(&"--no-upgrade".to_string()));
+        assert_eq!(command("blender", "macos", Some(brew), None).unwrap()[1..], ["install", "--cask", "blender"]);
+        // paczki dystrybucji mają za starego Blendera, więc zostaje jego strona
+        assert!(command("blender", "linux", None, Some("apt-get")).is_none());
         // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie własną paczką
         assert!(command("agy", "windows", None, None).unwrap()[5].contains("antigravity.google/cli/install.ps1"));
         assert!(command("claude", "macos", None, None).unwrap()[2].contains("https://claude.ai/install.sh"));

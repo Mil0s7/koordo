@@ -120,10 +120,10 @@ export function App() {
   // okno „nowy czy istniejący projekt”
   const [adding, setAdding] = useState(false);
   // karty usług otwarte w czacie, osobno dla każdego projektu
-  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean; roblox?: boolean }>>({});
+  const [cards, setCards] = useState<Record<string, { cloud?: boolean; github?: boolean; gitlab?: boolean; supabase?: boolean; vercel?: boolean; netlify?: boolean; update?: boolean; railway?: boolean; sentry?: boolean; resend?: boolean; stripe?: boolean; magic?: boolean; neon?: boolean; roblox?: boolean; blender?: boolean }>>({});
   const cardsNow = useRef(cards);
   cardsNow.current = cards;
-  const card = (from: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon' | 'roblox', open: boolean) => {
+  const card = (from: string, kind: 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon' | 'roblox' | 'blender', open: boolean) => {
     if (web) return;
     // wysyłka i konta należą do projektu, a nie do jego kolejnej rozmowy; tylko paczki aktualizuje się w jej kopii
     const dir = kind === 'update' ? from : s.mainOf(from);

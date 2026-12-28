@@ -17,6 +17,7 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
   python: { name: 'Python', url: 'https://www.python.org/downloads/' },
   rust: { name: 'Rust', url: 'https://rustup.rs/' },
   roblox: { name: 'Roblox Studio', url: 'https://create.roblox.com/' },
+  blender: { name: 'Blender', url: 'https://www.blender.org/download/' },
   claude: { name: 'Claude Code', url: 'https://code.claude.com/docs/en/setup' },
   codex: { name: 'Codex (ChatGPT)', url: 'https://developers.openai.com/codex/cli' },
   opencode: { name: 'OpenCode', url: 'https://opencode.ai/docs/' },
@@ -183,7 +184,7 @@ export function Install({ folder, tools, working }: { folder: string; tools: Too
               state={state === 'now' ? 'now' : state === 'done' || state === 'restart' ? 'done' : failed ? 'failed' : 'wait'}
               text={
                 <>
-                  {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' || program === 'roblox' ? <Mark service={program === 'gh' ? 'github' : program === 'glab' ? 'gitlab' : program} /> : <Avatar name={program} color="" tool={program} size={17} />}
+                  {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' || program === 'roblox' || program === 'blender' ? <Mark service={program === 'gh' ? 'github' : program === 'glab' ? 'gitlab' : program} /> : <Avatar name={program} color="" tool={program} size={17} />}
                   {PROGRAMS[program].name}
                   <small title={plans[program] ?? undefined}>
                     {state === 'now'

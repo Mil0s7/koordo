@@ -129,6 +129,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     if found.iter().all(|s| s.name != "figma") && listens(3845) {
         found.push(Server { name: "figma".into(), url: Some(FIGMA_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
     }
+    // Blender: oficjalny serwer Blender Lab, gdy zainstalowała go karta; włączasz go sam, bo agent uruchamia w Blenderze skrypty Pythona
+    if !cfg!(test) && blender_ready() && found.iter().all(|s| s.name != BLENDER) {
+        found.push(blender());
+    }
     // Roblox Studio: serwer wbudowany w Studio, na jego logowaniu; włączasz go sam, bo agent dosięga każdej gry, którą możesz otworzyć
     if let Some(server) = roblox().filter(|s| !cfg!(test) && Path::new(&s.command[s.command.len() - 1]).is_file() && found.iter().all(|f| f.name != s.name)) {
         found.push(server);
@@ -197,6 +201,103 @@ fn listens(port: u16) -> bool {
     !cfg!(test) && std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_millis(150)).is_ok()
 }
 
+const BLENDER: &str = "blender";
+/// Wersja 1.0.3. Pełny commit zamiast nazwy wydania, bo tag można przestawić, a serwer uruchamia skrypty na tym komputerze.
+/// Nie `blender-mcp` z PyPI: to inny projekt, społeczności.
+const BLENDER_SOURCE: &str = "git+https://projects.blender.org/lab/blender_mcp.git@2cea8d566dde07fbac28a61d698909d69724e853#subdirectory=mcp";
+const BLENDER_ADDONS: &str = "https://lab.blender.org/";
+
+fn blender_home() -> PathBuf {
+    crate::engine::home(".local/share/koordo/blender")
+}
+
+fn blender() -> Server {
+    let exe = blender_home().join("bin").join(format!("blender-mcp{}", std::env::consts::EXE_SUFFIX));
+    let mut env = own_env();
+    // tym plikiem serwer otwiera sceny w tle
+    if let Some(app) = blender_app() {
+        env.insert("BLENDER_PATH".into(), json!(app.to_string_lossy()));
+    }
+    Server { name: BLENDER.into(), url: None, command: vec![exe.to_string_lossy().into_owned()], headers: Map::new(), env, auto: false }
+}
+
+fn blender_ready() -> bool {
+    Path::new(&blender().command[0]).is_file()
+}
+
+/// Blender na tym komputerze; w jego stałym miejscu na Windowsie tylko 5.1 i nowszy, bo starszy nie przyjmie dodatku.
+fn blender_app() -> Option<PathBuf> {
+    let usual = if cfg!(windows) {
+        std::env::var_os("ProgramFiles").and_then(|dir| newest_blender(&PathBuf::from(dir).join("Blender Foundation")))
+    } else {
+        Some(PathBuf::from("/Applications/Blender.app/Contents/MacOS/Blender")).filter(|app| cfg!(target_os = "macos") && app.is_file())
+    };
+    usual.or_else(|| crate::install::on_path("blender"))
+}
+
+/// Foldery nazywają się „Blender 5.3”.
+fn newest_blender(versions: &Path) -> Option<PathBuf> {
+    let all = std::fs::read_dir(versions).ok()?.flatten().filter_map(|dir| {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        let (major, minor) = name.strip_prefix("Blender ")?.split_once('.')?;
+        let version: (u32, u32) = (major.parse().ok()?, minor.parse().ok()?);
+        let exe = dir.path().join("blender.exe");
+        (version >= (5, 1) && exe.is_file()).then_some((version, exe))
+    });
+    all.max().map(|(_, exe)| exe)
+}
+
+/// `ready`: karta zainstalowała dodatek i serwer. `connected`: Blender jest otwarty i dodatek czeka na agentów.
+pub fn blender_status() -> Value {
+    json!({ "installed": blender_app().is_some(), "ready": blender_ready(), "connected": listens(9876) })
+}
+
+/// Dodatek do Blendera, a po nim serwer: jego plik znaczy, że gotowe jest jedno i drugie.
+pub fn blender_connect() -> Result<(), String> {
+    let app = blender_app().ok_or_else(no_blender)?;
+    let run = |command: &mut std::process::Command| -> Result<String, String> {
+        let output = crate::check::output(command, 600).map_err(|e| e.to_string())?;
+        let text = [output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n");
+        if output.status.success() {
+            return Ok(text);
+        }
+        let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(3).collect();
+        lines.reverse();
+        Err(lines.join("\n"))
+    };
+    let extension = |args: &[&str]| run(crate::engine::hidden(&app.to_string_lossy()).args(["--background", "--online-mode", "--command", "extension"]).args(args));
+    // ponowne repo-add dubluje repozytorium, a install zainstalowanego dodatku kończy się błędem
+    let (repo, addon) = blender_has(&extension(&["list"])?);
+    if !repo && !addon {
+        extension(&["repo-add", "--name", "Blender Lab", "--url", BLENDER_ADDONS, "blender_lab"])?;
+    }
+    if !addon {
+        extension(&["install", "--sync", "--enable", "blender_lab.mcp"])?;
+    }
+    if crate::install::on_path("uv").is_none() {
+        crate::install::run("uv", false)?;
+    }
+    let dir = blender_home();
+    run(crate::engine::hidden("uv").args(["tool", "install", "--force", BLENDER_SOURCE]).env("UV_TOOL_DIR", dir.join("tools")).env("UV_TOOL_BIN_DIR", dir.join("bin"))).map(drop)
+}
+
+/// Z `blender --command extension list`: czy jest repozytorium Blender Lab i czy jest z niego (albo z innego) zainstalowany dodatek MCP.
+fn blender_has(list: &str) -> (bool, bool) {
+    (list.contains("(id=blender_lab)"), list.lines().any(|l| l.trim().starts_with("mcp [installed]")))
+}
+
+/// `--online-mode`: bez zgody na sieć dodatek nie otwiera nawet lokalnego portu; działa tylko w tym oknie Blendera.
+pub fn blender_open() -> Result<(), String> {
+    let app = blender_app().ok_or_else(no_blender)?;
+    // blender.exe otwiera obok okno konsoli
+    let quiet = app.with_file_name("blender-launcher.exe");
+    std::process::Command::new(if quiet.is_file() { quiet } else { app }).arg("--online-mode").spawn().map(drop).map_err(|e| e.to_string())
+}
+
+fn no_blender() -> String {
+    crate::engine::tr("Blender 5.1 or newer is not on this computer.", "Na tym komputerze nie ma Blendera 5.1 ani nowszego.", "Blender 5.1 o posterior no está en este equipo.").into()
+}
+
 /// Studio jest tylko na Windowsa i macOS.
 fn roblox() -> Option<Server> {
     let command = if cfg!(windows) {
@@ -250,10 +351,10 @@ const FIREBASE_READ: &[&str] = &[
 ];
 const FIREBASE_WRITE: &[&str] = &["firestore_add_document", "firestore_update_document", "firestore_delete_document", "dataconnect_execute_graphql"];
 
-/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania, a Roblox Studio wcale: skrypt może w nim zmienić grę.
+/// Rola bez prawa zapisu dostaje z naszego Firebase same narzędzia do czytania, a Blendera i Roblox Studio wcale: skrypt może w nich zmienić scenę albo grę.
 pub fn read_only(all: &mut Vec<Server>) {
-    let studio = roblox();
-    all.retain(|s| studio.as_ref() != Some(s));
+    let editors = [Some(blender()), roblox()];
+    all.retain(|s| !editors.iter().flatten().any(|e| e == s));
     for s in all.iter_mut().filter(|s| s.auto && s.name == FIREBASE) {
         *s.command.last_mut().expect("lista narzędzi") = FIREBASE_READ.join(",");
     }
@@ -654,6 +755,51 @@ mod integrations {
         assert_eq!(enabled(&all, &["roblox".into()]), ["roblox"]);
         read_only(&mut all);
         assert!(all.is_empty());
+    }
+
+    #[test]
+    fn blender_waits_for_you_to_switch_it_on() {
+        let mut all = vec![blender()];
+        assert!(enabled(&all, &[]).is_empty());
+        assert_eq!(enabled(&all, &["blender".into()]), ["blender"]);
+        read_only(&mut all);
+        assert!(all.is_empty());
+    }
+
+    #[test]
+    fn knows_what_blender_already_has() {
+        let list = |addon: &str| format!("Repository: \"System\" (id=system)\nRepository: \"Blender Lab\" (id=blender_lab)\n  {addon}: \"MCP\", MCP server add-on for LLM interaction\n");
+        assert_eq!(blender_has("Repository: \"System\" (id=system)\n"), (false, false));
+        assert_eq!(blender_has(&list("mcp")), (true, false));
+        assert_eq!(blender_has(&list("mcp [installed]")), (true, true));
+    }
+
+    #[test]
+    fn finds_the_newest_blender() {
+        let dir = std::env::temp_dir().join(format!("koordo-blender-{}", std::process::id()));
+        let add = |name: &str| {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("blender.exe"), "").unwrap();
+        };
+        add("Blender 4.5");
+        let old = newest_blender(&dir);
+        ["Blender 5.3", "Blender 5.10", "Blender"].into_iter().for_each(add);
+        let found = newest_blender(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(old, None);
+        assert_eq!(found, Some(dir.join("Blender 5.10").join("blender.exe")));
+    }
+
+    /// Prawdziwy Blender z PATH, w folderach podanych przez USERPROFILE (albo HOME) i BLENDER_USER_RESOURCES: `cargo test -- --ignored live_blender`
+    #[test]
+    #[ignore]
+    fn live_blender_connects() {
+        assert!(std::env::var_os("BLENDER_USER_RESOURCES").is_some(), "test zmieniłby Twoje ustawienia Blendera");
+        // drugi raz: repozytorium dodatków już jest
+        for _ in 0..2 {
+            blender_connect().unwrap();
+        }
+        assert!(blender_ready());
     }
 
     #[test]
