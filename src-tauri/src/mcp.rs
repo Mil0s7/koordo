@@ -381,61 +381,107 @@ fn needs_scene(request: &Value) -> bool {
 
 pub const PREVIEW: &str = "--preview";
 
-// Zwracamy odpowiedź lokalną albo przekazujemy sprawdzone żądanie do Blender Lab.
-fn preview_request(request: &mut Value) -> Option<Value> {
+pub const ROBLOX_PREVIEW: &str = "--roblox-preview";
+#[derive(Clone, Copy)]
+enum Preview { Blender, Roblox }
+
+fn studio_read(name: &str) -> bool {
+    matches!(name, "list_roblox_studios" | "get_studio_state" | "get_console_output"
+        | "script_read" | "script_search" | "script_grep" | "search_game_tree" | "inspect_instance")
+}
+
+fn filter_studio_tools(reply: &mut Value) {
+    if let Some(tools) = reply.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
+        tools.retain(|tool| tool["name"].as_str().is_some_and(studio_read));
+    }
+}
+
+fn preview_request(request: &mut Value, preview: Preview) -> Option<Value> {
     let id = &request["id"];
     match request["method"].as_str() {
         Some("initialize" | "notifications/initialized" | "ping") => None,
+        Some("tools/list") if matches!(preview, Preview::Roblox) => None,
         Some("tools/list") => Some(json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{
             "name":"get_objects_summary","description":"Inspect objects in the current Blender scene.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
         }]}})),
-        Some("tools/call") if request["params"]["name"] == "get_objects_summary"
-            && request["params"].get("arguments").is_none_or(|args| args == &json!({})) => {
-            *request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"get_objects_summary","arguments":{}}});
+        Some("tools/call") => {
+            let tool = request["params"]["name"].as_str().unwrap_or_default();
+            let args = request["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let allowed = match preview {
+                Preview::Blender => tool == "get_objects_summary" && args == json!({}),
+                Preview::Roblox => studio_read(tool) && args.is_object() && (tool != "list_roblox_studios" || args == json!({})),
+            };
+            if !allowed {
+                return Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Preview only. Delegate changes to the programmer."}}));
+            }
+            *request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":args}});
             None
         }
-        _ => Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Blender preview only. Delegate scene changes to the programmer."}})),
+        _ => Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Preview only. Delegate changes to the programmer."}})),
     }
 }
 
 // Inicjalizacja i lista narzędzi przechodzą od razu. Nigdy nie ponawiamy operacji na scenie.
 pub fn blender_bridge() -> i32 {
-    use std::io::{BufRead, Write};
     let preview = std::env::args().nth(2).as_deref() == Some(PREVIEW);
     let mut command = crate::engine::hidden(&blender_server().to_string_lossy());
-    command.stdin(std::process::Stdio::piped()).env("BLENDER_MCP_HOST", "127.0.0.1").env("BLENDER_MCP_PORT", "9876");
+    command.env("BLENDER_MCP_HOST", "127.0.0.1").env("BLENDER_MCP_PORT", "9876");
+    editor_bridge(command, preview.then_some(Preview::Blender))
+}
+
+pub fn roblox_preview() -> i32 {
+    let Some(server) = roblox() else { return 1 };
+    let mut command = crate::engine::hidden(&server.command[0]);
+    command.args(&server.command[1..]).stdout(std::process::Stdio::piped());
+    editor_bridge(command, Some(Preview::Roblox))
+}
+
+fn editor_bridge(mut command: std::process::Command, preview: Option<Preview>) -> i32 {
+    use std::io::{BufRead, Write};
+    command.stdin(std::process::Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
-            eprintln!("Blender MCP: {e}");
+            eprintln!("MCP: {e}");
             return 1;
         }
     };
+    // Zachowaj schematy argumentów z zainstalowanej wersji Studio.
+    let output = child.stdout.take().map(|stdout| std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(mut reply) = serde_json::from_str::<Value>(&line) {
+                filter_studio_tools(&mut reply);
+                println!("{reply}");
+            }
+        }
+    }));
     let mut input = child.stdin.take().unwrap();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(mut request) = serde_json::from_str::<Value>(&line) else { continue };
-        if preview {
-            if let Some(reply) = preview_request(&mut request) {
+        if let Some(mode) = preview {
+            if let Some(reply) = preview_request(&mut request, mode) {
                 if request.get("id").is_some() {
                     println!("{reply}");
                 }
                 continue;
             }
         }
-        if needs_scene(&request) {
+        if !matches!(preview, Some(Preview::Roblox)) && needs_scene(&request) {
             if let Err(message) = blender_open() {
                 println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
                 continue;
             }
         }
-        let line = if preview { request.to_string() } else { line };
+        let line = if preview.is_some() { request.to_string() } else { line };
         if writeln!(input, "{line}").is_err() {
             break;
         }
     }
     drop(input);
-    child.wait().ok().and_then(|status| status.code()).unwrap_or(1)
+    let status = child.wait();
+    if let Some(output) = output { let _ = output.join(); }
+    status.ok().and_then(|status| status.code()).unwrap_or(1)
 }
 
 fn no_blender() -> String {
@@ -495,12 +541,17 @@ const FIREBASE_READ: &[&str] = &[
 ];
 const FIREBASE_WRITE: &[&str] = &["firestore_add_document", "firestore_update_document", "firestore_delete_document", "dataconnect_execute_graphql"];
 
-/// Tylko wbudowany most Blendera potrafi wymusić podgląd sceny.
+/// Tylko wbudowane mosty wymuszają podgląd bez edycji.
 pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
     let bridge = blender();
+    let studio = roblox();
     let on = enabled(all, picked);
     let mut blocked = Vec::new();
     all.retain_mut(|s| {
+        if studio.as_ref() == Some(&*s) && on.contains(&s.name) {
+            s.command = vec![bridge.command[0].clone(), ROBLOX_PREVIEW.into()];
+            return true;
+        }
         if *s == bridge {
             s.command.push(PREVIEW.into());
             return true;
@@ -772,6 +823,9 @@ pub fn opencode_config(all: &[Server], on: &[String], read_only: bool, folder: &
                 Some(url) => json!({ "type": "remote", "url": url, "headers": s.headers, "disabled": disabled }),
                 None => json!({ "type": "local", "command": s.command, "environment": s.env, "disabled": disabled }),
             };
+            if s.name == "roblox" {
+                v["codemode"] = false.into();
+            }
             // Ograniczamy pojedyncze wywołanie Playwright, także gdy browser_evaluate czeka na zgodę.
             if built_in_browser(s) {
                 v["timeout"] = json!({ "execution": 45_000 });
@@ -930,6 +984,46 @@ mod integrations {
     }
 
     #[test]
+    fn roblox_preview_allows_reads_and_blocks_mutations() {
+        let mut call_reply = json!({"result":{"content":[]}});
+        filter_studio_tools(&mut call_reply);
+        assert_eq!(call_reply, json!({"result":{"content":[]}}));
+        let mut reply = json!({"result":{"tools":[{"name":"script_read","inputSchema":{"type":"object"}},{"name":"execute_luau"},{"name":"save_place"}]}});
+        filter_studio_tools(&mut reply);
+        assert_eq!(reply["result"]["tools"], json!([{"name":"script_read","inputSchema":{"type":"object"}}]));
+        let check = |request: &mut Value| preview_request(request, Preview::Roblox);
+        assert!(check(&mut json!({"id":1,"method":"tools/list"})).is_none());
+        let mut read = json!({"id":3,"method":"tools/call","params":{"name":"script_read","arguments":{"path":"game.Test"}}});
+        assert!(check(&mut read).is_none());
+        assert_eq!(read["params"]["arguments"]["path"], "game.Test");
+        let mut call = json!({"id":2,"method":"tools/call","params":{"name":"list_roblox_studios"}});
+        assert!(check(&mut call).is_none());
+        assert_eq!(call["params"]["arguments"], json!({}));
+        call["params"]["arguments"] = json!({"code":"x"});
+        assert!(check(&mut call).unwrap()["error"].is_object());
+        call["params"]["arguments"] = json!({});
+        for name in ["execute_luau", "open_place", "multi_edit", "get_objects_summary"] {
+            call["params"]["name"] = json!(name);
+            assert!(check(&mut call).unwrap()["error"].is_object());
+        }
+    }
+
+    #[test]
+    fn roblox_preview_is_only_for_the_enabled_builtin_server() {
+        let Some(mut server) = roblox() else { return };
+        let picked = ["roblox".to_string()];
+        let mut all = vec![server.clone()];
+        assert!(read_only(&mut all, &picked).is_empty());
+        assert_eq!(all[0].command[1], "--roblox-preview");
+        let config: Value = serde_json::from_str(&opencode_config(&all, &picked, true, Path::new("."), &[])).unwrap();
+        assert_eq!(config["mcp"]["servers"]["roblox"]["codemode"], false);
+        server.command = vec!["custom".into()];
+        let mut custom = vec![server];
+        assert_eq!(read_only(&mut custom, &picked), picked);
+        assert!(custom.is_empty());
+    }
+
+    #[test]
     fn roblox_waits_for_you_to_switch_it_on() {
         let mut all: Vec<_> = roblox().into_iter().collect();
         assert_eq!(all.len(), usize::from(cfg!(any(windows, target_os = "macos"))));
@@ -985,6 +1079,7 @@ mod integrations {
 
     #[test]
     fn preview_only_passes_an_empty_summary_call() {
+        let preview_request = |request: &mut Value| preview_request(request, Preview::Blender);
         let mut list = json!({"id":1,"method":"tools/list"});
         let reply = preview_request(&mut list).unwrap();
         let tools = reply["result"]["tools"].as_array().unwrap();

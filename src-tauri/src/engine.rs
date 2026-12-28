@@ -2312,6 +2312,12 @@ fn owner_of(folder: &Path) -> &Path {
     crate::worktree::owner(folder)
 }
 
+// Jak ROLES w state/team.ts. Ograniczenia MCP obowiązują też bez Programisty w zespole.
+fn mcp_read_only(role: &str, read_only: bool) -> bool {
+    read_only || matches!(role.trim().to_ascii_lowercase().as_str(),
+        "coordinator" | "koordynator" | "coordinador" | "reviewer" | "recenzent" | "revisor")
+}
+
 /// `on_event` dostaje zdarzenia z wątku w tle; ostatnie to zawsze `Done`.
 pub fn start(
     folder: &Path,
@@ -2358,7 +2364,8 @@ pub fn start(
     // z innych programów tylko wybrane, bo ich wpisy mogą nieść klucze
     let found = mcp::elsewhere(&all, &home(""));
     all.extend(found.into_iter().map(|(s, _)| s).filter(|s| enabled.contains(&s.name)));
-    let blocked_editors = if read_only { mcp::read_only(&mut all, enabled) } else { Vec::new() };
+    let preview = mcp_read_only(&agent.role, read_only);
+    let blocked_editors = if preview { mcp::read_only(&mut all, enabled) } else { Vec::new() };
     // strażnik danych: rola opcjonalna, więc serwer jest tylko wtedy, gdy przyszedł znacznik
     let guardian = enabled.iter().find_map(|n| n.strip_prefix(crate::private::MARK)).and_then(|m| m.split_once('|'));
     if let Some((tool, model)) = guardian {
@@ -2432,7 +2439,14 @@ pub fn start(
             tr("Ask for permission before you change anything with them.", "Zanim coś nimi zmienisz, zapytaj o zgodę.", "Pide permiso antes de cambiar nada con ellas.")
         );
     }
-    if read_only && on.iter().any(|s| s.name == "blender" && s.command.get(2).is_some_and(|arg| arg == mcp::PREVIEW)) {
+    if on.iter().any(|s| s.name == "roblox") {
+        system += tr(
+            " Check Roblox Studio access with list_roblox_studios without arguments. An empty list means no connected Studio session. In read-only mode delegate edits to the programmer.",
+            " Sprawdź dostęp do Roblox Studio przez list_roblox_studios bez argumentów. Pusta lista oznacza brak połączonej sesji Studio. W trybie tylko do odczytu zlecaj edycję Programiście.",
+            " Comprueba el acceso a Roblox Studio con list_roblox_studios sin argumentos. Una lista vacía indica que no hay sesiones conectadas. En modo de solo lectura delega los cambios al programador.",
+        );
+    }
+    if preview && on.iter().any(|s| s.name == "blender" && s.command.get(2).is_some_and(|arg| arg == mcp::PREVIEW)) {
         system += tr(
             " Blender MCP is for inspection only. Call get_objects_summary with no arguments. Delegate all scene creation and edits to the programmer. Never use scripts, shell commands or another connection to make changes yourself.",
             " Blender MCP służy Ci tylko do podglądu. Wywołuj get_objects_summary bez argumentów. Tworzenie i zmiany sceny zawsze zlecaj Programiście. Nie wykonuj ich samodzielnie przez skrypty, polecenia ani inne połączenia.",
@@ -3317,6 +3331,17 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         assert!(twice.check().is_err(), "powtórzona nazwa");
         assert!(load(Some("{zle")).is_err());
         assert!(load(Some(r#"{"agenci":[{"nazwa":"a","narzedzie":"vim"}]}"#)).is_err());
+    }
+
+    #[test]
+    fn mcp_access_follows_the_role_even_without_a_programmer() {
+        for role in ["Koordynator", " Recenzent ", "Coordinator", "Reviewer", "Coordinador", "Revisor"] {
+            assert!(super::mcp_read_only(role, false));
+        }
+        for role in ["Programista", "Programmer", "Programador"] {
+            assert!(!super::mcp_read_only(role, false));
+            assert!(super::mcp_read_only(role, true));
+        }
     }
 
     #[test]
