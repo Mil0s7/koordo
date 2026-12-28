@@ -820,7 +820,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
                   <Mark service="github" />
                   GitHub
                 </div>
-                <Row state="done" text={t('Code sent', 'Kod wysłany', 'Código enviado')} />
+                <Row state="done" text={<><Mark service="github" />{t('Code sent', 'Kod wysłany', 'Código enviado')}</>} />
                 <Row
                   state="now"
                   text={
