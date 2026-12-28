@@ -1,0 +1,99 @@
+import { t } from '../i18n.ts';
+import { reopened } from './answers.ts';
+import { folderKey } from './folders.ts';
+import { topicOf } from './projects.ts';
+import { type Chat, type Config, ME, MUTED, type Post, type Project, RED, ROLE_COLORS, type Reply, type Tool } from './types.ts';
+
+export function agentColor(config: Config, name: string): string {
+  const role = config.agents.find((a) => a.name === name)?.role;
+  const index = config.roles.findIndex((r) => r.name === role);
+  return index < 0 ? MUTED : ROLE_COLORS[index % ROLE_COLORS.length];
+}
+
+export type HourFormat = 'auto' | '12' | '24';
+
+// node (tests) has no localStorage; „auto” means the locale decides
+const savedHourFormat = globalThis.localStorage?.getItem('hourFormat');
+export let hourFormat: HourFormat = savedHourFormat === '12' || savedHourFormat === '24' ? savedHourFormat : 'auto';
+
+export function setHourFormat(next: HourFormat) {
+  hourFormat = next;
+  globalThis.localStorage?.setItem('hourFormat', next);
+}
+
+export const clock = (at: number) =>
+  new Date(at).toLocaleTimeString(t('en-GB', 'pl-PL', 'es-ES'), { hour: '2-digit', minute: '2-digit', ...(hourFormat !== 'auto' && { hour12: hourFormat === '12' }) });
+
+/** „12 s”, „2 min 5 s”. */
+export const duration = (seconds: number) =>
+  seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+
+/** Początek bieżącego etapu pracy agenta. */
+export const pendingSince = (chat: Chat) => chat.lastCommentAt ?? chat.started;
+
+/** Aktywna praca jest pod wypowiedziami zespołu, ale przed następną wiadomością użytkownika. */
+export function pendingIndex(posts: Post[], chat: Chat): number {
+  let index = posts.length;
+  const since = pendingSince(chat);
+  for (let i = posts.length - 1; i >= 0; i--) {
+    if ((posts[i].created ?? 0) <= since) break;
+    if (posts[i].author === ME) index = i;
+  }
+  return index;
+}
+
+export function say(project: Project, author: string, color: string, text: string, now: number): Project {
+  const tool = project.config.agents.find((a) => a.name === author)?.tool;
+  const chat = project.chats[author];
+  const took = chat ? Math.floor((now - chat.started) / 1000) : undefined;
+  return { ...project, topic: project.topic ?? (author === ME ? topicOf(text, project.config.agents) : undefined), config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
+}
+
+/** Błąd agenta od programu: „Nazwa: komunikat”. */
+export const isFailure = (post: Post) => post.author === 'koordo' && post.color === RED && /^[^:\n]{1,40}: /.test(post.text) && !post.text.startsWith('✗ Sentry');
+
+/**
+ * Foldery, które wskazałeś w swoich wiadomościach (ze spacjami: w cudzysłowie). Agent dostaje je do odczytu.
+ * Odpowiedzi na decyzje pomijamy, bo cytują pytanie agenta, więc mógłby sam sobie otworzyć folder.
+ */
+export function mentionedFolders(posts: Post[], text: string): string[] {
+  const mine = [...posts.filter((p) => p.author === ME).map((p) => p.text), text];
+  const found = mine
+    .filter((m) => !/^(@.+? )?(Decyzja w sprawie „|Decision on “)/.test(m))
+    .flatMap((t) => [...t.matchAll(/"([A-Za-z]:[\\/][^"\n]+)"|\b[A-Za-z]:[\\/][^\s"'`<>|*?]*/g)])
+    .map((m) => m[1] ?? m[0].replace(/[.,;:!)\]”]+$/, ''));
+  return [...new Map(found.map((dir) => [folderKey(dir), dir])).values()];
+}
+
+/** Obraz zapisany z czatu (`save_image`); pozostałe załączniki leżą w `.koordo/files`. */
+export const isShot = (path: string) => /[\\/]obrazy[\\/][^\\/]+$/.test(path);
+
+export const withImages = (prompt: string, attached: string[]): string => {
+  const files = attached.filter((path) => !isShot(path));
+  const all = withShots(prompt, attached.filter(isShot));
+  return files.length ? `${all}\n\n${t('Attached files, read them before you answer:', 'Załączone pliki, przeczytaj je przed odpowiedzią:', 'Archivos adjuntos, léelos antes de responder:')}\n${files.join('\n')}`.trim() : all;
+};
+
+const withShots = (prompt: string, images: string[]) =>
+  images.length ? `${prompt}\n\n${t('Attached images, look at them before you answer:', 'Załączone obrazy, obejrzyj je przed odpowiedzią:', 'Imágenes adjuntas, míralas antes de responder:')}\n${images.join('\n')}`.trim() : prompt;
+
+/** Odpowiadasz na konkretną wiadomość: agent dostaje jej treść, bo cudzych wiadomości sam nie widzi. */
+export const withReply = (prompt: string, reply?: Reply) =>
+  reply ? `${t('The user replies to this message from', 'Użytkownik odpowiada na tę wiadomość od', 'El usuario responde a este mensaje de')} ${reply.author === ME ? t('themselves', 'siebie', 'sí mismo') : reply.author}:\n"""\n${reply.text}\n"""\n\n${prompt}` : prompt;
+
+export const isSilent = (chat: Chat, now: number) =>
+  chat.run !== undefined && now - (chat.lastProgressAt ?? chat.started) >= 300_000;
+
+/** Treść myśli z wiersza na żywo; `undefined`, gdy agent robi coś innego. */
+export const thought = (step: string) => /^(?:Thinks|Myśli|Piensa): ([\s\S]+)$/.exec(step)?.[1];
+
+/** Co agent już zrobił i co robi teraz. OpenCode (a przez niego modele lokalne) zgłasza narzędzie dopiero po jego zakończeniu. */
+export function liveSteps(tool: Tool, steps: string[], live?: string): { done: string[]; now: string } {
+  // `live` to słowo z serwera OpenCode; pusty napis: właśnie zaczął krok, który jest ostatni na liście
+  if (live) return { done: steps, now: live };
+  // bez kroków: agent już odpowiedział, a jeszcze nie zgłosił końca
+  if (live === '' && steps.length) return { done: steps.slice(0, -1), now: steps.at(-1)! };
+  const after = tool === 'opencode' || tool === 'ollama' || tool === 'llamacpp';
+  if (after && steps.length) return { done: steps, now: t('Thinking or writing code…', 'Myśli albo pisze kod…', 'Pensando o escribiendo código…') };
+  return { done: steps.slice(0, -1), now: steps.at(-1) ?? t('Thinking…', 'Myśli…', 'Pensando…') };
+}

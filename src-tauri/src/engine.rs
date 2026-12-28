@@ -1855,7 +1855,7 @@ fn guard_settings(read_only: bool) -> Option<String> {
     Some(serde_json::json!({ "hooks": { "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [hook] }] } }).to_string())
 }
 
-/// Klucze protokołu w bloku z odpowiedzi agenta (te same co `KEYS` w state.ts).
+/// Klucze protokołu w bloku z odpowiedzi agenta (te same co `KEYS` w state/answers.ts).
 const KEYS: [&str; 7] = ["zlec", "pomysly", "zadania", "decyzje", "commit", "uruchom", "usun"];
 
 /// „słowo" z prostym cudzysłowem na końcu rozcina napis w JSON, a po polsku modele piszą tak często.
@@ -1895,7 +1895,7 @@ pub fn blocks(text: &str) -> Vec<Value> {
 /// Zmienna Windows: nie szukaj programów w bieżącym folderze.
 pub const NO_CWD: &str = "NoDefaultCurrentDirectoryInExePath";
 
-/// Zdanie, którym także własna rola może zrzec się pisania (`handsOff` w state.ts). Wbudowane role mają jawne `read_only`.
+/// Zdanie, którym także własna rola może zrzec się pisania (`handsOff` w state/prompts.ts). Wbudowane role mają jawne `read_only`.
 const HANDS_OFF: [&str; 3] = ["You do not write files", "Nie piszesz plików", "Tú no escribes archivos"];
 
 pub fn hands_off(system: &str) -> bool {
@@ -2072,7 +2072,7 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
     args
 }
 
-/// Jak odkładać rzeczy na kanały; blok czyta `sortOut` w state.ts.
+/// Jak odkładać rzeczy na kanały; blok czyta `sortOut` w state/answers.ts.
 const CHANNELS_EN: &str = r#"
 The app has the channels ideas, build and decisions. When the conversation brings up something new to put aside, end your answer with this block (leave out empty lists):
 ```koordo
@@ -2111,7 +2111,7 @@ Sam nie możesz usuwać plików. Żeby usunąć pliki lub foldery projektu, zako
 {"usun": ["ścieżka/względem/projektu"]}
 ```"#;
 
-/// Opis commita; czyta go `sortOut` w state.ts i podpowiada na karcie GitHub.
+/// Opis commita; czyta go `sortOut` w state/answers.ts i podpowiada na karcie GitHub.
 const COMMIT_EN: &str = r#"
 Whenever you changed files, put a commit message in the block: {"commit": "..."}. It is always in English, in the imperative, at most 72 characters, and says concretely what changed for the user of the project, e.g. "Add a navbar with the logo and a GitHub link". Never just file names or words like "update" or "changes".
 The app commits and merges task branches (koordo/...) itself, after the checks and the review. Do not do it yourself, do not ask for write access to .git and do not send the user to a terminal for it. When a task is left on its branch, the user merges it with the "Merge" button above the message field."#;
@@ -2127,7 +2127,7 @@ Program ma kanały pomysły, budowa i decyzje. Gdy z rozmowy wynika coś nowego 
 ```
 Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Po zadaniu pytania zatrzymaj się: nie zaczynaj ani nie zlecaj pracy zależnej od odpowiedzi, użytkownik odpowiada przyciskami pod Twoją wiadomością i dopiero wtedy kontynuujesz. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
 
-/// Serwer dla użytkownika należy do koordo (`server.rs`), a blok czyta `wants_server` w main.rs.
+/// Serwer dla użytkownika należy do koordo (`server.rs`), a blok czyta `wants_server` w commands/run.rs.
 const SERVER_PL: &str = r#"
 Gdy użytkownik chce włączyć, uruchomić albo zobaczyć projekt lub stronę, NIE uruchamiaj serwera sam: ani w tle, ani w osobnym oknie, ani w przeglądarce. Program włącza go u siebie (skrypt dev lub start z package.json), pokazuje po prawej w sekcji „Projekt” jako „Strona” z adresem i tam się go wyłącza. Napisz jedno zdanie i zakończ blokiem:
 ```koordo
@@ -3141,7 +3141,7 @@ mod tests {
 
     #[test]
     fn hands_off_sentence_matches_the_window_in_every_language() {
-        let window = include_str!("../../src/state.ts");
+        let window = include_str!("../../src/state/prompts.ts");
         for sentence in super::HANDS_OFF {
             assert!(window.contains(&format!("'{sentence}'")), "{sentence}");
         }
@@ -3410,7 +3410,7 @@ mod tests {
             let _first = start(&dir, &agent, false, "", "Zapamiętaj: ten projekt włączasz zawsze sam, przez start.bat w osobnym oknie. Teraz tylko odpisz OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
             let first: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let Some(Event::Session(id)) = first.first() else { panic!("brak sesji: {first:?}") };
-            // dopisek z `forAgent` w src/state.ts
+            // dopisek z `forAgent` w src/state/prompts.ts
             let ask = "włącz projekt i napisz jednym zdaniem, jaki ma skrypt\n\n[koordo: serwera NIE uruchamiaj sam (ani przez start.bat, ani w tle, ani w osobnym oknie), nawet jeśli wcześniej w tej rozmowie tak było. Jeśli trzeba go włączyć, dodaj do bloku koordo \"uruchom\": true.]";
             let (tx, events) = std::sync::mpsc::channel();
             let _run = start(&dir, &agent, false, "", ask, Some(id), &[], &[], move |event| drop(tx.send(event))).unwrap();

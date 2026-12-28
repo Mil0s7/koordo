@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const DIR: &str = "private";
 pub const SERVER: &str = "koordo_private";
-/// Znacznik z `sendArgs` (state.ts): `!private=ollama|model` albo `!private=llamacpp|model`.
+/// Znacznik z `sendArgs` (state/prompts.ts): `!private=ollama|model` albo `!private=llamacpp|model`.
 pub const MARK: &str = "!private=";
 const MAX_FILE: u64 = 30_000;
 const MAX_ANSWER: usize = 1500;
