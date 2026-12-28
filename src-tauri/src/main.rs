@@ -1469,14 +1469,15 @@ async fn card_show(app: tauri::AppHandle, card: serde_json::Value) -> Result<(),
         return Ok(());
     }
     let _ = main.request_user_attention(Some(tauri::UserAttentionType::Informational));
-    if let Some(old) = app.get_webview_window("card") {
-        let _ = old.destroy();
-    }
+    card_close(app.clone());
+    // osobna etykieta dla każdej karty: przy wspólnej dwa powiadomienia naraz zostawiały okno, którego nic nie zamykało
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let label = format!("card-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let monitor = main.primary_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
     let (area, scale) = (monitor.work_area(), monitor.scale_factor());
     let x = f64::from(area.position.x + area.size.width as i32) / scale - SIZE.0 - 12.0;
     let y = f64::from(area.position.y + area.size.height as i32) / scale - SIZE.1 - 12.0;
-    tauri::WebviewWindowBuilder::new(&app, "card", tauri::WebviewUrl::App("index.html".into()))
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App("index.html".into()))
         .initialization_script(format!("window.__CARD__ = {card};"))
         .title("Koordo")
         .inner_size(SIZE.0, SIZE.1)
@@ -1495,8 +1496,10 @@ async fn card_show(app: tauri::AppHandle, card: serde_json::Value) -> Result<(),
 
 #[tauri::command]
 fn card_close(app: tauri::AppHandle) {
-    if let Some(card) = app.get_webview_window("card") {
-        let _ = card.destroy();
+    for (label, card) in app.webview_windows() {
+        if label.starts_with("card-") {
+            let _ = card.destroy();
+        }
     }
 }
 
