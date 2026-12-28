@@ -5,6 +5,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "frontend:map": "node docs/frontend-map.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "build:site": "tsc && vite build --mode site --base=/remote/ --outDir dist-site",

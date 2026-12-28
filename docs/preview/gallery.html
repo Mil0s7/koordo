@@ -1,0 +1,172 @@
+<!doctype html><html lang="pl"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koordo · Podgląd interfejsu</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color-scheme:dark;height:100dvh;background:#101114;color:#eeeef3;font:14px system-ui;display:grid;grid-template-rows:auto 1fr auto}
+header,footer,nav{display:flex;align-items:center;gap:8px}header,footer{padding:10px 16px;flex-wrap:wrap}
+strong{font-size:17px;letter-spacing:-.4px;margin-right:8px}strong:before{content:"";display:inline-block;background:#a993fd;width:11px;height:11px;border-radius:4px;margin-right:8px;transform:rotate(15deg)}
+small,footer{color:#abaeba;font-size:12px}button,select{background:#24252c;border:1px solid #373842;border-radius:8px;color:inherit;padding:8px 11px;font:inherit;cursor:pointer}
+button:hover,select:hover{background:#393943}button:focus-visible,select:focus-visible{outline:2px solid #bbabff}
+main{min-height:0;display:grid;grid-template-columns:232px 1fr;border-block:1px solid #303138}
+nav{display:block;overflow:auto;padding:0 10px 14px;scrollbar-width:thin}
+h2{font-size:10px;color:#9798a7;letter-spacing:1.5px;text-transform:uppercase;margin:20px 10px 7px}
+nav button{display:block;width:100%;text-align:left;background:none;border-color:transparent;font-size:13px;color:#cecfd7}
+summary{padding:7px 11px;border-radius:8px;font-size:13px;color:#cecfd7;cursor:pointer}
+summary:hover{background:#24252c}summary:focus-visible{outline:2px solid #bbabff}
+details[open]>summary{color:#eeeef3;font-weight:600}
+details button{padding:6px 11px 6px 26px;font-size:12.5px}
+summary span{float:right;color:#9798a7;font-weight:400;font-size:12px}
+footer .problem{color:#ff9d9d}
+[aria-current=true],#play{background:#302947;color:#d0c3ff;border-color:#494067}
+#stage{min-width:0;min-height:0;overflow:hidden;position:relative;background:radial-gradient(#303038 1px, transparent 1px) #1a1b20;background-size:16px 16px}
+iframe{position:absolute;top:50%;left:50%;border:0;transform-origin:center;background:#202124}
+#count,#theme{margin-left:auto}footer b{color:#eeeef3}#pick{display:none}
+@media(max-width:900px){main{grid-template-columns:1fr}nav,header small{display:none}#pick{display:block}header,footer{padding:6px;gap:5px}button,select{padding:6px;font-size:12px}}
+#preview{min-width:0;min-height:0;display:grid;grid-template-rows:auto 1fr}
+#progress{padding:9px 14px;background:#19191f;border-bottom:1px solid #373842}
+#progress span{display:inline-block;color:#aaa9b6;padding:5px 8px;font-size:13px}
+#progress span.done{color:#7ed9b7}
+#progress span.now{background:#39314f;border-radius:6px;color:#dfd3ff}
+#progress span+span:before{content:'→';padding-right:10px;color:#9591a6}
+#progress button{float:right;padding:4px 10px}
+#stage{grid-row:2}
+</style>
+<header><strong>Koordo</strong><small>Podgląd interfejsu · dane demonstracyjne</small>
+<select id="pick" aria-label="Scena"></select>
+<select id="theme" aria-label="Motyw"><option value="dark">Ciemny</option><option value="plum">Śliwkowy</option><option value="light">Jasny</option></select>
+<button id="reset">↻ Od początku</button><button id="play">▶ Pokaz</button>
+<button id="full">Pełny ekran</button></header>
+<main><nav></nav><section id="preview">
+<div id="progress" hidden><button id="pause">Ⅱ Wstrzymaj</button><div id="steps"></div></div>
+<div id="stage"><iframe title="Koordo" sandbox="allow-scripts allow-forms"></iframe></div></section></main>
+<footer><b></b><span id="hint"></span><span id="count"></span>
+<button id="prev" aria-label="Poprzednia scena">←</button><button id="next" aria-label="Następna scena">→</button></footer>
+<script>
+const frame = __FRAME__;
+const flows = __FLOWS__;
+const mcp = __MCP__;
+const groups = {
+  'MCP':mcp.flatMap(server => server.items.map(item => [item.id,item.name,item.hint,item,server.title])),
+  'Scenariusze MCP':Object.entries(flows).map(([id,f]) => [id,f.title]),
+  'Projekt':[['empty','Pierwszy start'],['add','Dodaj projekt'],['start','Konfiguracja']],
+  'Rozmowa':[['chat','Czat','Wpisz wiadomość i naciśnij Enter.'],['busy','Agent pracuje','Wyślij kolejną wiadomość do Leona.'],['queue','Kolejka'],['review','Recenzja','Wybierz zakres recenzji.'],['error','Błąd agenta']],
+  'Kanały':[['ideas','Pomysły'],['build','Zadania'],['decisions','Decyzje']],
+  'Połączenia':[['workflow','Przepływ pracy','Przesuwaj i powiększaj diagram.']],
+  'Aplikacja':[['general','Ustawienia'],['opencode','OpenCode'],['phone','Połącz telefon'],['mobile','Widok telefonu','Wybierz kanał, potem otwórz zespół.']],
+};
+const scenes = Object.values(groups).flat();
+const $ = s => document.querySelector(s);
+let current = 0, timer, playing = false, checked;
+function schedule(ms){
+  clearTimeout(timer);
+  if(playing) timer = setTimeout(() => go(current+1), ms);
+}
+window.addEventListener('message', e => {
+  const data = e.data;
+  if(e.source === $('iframe').contentWindow && data?.type === 'state' && data.id === scenes[current][0]) {
+    $('#hint').classList.toggle('problem', !!data.problem);
+    if(data.problem) $('#hint').textContent = data.problem;
+    return checked?.(data.problem);
+  }
+  if(e.source !== $('iframe').contentWindow || data?.type !== 'progress' || data.id !== scenes[current][0]) return;
+  $('#steps').replaceChildren(...data.labels.map((label,i) => {
+    const step = document.createElement('span');
+    const skipped = flows[data.id].skip && i===data.labels.length-3 && i<data.index;
+    step.textContent = skipped ? label+' (pominięto)' : (i<data.index ? '✓ ' : '') + label;
+    step.className = skipped ? '' : i<data.index ? 'done' : i===data.index ? 'now' : '';
+    return step;
+  }));
+  $('#hint').textContent = data.text;
+  $('#pause').hidden = data.done;
+  $('#pause').textContent = data.paused ? '▶ Wznów' : 'Ⅱ Wstrzymaj';
+  if(data.done) schedule(4500);
+});
+$('#pause').onclick = () => $('iframe').contentWindow.postMessage({type:'toggle'}, '*');
+for (const [name,items] of Object.entries(groups)) {
+  const title = document.createElement('h2');
+  title.textContent = name;
+  $('nav').append(title);
+  let box = $('nav'), list = $('#pick'), server;
+  for(const item of items) {
+    if(item[4] !== server) {
+      server = item[4];
+      box = document.createElement('details');
+      box.name = 'mcp';
+      const summary = document.createElement('summary'), count = document.createElement('span');
+      count.textContent = items.filter(other => other[4] === server).length;
+      summary.append(server, count);
+      box.append(summary);
+      $('nav').append(box);
+      list = document.createElement('optgroup');
+      list.label = server;
+      $('#pick').append(list);
+    }
+    const button = document.createElement('button');
+    button.textContent = item[1];
+    button.onclick = () => go(scenes.indexOf(item));
+    box.append(button);
+    list.append(new Option(item[1], scenes.indexOf(item)));
+  }
+}
+function resize(){
+  const {clientWidth:w,clientHeight:h} = $('#stage');
+  const mobile = scenes[current][0] === 'mobile';
+  const width = mobile ? 390 : Math.max(1160,w);
+  const height = mobile ? Math.max(620,Math.min(h,844)) : Math.max(700,h*width/w);
+  const el = $('iframe');
+  el.width = width;
+  el.height = height;
+  el.style.transform = 'translate(-50%,-50%) scale('+Math.min(w/width,h/height,1)+')';
+}
+function go(index) {
+  current = (index + scenes.length) % scenes.length;
+  const [id,name,hint,state,server] = scenes[current];
+  clearTimeout(timer);
+  $('#progress').hidden = !flows[id];
+  $('#steps').replaceChildren();
+  if(!flows[id]) schedule(5500);
+  $('#pick').value = current;
+  $('footer b').textContent = server ? server+' · '+name : name;
+  $('#hint').classList.remove('problem');
+  $('#hint').textContent = hint || '';
+  $('#count').textContent = (current+1)+' / '+scenes.length;
+  document.querySelectorAll('nav button').forEach((el,i) => {
+    el.setAttribute('aria-current', i === current);
+    if(i === current && el.closest('details')) el.closest('details').open = true;
+    if(i === current) el.scrollIntoView({block:'nearest'});
+  });
+  resize();
+  $('iframe').srcdoc = frame.replace('__SCENE__', () => JSON.stringify({id,theme:$('#theme').value,flow:flows[id],state}).replaceAll('<','\\u003c'));
+}
+$('#pick').onchange = e => go(Number(e.target.value));
+$('#theme').onchange = $('#reset').onclick = () => go(current);
+$('#prev').onclick = () => go(current-1);
+$('#next').onclick = () => go(current+1);
+$('#play').onclick = () => {
+  playing = !playing;
+  if(playing) go(current);
+  else clearTimeout(timer);
+  $('#play').textContent = playing ? '■ Zatrzymaj pokaz' : '▶ Pokaz';
+};
+$('#full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen();
+new ResizeObserver(resize).observe($('#stage'));
+go(current);
+// #check walks through every MCP state and prints the ones the app no longer shows; #check=2/8 does one part, so eight windows can share it.
+const part = location.hash.match(/^#check(?:=(\d+)\/(\d+))?$/);
+if(part) (async () => {
+  const [,nth = 1,parts = 1] = part;
+  const failed = [], states = scenes.filter(scene => scene[3]?.see).filter((_,i) => i % parts === nth-1);
+  for(const scene of states) {
+    const problem = await new Promise(resolve => {
+      const slow = setTimeout(resolve, 60000, 'Brak odpowiedzi');
+      checked = value => { clearTimeout(slow); resolve(value); };
+      go(scenes.indexOf(scene));
+    });
+    if(problem) failed.push(scene[4]+' · '+scene[1]+': '+problem);
+  }
+  checked = undefined;
+  const text = 'CHECK '+(states.length-failed.length)+'/'+states.length+'\n'+failed.join('\n');
+  console.log(text);
+  $('#hint').textContent = text;
+})();
+</script></html>

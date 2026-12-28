@@ -21,6 +21,7 @@ vercel-mcp.json
 gitlab-mcp.json
 remote.json
 dist-site
+/docs/frontend-map.html
 keld.json
 .env*
 !.env.example
