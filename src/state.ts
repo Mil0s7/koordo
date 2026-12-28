@@ -947,8 +947,15 @@ const SHOWN = /\b(logo|loga|logos|logotyp\w*|logotip\w*|ikon\w*|icons?|iconos?|b
 const ACCOUNT = /\b(zalog|podlacz|podepn|polacz|zintegruj|logowa|login|log ?in|sign ?in|connect|conect|integrate|wdroz|wypch|wypush|push|deploy|despleg|despliega|opublikuj|publish|publica|hostuj)/;
 const isTarget = (m: string, service: string) => [...m.matchAll(/\b(?:na|to|on|en|a) ([a-z]+)/g)].some(([, word]) => isName(word, service));
 
-const wants = (service: string, text: string) => {
+// odpowiedź na pytanie agenta niesie całe pytanie (answerIn w App.tsx), a to są jego słowa, nie Twoje
+const DECISION = /\b(?:decision on|decyzja w sprawie|decision sobre) [“„]([^]*)”: ([^]*)$/;
+const REFUSAL = /^(nie|no|not|don't|dont)\b/;
+
+const wants = (service: string, text: string): boolean => {
   const m = plain(text);
+  const [, question, answer] = m.match(DECISION) ?? [];
+  // pytanie liczy się tylko, gdy proponuje połączenie albo wdrożenie („Wdrożyć na Netlify?”), a Ty nie odmawiasz
+  if (answer !== undefined && (REFUSAL.test(answer) || !(ACCOUNT.test(question) || isTarget(question, service)))) return wants(service, answer);
   return !OPINION.test(m) && !EXPLAIN.test(m) && named(m, service) && acts(m) && (!SHOWN.test(m) || ACCOUNT.test(m) || isTarget(m, service));
 };
 

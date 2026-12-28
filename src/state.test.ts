@@ -1082,6 +1082,21 @@ test('prośba o Railway otwiera kartę, pytanie o Railway nie', () => {
   for (const text of ['should we use railway or vercel?', 'wrzuć to na githuba']) assert.ok(!s.wantsRailway(text), text);
 });
 
+test('odpowiedź na pytanie agenta nie otwiera karty usługi, o której tylko wspomniał', () => {
+  const color = 'Czy zmienić kolor Netlify z morskiego na nowy niebieski gradient na banerze, kafelku i obrazku do udostępniania?';
+  for (const [question, answer, opens] of [
+    [color, 'Nie, zostaw morski', false],
+    [color, 'Tak, zmień na niebieski', false],
+    [color, 'Tak, i wrzuć to na Netlify', true],
+    ['Wdrożyć stronę na Netlify?', 'Tak', true],
+    ['Wdrożyć stronę na Netlify?', 'Nie, jeszcze nie', false],
+  ] as const)
+    for (const text of [`Decyzja w sprawie „${question}”: ${answer}`, `Decision on “${question}”: ${answer}`, `Decisión sobre “${question}”: ${answer}`]) {
+      assert.equal(s.wantsNetlify(text), opens, text);
+      assert.equal(s.forAgent(text) !== text, opens, text);
+    }
+});
+
 test('prośba o Netlify otwiera kartę, pytanie o Netlify nie', () => {
   for (const text of ['wrzuć to na netlify', 'deploy to netlify']) assert.ok(s.wantsNetlify(text), text);
   for (const text of ['should we use netlify or vercel?', 'wrzuć to na githuba']) assert.ok(!s.wantsNetlify(text), text);
