@@ -5,7 +5,7 @@ import type { Item, MenuState } from './Menu.tsx';
 import { Answer } from './Answer.tsx';
 import { Message } from './Chat.tsx';
 import type { Known } from './mentions.ts';
-import { agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project, movedTo, ticked } from './state.ts';
+import { crew, agentColor, clock, ME, RED, ROLE_COLORS, type Kind, type Note, type Project, movedTo, ticked } from './state.ts';
 
 export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
   ideas: { kind: 'idea', empty: t('Ideas from the general chat land here.', 'Tu trafią pomysły z rozmowy ogólnej.', 'Aquí llegan las ideas del chat general.') },
@@ -44,7 +44,7 @@ export function Board({ title, project, channel, change, answer, run, openMenu }
     project.queue.some((o) => o.note === note.id || o.job?.note === note.id);
   const mark = (note: Note) => change(ticked(project.notes, note.id));
   const key = JSON.stringify({
-    agents: project.config.agents.map((a) => ({ name: a.name, color: agentColor(project.config, a.name) })),
+    agents: crew(project),
     projects: [{ folder: project.config.folder, color: ROLE_COLORS[0] }],
   });
   const [draft, setDraft] = useState('');

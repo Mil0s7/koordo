@@ -108,6 +108,44 @@ test('po pięciu minutach ciszy można wznowić tylko jednego agenta bez przegl�
   assert.equal(s.retryWithoutBrowser(next, 1, 310000), next);
 });
 
+test('zdanie między krokami jest krokiem, a ostatnie słowo zostaje w czacie', () => {
+  const play = (...events: [string, string?][]) => events.reduce((state, [kind, data], i) => s.applyEvent(state, { run: 1, kind, data } as s.AgentEvent, 2000 + i), running());
+  const texts = (state: s.State) => state.projects[0].posts.map((p) => p.text);
+  const work = play(['activity', 'Czyta: a'], ['text', 'Sprawdzam `b`.'], ['activity', 'Czyta: b']);
+  assert.deepEqual([texts(work), work.projects[0].chats.Claude.steps], [[], ['Czyta: a', 'Sprawdzam b.', 'Czyta: b']]);
+  const answered = s.applyEvent(s.applyEvent(work, { run: 1, kind: 'text', data: 'Gotowe.' }, 3000), { run: 1, kind: 'done' }, 3001);
+  assert.deepEqual(texts(answered), ['Gotowe.']);
+  assert.deepEqual(answered.projects[0].posts[0].steps, ['Czyta: a', 'Sprawdzam b.', 'Czyta: b']);
+  // bez dalszych słów zdanie wraca do czatu razem z krokami
+  const silent = s.applyEvent(work, { run: 1, kind: 'done' }, 3000);
+  assert.deepEqual([texts(silent), silent.projects[0].posts[0].steps], [['Sprawdzam `b`.'], ['Czyta: a', 'Czyta: b']]);
+  assert.equal(texts(s.applyEvent(work, { run: 1, kind: 'error', data: 'limit' }, 3000))[0], 'Sprawdzam `b`.');
+  assert.equal(s.stopAll(work.projects[0], 3000).posts[0].text, 'Sprawdzam `b`.');
+  // pytanie i dłuższa odpowiedź zostają wiadomościami
+  for (const said of ['Który plik?', 'Wynik:\n- jeden']) assert.deepEqual(texts(play(['text', said], ['activity', 'Czyta: b'])), [said]);
+  // Twoja wiadomość po drodze niczego nie przesuwa
+  const said = play(['text', 'Sprawdzam.']);
+  const mine = { ...said, projects: [s.say(said.projects[0], s.ME, '#fff', 'Hej', 2500)] };
+  assert.deepEqual(texts(s.applyEvent(mine, { run: 1, kind: 'activity', data: 'Czyta: b' }, 2600)), ['Sprawdzam.', 'Hej']);
+});
+
+test('zmiana zespołu nie zmienia wyglądu starych wiadomości', () => {
+  const before = s.say(running().projects[0], 'koordo', '#fff', '@Claude popraw menu', 1);
+  const agent = before.config.agents.find((a) => a.name === 'Claude')!;
+  const after = s.changeConfig(before, s.switchTool(before.config, agent, 'opencode'));
+  assert.equal(after.config.agents.some((a) => a.name === 'Claude'), false);
+  assert.deepEqual(after.posts[0].cast, [{ name: 'Claude', tool: 'claude', color: s.agentColor(before.config, 'Claude') }]);
+  // kolejna zmiana nie nadpisuje zapamiętanego wyglądu, a sam model niczego nie zapisuje
+  const again = s.changeConfig(after, { ...after.config, agents: after.config.agents.slice(0, 1) });
+  assert.deepEqual(again.posts[0].cast, after.posts[0].cast);
+  const model = { ...before.config, agents: before.config.agents.map((a) => ({ ...a, model: 'x' })) };
+  assert.equal(s.changeConfig(before, model).posts[0].cast, undefined);
+  // starsza historia: wygląd nieobecnego bierze się z jego własnych wiadomości
+  const old = { ...after, posts: [{ author: 'Dawny', tool: 'agy' as const, color: '#abc', text: 'Gotowe', time: '' }] };
+  assert.deepEqual(s.crew(old).at(-1), { name: 'Dawny', tool: 'agy', color: '#abc', gone: true });
+  assert.equal(s.stepLabel('koordo_browser: browser_navigate'), 'browser: browser_navigate');
+});
+
 test('events', () => {
   let state = s.applyEvent(running(), { run: 1, kind: 'session', data: 'abc' }, 2000);
   state = s.applyEvent(state, { run: 1, kind: 'activity', data: 'Czyta: a' }, 2000);

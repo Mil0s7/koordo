@@ -455,7 +455,26 @@ impl Watcher {
     }
 }
 
-/// Opis kroku agenta po ludzku: co robi i na czym.
+/// Samo polecenie, bez powłoki, w którą opakowuje je Codex (`"…\powershell.exe" -Command '…'`, `bash -lc '…'`).
+fn bare(command: &str) -> String {
+    let flat = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (program, rest) = match flat.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').unwrap_or_default(),
+        None => flat.split_once(' ').unwrap_or_default(),
+    };
+    let program = program.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    if !matches!(program.trim_end_matches(".exe"), "powershell" | "pwsh" | "bash" | "zsh" | "sh") {
+        return flat;
+    }
+    let rest = format!(" {}", rest.trim_start());
+    let lower = rest.to_ascii_lowercase();
+    let Some(at) = [" -command ", " -lc ", " -c "].iter().filter_map(|flag| lower.find(flag).map(|i| i + flag.len())).min() else { return flat };
+    let body = rest[at..].trim();
+    let inner = ['\'', '"'].iter().find_map(|q| body.strip_prefix(*q)?.strip_suffix(*q));
+    inner.unwrap_or(body).to_string()
+}
+
+/// Opis kroku agenta po ludzku: co robi i na czym. Każdy program nazywa narzędzia po swojemu, a w czacie mają wyglądać tak samo.
 pub(crate) fn step(tool: &str, input: &Value) -> Event {
     // Claude: mcp__serwer__narzędzie; Codex: osobne pola
     if let Some((server, name)) = tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
@@ -468,10 +487,16 @@ pub(crate) fn step(tool: &str, input: &Value) -> Event {
         "read" | "read_file" | "view_file" => tr("Reads", "Czyta", "Lee"),
         "glob" | "list" | "list_dir" | "find_by_name" => tr("Looks for files", "Szuka plików", "Busca archivos"),
         "grep" | "grep_search" => tr("Searches code", "Szuka w kodzie", "Busca en el código"),
-        "edit" | "patch" | "replace_file_content" | "multi_replace_file_content" | "sed_file" => tr("Edits", "Zmienia", "Edita"),
+        "edit" | "edit_file" | "apply_patch" | "patch" | "replace_file_content" | "multi_replace_file_content" | "sed_file" => tr("Edits", "Zmienia", "Edita"),
         "write" | "write_file" | "write_to_file" => tr("Writes", "Pisze", "Escribe"),
-        "bash" | "shell" | "powershell" | "command_execution" | "run_command" => tr("Runs", "Uruchamia", "Ejecuta"),
+        "bash" | "shell" | "powershell" | "command_execution" | "run_command" | "run_shell_command" => tr("Runs", "Uruchamia", "Ejecuta"),
         "reasoning" => tr("Thinks", "Myśli", "Piensa"),
+        "websearch" | "web_search" | "search_web" => tr("Searches the web", "Szuka w sieci", "Busca en la web"),
+        "webfetch" | "web_fetch" | "read_url_content" => tr("Opens a page", "Otwiera stronę", "Abre una página"),
+        "tool_search" => tr("Looks for tools", "Szuka narzędzi", "Busca herramientas"),
+        "todo_list" | "todowrite" | "todo_write" => tr("Plans the work", "Planuje pracę", "Planifica el trabajo"),
+        // skrypt, z którego agent woła inne narzędzia; one mają własne kroki
+        "execute" | "tool_call" => tr("Runs a script", "Wykonuje skrypt", "Ejecuta un script"),
         "file_change" => {
             let paths = input["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str());
             let names: Vec<&str> = paths.filter_map(|p| p.rsplit(['/', '\\']).next()).collect();
@@ -485,7 +510,8 @@ pub(crate) fn step(tool: &str, input: &Value) -> Event {
     let path = ["file_path", "filePath", "Path", "path"].iter().find_map(|key| input[*key].as_str());
     // ze ścieżki wystarczy nazwa pliku
     let target = path.and_then(|p| p.rsplit(['/', '\\']).next());
-    let target = target.or_else(|| ["pattern", "command", "CommandLine", "path"].iter().find_map(|key| input[*key].as_str()));
+    let command = ["command", "CommandLine"].iter().find_map(|key| input[*key].as_str()).map(bare);
+    let target = target.or_else(|| input["pattern"].as_str()).or(command.as_deref()).or_else(|| ["query", "url"].iter().find_map(|key| input[*key].as_str()));
     Event::Activity(match target {
         Some(target) => format!("{verb}: {}", target.chars().take(70).collect::<String>()),
         None => verb.to_string(),
@@ -2084,6 +2110,18 @@ Program ma kanały pomysły, budowa i decyzje. Gdy z rozmowy wynika coś nowego 
 Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Po zadaniu pytania zatrzymaj się: nie zaczynaj ani nie zlecaj pracy zależnej od odpowiedzi, użytkownik odpowiada przyciskami pod Twoją wiadomością i dopiero wtedy kontynuujesz. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
 
 /// Serwer dla użytkownika należy do koordo (`server.rs`), a blok czyta `wants_server` w main.rs.
+/// Gra w Robloxie nie ma serwera, który włącza Koordo, więc agent z powłoką sam ją buduje i otwiera.
+const ROBLOX: [&str; 3] = [
+    "\nException for a Roblox game: it is not a server and the app cannot start it, so do not use the uruchom block for it. When the user wants to play, run or see the game, do it yourself, also when the project has a script for it (such as a .bat file): read the script, build the game file, check that it exists and open it in Roblox Studio without waiting for Studio to close. Studio may stay open after your answer; do not close windows the user already has open. If something fails, fix it and try again. Do not send the user to folders or scripts; leave them only pressing Play (F5) in the window with the game. If you could not open the game, say so and give the reason.",
+    "\nWyjątek dla gry w Robloxie: to nie serwer i program jej nie włączy, więc nie używaj dla niej bloku uruchom. Gdy użytkownik chce zagrać, uruchomić albo zobaczyć grę, zrób to sam, także gdy projekt ma do tego skrypt (np. plik .bat): przeczytaj skrypt, zbuduj plik gry, sprawdź, że powstał, i otwórz go w Roblox Studio, nie czekając na zamknięcie Studia. Studio może zostać otwarte po Twojej odpowiedzi; nie zamykaj okien, które użytkownik już ma. Gdy coś się nie uda, napraw to i spróbuj ponownie. Nie odsyłaj użytkownika do folderów ani skryptów; zostaw mu tylko Play (F5) w oknie z grą. Jeśli nie udało się otworzyć gry, napisz to i podaj powód.",
+    "\nExcepción para un juego de Roblox: no es un servidor y la app no puede arrancarlo, así que no uses para él el bloque uruchom. Cuando el usuario quiera jugar, ejecutar o ver el juego, hazlo tú mismo, también si el proyecto tiene un script para ello (como un archivo .bat): lee el script, compila el archivo del juego, comprueba que existe y ábrelo en Roblox Studio sin esperar a que Studio se cierre. Studio puede quedar abierto tras tu respuesta; no cierres ventanas que el usuario ya tenga abiertas. Si algo falla, arréglalo e inténtalo de nuevo. No mandes al usuario a carpetas ni scripts; déjale solo pulsar Play (F5) en la ventana del juego. Si no pudiste abrir el juego, dilo y explica el motivo.",
+];
+
+/// OpenCode nie ma powłoki, a rola tylko do czytania nie zbuduje pliku gry. Nowa gra nie ma jeszcze plików, więc wystarczy też włączone MCP.
+fn opens_roblox(folder: &Path, tool: Tool, read_only: bool, on: &[mcp::Server]) -> bool {
+    tool != Tool::OpenCode && !read_only && (runs_on(folder).contains(&"roblox") || on.iter().any(|s| s.name == "roblox"))
+}
+
 const SERVER_PL: &str = r#"
 Gdy użytkownik chce włączyć, uruchomić albo zobaczyć projekt lub stronę, NIE uruchamiaj serwera sam: ani w tle, ani w osobnym oknie, ani w przeglądarce. Program włącza go u siebie (skrypt dev lub start z package.json), pokazuje po prawej w sekcji „Projekt” jako „Strona” z adresem i tam się go wyłącza. Napisz jedno zdanie i zakończ blokiem:
 ```koordo
@@ -2208,6 +2246,9 @@ pub fn start(
     );
     system += tr(CHANNELS_EN, CHANNELS_PL, CHANNELS_ES);
     system += tr(SERVER_EN, SERVER_PL, SERVER_ES);
+    if opens_roblox(folder, tool, read_only, &on) {
+        system += tr(ROBLOX[0], ROBLOX[1], ROBLOX[2]);
+    }
     system += tr(PACKAGES[0], PACKAGES[1], PACKAGES[2]);
     system += tr(COMMIT_EN, COMMIT_PL, COMMIT_ES);
     system += tr(
@@ -2881,6 +2922,25 @@ mod tests {
     }
 
     #[test]
+    fn steps_look_the_same_for_every_tool() {
+        let one = |tool: &str, input: Value| match super::step(tool, &input) { Event::Activity(text) => text, _ => panic!() };
+        for (command, shown) in [
+            (r#""C:\\Windows\\System32\\powershell.exe" -NoProfile -Command 'git status --short'"#, "git status --short"),
+            ("/bin/bash -lc \"npm test\"", "npm test"),
+            ("bash -lc ls", "ls"),
+            ("npm run\n build -c x", "npm run build -c x"),
+            ("bash build.sh", "bash build.sh"),
+            ("ls", "ls"),
+        ] {
+            assert_eq!(one("command_execution", json!({ "command": command })), format!("Runs: {shown}"));
+        }
+        assert_eq!(one("run_shell_command", json!({ "command": "ls" })), one("Bash", json!({ "command": "ls" })));
+        assert_eq!(one("edit_file", json!({ "path": "a/b.rs" })), one("Edit", json!({ "file_path": "a/b.rs" })));
+        assert_eq!(one("web_search", json!({ "query": "x" })), one("websearch", json!({ "query": "x" })));
+        assert_eq!(one("execute", json!({ "code": "x" })), one("tool_call", json!({})));
+    }
+
+    #[test]
     fn parsing() {
         use Event::*;
         let one = |tool, line| parse(tool, line);
@@ -3024,6 +3084,8 @@ mod tests {
         for file in ["default.project.json", "gra.rbxl", "gra.rbxlx"] {
             std::fs::write(project.join(file), "").unwrap();
             assert_eq!(runs_on(&project), ["node", "python", "rust", "roblox"], "{file}");
+            assert!(super::opens_roblox(&project, Tool::Claude, false, &[]));
+            assert!(!super::opens_roblox(&project, Tool::Claude, true, &[]) && !super::opens_roblox(&project, Tool::OpenCode, false, &[]));
             std::fs::remove_file(project.join(file)).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();

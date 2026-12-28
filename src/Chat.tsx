@@ -35,7 +35,7 @@ import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import cursor from './logos/cursor.svg';
-import { addressee, agentColor, duration, engineOf, isFailure, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
+import { addressee, agentColor, crew, duration, engineOf, isFailure, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -72,7 +72,7 @@ export function Nick({ name, known, at }: { name: string; known: Known; at?: boo
   const agent = known.agents.find((a) => a.name === name);
   return (
     <b className="nick" style={{ color: agent?.color }}>
-      {agent && <Avatar name={name} color="" tool={(agent as { tool?: Tool }).tool} size={17} />}
+      {agent && <Avatar name={name} color="" tool={agent.tool} size={17} />}
       {at && '@'}
       {name}
     </b>
@@ -84,7 +84,8 @@ const PAGE = 100;
 
 /** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
 function Mention({ kind, name, known, children }: { kind: string; name: string; known: Known; children: React.ReactNode }) {
-  const color = kind === 'sign' ? `var(--${name === 'ok' ? 'green' : 'red'})` : kind === 'agent' ? known.agents.find((a) => a.name === name)?.color : known.projects.find((p) => p.folder === name)?.color;
+  const agent = kind === 'agent' ? known.agents.find((a) => a.name === name) : undefined;
+  const color = kind === 'sign' ? `var(--${name === 'ok' ? 'green' : 'red'})` : kind === 'agent' ? agent?.color : known.projects.find((p) => p.folder === name)?.color;
   const style = { '--color': color } as React.CSSProperties;
   const tool = ({ claude: 'claude', chatgpt: 'codex', codex: 'codex', opencode: 'opencode', antigravity: 'agy', 'qwen code': 'qwen', 'cursor cli': 'cursor', ollama: 'ollama', 'llama.cpp': 'llamacpp' } as Record<string, Tool>)[name];
   return (
@@ -93,9 +94,9 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
       className={`mention m-${kind}`}
       style={style}
       // kliknięcie nicku wybiera agenta; obsługuje je lista wiadomości
-      {...(kind === 'agent' && color ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do', 'Escribir a')}: ${name}` } : {})}
+      {...(agent && !agent.gone ? { 'data-agent': name, role: 'button', tabIndex: 0, title: `${t('Write to', 'Pisz do', 'Escribir a')}: ${name}` } : {})}
     >
-      {kind === 'agent' && color && <Avatar name={name} color="" tool={(known.agents.find((a) => a.name === name) as { tool?: Tool } | undefined)?.tool} size={17} />}
+      {kind === 'agent' && color && <Avatar name={name} color="" tool={agent?.tool} size={17} />}
       {kind === 'tech' && <TechMark name={name} />}
       {kind === 'project' && <i className="tile"><Face folder={name} /></i>}
       {kind === 'program' &&
@@ -148,7 +149,7 @@ function Step({ step, done }: { step: string; done?: boolean }) {
         <span className="dots"><i /><i /><i /></span>
       )}
       {service && <Mark service={service} />}
-      <span className={done ? undefined : 'shimmer'}>{stepLabel(step)}</span>
+      <span className={done ? undefined : 'shimmer'} title={stepLabel(step)}>{stepLabel(step)}</span>
     </div>
   );
 }
@@ -208,19 +209,21 @@ type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
 /** `openMenu`: tylko na czacie, razem z nim przycisk odpowiedzi; musi być stałe, żeby memo działało.
  * `swap`: imiona tych, którzy mogą przejąć zadanie po wyczerpanym limicie, po jednym w linii (napis, żeby memo działało). */
 export const Message = memo(function Message({ post, known, again, openMenu, after, swap, login }: { post: Post; known: Known; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
+  // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
+  const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
-  const to = post.author !== ME && post.took === undefined ? known.agents.find((a) => a.name === addressee(known.agents, post.text).to) : undefined;
+  const to = post.author !== ME && post.took === undefined ? seen.agents.find((a) => a.name === addressee(seen.agents, post.text).to) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
   const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
       <div className="text">
         <Markdown
-          remarkPlugins={[remarkGfm, mentions(known)]}
+          remarkPlugins={[remarkGfm, mentions(seen)]}
           components={{
             span: ({ node: _, children, ...props }) => {
               const data = props as { 'data-kind'?: string; 'data-key'?: string };
               if (!data['data-kind']) return <span {...props}>{children}</span>;
-              return <Mention kind={data['data-kind']} name={data['data-key']!} known={known}>{children}</Mention>;
+              return <Mention kind={data['data-kind']} name={data['data-key']!} known={seen}>{children}</Mention>;
             },
             // odnośniki nie mogą wyprowadzić okna z aplikacji, a obrazki sięgać do sieci
             a: ({ href, children }) => (
@@ -276,11 +279,11 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
         </header>}
         {decision && (
           <div className="quoted" title={decision[2]}>
-            {decision[1] && <Nick name={decision[1]} known={known} at />}
+            {decision[1] && <Nick name={decision[1]} known={seen} at />}
             <span>{decision[2]}</span>
           </div>
         )}
-        {post.reply && <Quote reply={post.reply} known={known} />}
+        {post.reply && <Quote reply={post.reply} known={seen} />}
         <div className={post.review && (post.steps || post.subagents) ? 'card work' : 'contents'}>
         {post.review && <ReviewSteps report={post.review} />}
         {post.steps && (
@@ -312,7 +315,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
           // zlecenie bywa długie, a jego sens mówi już zdanie nad nim, więc czeka zwinięte
           <details className="card steps order">
             <summary>
-              {t('Task for', 'Zlecenie dla', 'Tarea para')} <Nick name={to.name} known={known} at />
+              {t('Task for', 'Zlecenie dla', 'Tarea para')} <Nick name={to.name} known={seen} at />
             </summary>
             {text}
           </details>
@@ -528,7 +531,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   };
   // przez napis, żeby gotowe wiadomości nie rysowały się od nowa, dopóki nic się tu nie zmieniło
   const key = JSON.stringify({
-    agents: project.config.agents.map((a) => ({ name: a.name, tool: a.tool, color: agentColor(project.config, a.name) })),
+    agents: crew(project),
     projects: folders.map((folder, i) => ({ folder, color: ROLE_COLORS[i % ROLE_COLORS.length] })),
   });
   const known = useMemo(() => JSON.parse(key) as Known, [key]);

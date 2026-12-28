@@ -1,8 +1,10 @@
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { t } from './i18n.ts';
 import { labels, topics, type ReviewReport, type Status } from './reviewReport.ts';
 import type { Job } from './state.ts';
 
-type Row = { name: string; status: Status | 'pending'; detail?: string };
+type Row = { name: string; status: Status | 'pending'; detail?: string; prose?: boolean };
 
 function Sign({ status }: { status: Row['status'] }) {
   if (status === 'pass') return <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>;
@@ -15,7 +17,12 @@ const Line = ({ row, open }: { row: Row; open?: boolean }) => {
   return (
     <details className={`review-finding ${row.status}`} open={open}>
       <summary className={`review-line ${row.status}`}>{head}</summary>
-      <p>{row.detail}</p>
+      {row.prose ? (
+        // słowa agenta wyglądają jak w czacie; wynik polecenia zostaje surowy
+        <div className="text">
+          <Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <span title={href}>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}>{row.detail}</Markdown>
+        </div>
+      ) : <p>{row.detail}</p>}
     </details>
   );
 };
@@ -27,7 +34,7 @@ export function ReviewSteps({ report }: { report: Job | ReviewReport }) {
   const automated = !live && report.automatedOnly;
   const ids = automated ? [] : [...new Set([...topics(report.light), ...Object.keys(findings)])];
   const all: Row[] = [
-    ...ids.map((id) => ({ name: names[id], status: findings[id]?.status ?? (live ? 'pending' as const : 'skip' as const), detail: findings[id]?.detail })),
+    ...ids.map((id) => ({ name: names[id], status: findings[id]?.status ?? (live ? 'pending' as const : 'skip' as const), detail: findings[id]?.detail, prose: true })),
     ...(report.checks ?? []).map((check) => ({ name: check.name, status: check.ok ? 'pass' as const : 'fail' as const, detail: check.output })),
   ];
   // po pracy na wierzchu jest to, co wymaga uwagi; reszta chowa się w jednej linii

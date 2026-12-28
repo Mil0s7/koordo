@@ -1,6 +1,9 @@
 // Co w tekście wiadomości dostaje kolor lub ikonę: @agent, ścieżka projektu, nazwa programu, ✓ i ✗.
+import type { Tool } from './state.ts';
 
-export type Known = { agents: { name: string; color: string }[]; projects: { folder: string; color: string }[] };
+/** Jak wygląda agent w czacie; `gone`: nie ma go już w zespole, więc nie da się do niego napisać. */
+export type Look = { name: string; color: string; tool?: Tool; gone?: boolean };
+export type Known = { agents: Look[]; projects: { folder: string; color: string }[] };
 export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech' | 'sign'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 

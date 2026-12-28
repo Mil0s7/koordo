@@ -1,5 +1,6 @@
 // Cała logika okna bez Reacta, żeby dała się testować: `node --test src/state.test.ts`.
 
+import type { Look } from './mentions.ts';
 import { t } from './i18n.ts';
 import { mergedMemory, type Memory } from './memory.ts';
 import { instructions, readProgress, topics, type Findings, type ReviewReport } from './reviewReport.ts';
@@ -71,7 +72,7 @@ export type Service = keyof typeof SERVICES;
 /** Usługa, której dotyczy krok: wywołanie MCP, szukanie lub czytanie jej plików, jej skill. */
 export const stepService = (step: string): Service | undefined => serviceOf({ name: step, target: '' });
 /** 21st.dev ma u nas serwer `magic`, a tej nazwy użytkownik nigdzie indziej nie widzi. */
-export const stepLabel = (step: string) => step.replace(/^(magic|21st)(?=: )/, '21st.dev');
+export const stepLabel = (step: string) => step.replace(/^koordo_(?=[\w-]+: )/, '').replace(/^(magic|21st)(?=: )/, '21st.dev');
 
 /** Rozpoznaje usługę po nazwie serwera, adresie lub poleceniu. 21st.dev ma u nas dawną nazwę `magic`, a agenci zapisują je w projekcie jako „21st”. */
 export const serviceOf = ({ name, target }: McpServer): Service | undefined => {
@@ -123,6 +124,8 @@ export type Worktree = { name: string; branch: string | null };
 export type Post = { asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
   created?: number;
   worktree?: Worktree;
+  /** wygląd wspomnianych agentów sprzed zmiany zespołu; bez niego obowiązuje obecny zespół */
+  cast?: Look[];
   review?: ReviewReport;
   /** błąd agenta: to samo zlecenie do ponowienia jednym kliknięciem */
   retry?: Order;
@@ -1541,12 +1544,42 @@ function keepSubagents(project: Project, name: string, list: Subagent[]): Projec
 const errorSaid = (error: string) => `${t('Error', 'Błąd', 'Error')}: ${error}`;
 const report = (from: string, text: string) => `${t('Report from', 'Raport od', 'Informe de')} ${from}:\n${text}`;
 
+/** Zdanie agenta jako krok: bez znaczników, bo wiersz kroku to zwykły tekst. */
+const aside = (text: string) => text.replace(/`|\*\*/g, '');
+
+/**
+ * Claude i inni zapowiadają zdaniem, co zaraz zrobią. Gdy po takiej wiadomości rusza kolejny krok, nie była odpowiedzią,
+ * więc wraca z całą swoją listą do kroków. Dłuższe wypowiedzi, pytania i odłożone rzeczy zostają w czacie.
+ * ponytail: tylko gdy to ostatni wpis; słowo kogoś innego po drodze zostawia ją w czacie, bo numery wpisów są w użyciu
+ */
+function foldAside(project: Project, name: string): Project {
+  const chat = project.chats[name];
+  const post = project.posts.at(-1);
+  if (!post || !chat.said || chat.ordered || chat.steps.length || post.author !== name || post.text !== chat.said) return project;
+  if (post.filed || post.review || (post.created ?? 0) < chat.started || post.text.length > 400 || /\n|\?$/.test(post.text)) return project;
+  const subagents = [...(post.subagents ?? []), ...(chat.subagents ?? [])];
+  const steps = [...(post.steps ?? []), aside(post.text)];
+  return { ...project, posts: project.posts.slice(0, -1), chats: { ...project.chats, [name]: { ...chat, steps, ...(subagents.length && { subagents }) } } };
+}
+
+/** Praca skończyła się bez dalszych słów: ostatnie zdanie jest jednak odpowiedzią i wraca do czatu. */
+function unfoldAside(project: Project, name: string, now: number): Project {
+  const chat = project.chats[name];
+  const at = chat.said ? chat.steps.lastIndexOf(aside(chat.said)) : -1;
+  if (at < 0) return project;
+  const said = say(project, name, agentColor(project.config, name), chat.said!, now);
+  const steps = chat.steps.filter((_, i) => i !== at);
+  const posts = steps.length ? [...said.posts.slice(0, -1), { ...said.posts.at(-1)!, steps }] : said.posts;
+  return { ...said, posts, chats: { ...said.chats, [name]: { ...chat, steps: [] } } };
+}
+
 /** Zdarzenie z działającego agenta. Nieznany numer (zatrzymany, usunięty) jest ignorowany. */
 export function applyEvent(state: State, event: AgentEvent, now: number): State {
-  const projects = state.projects.map((project) => {
-    const entry = Object.entries(project.chats).find(([, chat]) => chat.run === event.run);
-    if (!entry) return project;
-    const [name, chat] = entry;
+  const projects = state.projects.map((before) => {
+    const name = Object.keys(before.chats).find((key) => before.chats[key].run === event.run);
+    if (name === undefined) return before;
+    const project = event.kind === 'activity' ? foldAside(before, name) : event.kind === 'done' || event.kind === 'error' ? unfoldAside(before, name, now) : before;
+    const chat = project.chats[name];
     const update = (change: Partial<Chat>) => ({ ...project, chats: { ...project.chats, [name]: {
       ...chat, ...change, lastProgressAt: event.kind === 'worktree' ? chat.lastProgressAt : now,
     } } });
@@ -1925,7 +1958,8 @@ export function retryWithoutBrowser(project: Project, run: number, now: number):
   ), now);
 }
 
-export function stopAll(project: Project, now: number): Project {
+export function stopAll(before: Project, now: number): Project {
+  const project = Object.keys(before.chats).reduce((p, name) => unfoldAside(p, name, now), before);
   const chats = Object.fromEntries(
     Object.entries(project.chats).map(([name, chat]) => [name, { ...chat, run: undefined, steps: [], subagents: undefined }]),
   );
@@ -2104,6 +2138,25 @@ export function changeNotes(notes: Note[], { put, drop }: NoteChange): Note[] {
   return [...notes.filter((n) => !drop.includes(n.id)).map((n) => next.get(n.id) ?? n), ...put.filter((n) => !known.has(n.id))];
 }
 
+/** Zespół oraz ci, którzy już z niego odeszli, ale podpisali wiadomości w tym czacie. */
+export function crew(project: Project): Look[] {
+  const looks = new Map<string, Look>();
+  for (const { author, tool, color } of project.posts) if (tool) looks.set(author, { name: author, tool, color, gone: true });
+  for (const { name } of project.config.agents) looks.delete(name);
+  return [...project.config.agents.map((a) => ({ name: a.name, tool: a.tool, color: agentColor(project.config, a.name) })), ...looks.values()];
+}
+
+/** Przed zmianą zespołu każda wiadomość zapamiętuje wygląd agentów, o których mówi, więc zmiana nie rysuje historii od nowa. */
+function castPosts(project: Project, config: Config): Post[] {
+  const now = crew(project);
+  if (JSON.stringify(now) === JSON.stringify(crew({ ...project, config }))) return project.posts;
+  return project.posts.map((post) => {
+    if (post.cast) return post;
+    const text = [post.text, post.reply?.author, post.reply?.text].join('\n').toLowerCase();
+    return { ...post, cast: now.filter((a) => text.includes(a.name.toLowerCase())).map(({ gone: _, ...look }) => look) };
+  });
+}
+
 /** Zmiana z listy zespołu. Rozmowę kończy tylko usunięcie agenta, inne narzędzie albo inny program lokalnego modelu; rola i model ją zachowują. */
 export function changeConfig(project: Project, config: Config): Project {
   const moved = renames(project.config.agents, config.agents);
@@ -2116,6 +2169,7 @@ export function changeConfig(project: Project, config: Config): Project {
   const key = (agents: Agent[], n: string) => agents.filter((a) => a.name === n).map((a) => `${a.tool} ${engineOf(a)}`)[0];
   // praca agenta, któremu zmieniasz dostawcę, nie znika razem z rozmową: dostaje ją nowy
   const cut: Order[] = [];
+  const posts = castPosts(project, config);
   const chats = Object.fromEntries(
     Object.entries(project.chats).flatMap(([n, chat]) => {
       const to = name(n);
@@ -2137,10 +2191,11 @@ export function changeConfig(project: Project, config: Config): Project {
     config,
     chats,
     selected,
+    posts,
     ...(cut.length && { queue: [...cut, ...project.queue.map(order)] }),
     ...(moved.size && {
       queue: [...cut, ...project.queue.map(order)],
-      posts: project.posts.map((p) => (p.retry ? { ...p, retry: order(p.retry) } : p)),
+      posts: posts.map((p) => (p.retry ? { ...p, retry: order(p.retry) } : p)),
       asking: project.asking && order(project.asking),
       unproven: project.unproven && work(project.unproven),
       checking: project.checking && { ...project.checking, job: work(project.checking.job) },
