@@ -1408,19 +1408,22 @@ fn output_within(command: &mut Command, secs: u64) -> Option<String> {
     }
 }
 
-/// Aktywny klucz z tabeli `credential` (OpenCode V2).
+/// Aktywne klucze z tabeli `credential` (OpenCode V2): najpierw planu Go, potem zwykły, bo mogą być z różnych kont.
 const OPENCODE_CREDENTIAL: &str = "const {DatabaseSync}=require('node:sqlite');
 const db=new DatabaseSync(process.argv[1],{readOnly:true});
-const row=db.prepare(`select value from credential where integration_id in ('opencode','opencode-go') order by integration_id, coalesce(active,1) desc limit 1`).get();
-process.stdout.write(row?row.value:'{}')";
+const one=db.prepare(`select value from credential where integration_id=? order by coalesce(active,1) desc limit 1`);
+process.stdout.write('['+['opencode-go','opencode'].map((id)=>one.get(id)?.value).filter(Boolean).join()+']')";
 
-/// Klucz z wpisu w bazie, a bez bazy (starsza wersja) z `auth.json`. Pusta baza to też odpowiedź.
-fn opencode_key(row: Option<&str>, auth: &str) -> Option<String> {
+/// Klucze z wpisów w bazie, a bez bazy (starsza wersja) z `auth.json`. Pusta baza to też odpowiedź.
+fn opencode_keys(rows: Option<&str>, auth: &str) -> Vec<String> {
     let json = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
-    let entry = row.map_or_else(|| json(auth)["opencode"].clone(), json);
-    let key = entry["key"].as_str()?;
-    // klucz trafia do pliku ustawień curl, więc nie może zawierać nic, co go rozbije
-    (!key.is_empty() && key.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')).then(|| key.to_string())
+    let entries = rows.map_or_else(|| { let auth = json(auth); json!([auth["opencode-go"], auth["opencode"]]) }, json);
+    let mut keys: Vec<String> = entries.as_array().into_iter().flatten().filter_map(|entry| entry["key"].as_str())
+        // klucz trafia do pliku ustawień curl, więc nie może zawierać nic, co go rozbije
+        .filter(|key| !key.is_empty() && key.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\'))
+        .map(str::to_string).collect();
+    keys.dedup();
+    keys
 }
 
 pub fn hidden(program: &str) -> Command {
@@ -1448,8 +1451,14 @@ fn read_db(mut run: Command, script: &str, db: &Path, args: &[&str], secs: u64) 
 
 /// Pyta opencode.ai o zużycie planu Go. Klucz idzie przez stdin, żeby nie było go widać na liście procesów.
 fn opencode_usage() -> Option<String> {
-    let row = opencode_db(OPENCODE_CREDENTIAL, &[], 15).map(|out| String::from_utf8_lossy(&out).into_owned());
-    let key = opencode_key(row.as_deref(), &home_file(".local/share/opencode/auth.json"))?;
+    let rows = opencode_db(OPENCODE_CREDENTIAL, &[], 15).map(|out| String::from_utf8_lossy(&out).into_owned());
+    // zwykły klucz może być z konta bez Go, a wtedy limity zna tylko drugi
+    opencode_keys(rows.as_deref(), &home_file(".local/share/opencode/auth.json")).iter().find_map(|key| {
+        opencode_limits(key).filter(|text| serde_json::from_str::<Value>(text).is_ok_and(|v| v["usage"].is_object()))
+    })
+}
+
+fn opencode_limits(key: &str) -> Option<String> {
     let mut child = hidden("curl")
         .args(["-s", "--max-time", "5", "-A", "Koordo", "-K", "-", "https://opencode.ai/zen/go/v1/usage"])
         .stdin(Stdio::piped())
@@ -2911,10 +2920,11 @@ mod tests {
         assert!(agy("gemini-4-hydrogen", "high").contains("--model gemini-4-hydrogen-high"));
         assert!(!agy("gemini-4-hydrogen", "high").contains("--effort"));
         let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
-        assert_eq!(opencode_key(Some(r#"{"type":"key","key":"sk-nowy"}"#), auth).as_deref(), Some("sk-nowy"));
-        assert_eq!(opencode_key(None, auth).as_deref(), Some("sk-stary"));
-        assert_eq!(opencode_key(Some("{}"), auth), None);
-        assert_eq!(opencode_key(None, r#"{"opencode":{"key":"a\"\nurl = x"}}"#), None);
+        assert_eq!(opencode_keys(Some(r#"[{"type":"key","key":"sk-go"},{"type":"key","key":"sk-zen"}]"#), auth), ["sk-go", "sk-zen"]);
+        assert_eq!(opencode_keys(None, r#"{"opencode":{"key":"sk-zen"},"opencode-go":{"key":"sk-go"}}"#), ["sk-go", "sk-zen"]);
+        assert_eq!(opencode_keys(None, auth), ["sk-stary"]);
+        assert!(opencode_keys(Some("[]"), auth).is_empty());
+        assert!(opencode_keys(None, r#"{"opencode":{"key":"a\"\nurl = x"}}"#).is_empty());
         let mcp = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__supabase__list_tables","input":{}}]}}"#;
         assert_eq!(one(Tool::Claude, mcp), [Activity("supabase: list_tables".into())]);
     }
