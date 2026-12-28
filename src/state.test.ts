@@ -343,10 +343,10 @@ test('usage limits', () => {
   const claude = JSON.stringify({ limit_5h: { pct: 42, resets_at: '1970-01-01T01:00:00Z' }, raw: { seven_day: { utilization: 7, resets_at: '1969-01-01T00:00:00Z' } } });
   const codex = JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 130, window_minutes: 300, resets_at: 7200 }, secondary: null } } });
   const opencode = JSON.stringify({ usage: { rolling: { status: 'ok', percent: 30, resetsAt: '1970-01-01T01:00:00Z' } } });
-  const agy = JSON.stringify({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.25, reset_time: '1970-01-01T01:00:00Z' }] }] } } });
+  const agy = JSON.stringify({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 0.5, reset_time: '1970-01-01T01:00:00Z' }, { window: 'weekly', remaining_fraction: 0.25, reset_time: '1970-01-01T01:00:00Z' }] }] } } });
   const [a, b, c, d] = s.parseUsage([claude, codex, opencode, agy], 1000);
   assert.deepEqual([c.tool, c.limits], ['opencode', [{ minutes: 300, pct: 30, resets: 3_600_000 }]]);
-  assert.deepEqual([d.tool, d.limits], ['agy', [{ minutes: 10080, pct: 75, resets: 3_600_000 }]]);
+  assert.deepEqual([d.tool, d.limits], ['agy', [{ minutes: 300, pct: 50, resets: 3_600_000 }, { minutes: 10080, pct: 75, resets: 3_600_000 }]]);
   assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
   assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
   const api = JSON.stringify({ five_hour: { utilization: 1, resets_at: '1970-01-01T01:00:00+00:00' }, seven_day: { utilization: 7, resets_at: '1970-01-01T02:00:00+00:00' }, seven_day_opus: null });

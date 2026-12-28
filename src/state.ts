@@ -276,7 +276,7 @@ export function follow(here: State | undefined, host: State): State {
 
 
 /** Okna limitów Antigravity (`agy usage`): nazwa okna na minuty. */
-const AGY_WINDOWS: Record<string, number> = { hourly: 60, daily: 1440, weekly: 10080, monthly: 43200 };
+const AGY_WINDOWS: Record<string, number> = { hourly: 60, '5h': 300, daily: 1440, weekly: 10080, monthly: 43200 };
 
 /** Czyta odpowiedź Anthropic (albo cache linii statusu), linię z logu Codex oraz odpowiedzi OpenCode Go i Antigravity. Okno po terminie resetu liczy od zera. */
 export function parseUsage([claude, codex, opencode, agy]: [string, string, string, string], now: number): Usage[] {
