@@ -123,6 +123,12 @@ pub(crate) fn magic_status(folder: PathBuf) -> StripeStatus {
     StripeStatus { prepared: mcp::uses_21st(&folder), connected: magic.connected(&folder), logged_in: magic.logged_in() }
 }
 
+/// Osobno od statusu, bo pyta serwer 21st.dev, a karta ma się otworzyć od razu.
+#[tauri::command(async)]
+pub(crate) fn magic_email() -> Option<String> {
+    oauth::MAGIC.email("https://clerk.21st.dev/oauth/userinfo")
+}
+
 #[tauri::command]
 pub(crate) fn resend_status(folder: PathBuf) -> ResendStatus {
     let service = &oauth::RESEND;

@@ -83,6 +83,15 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
     return () => { active = false; };
   }, [folder, busy, refresh, doing === 'login']);
 
+  // przy pierwszym użyciu narzędzie Cloudflare dopiero się pobiera, co potrafi trwać minuty
+  const waiting = doing === 'login' || (!status && !statusError);
+  const [fetching, setFetching] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void invoke<boolean>('cloud_fetching').then(setFetching, () => {}), 3000);
+    return () => { clearInterval(timer); setFetching(false); };
+  }, [waiting]);
+
   // Wybór konta na karcie włącza MCP. Otwarcie istniejącej integracji tylko pokazuje jej stan.
   useEffect(() => {
     if (!status?.loggedIn || !accountSelected) return;
@@ -144,7 +153,9 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
             </button>
           </div>
 
-          {doing === 'login' ? (
+          {waiting && fetching ? (
+            <Row state="now" text={t('Downloading the Cloudflare tool, only the first time…', 'Pobieram narzędzie Cloudflare, tylko za pierwszym razem…', 'Descargando la herramienta de Cloudflare, solo la primera vez…')} />
+          ) : doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : !status && !statusError ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />

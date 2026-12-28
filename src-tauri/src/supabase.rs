@@ -28,6 +28,7 @@ fn cli(args: &[&str]) -> Result<String, String> {
     let mut command = if installed {
         hidden("supabase")
     } else {
+        crate::check::fetched(&std::env::temp_dir(), "supabase")?;
         let mut npx = hidden(if cfg!(windows) { "npx.cmd" } else { "npx" });
         npx.args(["--yes", "supabase"]);
         npx
@@ -99,6 +100,9 @@ pub fn login_start() -> Result<String, String> {
     // szeroki, żeby długi adres się nie łamał
     let pair = native_pty_system().openpty(PtySize { rows: 50, cols: 1000, pixel_width: 0, pixel_height: 0 }).map_err(|e| e.to_string())?;
     let installed = crate::check::output(hidden("supabase").arg("--version"), 30).is_ok();
+    if !installed {
+        crate::check::fetched(&std::env::temp_dir(), "supabase")?;
+    }
     let mut command = if cfg!(windows) {
         let mut shell = CommandBuilder::new("cmd");
         shell.arg("/C");
@@ -123,7 +127,6 @@ pub fn login_start() -> Result<String, String> {
     });
     let mut seen = String::new();
     let (mut answered, mut entered) = (false, false);
-    // pierwsze uruchomienie przez `npx` pobiera CLI, stąd długi limit
     let until = Instant::now() + Duration::from_secs(120);
     let url = loop {
         let Ok(part) = screen.recv_timeout(until.saturating_duration_since(Instant::now())) else { break None };

@@ -77,6 +77,12 @@ pub(crate) fn cloud_status(folder: PathBuf) -> CloudStatus {
     }
 }
 
+/// Czy narzędzie Cloudflare właśnie się pobiera (tylko za pierwszym razem).
+#[tauri::command]
+pub(crate) fn cloud_fetching() -> bool {
+    crate::check::fetching("wrangler")
+}
+
 /// Osobno od `cloud_status`, bo pyta przez sieć i karta nie powinna na to czekać.
 #[tauri::command(async)]
 pub(crate) fn cloud_mcp(folder: PathBuf) -> bool {

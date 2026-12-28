@@ -21,7 +21,7 @@ pub struct Service {
     /// nazwa serwera MCP i karty
     pub id: &'static str,
     title: &'static str,
-    /// adres serwera MCP; tylko on dostaje token
+    /// adres serwera MCP; poza nim token dostaje tylko strona logowania tej usługi (`email`)
     pub url: &'static str,
     pub(crate) authorize: &'static str,
     token_url: &'static str,
@@ -260,6 +260,11 @@ fn keep(all: &mut Store, reply: &Value) -> bool {
     true
 }
 
+fn email(reply: &[u8]) -> Option<String> {
+    let reply: Value = serde_json::from_slice(reply).ok()?;
+    reply["email"].as_str().filter(|email| !email.is_empty()).map(String::from)
+}
+
 struct Pending {
     listener: TcpListener,
     state: String,
@@ -424,10 +429,32 @@ impl Service {
     /// Token dla agenta tego projektu; odświeżany, gdy zostało mu mniej niż 10 minut.
     pub fn token(&self, folder: &Path) -> Option<String> {
         let _held = self.held.lock().ok()?;
-        let mut all = self.load().ok()?;
+        let all = self.load().ok()?;
         if !all.folders.contains(&crate::worktree::key(folder)) {
             return None;
         }
+        self.fresh(all)
+    }
+
+    /// E-mail zalogowanego konta z adresu `userinfo` (OpenID Connect). Nagłówek idzie przez stdin, żeby nie było go widać na liście procesów.
+    pub fn email(&self, userinfo: &str) -> Option<String> {
+        let token = {
+            let _held = self.held.lock().ok()?;
+            self.fresh(self.load().ok()?)?
+        };
+        let mut child = hidden("curl")
+            .args(["-sf", "--max-time", "10", "-A", "Koordo", "-K", "-", userinfo])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        child.stdin.take()?.write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes()).ok()?;
+        email(&child.wait_with_output().ok()?.stdout)
+    }
+
+    /// Ważny token z zapisanego logowania; wołaj, trzymając `held`.
+    fn fresh(&self, mut all: Store) -> Option<String> {
         if all.expires < now() + 600 {
             let body = self.form(&[("grant_type", "refresh_token"), ("client_id", all.client_id.as_deref()?), ("refresh_token", all.refresh.as_deref()?)]);
             let reply = self.post(self.token_url, "application/x-www-form-urlencoded", &body).ok()?;
@@ -612,6 +639,14 @@ mod tests {
         assert_eq!((all.access.as_deref(), all.refresh.as_deref()), (Some("a"), Some("old")));
         assert!(!keep(&mut Store::default(), &serde_json::json!({ "access_token": "a" })));
         assert!(!keep(&mut all, &serde_json::json!({ "access_token": "a\nb", "refresh_token": "r" })));
+    }
+
+    #[test]
+    fn reads_the_account_email() {
+        assert_eq!(email(br#"{"sub":"user_1","email":"jan@example.com"}"#).as_deref(), Some("jan@example.com"));
+        assert_eq!(email(br#"{"sub":"user_1","email":""}"#), None);
+        assert_eq!(email(br#"{"error":"invalid_token"}"#), None);
+        assert_eq!(email(b""), None);
     }
 
     #[test]

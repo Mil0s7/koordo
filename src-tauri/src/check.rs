@@ -4,6 +4,7 @@ use crate::engine;
 use serde::Serialize;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -142,11 +143,61 @@ fn size(folder: &Path, files: &[String]) -> Option<usize> {
     files.iter().map(|file| known.get(file.as_str()).copied().unwrap_or_else(|| std::fs::read_to_string(folder.join(file)).ok().map(|text| text.lines().count()))).sum()
 }
 
+/// Paczki pobrane już przez `npx`; blokada trwa przez całe pobieranie.
+static FETCHED: [(&str, Mutex<bool>); 5] = [("wrangler", Mutex::new(false)), ("vercel", Mutex::new(false)), ("netlify-cli", Mutex::new(false)), ("sentry", Mutex::new(false)), ("supabase", Mutex::new(false))];
+
+/// Pobiera paczkę raz, zanim ruszy polecenie z krótkim limitem. Kilka `npx` naraz instaluje do tego samego folderu,
+/// a zatrzymanie w połowie zostawia go zepsutego; na Windowsie kończy się to błędem EPERM.
+pub fn fetched(folder: &Path, package: &str) -> Result<(), String> {
+    let Some((_, done)) = FETCHED.iter().find(|(name, _)| *name == package) else { return Ok(()) };
+    // własna wersja projektu nie korzysta ze wspólnego folderu
+    if folder.ancestors().any(|dir| dir.join("node_modules").join(package).is_dir()) {
+        return Ok(());
+    }
+    once(done, || {
+        let mut npx = engine::hidden(if cfg!(windows) { "npx.cmd" } else { "npx" });
+        let out = output(npx.args(["--yes", package, "--version"]).current_dir(folder), 600).map_err(|e| e.to_string())?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&out.stderr);
+        // ostrzeżenia o sprzątaniu zasłaniają właściwy błąd
+        let errors: Vec<&str> = text.lines().filter(|l| l.starts_with("npm error") || l.starts_with("npm ERR!")).collect();
+        Err(if errors.is_empty() { text.trim().to_string() } else { errors.join("\n") })
+    })
+}
+
+/// Nieudane pobranie nie liczy się jako zrobione, więc następne wywołanie spróbuje znowu.
+fn once(done: &Mutex<bool>, fetch: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let mut done = done.lock().unwrap_or_else(|e| e.into_inner());
+    if !*done {
+        fetch()?;
+        *done = true;
+    }
+    Ok(())
+}
+
+/// Czy paczka właśnie się pobiera; karta pokazuje to zamiast „Sprawdzam logowanie”.
+pub fn fetching(package: &str) -> bool {
+    FETCHED.iter().any(|(name, done)| *name == package && matches!(done.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
+/// Paczka z wywołania `npx --yes <paczka> …`.
+fn npx_package<'a>(program: &str, args: &[&'a str]) -> Option<&'a str> {
+    match args {
+        ["--yes", package, ..] if program.starts_with("npx") => Some(package),
+        _ => None,
+    }
+}
+
 /// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają (a Wranglerowi wyłączamy to sami),
 /// więc pierwszy adres zaczynający się od `site` otwiera `open`. Po 5 minutach bez zgody kończymy i pokazujemy, co wypisało CLI.
 pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str, open: impl Fn(String)) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc::RecvTimeoutError;
+    if let Some(package) = npx_package(program, args) {
+        fetched(folder, package)?;
+    }
     let mut command = Command::new(program);
     if ci {
         command.env("CI", "1");
@@ -257,6 +308,10 @@ fn run_command(folder: &Path, program: &str, args: &[&str], ci: bool, limit: Dur
     let stopped = || fail(engine::tr("Stopped.", "Zatrzymano.", "Detenido.").into());
     if cancelled.load(Ordering::Relaxed) {
         return stopped();
+    }
+    // przed startem zegara: limit dotyczy polecenia, nie pobierania
+    if let Some(Err(error)) = npx_package(program, args).map(|package| fetched(folder, package)) {
+        return fail(error);
     }
     let mut command = Command::new(program);
     if ci {
@@ -564,6 +619,34 @@ mod tests {
         assert_eq!(url_in("> Open https://vercel.com/login?next=x.", vercel).as_deref(), Some("https://vercel.com/login?next=x"));
         assert_eq!(url_in("    https://railway.com/activate?user_code=WZSN-WDSP", "https://railway.com/").as_deref(), Some("https://railway.com/activate?user_code=WZSN-WDSP"));
         assert_eq!(url_in("npm notice run npx", vercel), None);
+    }
+
+    #[test]
+    fn npx_downloads_a_package_once_and_retries_after_a_failure() {
+        let (done, calls) = (Mutex::new(false), std::sync::atomic::AtomicUsize::new(0));
+        let fetch = |result: Result<(), String>| once(&done, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(50));
+            result
+        });
+        assert!(fetch(Err("offline".into())).is_err());
+        std::thread::scope(|scope| (0..4).for_each(|_| drop(scope.spawn(|| fetch(Ok(())).unwrap()))));
+        assert_eq!(calls.load(Ordering::Relaxed), 2, "jedna nieudana próba i jedno pobranie na czterech czekających");
+        assert_eq!(npx_package("npx.cmd", &["--yes", "wrangler", "whoami"]), Some("wrangler"));
+        assert_eq!(npx_package("node", &["--yes", "wrangler"]), None);
+    }
+
+    /// Prawdziwe pobranie do pustego cache: `npm_config_cache=… cargo test -- --ignored live_parallel_npx --nocapture`
+    #[test]
+    #[ignore]
+    fn live_parallel_npx() {
+        let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+        let dir = std::env::temp_dir();
+        std::thread::scope(|scope| (0..3).for_each(|_| drop(scope.spawn(|| {
+            // limit krótszy niż pobieranie, jak przy sprawdzaniu konta
+            let result = run(&dir, npx, &["--yes", "wrangler", "--version"], false, Duration::from_secs(15));
+            assert!(result.ok, "{}", result.output);
+        }))));
     }
 
     #[test]
