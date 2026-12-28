@@ -1355,6 +1355,12 @@ export function App() {
     );
   }
   const open = project.notes.filter((n) => n.kind === 'decision' && !n.answer).length;
+  const openCard = (kind: Parameters<typeof card>[1]) => {
+    if (web) return desktopOnly();
+    card(folder, kind, true);
+    // karta mieszka w #ogólny; konta i wysyłka zawsze w głównej rozmowie
+    update(s.mainOf(folder), (p) => ({ ...p, channel: 'general' }));
+  };
   return (
     <div
       className={`app${web ? ` phone-view on-${screen}` : ''}${hidden.map((side) => ` no-${side}`).join('')}`}
@@ -1511,12 +1517,7 @@ export function App() {
       <Team
         width={web ? undefined : teamWidth}
         chat={shown.length > 1 ? s.chatTitle(project) : undefined}
-        openCard={(kind) => {
-          if (web) return desktopOnly();
-          card(folder, kind, true);
-          // karta mieszka w #ogólny; konta i wysyłka zawsze w głównej rozmowie
-          update(s.mainOf(folder), (p) => ({ ...p, channel: 'general' }));
-        }}
+        openCard={openCard}
         project={project}
         server={servers.find((x) => x.folder === folder)}
         toggleServer={(running) =>
@@ -1545,7 +1546,7 @@ export function App() {
         <Settings project={project} start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role === 'start' && <StartWindow key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
-      {role && role !== 'start' && <RoleWindow open={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
+      {role && role !== 'start' && <RoleWindow openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
     </div>
   );
 }

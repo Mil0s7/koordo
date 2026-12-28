@@ -8,7 +8,7 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
-import type { SentryIssue } from './state.ts';
+import type { SentryIssue, Server } from './state.ts';
 
 type Choice = { org: string; project: string; name: string; all: boolean };
 type Status = { loggedIn: boolean; project: string | null; error: string | null; readOnly: boolean; loginMethods?: string[] };
@@ -47,13 +47,21 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
 
   // klucz projektu w kodzie strony: gdy go brakuje, koordynator wpina go sam (raz na projekt), a karta czeka, aż się pojawi
   const [wired, setWired] = useState<boolean>();
+  // program na komputer albo gra: klucz do skopiowania
+  const [dsn, setDsn] = useState('');
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!status?.loggedIn || !status.project || changing || status.project.includes('*')) return;
     let stop = false;
     const flag = `koordo-sentry-wired:${folder}:${status.project}`;
     const look = () =>
-      invoke<{ dsn: string | null; wired: boolean }>('sentry_wired', { folder }).then((x) => {
+      Promise.all([invoke<{ dsn: string | null; wired: boolean }>('sentry_wired', { folder }), invoke<Server[]>('server_status', { folders: [folder] })]).then(([x, [server]]) => {
         if (stop) return;
+        // zlecenie jest dla stron; program na komputer albo gra wpina wysyłanie po swojemu
+        const own = !!server && server.kind !== 'site';
+        setDsn(own ? x.dsn ?? '' : '');
+        setCopied(false);
+        if (own) return setWired(undefined);
         setWired(x.wired);
         if (x.dsn && !localStorage.getItem(flag)) {
           localStorage.setItem(flag, '1');
@@ -93,14 +101,16 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
   };
   // założenie projektu na koncie wymaga uprawnienia, którego zwykłe logowanie nie prosi
   const [creating, setCreating] = useState(false);
-  const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? 'app';
+  // te same znaki przepuszcza sentry.rs; na start nazwa folderu
+  const clean = (text: string) => text.replace(/[^\w .-]/g, '').slice(0, 50);
+  const [name, setName] = useState(() => clean(folder.split(/[\\/]/).filter(Boolean).pop() ?? 'app'));
   const needWrite = error.includes('project:write');
   const makeProject = () => {
     const org = choices?.find((c) => pick.includes(key(c)))?.org ?? choices?.[0]?.org;
     if (!org) return;
     setCreating(true);
     setError('');
-    invoke('sentry_create', { folder, org, name })
+    invoke('sentry_create', { folder, org, name: name.trim() })
       .then(() => {
         setChanging(false);
         setFound(undefined);
@@ -219,11 +229,13 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
                         {t('Choose', 'Wybierz', 'Elegir')}
                       </button>
                     </div>
-                    <Row state="wait" text={t('Or create a new project here', 'Albo utwórz tu nowy projekt', 'O crea aquí un proyecto nuevo')}>
-                      <button className="action" disabled={creating} title={t(`Creates the Browser JavaScript project “${name}” in your Sentry organization`, `Zakłada w Twojej organizacji Sentry projekt „${name}” (Browser JavaScript)`, `Crea en tu organización de Sentry el proyecto «${name}» (Browser JavaScript)`)} onClick={makeProject}>
-                        {creating ? t('Creating…', 'Tworzę…', 'Creando…') : `+ ${name}`}
+                    <Row state="wait" text={t('Or create a new project here', 'Albo utwórz tu nowy projekt', 'O crea aquí un proyecto nuevo')} />
+                    <form className="fields" onSubmit={(e) => (e.preventDefault(), makeProject())}>
+                      <input aria-label={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} placeholder={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} value={name} onChange={(e) => setName(clean(e.target.value))} />
+                      <button className="action" disabled={creating || !name.trim()} title={t(`Creates the Browser JavaScript project “${name}” in your Sentry organization`, `Zakłada w Twojej organizacji Sentry projekt „${name}” (Browser JavaScript)`, `Crea en tu organización de Sentry el proyecto «${name}» (Browser JavaScript)`)}>
+                        {creating ? t('Creating…', 'Tworzę…', 'Creando…') : t('Create', 'Utwórz', 'Crear')}
                       </button>
-                    </Row>
+                    </form>
                     {needWrite && (
                       <Row state="failed" text={t('Sign in again with permission to create projects', 'Zaloguj się ponownie z prawem tworzenia projektów', 'Inicia sesión de nuevo con permiso para crear proyectos')}>
                         <button className="action" onClick={() => login(true)}>
@@ -238,6 +250,13 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
 
               {status.project && !changing && !status.project.includes('*') && wired !== undefined && (
                 <Row state={wired ? 'done' : 'now'} text={wired ? t('The site code has the project key (deploy it to start sending errors)', 'Kod strony ma klucz projektu (wdróż go, żeby zaczął wysyłać błędy)', 'El código del sitio tiene la clave del proyecto (despliégalo para que envíe errores)') : t('The coordinator is adding the project key to the code…', 'Koordynator wpina klucz projektu w kod…', 'El coordinador está añadiendo la clave del proyecto al código…')} />
+              )}
+              {status.project && !changing && dsn && (
+                <Row state="done" text={t('Project key (DSN), not a secret', 'Klucz projektu (DSN), nie jest tajny', 'Clave del proyecto (DSN), no es secreta')}>
+                  <button className="action" onClick={() => void navigator.clipboard.writeText(dsn).then(() => setCopied(true), (e) => setError(String(e)))}>
+                    {copied ? t('Copied', 'Skopiowane', 'Copiado') : t('Copy', 'Kopiuj', 'Copiar')}
+                  </button>
+                </Row>
               )}
               {domains && domains.sites.length > 0 && !changing && (
                 <>

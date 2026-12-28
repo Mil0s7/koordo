@@ -86,8 +86,13 @@ fn chosen(folder: &Path) -> Vec<(String, String)> {
 }
 
 pub fn detect(folder: &Path) -> Option<Setup> {
+    setup(folder, chosen(folder))
+}
+
+/// Projekt wybrany na karcie (`picked`) wystarcza, także zanim w kodzie pojawi się paczka Sentry.
+fn setup(folder: &Path, picked: Vec<(String, String)>) -> Option<Setup> {
     let dir = place(folder);
-    if !marked(&dir) {
+    if !marked(&dir) && picked.is_empty() {
         return None;
     }
     let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default();
@@ -98,7 +103,6 @@ pub fn detect(folder: &Path) -> Option<Setup> {
     };
     let (mut org, mut project) = (find("SENTRY_ORG", "defaults.org", "org:"), find("SENTRY_PROJECT", "defaults.project", "project:"));
     // wybór z karty jest świadomy, więc wygrywa z plikami projektu (które często nie mówią nic, bo projekt bierze hosting)
-    let picked = chosen(folder);
     if let Some((first, _)) = picked.first() {
         org = Some(first.clone());
         project = Some(picked.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>().join(", "));
@@ -634,6 +638,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koordo-sentry-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(detect(&dir), None);
+        assert_eq!(setup(&dir, targets("moja-firma/koordo")), Some(Setup { org: Some("moja-firma".into()), project: Some("koordo".into()) }), "wybrany na karcie, a w kodzie jeszcze nic");
         std::fs::write(dir.join("package.json"), r#"{"dependencies":{"@sentry/nextjs":"^9"}}"#).unwrap();
         assert_eq!(detect(&dir), Some(Setup { org: None, project: None }));
         // aplikacja w podfolderze też jest wykrywana

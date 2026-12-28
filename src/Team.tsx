@@ -700,8 +700,8 @@ const MCP_SECTIONS = () => [
   { id: 'mcp-more', name: t('Available to connect', 'Do podłączenia', 'Disponibles para conectar') },
 ];
 
-/** `start`: krok po utworzeniu projektu, z krótszą listą usług. */
-function McpPage({ config, change, project, start }: McpProps & { project?: s.Project; start?: boolean }) {
+/** `start`: krok po utworzeniu projektu, z krótszą listą usług. `openCard`: karta usługi w czacie; bez niego otwiera się tutaj. */
+function McpPage({ config, change, project, start, openCard }: McpProps & { project?: s.Project; start?: boolean; openCard?: (kind: Card) => void }) {
   const [open, setOpen] = useState<Card>();
   const [logged, setLogged] = useState<Partial<Record<Card, boolean>>>({});
   const [servers, setServers] = useState<s.McpServer[] | null>();
@@ -735,7 +735,7 @@ function McpPage({ config, change, project, start }: McpProps & { project?: s.Pr
     return yes === undefined ? t('not connected', 'niepodłączone', 'sin conectar') : yes ? t('signed in · connect', 'zalogowano · podłącz', 'sesión iniciada · conectar') : t('sign in', 'zaloguj się', 'iniciar sesión');
   };
   const tile = (k: s.Service) => (
-    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => setOpen(CARD[k]))} />
+    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => (openCard ?? setOpen)(CARD[k]!))} />
   );
   const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(tile)}</div>;
   if (open && project) return (
@@ -848,7 +848,7 @@ export function StartWindow({ project, change, close }: { project: s.Project; ch
 }
 
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ open, config, host, change, close, project }: { open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
+export function RoleWindow({ open, config, host, change, close, project, openCard }: { openCard: (kind: Card) => void; open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
   const draft = typeof open === 'string' ? undefined : open;
   const tech = useTech(config.folder);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -915,7 +915,7 @@ export function RoleWindow({ open, config, host, change, close, project }: { ope
               </svg>
             </button>
           </header>
-          {page === 'mcp' ? <McpPage config={config} change={change} project={project} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
+          {page === 'mcp' ? <McpPage config={config} change={change} project={project} openCard={(kind) => (close(), openCard(kind))} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />
