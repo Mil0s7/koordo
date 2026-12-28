@@ -442,6 +442,7 @@ test('prośba o włączenie projektu nie idzie do agenta', () => {
   for (const text of ['czemu nie włącza projektu?', 'wyłącz projekt', 'odpal testy', 'odpal testy projektu', 'jak uruchomić projekt', 'nie uruchamiaj projektu']) {
     assert.ok(!s.wantsRun(text), text);
   }
+  assert.ok(s.onlyRun('odpal grę') && s.wantsRun('run the game') && !s.wantsRun('jak odpalić grę'));
   const both = 'włącz projekt i popraw przycisk';
   assert.ok(s.wantsRun(both) && !s.onlyRun(both));
   assert.match(s.forAgent(both), /\[koordo:/);

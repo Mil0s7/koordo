@@ -229,12 +229,14 @@ pub fn roblox_status() -> Value {
     json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": ready })
 }
 
-pub fn roblox_open() -> Result<(), String> {
+/// Otwiera Studio, a z `game` od razu tę grę.
+pub fn roblox_open(game: Option<&Path>) -> Result<(), String> {
     let app = studio().ok_or_else(|| crate::engine::tr("Roblox Studio is not on this computer.", "Na tym komputerze nie ma Roblox Studio.", "Roblox Studio no está en este equipo."))?;
     let mut command = if cfg!(target_os = "macos") { std::process::Command::new("open") } else { std::process::Command::new(&app) };
     if cfg!(target_os = "macos") {
-        command.arg(&app);
+        command.arg("-a").arg(&app);
     }
+    command.args(game);
     command.spawn().map(drop).map_err(|e| e.to_string())
 }
 

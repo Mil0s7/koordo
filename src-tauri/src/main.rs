@@ -371,7 +371,7 @@ fn roblox_status() -> Value {
 
 #[tauri::command]
 fn roblox_open() -> Result<(), String> {
-    mcp::roblox_open()
+    mcp::roblox_open(None)
 }
 
 #[tauri::command(async)]

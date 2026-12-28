@@ -2110,18 +2110,6 @@ Program ma kanały pomysły, budowa i decyzje. Gdy z rozmowy wynika coś nowego 
 Blok czyta program, a użytkownik go nie widzi, więc nie wspominaj o nim i to, o co pytasz, napisz też w odpowiedzi. Po zadaniu pytania zatrzymaj się: nie zaczynaj ani nie zlecaj pracy zależnej od odpowiedzi, użytkownik odpowiada przyciskami pod Twoją wiadomością i dopiero wtedy kontynuujesz. Zwykła rozmowa nie wymaga bloku. Nie powtarzaj rzeczy już zapisanych."#;
 
 /// Serwer dla użytkownika należy do koordo (`server.rs`), a blok czyta `wants_server` w main.rs.
-/// Gra w Robloxie nie ma serwera, który włącza Koordo, więc agent z powłoką sam ją buduje i otwiera.
-const ROBLOX: [&str; 3] = [
-    "\nException for a Roblox game: it is not a server and the app cannot start it, so do not use the uruchom block for it. When the user wants to play, run or see the game, do it yourself, also when the project has a script for it (such as a .bat file): read the script, build the game file, check that it exists and open it in Roblox Studio without waiting for Studio to close. Studio may stay open after your answer; do not close windows the user already has open. If something fails, fix it and try again. Do not send the user to folders or scripts; leave them only pressing Play (F5) in the window with the game. If you could not open the game, say so and give the reason.",
-    "\nWyjątek dla gry w Robloxie: to nie serwer i program jej nie włączy, więc nie używaj dla niej bloku uruchom. Gdy użytkownik chce zagrać, uruchomić albo zobaczyć grę, zrób to sam, także gdy projekt ma do tego skrypt (np. plik .bat): przeczytaj skrypt, zbuduj plik gry, sprawdź, że powstał, i otwórz go w Roblox Studio, nie czekając na zamknięcie Studia. Studio może zostać otwarte po Twojej odpowiedzi; nie zamykaj okien, które użytkownik już ma. Gdy coś się nie uda, napraw to i spróbuj ponownie. Nie odsyłaj użytkownika do folderów ani skryptów; zostaw mu tylko Play (F5) w oknie z grą. Jeśli nie udało się otworzyć gry, napisz to i podaj powód.",
-    "\nExcepción para un juego de Roblox: no es un servidor y la app no puede arrancarlo, así que no uses para él el bloque uruchom. Cuando el usuario quiera jugar, ejecutar o ver el juego, hazlo tú mismo, también si el proyecto tiene un script para ello (como un archivo .bat): lee el script, compila el archivo del juego, comprueba que existe y ábrelo en Roblox Studio sin esperar a que Studio se cierre. Studio puede quedar abierto tras tu respuesta; no cierres ventanas que el usuario ya tenga abiertas. Si algo falla, arréglalo e inténtalo de nuevo. No mandes al usuario a carpetas ni scripts; déjale solo pulsar Play (F5) en la ventana del juego. Si no pudiste abrir el juego, dilo y explica el motivo.",
-];
-
-/// OpenCode nie ma powłoki, a rola tylko do czytania nie zbuduje pliku gry. Nowa gra nie ma jeszcze plików, więc wystarczy też włączone MCP.
-fn opens_roblox(folder: &Path, tool: Tool, read_only: bool, on: &[mcp::Server]) -> bool {
-    tool != Tool::OpenCode && !read_only && (runs_on(folder).contains(&"roblox") || on.iter().any(|s| s.name == "roblox"))
-}
-
 const SERVER_PL: &str = r#"
 Gdy użytkownik chce włączyć, uruchomić albo zobaczyć projekt lub stronę, NIE uruchamiaj serwera sam: ani w tle, ani w osobnym oknie, ani w przeglądarce. Program włącza go u siebie (skrypt dev lub start z package.json), pokazuje po prawej w sekcji „Projekt” jako „Strona” z adresem i tam się go wyłącza. Napisz jedno zdanie i zakończ blokiem:
 ```koordo
@@ -2246,9 +2234,6 @@ pub fn start(
     );
     system += tr(CHANNELS_EN, CHANNELS_PL, CHANNELS_ES);
     system += tr(SERVER_EN, SERVER_PL, SERVER_ES);
-    if opens_roblox(folder, tool, read_only, &on) {
-        system += tr(ROBLOX[0], ROBLOX[1], ROBLOX[2]);
-    }
     system += tr(PACKAGES[0], PACKAGES[1], PACKAGES[2]);
     system += tr(COMMIT_EN, COMMIT_PL, COMMIT_ES);
     system += tr(
@@ -3084,8 +3069,6 @@ mod tests {
         for file in ["default.project.json", "gra.rbxl", "gra.rbxlx"] {
             std::fs::write(project.join(file), "").unwrap();
             assert_eq!(runs_on(&project), ["node", "python", "rust", "roblox"], "{file}");
-            assert!(super::opens_roblox(&project, Tool::Claude, false, &[]));
-            assert!(!super::opens_roblox(&project, Tool::Claude, true, &[]) && !super::opens_roblox(&project, Tool::OpenCode, false, &[]));
             std::fs::remove_file(project.join(file)).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();

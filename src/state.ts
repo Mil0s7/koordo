@@ -225,7 +225,7 @@ export type Project = { memory?: Memory;
   /** opisy niewysłanych zmian, po jednym na zadanie */
   commits?: Commit[] };
 /** `script`: całe polecenie; `ready`: strona ma adres albo okno aplikacji już wstało. */
-export type Server = { folder: string; kind: 'site' | 'app' | 'console'; script: string; running: boolean; installing: boolean; ready: boolean; url: string | null; error: string | null; log: string };
+export type Server = { folder: string; kind: 'site' | 'app' | 'console' | 'game'; script: string; running: boolean; installing: boolean; ready: boolean; url: string | null; error: string | null; log: string };
 export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Commit = { task: string; text: string };
@@ -891,8 +891,8 @@ const reopened = (config: Config, text: string): Config => {
 };
 
 const RUN = [
-  /\b(wlacz(ysz|yc|yl|yla|ymy|cie)?|(odpal|uruchom)(isz|ic|il|ila|imy|cie)?)(\s+(mi|nam|ten|ta|nasz|nasza|moj|moja|juz|prosze|teraz))*\s+(projekt|projekcik|strone|stronke|serwer|aplikacje|apke|appke)\b/,
-  /\b(run|start|launch|spin up)(\s+(me|us|the|this|our|my|up|please|now))*\s+(project|website|site|page|server|app)\b/,
+  /\b(wlacz(ysz|yc|yl|yla|ymy|cie)?|(odpal|uruchom)(isz|ic|il|ila|imy|cie)?)(\s+(mi|nam|ten|ta|nasz|nasza|moj|moja|juz|prosze|teraz))*\s+(projekt|projekcik|strone|stronke|serwer|aplikacje|apke|appke|gre|gierke)\b/,
+  /\b(run|start|launch|spin up)(\s+(me|us|the|this|our|my|up|please|now))*\s+(project|website|site|page|server|app|game)\b/,
 ];
 
 /** Czy w wiadomości jest prośba o włączenie projektu. Wtedy koordo włącza serwer sam. */

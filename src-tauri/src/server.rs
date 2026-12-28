@@ -28,6 +28,8 @@ pub enum Kind {
     App,
     /// działa w oknie terminala
     Console,
+    /// otwiera się w Roblox Studio, którego Koordo nie pilnuje
+    Game,
 }
 
 #[derive(Debug, PartialEq)]
@@ -36,6 +38,8 @@ enum Run {
     Npm(&'static str),
     /// plik w folderze projektu
     Python(String),
+    /// skrypt `.bat` gry albo plik gry w folderze projektu
+    Roblox(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -49,6 +53,7 @@ impl Launch {
         match &self.run {
             Run::Npm(args) => format!("npm {args}"),
             Run::Python(file) => format!("python {file}"),
+            Run::Roblox(file) => file.clone(),
         }
     }
 }
@@ -86,7 +91,35 @@ pub struct Status {
 
 /// Tylko to, co jest zapisane w projekcie; agent nie może podać własnego polecenia.
 fn launch(folder: &Path) -> Option<Launch> {
-    npm(folder).or_else(|| python(folder))
+    npm(folder).or_else(|| roblox(folder)).or_else(|| python(folder))
+}
+
+/// Gra w Robloxie: jedyny skrypt `.bat` w folderze głównym (buduje grę i otwiera ją w Studio), a bez niego jedyny plik gry.
+/// ponytail: projekt Rojo bez skryptu i bez pliku gry nie ma przycisku; dodać `rojo build`, gdy ktoś na to trafi
+fn roblox(folder: &Path) -> Option<Launch> {
+    let files: Vec<String> = std::fs::read_dir(folder).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    let ends = |name: &str, ext: &str| name.to_lowercase().ends_with(ext);
+    let places: Vec<&String> = files.iter().filter(|name| ends(name, ".rbxl") || ends(name, ".rbxlx")).collect();
+    if places.is_empty() && !files.iter().any(|name| name == "default.project.json") {
+        return None;
+    }
+    // nazwa skryptu trafia do wiersza poleceń, więc bez znaków, które coś w nim znaczą
+    let scripts: Vec<&String> = files.iter().filter(|name| cfg!(windows) && ends(name, ".bat") && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))).collect();
+    let only = |list: &[&String]| (list.len() == 1).then(|| list[0].clone());
+    Some(Launch { kind: Kind::Game, run: Run::Roblox(only(&scripts).or_else(|| only(&places))?) })
+}
+
+/// Nie trafia na listę serwerów: zamknięcie Koordo zabiłoby Studio razem z niezapisaną pracą.
+fn open_roblox(folder: &Path, file: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    if file.to_lowercase().ends_with(".bat") {
+        use std::os::windows::process::CommandExt;
+        let mut command = engine::hidden("cmd");
+        // własne okno, które po błędzie zostaje na ekranie
+        command.current_dir(folder).env_remove(engine::NO_CWD).raw_arg(format!("/d /c start \"Koordo\" cmd /d /c \".\\{file} & if errorlevel 1 pause\""));
+        return command.spawn().map(drop).map_err(|e| e.to_string());
+    }
+    crate::mcp::roblox_open(Some(&folder.join(file)))
 }
 
 /// Zdanie dla agenta: aplikację włącza użytkownik przyciskiem, więc nie trzeba go odsyłać do terminala.
@@ -96,6 +129,11 @@ pub fn hint(folder: &Path) -> String {
             "This project is an app. The user starts it with the ▶ button next to “App” in the Project section on the right; point them there instead of to a terminal.",
             "Ten projekt to aplikacja. Użytkownik uruchamia ją przyciskiem ▶ przy „Aplikacja” w sekcji „Projekt” po prawej; wskaż mu ten przycisk zamiast terminala.",
             "Este proyecto es una aplicación. El usuario la inicia con el botón ▶ junto a «Aplicación» en la sección Proyecto a la derecha; indícale ese botón en lugar de un terminal.",
+        )),
+        Some(Launch { kind: Kind::Game, .. }) => format!("\n{}", engine::tr(
+            "This project is a Roblox game. The user opens it in Studio with the ▶ button next to “Game” in the Project section on the right and then presses F5; point them there instead of to a folder, a script or a terminal.",
+            "Ten projekt to gra w Robloxie. Użytkownik otwiera ją w Studio przyciskiem ▶ przy „Gra” w sekcji „Projekt” po prawej, a potem naciska F5; wskaż mu ten przycisk zamiast folderu, skryptu albo terminala.",
+            "Este proyecto es un juego de Roblox. El usuario lo abre en Studio con el botón ▶ junto a «Juego» en la sección Proyecto a la derecha y luego pulsa F5; indícale ese botón en lugar de una carpeta, un script o un terminal.",
         )),
         _ => String::new(),
     }
@@ -241,6 +279,7 @@ impl Servers {
                 }
                 return run(&mut list, folder, python_command(folder, launch.kind, file)?, false);
             }
+            Run::Roblox(file) => return open_roblox(folder, file),
         };
         if launch.kind == Kind::App && folder.join("src-tauri").is_dir() && !engine::cargo() {
             return Err(engine::tr(
@@ -277,9 +316,9 @@ impl Servers {
         run(&mut list, folder, command, installing)
     }
 
-    /// O start poprosił agent. Plik Pythona napisał sam i nikt go jeszcze nie widział, więc uruchamiasz go tylko Ty.
+    /// O start poprosił agent. Plik Pythona albo skrypt gry napisał sam i nikt go jeszcze nie widział, więc uruchamiasz go tylko Ty.
     pub fn start_for_agent(&self, folder: &Path) -> Result<(), String> {
-        if matches!(launch(folder), Some(Launch { run: Run::Python(_), .. })) {
+        if matches!(launch(folder), Some(Launch { run: Run::Python(_) | Run::Roblox(_), .. })) {
             return Ok(());
         }
         self.start(folder)
@@ -377,6 +416,50 @@ mod tests {
         let servers = Servers::default();
         servers.start_for_agent(&dir).unwrap();
         assert!(!servers.running(&dir), "agent nie uruchamia własnego pliku");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_the_roblox_game() {
+        let dir = std::env::temp_dir().join(format!("koordo-roblox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str| std::fs::write(dir.join(name), "").unwrap();
+        let game = |file: &str| Some(Launch { kind: Kind::Game, run: Run::Roblox(file.into()) });
+        write("ZAGRAJ.bat");
+        assert_eq!(launch(&dir), None, "sam skrypt to jeszcze nie gra");
+        write("warsztat.rbxlx");
+        assert_eq!(launch(&dir), game(if cfg!(windows) { "ZAGRAJ.bat" } else { "warsztat.rbxlx" }));
+        assert!(hint(&dir).contains('▶'));
+        write("inny.bat");
+        assert_eq!(launch(&dir), game("warsztat.rbxlx"), "z dwóch skryptów nie zgadujemy");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Skrypt gry w swoim oknie: `cargo test -- --ignored live_roblox`
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn live_roblox_script_runs() {
+        let dir = std::env::temp_dir().join("koordo live roblox");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("default.project.json"), "{}").unwrap();
+        std::fs::write(dir.join("obok.cmd"), "@echo ok> ran").unwrap();
+        std::fs::write(dir.join("ZAGRAJ.bat"), "@call obok.cmd").unwrap();
+        let servers = Servers::default();
+        servers.start_for_agent(&dir).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(!dir.join("ran").exists(), "agent nie uruchamia własnego skryptu");
+        servers.start(&dir).unwrap();
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if dir.join("ran").is_file() {
+                break;
+            }
+        }
+        assert!(dir.join("ran").is_file());
+        std::thread::sleep(std::time::Duration::from_millis(500));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

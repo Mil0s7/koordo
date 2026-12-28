@@ -394,9 +394,11 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
             <Face folder={config.folder} fallback={<i className={server.running ? 'dot on' : 'dot'} />} />
           </span>
           <span className="who">
-            <b>{server.kind === 'site' ? t('Site', 'Strona', 'Sitio') : t('App', 'Aplikacja', 'Aplicación')}</b>
+            <b>{server.kind === 'site' ? t('Site', 'Strona', 'Sitio') : server.kind === 'game' ? t('Game', 'Gra', 'Juego') : t('App', 'Aplikacja', 'Aplicación')}</b>
             <small>
-              {server.ready ? (
+              {server.kind === 'game' ? (
+                t('open in Studio', 'otwórz w Studio', 'abrir en Studio')
+              ) : server.ready ? (
                 t('running', 'działa', 'en marcha')
               ) : server.installing ? (
                 t('installing…', 'instaluje paczki…', 'instalando…')
