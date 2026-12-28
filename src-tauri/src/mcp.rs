@@ -621,7 +621,7 @@ mod integrations {
         let mut all: Vec<_> = roblox().into_iter().collect();
         assert_eq!(all.len(), usize::from(cfg!(any(windows, target_os = "macos"))));
         assert!(enabled(&all, &[]).is_empty());
-        assert_eq!(enabled(&all, &["roblox".into()]).len(), all.len());
+        assert_eq!(enabled(&all, &["roblox".into()]), ["roblox"]);
         read_only(&mut all);
         assert!(all.is_empty());
     }
