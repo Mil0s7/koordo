@@ -3,11 +3,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
-import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 const GUIDE = 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio';
 
@@ -32,7 +32,7 @@ export function Roblox({ close }: { close: () => void }) {
       <Avatar name="koordo" color="" />
       <div className="body">
         <CardHeader />
-        <IntegrationCard>
+        <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service="roblox" />
             Roblox Studio
@@ -41,29 +41,31 @@ export function Roblox({ close }: { close: () => void }) {
             </button>
           </div>
           {status && !status.supported ? (
-            <Row state="failed" text={t('Roblox Studio only runs on Windows and macOS', 'Roblox Studio działa tylko na Windowsie i macOS', 'Roblox Studio solo funciona en Windows y macOS')} />
+            <SupabaseStep pending icon={icons.alert} title={t('Program', 'Program', 'Programa')} detail={t('Roblox Studio only runs on Windows and macOS', 'Roblox Studio działa tylko na Windowsie i macOS', 'Roblox Studio solo funciona en Windows y macOS')} />
           ) : status && (
             <>
-              <Row state={status.installed ? 'done' : 'wait'} text={status.installed ? t('Studio installed', 'Studio zainstalowane', 'Studio instalado') : t('Install Studio', 'Zainstaluj Studio', 'Instala Studio')}>
+              <SupabaseStep pending={!status.installed} icon={icons.download} title={t('Program', 'Program', 'Programa')} detail={status.installed ? t('Studio installed', 'Studio zainstalowane', 'Studio instalado') : t('Install Studio', 'Zainstaluj Studio', 'Instala Studio')}>
                 {!status.installed && <Get program="roblox" done={read} />}
-              </Row>
-              <Row state="wait" text={t('Open Studio and sign in', 'Otwórz Studio i zaloguj się', 'Abre Studio e inicia sesión')}>
+              </SupabaseStep>
+              <SupabaseStep pending icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={t('Open Studio and sign in', 'Otwórz Studio i zaloguj się', 'Abre Studio e inicia sesión')}>
                 {status.installed && (
                   <button className="action" onClick={() => run('roblox_open')}>
                     {t('Open Studio', 'Otwórz Studio', 'Abrir Studio')}
                   </button>
                 )}
-              </Row>
-              <Row state="wait" text={t('In Studio turn on the MCP server', 'W Studio włącz serwer MCP', 'En Studio activa el servidor MCP')}>
-                <button className="action" onClick={() => run('open_url', { url: GUIDE })}>
+              </SupabaseStep>
+              <SupabaseStep pending icon={icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')}
+                detail={<>
+                  {status.ready
+                    ? t('Turn on the MCP server in Studio:', 'Włącz serwer MCP w Studio:', 'Activa el servidor MCP en Studio:')
+                    : t('Waiting for the Studio files… Then turn on the MCP server:', 'Czekam na pliki Studio… Potem włącz serwer MCP:', 'Esperando los archivos de Studio… Después activa el servidor MCP:')}
+                  <br />Assistant → … → Manage MCP Servers → Enable Studio as MCP server
+                </>}>
+                <button className="action quiet" onClick={() => run('open_url', { url: GUIDE })}>
                   {t('Instructions', 'Instrukcja', 'Instrucciones')}
                 </button>
-              </Row>
-              <small>Assistant → … → Manage MCP Servers → Enable Studio as MCP server</small>
-              <Row state="wait" text={status.ready
-                ? t('Now switch it on in the MCP window', 'Teraz włącz go w oknie MCP', 'Ahora actívalo en la ventana MCP')
-                : t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')} />
-              <small>{t('Once it is on, agents can change any game you can open in Studio.', 'Gdy go włączysz, agenci mogą zmieniać każdą grę, którą możesz otworzyć w Studio.', 'Al activarlo, los agentes pueden cambiar cualquier juego que puedas abrir en Studio.')}</small>
+              </SupabaseStep>
+              <p className="gcloud-warning">{t('Once it is on, agents can change any game you can open in Studio.', 'Gdy go włączysz, agenci mogą zmieniać każdą grę, którą możesz otworzyć w Studio.', 'Al activarlo, los agentes pueden cambiar cualquier juego que puedas abrir en Studio.')}</p>
             </>
           )}
           {error && <pre>{error}</pre>}

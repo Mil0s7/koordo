@@ -10,6 +10,7 @@ import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
 import { HostSecrets } from './HostSecrets.tsx';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Deploy = { ok: boolean; url: string | null; log: string };
 type Status = { account: string | null; loggedIn: boolean; linked: boolean; url: string | null };
@@ -75,7 +76,7 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
       <Avatar name="koordo" color="" />
       <div className="body">
         <CardHeader />
-        <IntegrationCard>
+        <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service="netlify" />
             Netlify
@@ -87,41 +88,41 @@ export function Netlify({ folder, busy, close }: { folder: string; busy: boolean
           {doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : loadError ? (
-            <Row state="failed" text={t('Could not load Netlify', 'Nie udało się wczytać Netlify', 'No se pudo cargar Netlify')}>
-              <button className="action" onClick={() => setRefresh((n) => n + 1)}>{t('Try again', 'Spróbuj ponownie', 'Reintentar')}</button>
-            </Row>
+            <SupabaseStep pending icon={icons.alert} title={t('Account', 'Konto', 'Cuenta')} detail={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
+              <button className="action" onClick={() => setRefresh((n) => n + 1)}>
+                {t('Try again', 'Ponów', 'Reintentar')}
+              </button>
+            </SupabaseStep>
           ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : loggedIn ? (
             <AccountRow name={status.account} chosen={chosen} use={use} other={login} />
           ) : (
-            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <SupabaseStep pending icon={failed?.step === 'login' ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')}
+              detail={failed?.step === 'login' ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
-            </Row>
+            </SupabaseStep>
           )}
+
+          {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="netlify" title="Netlify" folder={folder} />}
 
           {loggedIn && chosen && (doing === 'deploy' ? (
             <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
-          ) : url !== null && failed?.step !== 'deploy' ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
-              <span className="after">
-                {url && <Web url={url} />}
-                <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy again', 'Wdróż ponownie', 'Desplegar de nuevo')}
-                </button>
-              </span>
-            </Row>
           ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Deployment', 'Wdrożenie', 'Despliegue')}>
+            <SupabaseStep pending={url === null || failed?.step === 'deploy'} icon={failed?.step === 'deploy' ? icons.alert : icons.upload} title={t('Site', 'Strona', 'Sitio')}
+              detail={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló')
+                : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo')
+                : url ? new URL(url).host
+                : url === '' ? t('Deployed', 'Wdrożona', 'Desplegado') : t('Not deployed yet', 'Jeszcze nie wdrożona', 'Aún sin desplegar')}>
+              {url && <Web url={url} />}
               <button className="action" disabled={busy} onClick={deploy}>
                 {t('Deploy', 'Wdróż', 'Desplegar')}
               </button>
-            </Row>
+            </SupabaseStep>
           ))}
 
-          {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="netlify" title="Netlify" folder={folder} />}
           {loadError && <pre>{loadError}</pre>}
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}

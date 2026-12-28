@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Service = 'vercel' | 'gitlab';
 const OFF: Record<Service, () => string> = {
@@ -44,17 +45,17 @@ export function McpLogin({ service, folder }: { service: Service; folder: string
       {busy ? (
         <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
       ) : state.connected ? (
-        <Row state="done" text={ON[service]()}>
+        <SupabaseStep title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')} detail={ON[service]()}>
           <button className="action" onClick={() => go(() => invoke('oauth_disconnect', { service, folder }))}>
             {t('Disconnect', 'Rozłącz', 'Desconectar')}
           </button>
-        </Row>
+        </SupabaseStep>
       ) : (
-        <Row state={error ? 'failed' : 'wait'} text={OFF[service]()}>
+        <SupabaseStep pending icon={error ? icons.alert : icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')} detail={OFF[service]()}>
           <button className="action" onClick={connect}>
             {t('Connect', 'Połącz', 'Conectar')}
           </button>
-        </Row>
+        </SupabaseStep>
       )}
       {error && <pre>{error}</pre>}
     </>

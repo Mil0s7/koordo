@@ -8,6 +8,7 @@ import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Status = { installed: boolean; loggedIn: boolean };
 type Deploy = { ok: boolean; url: string | null; log: string };
@@ -56,7 +57,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
       <Avatar name="koordo" color="" />
       <div className="body">
         <CardHeader />
-        <IntegrationCard>
+        <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service="railway" />
             Railway
@@ -71,45 +72,38 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
             doing === 'install' ? (
               <Row state="now" text={t('Installing the Railway CLI…', 'Instaluję CLI Railway…', 'Instalando Railway CLI…')} />
             ) : (
-              <Row state="failed" text={t('Railway CLI is not installed', 'Nie ma zainstalowanego CLI Railway', 'Railway CLI no está instalado')}>
+              <SupabaseStep pending icon={failed?.step === 'install' ? icons.alert : icons.download} title="Railway CLI" detail={failed?.step === 'install' ? t('Installation failed', 'Instalacja nie wyszła', 'La instalación falló') : t('Not installed', 'Nie zainstalowano', 'No instalado')}>
                 <button className="action" onClick={install}>
                   {t('Install', 'Zainstaluj', 'Instalar')}
                 </button>
-              </Row>
+              </SupabaseStep>
             )
           ) : status.loggedIn ? (
             <CliAccount service="railway" folder={folder} chosen={chosen} use={use} changed={() => void invoke<Status>('railway_status', { folder }).then(setStatus)} />
           ) : doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : (
-            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <SupabaseStep pending icon={failed?.step === 'login' ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')}
+              detail={failed?.step === 'login' ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
-            </Row>
+            </SupabaseStep>
           )}
 
-          {status && (!status.loggedIn || chosen) && (doing === 'deploy' ? (
+          {status?.loggedIn && chosen && (doing === 'deploy' ? (
             <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
-          ) : url !== null && failed?.step !== 'deploy' ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
-              <span className="after">
-                {url && <Web url={url} />}
-                {status?.loggedIn && (
-                  <button className="action" disabled={busy} onClick={deploy}>
-                    {t('Deploy again', 'Wdróż ponownie', 'Desplegar de nuevo')}
-                  </button>
-                )}
-              </span>
-            </Row>
           ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Deployment', 'Wdrożenie', 'Despliegue')}>
-              {status?.loggedIn && (
-                <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy', 'Wdróż', 'Desplegar')}
-                </button>
-              )}
-            </Row>
+            <SupabaseStep pending={url === null || failed?.step === 'deploy'} icon={failed?.step === 'deploy' ? icons.alert : icons.upload} title={t('Site', 'Strona', 'Sitio')}
+              detail={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló')
+                : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo')
+                : url ? new URL(url).host
+                : url === '' ? t('Deployed', 'Wdrożona', 'Desplegado') : t('Not deployed yet', 'Jeszcze nie wdrożona', 'Aún sin desplegar')}>
+              {url && <Web url={url} />}
+              <button className="action" disabled={busy} onClick={deploy}>
+                {t('Deploy', 'Wdróż', 'Desplegar')}
+              </button>
+            </SupabaseStep>
           ))}
 
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}

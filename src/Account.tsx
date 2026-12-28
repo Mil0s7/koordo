@@ -16,17 +16,16 @@ export function useAccount(service: string, folder: string): [boolean, () => voi
 
 export function AccountRow({ name, chosen, use, other, failed }: { name?: string | null; chosen: boolean; use: () => void; other: () => void; failed?: boolean }) {
   return (
-    // długa nazwa konta się przycina, całość widać po najechaniu
-    <Row state={failed ? 'failed' : chosen ? 'done' : 'wait'} text={`${t('Signed in', 'Zalogowano', 'Sesión iniciada')}${name ? `: ${name}` : ''}`}>
+    <SupabaseStep pending={!chosen || failed} icon={failed ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
+      <button className="action quiet" onClick={other}>
+        {t('Another account', 'Inne konto', 'Otra cuenta')}
+      </button>
       {!chosen && (
         <button className="action" onClick={use}>
           {t('Use this one', 'Użyj tego', 'Usar esta')}
         </button>
       )}
-      <button className="action" onClick={other}>
-        {t('Another account', 'Inne konto', 'Otra cuenta')}
-      </button>
-    </Row>
+    </SupabaseStep>
   );
 }
 
@@ -66,16 +65,7 @@ export function CliAccount({ service, folder, chosen, use, changed, children }: 
       ) : (
         // reszta karty (`children`) pojawia się razem z kontem, a nie przed nim
         <>
-          {/* Sentry ma już nowy układ karty, Railway jeszcze stary */}
-          {service === 'sentry' ? (
-            <SupabaseStep pending={!!error} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
-              <button className="action" onClick={other}>
-                {t('Another account', 'Inne konto', 'Otra cuenta')}
-              </button>
-            </SupabaseStep>
-          ) : (
-            <AccountRow name={name} chosen={chosen} use={use} other={other} failed={!!error} />
-          )}
+          <AccountRow name={name} chosen={chosen} use={use} other={other} failed={!!error} />
           {children}
         </>
       )}

@@ -6,7 +6,7 @@ import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { mailAsked, SupabaseMail } from './SupabaseMail.tsx';
-import { SupabaseStep } from './SupabaseStep.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
@@ -95,38 +95,33 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           </div>
 
           {!status && error ? (
-            <Row state="failed" text={t('Could not load Supabase', 'Nie udało się wczytać Supabase', 'No se pudo cargar Supabase')}>
-              <button className="action" onClick={load}>{t('Try again', 'Spróbuj ponownie', 'Reintentar')}</button>
-            </Row>
+            <SupabaseStep pending icon={icons.alert} title={t('Account', 'Konto', 'Cuenta')} detail={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
+              <button className="action" onClick={load}>
+                {t('Try again', 'Ponów', 'Reintentar')}
+              </button>
+            </SupabaseStep>
           ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
-          ) : status.projects && !form && chosen ? (
-            <SupabaseStep title={t('Account', 'Konto', 'Cuenta')} detail={status.account || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
-              <button className="action" onClick={() => setOther(true)}>{t('Another account', 'Inne konto', 'Otra cuenta')}</button>
-            </SupabaseStep>
           ) : status.projects && !form ? (
             <AccountRow name={status.account} chosen={chosen} use={use} other={() => setOther(true)} />
+          ) : url ? (
+            <SupabaseStep pending icon={error ? icons.alert : icons.key} title={t('Enter the code from the browser', 'Wpisz kod z przeglądarki', 'Escribe el código del navegador')}
+              detail={<span className="fields">
+                <input autoFocus aria-label={t('Code', 'Kod', 'Código')} placeholder={t('Code', 'Kod', 'Código')} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && confirm()} />
+              </span>}>
+              <button className="action quiet" onClick={() => open(url)}>
+                {t('Open page', 'Otwórz stronę', 'Abrir página')}
+              </button>
+              <button className={doing === 'login' ? 'action spinning' : 'action'} aria-busy={doing === 'login'} disabled={!code.trim() || doing === 'login'} onClick={confirm}>
+                {t('Confirm', 'Potwierdź', 'Confirmar')}
+              </button>
+            </SupabaseStep>
           ) : (
-            <>
-              <Row state={doing === 'login' ? 'now' : error ? 'failed' : 'wait'} text={url ? t('Enter the code from the browser', 'Wpisz kod z przeglądarki', 'Escribe el código del navegador') : t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
-                {!url && (
-                  <button className="action" disabled={doing === 'login'} onClick={start}>
-                    {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
-                  </button>
-                )}
-              </Row>
-              {url && (
-                <div className="fields">
-                  <input autoFocus aria-label={t('Code', 'Kod', 'Código')} placeholder={t('Code', 'Kod', 'Código')} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && confirm()} />
-                  <button className="action" onClick={() => open(url)}>
-                    {t('Open page', 'Otwórz stronę', 'Abrir página')}
-                  </button>
-                  <button className="action" disabled={!code.trim() || doing === 'login'} onClick={confirm}>
-                    {t('Confirm', 'Potwierdź', 'Confirmar')}
-                  </button>
-                </div>
-              )}
-            </>
+            <SupabaseStep pending icon={error ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={error ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
+              <button className={doing === 'login' ? 'action spinning' : 'action'} aria-busy={doing === 'login'} disabled={doing === 'login'} onClick={start}>
+                {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
+              </button>
+            </SupabaseStep>
           )}
 
           {status?.projects && !form && chosen &&
@@ -140,9 +135,8 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
             ) : (
               <>
                 {projects.length > 0 && (
-                  <>
-                    <Row state={doing === 'connect' ? 'now' : broke === 'connect' ? 'failed' : 'wait'} text={t('Use an existing project', 'Użyj istniejącego projektu', 'Usar un proyecto existente')} />
-                    <div className="fields">
+                  <SupabaseStep pending icon={broke === 'connect' ? icons.alert : icons.folder} title={t('Use an existing project', 'Użyj istniejącego projektu', 'Usar un proyecto existente')}
+                    detail={<span className="fields">
                       <button
                         className="pick"
                         aria-label={t('Project', 'Projekt', 'Proyecto')}
@@ -155,19 +149,20 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
                         <span>{projects.find((p) => p.id === choice)?.name}</span>
                         <span className="arrow">⌄</span>
                       </button>
-                      <button className="action" disabled={doing !== ''} onClick={() => run('connect', () => invoke('supabase_connect', { folder, id: choice }))}>
-                        {t('Connect', 'Połącz', 'Conectar')}
-                      </button>
-                    </div>
-                  </>
+                    </span>}>
+                    <button className={doing === 'connect' ? 'action spinning' : 'action'} aria-busy={doing === 'connect'} disabled={doing !== ''} onClick={() => run('connect', () => invoke('supabase_connect', { folder, id: choice }))}>
+                      {t('Connect', 'Połącz', 'Conectar')}
+                    </button>
+                  </SupabaseStep>
                 )}
-                <Row state={doing === 'create' ? 'now' : broke === 'create' ? 'failed' : 'wait'} text={t('Or create a new project', 'Albo załóż nowy projekt', 'O crea un proyecto nuevo')} />
-                <div className="fields">
-                  <input aria-label={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} placeholder={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} value={name} onChange={(e) => setName(e.target.value)} />
-                  <button className="action" disabled={!name.trim() || doing !== ''} onClick={() => run('create', () => invoke('supabase_create', { folder, name }))}>
-                    {t('Create', 'Załóż', 'Crear')}
+                <SupabaseStep pending icon={broke === 'create' ? icons.alert : icons.plus} title={projects.length ? t('Or a new project', 'Albo nowy projekt', 'O un proyecto nuevo') : t('New project', 'Nowy projekt', 'Proyecto nuevo')}
+                  detail={<span className="fields">
+                    <input aria-label={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} placeholder={t('Project name', 'Nazwa projektu', 'Nombre del proyecto')} value={name} onChange={(e) => setName(e.target.value)} />
+                  </span>}>
+                  <button className={`action${projects.length ? ' quiet' : ''}${doing === 'create' ? ' spinning' : ''}`} aria-busy={doing === 'create'} disabled={!name.trim() || doing !== ''} onClick={() => run('create', () => invoke('supabase_create', { folder, name }))}>
+                    {t('Create', 'Utwórz', 'Crear')}
                   </button>
-                </div>
+                </SupabaseStep>
               </>
             ))}
 

@@ -9,6 +9,7 @@ historia.json.tmp
 scripts.json
 cloudflare.json
 vercel-sites.json
+netlify-sites.json
 railway-sites.json
 sentry-projects.json
 /tools

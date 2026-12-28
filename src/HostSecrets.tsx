@@ -1,8 +1,8 @@
 // Wiersz na karcie Vercela i Netlify: prywatne zmienne z .env, których strona nie ma. Publiczne Koordo dopisuje samo.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 export function HostSecrets({ host, title, folder }: { host: 'vercel' | 'netlify'; title: string; folder: string }) {
   const [names, setNames] = useState<string[]>([]);
@@ -19,11 +19,11 @@ export function HostSecrets({ host, title, folder }: { host: 'vercel' | 'netlify
   };
   return (
     <>
-      <Row state={error ? 'failed' : 'wait'} text={t(`Secrets from .env missing in ${title}: ${names.join(', ')}`, `Sekrety z .env, których brakuje w ${title}: ${names.join(', ')}`, `Secretos de .env que faltan en ${title}: ${names.join(', ')}`)}>
+      <SupabaseStep pending icon={error ? icons.alert : icons.key} title={t('Secrets from .env', 'Sekrety z .env', 'Secretos de .env')} detail={`${t('Missing in', 'Brakuje w', 'Faltan en')} ${title}: ${names.join(', ')}`}>
         <button className="action" disabled={sending} onClick={send}>
-          {t('Send as secrets', 'Wyślij jako sekrety', 'Enviar como secretos')}
+          {t('Send', 'Wyślij', 'Enviar')}
         </button>
-      </Row>
+      </SupabaseStep>
       {error && <pre>{error}</pre>}
     </>
   );

@@ -37,10 +37,10 @@ pub struct Status {
     pub account: Option<String>,
 }
 
-/// Konto: adres e-mail, a bez niego nazwa; zależnie od wersji CLI to tekst albo obiekt.
+/// Konto: adres e-mail, a bez niego nazwa; zależnie od wersji CLI to tekst albo obiekt, z kluczami małą albo wielką literą (`Email`).
 fn account_of(v: &serde_json::Value) -> Option<String> {
     let a = &v["account"];
-    a.as_str().or_else(|| a["email"].as_str()).or_else(|| a["name"].as_str()).filter(|n| !n.is_empty()).map(String::from)
+    a.as_str().or_else(|| ["email", "Email", "name", "Name"].iter().find_map(|k| a[*k].as_str())).filter(|n| !n.is_empty()).map(String::from)
 }
 
 fn status_of(v: &serde_json::Value) -> Status {
@@ -49,8 +49,8 @@ fn status_of(v: &serde_json::Value) -> Status {
 }
 
 pub fn status(folder: &Path) -> Status {
-    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
-    let json = check::run_json(folder, npx, &["--yes", "netlify-cli", "status", "--json"], Duration::from_secs(60));
+    // w folderze bez strony CLI kończy się błędem, choć podaje konto, więc liczy się treść, nie kod wyjścia
+    let json = check::json_in(&cli(folder, &["status", "--json"], 60).output);
     json.as_ref().map_or(Status { logged_in: false, account: None }, status_of)
 }
 
@@ -128,6 +128,8 @@ mod tests {
         assert!(!status_of(&off).logged_in && status_of(&off).account.is_none());
         let on = serde_json::json!({ "account": { "name": "Team", "email": "a@b.c" } });
         assert_eq!((status_of(&on).logged_in, status_of(&on).account.as_deref()), (true, Some("a@b.c")));
+        let unlinked = serde_json::json!({ "loggedIn": true, "linked": false, "account": { "Name": "Ola", "Email": "a@b.c", "Teams": ["x"] } });
+        assert_eq!((status_of(&unlinked).logged_in, status_of(&unlinked).account.as_deref()), (true, Some("a@b.c")));
         assert_eq!(account_of(&serde_json::json!({ "account": "ola" })).as_deref(), Some("ola"));
         let out = "{\n  \"deploy_url\": \"https://5f3a--moja.netlify.app\",\n  \"url\": \"https://moja.netlify.app\"\n}";
         assert_eq!(address(out).as_deref(), Some("https://moja.netlify.app"));

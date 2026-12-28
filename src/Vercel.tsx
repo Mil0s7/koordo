@@ -10,6 +10,7 @@ import { McpLogin } from './McpLogin.tsx';
 import { HostSecrets } from './HostSecrets.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Deploy = { ok: boolean; url: string | null; log: string };
 type Step = 'login' | 'deploy' | 'connect';
@@ -101,7 +102,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
       <Avatar name="koordo" color="" />
       <div className="body">
         <CardHeader />
-        <IntegrationCard>
+        <IntegrationCard className="supabase-card">
           <div className="title">
             <Mark service="vercel" />
             Vercel
@@ -113,68 +114,67 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
           {doing === 'login' ? (
             <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
           ) : loadError ? (
-            <Row state="failed" text={t('Could not load Vercel', 'Nie udało się wczytać Vercela', 'No se pudo cargar Vercel')}>
-              <button className="action" onClick={() => setRefresh((n) => n + 1)}>{t('Try again', 'Spróbuj ponownie', 'Reintentar')}</button>
-            </Row>
+            <SupabaseStep pending icon={icons.alert} title={t('Account', 'Konto', 'Cuenta')} detail={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
+              <button className="action" onClick={() => setRefresh((n) => n + 1)}>
+                {t('Try again', 'Ponów', 'Reintentar')}
+              </button>
+            </SupabaseStep>
           ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : loggedIn ? (
             <AccountRow name={status.account} chosen={chosen} use={use} other={login} />
           ) : (
-            <Row state={failed?.step === 'login' ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <SupabaseStep pending icon={failed?.step === 'login' ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')}
+              detail={failed?.step === 'login' ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
-            </Row>
+            </SupabaseStep>
           )}
 
-          {loggedIn && chosen && (doing === 'deploy' ? (
-            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
-          ) : url !== null && failed?.step !== 'deploy' ? (
-            <Row state="done" text={t('Deployed', 'Wdrożone', 'Desplegado')}>
-              <span className="after">
-                {url && <Web url={url} />}
-                {loggedIn && (
-                  <button className="action" disabled={busy} onClick={deploy}>
-                    {t('Deploy again', 'Wdróż ponownie', 'Desplegar de nuevo')}
-                  </button>
-                )}
-              </span>
-            </Row>
-          ) : (
-            <Row state={failed?.step === 'deploy' ? 'failed' : 'wait'} text={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló') : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo') : t('Deployment', 'Wdrożenie', 'Despliegue')}>
-              {loggedIn && (
-                <button className="action" disabled={busy} onClick={deploy}>
-                  {t('Deploy', 'Wdróż', 'Desplegar')}
-                </button>
-              )}
-            </Row>
-          ))}
+          {loggedIn && chosen && <McpLogin service="vercel" folder={folder} />}
 
           {loggedIn && url !== null && chosen &&
-            (connected ? (
-              <Row state="done" text={<>{t('Deploys by itself after you push to', 'Wdraża się sam po wysłaniu na', 'Se despliega solo cuando haces push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>} />
-            ) : waiting ? (
+            (waiting && !connected ? (
               <Row state="now" text={t('Waiting for the GitHub repository…', 'Czekam na repozytorium na GitHubie…', 'Esperando el repositorio de GitHub…')} />
             ) : doing === 'connect' ? (
               <Row state="now" text={t('Connecting the repository…', 'Łączę repozytorium…', 'Conectando el repositorio…')} />
             ) : (
-              <Row state={failed?.step === 'connect' ? 'failed' : 'wait'} text={<>{t('Deploy after every push to', 'Wdrażaj po wysłaniu na', 'Desplegar tras cada push a')} <Mark service="github" />{t('GitHub', 'GitHuba', 'GitHub')}</>}>
-                <button className="action" onClick={turnOn}>
-                  {failed?.step === 'connect' ? t('Try again', 'Spróbuj ponownie', 'Reintentar') : t('Turn on', 'Włącz', 'Activar')}
-                </button>
-              </Row>
+              <SupabaseStep pending={!connected} icon={failed?.step === 'connect' ? icons.alert : icons.upload} title={t('Deploy after a push', 'Wdrażanie po pushu', 'Desplegar tras un push')}
+                detail={connected ? t('On, from GitHub', 'Włączone, z GitHuba', 'Activado, desde GitHub')
+                  : failed?.step === 'connect' ? t('Could not connect the repository', 'Nie udało się połączyć repozytorium', 'No se pudo conectar el repositorio') : t('Off', 'Wyłączone', 'Desactivado')}>
+                {!connected && (
+                  <button className="action quiet" onClick={turnOn}>
+                    {failed?.step === 'connect' ? t('Try again', 'Ponów', 'Reintentar') : t('Turn on', 'Włącz', 'Activar')}
+                  </button>
+                )}
+              </SupabaseStep>
             ))}
-          {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="vercel" title="Vercel" folder={folder} />}
-          {loggedIn && chosen && <McpLogin service="vercel" folder={folder} />}
           {/* najczęstsza przyczyna: aplikacja Vercela na GitHubie nie widzi tego (zwykle prywatnego) repozytorium */}
           {failed?.step === 'connect' && (
-            <Row state="wait" text={t('Let Vercel see your GitHub repositories, then try again', 'Daj Vercelowi dostęp do repozytoriów na GitHubie i spróbuj ponownie', 'Da a Vercel acceso a tus repositorios de GitHub y vuelve a intentarlo')}>
+            <SupabaseStep pending icon={icons.key} title={t('Access to GitHub', 'Dostęp do GitHuba', 'Acceso a GitHub')} detail={t('Let Vercel see your repositories, then try again', 'Daj Vercelowi dostęp do repozytoriów i spróbuj ponownie', 'Da a Vercel acceso a tus repositorios y vuelve a intentarlo')}>
               <button className="action" onClick={() => invoke('open_url', { url: 'https://github.com/apps/vercel/installations/new' })}>
                 {t('Give access', 'Daj dostęp', 'Dar acceso')}
               </button>
-            </Row>
+            </SupabaseStep>
           )}
+
+          {loggedIn && chosen && url !== null && doing !== 'deploy' && <HostSecrets host="vercel" title="Vercel" folder={folder} />}
+
+          {loggedIn && chosen && (doing === 'deploy' ? (
+            <Row state="now" text={t('Running checks and deploying…', 'Sprawdzam i wdrażam…', 'Ejecutando comprobaciones y desplegando…')} />
+          ) : (
+            <SupabaseStep pending={url === null || failed?.step === 'deploy'} icon={failed?.step === 'deploy' ? icons.alert : icons.upload} title={t('Site', 'Strona', 'Sitio')}
+              detail={failed?.step === 'deploy' ? t('Deployment failed', 'Wdrożenie nie wyszło', 'El despliegue falló')
+                : busy ? t('Waiting for the team to finish', 'Czekam, aż zespół skończy', 'Esperando a que termine el equipo')
+                : url ? new URL(url).host
+                : url === '' ? t('Deployed', 'Wdrożona', 'Desplegado') : t('Not deployed yet', 'Jeszcze nie wdrożona', 'Aún sin desplegar')}>
+              {url && <Web url={url} />}
+              <button className="action" disabled={busy} onClick={deploy}>
+                {t('Deploy', 'Wdróż', 'Desplegar')}
+              </button>
+            </SupabaseStep>
+          ))}
 
           {loadError && <pre>{loadError}</pre>}
           {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}

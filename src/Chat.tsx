@@ -18,6 +18,7 @@ import { Install } from './Install.tsx';
 import { Opened } from './IntegrationCard.tsx';
 import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
 import { SignIn } from './SignIn.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { Face } from './Face.tsx';
 import { type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
@@ -494,7 +495,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <div className="card cloud supabase-card">
           <div className="title">
             {t('Ready to ship', 'Gotowe do wysłania', 'Listo para publicar')}
             <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
@@ -502,20 +503,21 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
             </button>
           </div>
           {rows.map((kind) => (
-            <Row
+            <SupabaseStep
               key={kind}
-              state="wait"
-              text={
-                <>
-                  <Mark service={kind === 'cloud' ? 'cloudflare' : site} />
-                  {kind === 'cloud' ? 'Cloudflare' : site === 'gitlab' ? 'GitLab' : auto ? t('GitHub, the site updates too', 'GitHub, strona też się zaktualizuje', 'GitHub, y el sitio también se actualiza') : 'GitHub'}
-                </>
+              pending
+              icon={icons.upload}
+              title={<><Mark service={kind === 'cloud' ? 'cloudflare' : site} />{kind === 'cloud' ? 'Cloudflare' : site === 'gitlab' ? 'GitLab' : 'GitHub'}</>}
+              detail={
+                kind === 'cloud' ? t('The site is waiting to be deployed', 'Strona czeka na wdrożenie', 'El sitio está listo para desplegarse')
+                  : auto && site === 'github' ? t('The site updates too', 'Strona też się zaktualizuje', 'El sitio también se actualiza')
+                    : t('Changes are waiting to be sent', 'Zmiany czekają na wysłanie', 'Los cambios están listos para enviarse')
               }
             >
               <button className="action" onClick={() => open(kind === 'cloud' ? kind : site)}>
                 {kind === 'cloud' ? t('Deploy', 'Wdróż', 'Desplegar') : t('Send', 'Wyślij', 'Enviar')}
               </button>
-            </Row>
+            </SupabaseStep>
           ))}
         </div>
       </div>
@@ -663,7 +665,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
     // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
     for (const kind of CARDS) {
       const at = cards[kind];
-      if (at) inserts.push([placeOf(project.posts, at), at, <Opened key={`${kind} ${project.config.folder}`} value={at}><ServiceCard kind={kind} project={project} openGithub={() => openCard('github')} close={() => closeCard(kind)} /></Opened>]);
+      if (at) inserts.push([placeOf(project.posts, at), at, <Opened key={`${kind} ${at} ${project.config.folder}`} value={at}><ServiceCard kind={kind} project={project} openGithub={() => openCard('github')} close={() => closeCard(kind)} /></Opened>]);
     }
     for (const run of actions.runs) inserts.push([placeOf(project.posts, Date.parse(run.started)), Date.parse(run.started), <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
     for (const a of working) {
@@ -856,8 +858,8 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
         {!web && project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}
-      {server && server.kind !== 'console' && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       {working.length > 1 && <AgentWave agents={working} logos={LOGOS} />}
+      {server && server.kind !== 'console' && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
         {(images.length > 0 || problem) && (
           <div className="attached">

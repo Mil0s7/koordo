@@ -2,9 +2,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
-import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
+import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Kind = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'cloud' | 'railway' | 'supabase' | 'sentry' | 'resend' | 'stripe';
 
@@ -72,7 +72,7 @@ export function SignIn({ folder, open, openCard, count }: { folder: string; open
         <header>
           <strong>koordo</strong>
         </header>
-        <div className="card cloud">
+        <div className="card cloud supabase-card">
           <div className="title">
             {t('Sign-ins needed', 'Trzeba się zalogować', 'Hay que iniciar sesión')}: {rows.length}
             <button title={t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={() => (dismissed.add(folder), setClosed(true))}>
@@ -80,20 +80,17 @@ export function SignIn({ folder, open, openCard, count }: { folder: string; open
             </button>
           </div>
           {rows.map(([kind, name]) => (
-            <Row
+            <SupabaseStep
               key={kind}
-              state="wait"
-              text={
-                <>
-                  <Mark service={kind === 'cloud' ? 'cloudflare' : kind} />
-                  {name}
-                </>
-              }
+              pending
+              icon={icons.person}
+              title={<><Mark service={kind === 'cloud' ? 'cloudflare' : kind} />{name}</>}
+              detail={kind === 'supabase' ? t('Not connected', 'Nie połączono', 'Sin conectar') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}
             >
               <button className="action" onClick={() => openCard(kind)}>
                 {kind === 'supabase' ? t('Connect', 'Połącz', 'Conectar') : t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
-            </Row>
+            </SupabaseStep>
           ))}
         </div>
       </div>
