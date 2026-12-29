@@ -25,6 +25,7 @@ import { type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import type { MenuState } from './Menu.tsx';
+import { milestones, stepCards } from './milestones.ts';
 import { mentions, type Known } from './mentions.ts';
 import { dropPaths, hasFiles } from './drop.ts';
 import { Commits } from './Commits.tsx';
@@ -210,6 +211,48 @@ function WorktreeBadge({ tree }: { tree?: Worktree }) {
     </span>
   );
 }
+
+/** Kroki Koordo z sąsiednich wpisów w jednej karcie; `live` to krok, który jeszcze trwa. */
+const StepCard = memo(function StepCard({ posts, known, live }: { posts: Post[]; known: Known; live?: React.ReactNode }) {
+  const [first] = posts;
+  const rows = posts.flatMap(milestones);
+  return (
+    <article className="message">
+      <Avatar name="koordo" color="" />
+      <div className="body">
+        <header>
+          <strong>koordo</strong>
+          <WorktreeBadge tree={first.worktree} />
+          <time>{first.time}</time>
+        </header>
+        <div className={first.review ? 'card work' : 'contents'}>
+          {first.review && <ReviewSteps report={first.review} />}
+          <div className="card cloud github">
+            {rows.map((row, i) => (
+              <Row key={i} state={row.state} text={
+                <Markdown
+                  remarkPlugins={[mentions(known)]}
+                  components={{
+                    p: ({ children }) => <>{children}</>,
+                    a: ({ href, children }) => <span title={href}>{children}</span>,
+                    img: ({ alt }) => <span>{alt}</span>,
+                    span: ({ node: _, children, ...props }) => {
+                      const data = props as { 'data-kind'?: string; 'data-key'?: string };
+                      return data['data-kind'] ? <Mention kind={data['data-kind']} name={data['data-key']!} known={known}>{children}</Mention> : <span>{children}</span>;
+                    },
+                  }}
+                >
+                  {row.text}
+                </Markdown>
+              } />
+            ))}
+            {live}
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}, (a, b) => a.known === b.known && a.live === b.live && a.posts.length === b.posts.length && a.posts.every((post, i) => post === b.posts[i]));
 
 type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
 
@@ -657,10 +700,24 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
     return () => window.removeEventListener('programs-needed', move);
   }, [project.config.folder]);
   notice.current.set(project.config.folder, Math.min(notice.current.get(project.config.folder) ?? Infinity, project.posts.length));
-  const withCards = (rows: React.ReactNode[]) => {
-    const out = [...rows];
+  const actions = useActions(project.config.folder, project.ci?.sha);
+  // trwające wdrożenie dopisuje się do karty z wysyłką, dopóki nikt nie napisał nic pod nią
+  const building = project.ci && (project.auto || !actions.runs.some((run) => live(run) || run.sha === project.ci?.sha)) ? (
+    <Row
+      state="now"
+      text={
+        <>
+          <Mark service={project.auto ? (project.auto.toLowerCase() as Lowercase<Host>) : 'github'} />
+          {project.auto ? t(`${project.auto} is building and deploying…`, `${project.auto} buduje i wdraża…`, `${project.auto} está compilando y desplegando…`) : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
+        </>
+      }
+    />
+  ) : undefined;
+  const tail = project.posts.slice(hidden).map((post) => milestones(post).length > 0).lastIndexOf(false);
+  const sentLast = !!building && project.posts.slice(hidden + tail + 1).some((post) => /^✓ GitHub: /.test(post.text));
+  const withCards = (draw: (breaks: Set<number>) => React.ReactNode[]) => {
     // za duży numer (po wyczyszczeniu czatu) i tak ląduje na końcu
-    const at = (post: number) => Math.min(rows.length, Math.max(0, post - hidden));
+    const at = (post: number) => Math.min(project.posts.length - hidden, Math.max(0, post - hidden));
     // miejsce między wiadomościami, godzina (rozstrzyga w tym samym miejscu), karta
     const inserts: [number, number, React.ReactNode][] = [
       ...(web ? [] : [[notice.current.get(project.config.folder)!, 0, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} working={working.map((a) => a.name).join()} />] as [number, number, React.ReactNode]]),
@@ -678,6 +735,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
         <Pending key={chat.run} name={a.name} tool={a.tool} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
       ]);
     }
+    const out = draw(new Set(inserts.map(([post]) => at(post))));
     // Od końca, żeby wstawienie jednej karty nie przesunęło miejsca następnej.
     for (const [post, , card] of inserts.sort((a, b) => a[0] - b[0] || a[1] - b[1]).reverse()) out.splice(at(post), 0, card);
     return out;
@@ -686,7 +744,6 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   const lastReply = new Map<string, number>();
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
   const busy = project.chats[to]?.run !== undefined;
-  const actions = useActions(project.config.folder, project.ci?.sha);
   // kto zaczął wcześniej, stoi wyżej; czas ostatniego komentarza przestawiałby karty w trakcie pracy
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
     .sort((a, b) => project.chats[a.name].started - project.chats[b.name].started);
@@ -800,26 +857,37 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
             {t('Show older', 'Pokaż starsze', 'Ver anteriores')} ({hidden})
           </button>
         )}
-        {withCards(project.posts.slice(hidden).map((post, i) => (
-          // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
-          <Fragment key={hidden + i}>
-            <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
-            {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
-            {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
-              <div className="ask" key={note.id}>
-                <Answer note={note} answer={answer} />
-              </div>
-            ))}
-          </Fragment>
-        )))}
+        {withCards((breaks) => {
+          const shown = project.posts.slice(hidden);
+          const groups = stepCards(shown, breaks);
+          let grouped = 0;
+          return shown.map((post, i) => {
+            const end = groups.get(i);
+            if (end) grouped = end;
+            if (end) return <StepCard key={hidden + i} posts={shown.slice(i, end)} known={known} live={sentLast && end === shown.length ? building : undefined} />;
+            if (i < grouped) return null;
+            return (
+              // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
+              <Fragment key={hidden + i}>
+                <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
+                {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
+                {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
+                  <div className="ask" key={note.id}>
+                    <Answer note={note} answer={answer} />
+                  </div>
+                ))}
+              </Fragment>
+            );
+          });
+        })}
         {/* karta Actions mówi to samo dokładniej, ale o wdrożeniu na hosting nie wie nic */}
-        {project.ci && (project.auto || !actions.runs.some((run) => live(run) || run.sha === project.ci?.sha)) && (
+        {building && !sentLast && (
           <article className="message">
             <Avatar name="koordo" color="" />
             <div className="body">
               <header>
                 <strong>koordo</strong>
-                <time>{clock(project.ci.since)}</time>
+                <time>{clock(project.ci!.since)}</time>
               </header>
               <div className="card cloud">
                 <div className="title">
@@ -827,15 +895,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
                   GitHub
                 </div>
                 <Row state="done" text={<><Mark service="github" />{t('Code sent', 'Kod wysłany', 'Código enviado')}</>} />
-                <Row
-                  state="now"
-                  text={
-                    <>
-                      <Mark service={project.auto ? (project.auto.toLowerCase() as Lowercase<Host>) : 'github'} />
-                      {project.auto ? t(`${project.auto} is building and deploying…`, `${project.auto} buduje i wdraża…`, `${project.auto} está compilando y desplegando…`) : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
-                    </>
-                  }
-                />
+                {building}
               </div>
             </div>
           </article>
