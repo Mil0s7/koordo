@@ -302,7 +302,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.ask, p.asking, p.queue, p.checking, p.unproven, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.solo, p.ask, p.asking, p.queue, p.checking, p.unproven, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -392,7 +392,7 @@ export function App() {
     });
   };
 
-  const { sendTo, answerIn, runNote } = sender({ update, card, servers, readServers, notStarted, openSteps, launch });
+  const { sendTo, answerIn, runNote, handover } = sender({ update, card, servers, readServers, notStarted, openSteps, launch });
 
   const stopAll = (target: string) => (web ? void act('stop', target) : update(target, (p) => s.stopAll(p, Date.now())));
   const applyNotes = (target: string, change: s.NoteChange) => {
@@ -451,7 +451,16 @@ export function App() {
     const target = state?.projects[index];
     if (!target) return;
     if (name === 'send') sendTo(target, rest[0], rest[1], rest[2], rest[3], rest[4]);
-    else if (name === 'answer') {
+    else if (name === 'handover') handover(target);
+    else if (name === 'mode') {
+      const [solo, selected, model] = rest;
+      const agent = target.config.agents.find(a => a.name === selected);
+      if (!agent || typeof solo !== 'boolean') return;
+      if (model && !accounts[agent.tool]?.models.some(m => m.id === model)) return;
+      const { name, tool, effort } = s.switchModel(accounts, agent, model ?? agent.model);
+      const choice = typeof model === 'string' ? { name, tool, effort, model } : undefined;
+      update(first, p => ({ ...p, selected, solo: solo ? { choice } : undefined }));
+    } else if (name === 'answer') {
       const note = target.notes.find((n) => n.id === rest[0]);
       if (note) answerIn(target, note, rest[1]);
     } else if (name === 'dismiss') dismiss(first);
@@ -502,7 +511,7 @@ export function App() {
     >
       {rail}
       <Channels state={state} project={project} update={update} width={width} setWidth={view.setWidth} channels={channels} channelOf={channelOf} logins={logins} openMenu={openMenu} setMenu={setMenu} projectMenu={projectMenu} showChat={showChat} host={host} offline={offline} />
-      <Panes state={state} project={project} setState={setState} update={update} view={view} chats={chats} shown={shown} channels={channels} channelOf={channelOf} repo={repo} accounts={accounts} servers={servers} readServers={readServers} cards={cards} card={card} loginDone={loginDone} setLogins={setLogins} openMenu={openMenu} setMenu={setMenu} sendTo={sendTo} answerIn={answerIn} runNote={runNote} setNotes={setNotes} dismiss={dismiss} stopAll={stopAll} forget={(dir) => delete history.current[dir]} />
+      <Panes state={state} project={project} setState={setState} update={update} view={view} chats={chats} shown={shown} channels={channels} channelOf={channelOf} repo={repo} accounts={accounts} servers={servers} readServers={readServers} cards={cards} card={card} loginDone={loginDone} setLogins={setLogins} openMenu={openMenu} setMenu={setMenu} handover={handover} sendTo={sendTo} answerIn={answerIn} runNote={runNote} setNotes={setNotes} dismiss={dismiss} stopAll={stopAll} forget={(dir) => delete history.current[dir]} />
       {!web && !hidden.includes('right') && (
         <div className="edge">
           <div

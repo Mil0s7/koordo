@@ -300,9 +300,44 @@ time { font-size: 12px; color: var(--muted); }
 .wave-dot::after { content: ''; position: absolute; left: -1.5px; top: -1.5px; width: 3px; height: 3px; border-radius: 50%; background: var(--strong); }
 .wave-dot i { position: absolute; right: 0; top: -1px; width: 10px; height: 2px; border-radius: 2px; background: linear-gradient(to left, var(--strong), transparent); transform-origin: right; }
 
-.composer { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 10px 10px; padding: 10px 14px; background: var(--input); border-radius: 8px; }
+.composer { position: relative; container: composer / inline-size; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 10px 10px; padding: 10px 14px; background: var(--input); border-radius: 8px; }
+.compose-line { flex: 1 1 100%; min-width: 0; display: flex; align-items: flex-end; gap: 10px; }
+.work-mode, .work-mode [role=group], .work-mode button, .composer .to { display: flex; align-items: center; }
+.work-mode { flex: none; gap: 6px; margin-block: -4px; }
+.work-mode [role=group] { background: var(--chat); border-radius: 9px; padding: 3px; gap: 2px; }
+.work-mode button { gap: 5px; height: 24px; padding-inline: 9px; border-radius: 6px; color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.work-mode svg, .composer .to > svg:last-child { flex: none; width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.work-mode .chevron, .composer .to > svg:last-child { width: 12px; height: 12px; opacity: .8; }
+.work-mode button:hover { color: var(--strong); background: var(--active); }
+.work-mode [aria-pressed=true] { color: var(--link); background: color-mix(in srgb, var(--link) 16%, var(--chat)); font-weight: 600; }
+.work-mode .mode-choice { width: 112px; justify-content: space-between; }
+.work-mode .mode-choice.is-hidden { visibility: hidden; pointer-events: none; }
+.work-mode .mode-choice span { flex: 1; min-width: 0; max-width: min(17cqi, 190px); overflow: hidden; text-overflow: ellipsis; }
+.work-mode .model-icon { display: none; }
+.work-mode .handover { color: var(--link); }
+@container composer (width < 840px) {
+  .work-mode .handover span { display: none; }
+  .work-mode .handover { padding-inline: 5px; }
+}
+@container composer (width < 630px) {
+  .work-mode [role=group] span { display: none; }
+  .work-mode [role=group] button { padding-inline: 7px; }
+}
+@container composer (width < 490px) {
+  .work-mode .mode-choice span, .work-mode .chevron { display: none; }
+  .work-mode .model-icon { display: block; }
+  .work-mode { gap: 2px; }
+  .work-mode .mode-choice { width: 24px; padding-inline: 5px; }
+}
+@container composer (width < 380px) {
+  .compose-line { gap: 4px; margin-inline: -4px; }
+  .work-mode [role=group] button { padding-inline: 5px; }
+  .composer .to .nick { font-size: 0; line-height: 22px; }
+  .composer .to .nick .avatar { vertical-align: middle; margin: 0; }
+  .composer .to > svg { display: none; }
+}
 .composer textarea { flex: 1; resize: none; background: none; border: 0; outline: 0; padding: 0; line-height: 22px; }
-.composer .add { align-self: flex-start; flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -1px 0 -1px -6px; border-radius: 6px; background: var(--active); color: var(--muted); }
+.composer .add { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -1px 0 -1px -6px; border-radius: 6px; background: var(--active); color: var(--muted); }
 .composer .add:hover { color: var(--strong); }
 .composer .add svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .composer .send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -3px 0; border-radius: 8px; background: var(--active); color: var(--strong); }
@@ -312,8 +347,9 @@ time { font-size: 12px; color: var(--muted); }
 .composer .field textarea { position: relative; width: 100%; color: transparent; caret-color: var(--text, #ddd); }
 .composer .field .mirror { position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; line-height: 22px; pointer-events: none; }
 .composer .mirror mark { color: var(--color); background: color-mix(in srgb, var(--color) 18%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color) 18%, transparent); border-radius: 3px; }
-.composer .field .to { position: absolute; left: 0; top: 0; z-index: 1; }
-.composer .to { align-self: flex-start; flex: none; padding: 0 6px; line-height: 22px; border-radius: 4px; color: var(--color); font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); }
+.composer .to .nick { overflow: hidden; text-overflow: ellipsis; }
+.composer .to:hover { background: color-mix(in srgb, var(--color) 28%, transparent); }
+.composer .to { flex: none; max-width: 26%; gap: 3px; padding: 0 6px; line-height: 24px; margin-block: -1px; border-radius: 6px; color: var(--color); font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); }
 .composer .to.busy { animation: glow 1.6s ease-in-out infinite; }
 @keyframes glow { 50% { background: color-mix(in srgb, var(--color) 38%, transparent); } }
 .composer textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 14px; }

@@ -11,7 +11,7 @@ import type { Card } from './ServiceCard.tsx';
 import * as s from './state.ts';
 import type { WindowLayout } from './useLayout.ts';
 import type { SetCard, SetState, Update } from './useWork.ts';
-import { web } from './web.ts';
+import { act, web } from './web.ts';
 
 const noLogins = () => {};
 
@@ -62,7 +62,7 @@ function ChatName({ name, set }: { name: string; set: (name: string) => void }) 
 }
 
 /** Rozmowy obok siebie: układ okien, ich granice i menu, a w każdym oknie czat albo tablica. */
-export function Panes({ state, project, setState, update, view, chats, shown, channels, channelOf, repo, accounts, servers, readServers, cards, card, loginDone, setLogins, openMenu, setMenu, sendTo, answerIn, runNote, setNotes, dismiss, stopAll, forget }: {
+export function Panes({ state, project, setState, update, view, chats, shown, channels, channelOf, repo, accounts, servers, readServers, cards, card, loginDone, setLogins, openMenu, setMenu, handover, sendTo, answerIn, runNote, setNotes, dismiss, stopAll, forget }: {
   state: s.State;
   project: s.Project;
   setState: SetState;
@@ -268,7 +268,10 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
             onFocusCapture={() => focusOn(dir)}
           >
             {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-            <Chat title={channelTitle(p)} openMenu={openMenu} active={p === project} accounts={accounts} countLogins={s.isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} server={servers.find((x) => x.folder === dir)} stopServer={() => invoke('server_stop', { folder: dir }).finally(readServers)} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text) => answerIn(p, note, text)} />
+            <Chat changeMode={(solo, selected) => {
+              if (web) void act('mode', dir, !!solo, selected, solo?.choice?.model);
+              update(dir, now => ({ ...now, solo, selected }));
+            }} handover={() => handover(p)} title={channelTitle(p)} openMenu={openMenu} active={p === project} accounts={accounts} countLogins={s.isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} server={servers.find((x) => x.folder === dir)} stopServer={() => invoke('server_stop', { folder: dir }).finally(readServers)} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text) => answerIn(p, note, text)} />
             {channelOf(p) === 'github' && repo && (
               <Issues
                 title={channelTitle(p)}

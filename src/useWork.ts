@@ -34,11 +34,12 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
     const run = ++lastRun;
     if (order?.mine || post?.[0] === s.ME) startChat(run, folder, agent.tool, post?.[2].replace(/^@\S+\s+/, '') ?? text);
     // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
-    const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note, batch: order?.batch } : undefined);
+    const solo = s.runMode(p, order);
+    const job = s.teamJob(p, agent, text, extra, order);
     const session = job?.review ? undefined : chat?.session;
     // lekka recenzja: niski wysiłek, o ile model go zna
     if (job?.review && job.light && s.effortsFor(accounts, agent.tool, agent.model).includes('low')) agent = { ...agent, effort: 'low' };
-    trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, review: !!job?.review, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
+    trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, solo: !!solo, review: !!job?.review, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
     update(folder, (now) => {
       let next = { ...now, queue: now.queue.filter((o) => o !== order) };
       let work = job;
@@ -52,11 +53,12 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
         next = s.say(next, ...post, Date.now());
         // czas pracy należy do odpowiedzi, nie do zlecenia
         next.posts[next.posts.length - 1].took = undefined;
+        if (solo) next.posts[next.posts.length - 1].solo = solo;
         if (images.length) next.posts[next.posts.length - 1].images = images;
         if (reply) next.posts[next.posts.length - 1].reply = reply;
       }
       const orderPost = post && order && post[0] !== s.ME ? next.posts.length - 1 : undefined;
-      return { ...next, ready: work ? undefined : next.ready, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, images, reply }), role: agent.role } } } };
+      return { ...next, ready: work ? undefined : next.ready, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, ...(solo && { left: 0 }), job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, solo, images, reply }), role: agent.role } } } };
     });
     const args = s.sendArgs(p, agent, text, { run, session, job, order, images, reply });
     if (installing.current[agent.tool]) pendingStarts.current.add(run);
@@ -65,7 +67,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
       if (p.memory?.enabled) {
         const data = await readMemory(invoke, p).catch(() => undefined);
         if (data) args.prompt += contextFor(data.docs, data.notes,
-          s.isRole(agent.role, 'reviewer') ? 'reviewer' : s.isRole(agent.role, 'programmer') ? 'programmer' : 'coordinator');
+          solo ? 'programmer' : s.isRole(agent.role, 'reviewer') ? 'reviewer' : s.isRole(agent.role, 'programmer') ? 'programmer' : 'coordinator');
       }
       if (!job || job.review) return;
       const note = await invoke<string | null>('task_start', { folder, task: text }).catch((error) => String(error));

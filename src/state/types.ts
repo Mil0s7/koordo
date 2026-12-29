@@ -49,7 +49,7 @@ export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | 'robl
 export type Subagent = { id: string; title: string; type?: string; state: 'working' | 'done' | 'failed'; step?: string; started: number; ended?: number };
 export type Worktree = { name: string; branch: string | null };
 
-export type Post = { asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
+export type Post = { solo?: Solo; asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
   created?: number;
   worktree?: Worktree;
   /** wygląd wspomnianych agentów sprzed zmiany zespołu; bez niego obowiązuje obecny zespół */
@@ -114,8 +114,10 @@ export type Verified = { files: string[]; checks: { name: string; ok: boolean; o
   /** ile wierszy zmieniono; brak, gdy nie da się policzyć */
   lines?: number | null };
 
+/** Obecność tego ustawienia oznacza tryb Solo. */
+export type Solo = { choice?: Pick<Agent, 'name' | 'tool' | 'model' | 'effort'> };
 /** Zlecenie czekające, aż adresat będzie wolny. */
-export type Order = { from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
+export type Order = { solo?: Solo; from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
   withoutBrowser?: boolean;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[]; reply?: Reply;
@@ -126,7 +128,7 @@ export type Order = { from: string; to: string; text: string; left: number; repo
   /** wznowiona po przerwaniu: ma już dopisek „kontynuuj” i jest na czacie */
   resumed?: boolean };
 
-export type Project = { memory?: Memory;
+export type Project = { solo?: Solo; memory?: Memory;
   /** nazwa rozmowy wpisana ręcznie */
   title?: string;
   /** nazwa rozmowy z jej pierwszej wiadomości */
@@ -166,7 +168,7 @@ export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Commit = { task: string; text: string };
 
-export type Saved = { posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: Host | boolean; ask?: boolean;
+export type Saved = { solo?: Solo; posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: Host | boolean; ask?: boolean;
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order>;
   /** karta recenzji czekająca na Twój wybór */

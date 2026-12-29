@@ -56,15 +56,15 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
       return false;
     }
     const deliver = (prompt: string) => {
-      const waits = s.held(project, { from: s.ME, to: agent.name, text, left: 0 });
+      const waits = s.held(project, { solo: project.solo, from: s.ME, to: agent.name, text, left: 0 });
       if (waits || owed || project.chats[agent.name]?.run !== undefined) {
         update(folder, (p) => {
-          const queued = s.asked(s.queueMine(p, agent.name, text, images, Date.now(), note, reply), p, prompt);
-          return waits ? s.say(queued, 'koordo', s.MUTED, t(`@${agent.name} starts this when the current change has passed review.`, `@${agent.name} zacznie, gdy obecna zmiana przejdzie recenzję.`, `@${agent.name} empezará cuando el cambio actual pase la revisión.`), Date.now()) : queued;
+          const queued = s.asked(s.queueMine(p, agent.name, text, images, Date.now(), note, reply, project.solo ?? null), p, prompt);
+          return waits ? s.say(queued, 'koordo', s.MUTED, t(`${agent.name} will start when the current work is done.`, `${agent.name} zacznie po zakończeniu bieżącej pracy.`, `${agent.name} empezará cuando termine el trabajo actual.`), Date.now()) : queued;
         });
         return;
       }
-      launch(project, agent, prompt, { left: s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
+      launch(project, agent, prompt, { left: project.solo ? 0 : s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
     };
     const logins = s.logins(text);
     const mail = s.wantsMail(text);
@@ -85,7 +85,7 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
       const ok = await Promise.all(wanted.map(connected));
       const missing = wanted.filter((_, i) => !ok[i]);
       const linked = wanted.filter((_, i) => ok[i]);
-      if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply));
+      if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply, project.solo ?? null));
       else {
         let prompt = s.withLogins(text, linked);
         if (steps && mail) prompt = s.withMail(prompt);
@@ -113,14 +113,25 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
     const { folder } = project.config;
     const agents = project.config.agents;
     const find = (kind: 'programmer' | 'coordinator') => agents.find((a) => s.isRole(a.role, kind));
-    const target = (note.kind === 'task' ? find('programmer') : undefined) ?? find('coordinator') ?? agents.find((a) => a.name === project.selected) ?? agents[0];
+    const target = (project.solo && agents.find(a => a.name === project.selected)) || ((note.kind === 'task' ? find('programmer') : undefined) ?? find('coordinator') ?? agents.find((a) => a.name === project.selected) ?? agents[0]);
     if (!target) return;
     const text = note.kind === 'idea' ? t(`Implement this idea: ${note.text}`, `Zrealizuj ten pomysł: ${note.text}`, `Implementa esta idea: ${note.text}`) : note.text;
     // pomysł zostaje w #pomysły ze statusem „w toku”; do #budowa przejdzie po zakończeniu pracy
     if (sendTo(project, text, [], target.name, note.id)) update(folder, (p) => ({ ...p, channel: 'general', selected: target.name }));
   };
 
-  return { sendTo, answerIn, runNote };
+  const handover = (p: s.Project) => {
+    const task = s.soloTask(p);
+    if (!task) return;
+    if (web) return void act('handover', p.config.folder);
+    const selected = s.starter(p.config);
+    const team = { ...p, solo: undefined, selected };
+    const intro = t('Continue this task as a team. Check what is already done first.', 'Dokończcie to zadanie jako zespół. Najpierw sprawdźcie, co już zrobiono.', 'Continuad esta tarea en equipo. Comprobad primero qué se ha hecho.');
+    if (sendTo(team, intro + '\n\n' + task.text, task.images, selected, undefined, task.reply))
+      update(p.config.folder, now => ({ ...now, solo: undefined, selected }));
+  };
+
+  return { sendTo, answerIn, runNote, handover };
 }
 
 export type Sender = ReturnType<typeof sender>;

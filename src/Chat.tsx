@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Actions, useActions } from './Actions.tsx';
+import { WorkMode, type ModeControls } from './WorkMode.tsx';
 import { AgentWave } from './AgentWave.tsx';
 import { live, placeOf } from './actions.ts';
 import { Answer } from './Answer.tsx';
@@ -515,7 +516,7 @@ function Terminal({ server, stop }: { server: Server; stop: () => void }) {
 }
 
 /** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
-type Props = { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = ModeControls & { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -576,7 +577,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
 
-export function Chat({ title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ changeMode, handover, title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -741,7 +742,9 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   // indeks ostatniej odpowiedzi każdego agenta
   const lastReply = new Map<string, number>();
   project.posts.forEach((x, i) => x.took !== undefined && lastReply.set(x.author, i));
-  const busy = project.chats[to]?.run !== undefined;
+  const addressed = addressee(project.config.agents, draft);
+  const recipient = addressed.to ?? to;
+  const busy = project.chats[recipient]?.run !== undefined;
   // kto zaczął wcześniej, stoi wyżej; czas ostatniego komentarza przestawiałby karty w trakcie pracy
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
     .sort((a, b) => project.chats[a.name].started - project.chats[b.name].started);
@@ -762,12 +765,9 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   useLayoutEffect(() => {
     if (bottom.current) scroll.current!.scrollTop = scroll.current!.scrollHeight;
   });
-  const chip = useRef<HTMLSpanElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const fit = () => {
     const box = input.current!;
-    // adresat stoi w pierwszej linijce, a dalsze zawijają się pod nim
-    box.style.textIndent = mirror.current!.style.textIndent = `${(chip.current?.offsetWidth ?? 0) + 10}px`;
     box.style.height = 'auto';
     // schowany czat (telefon na liście kanałów) mierzy 0 i pole zostałoby bez wysokości
     if (box.scrollHeight) box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
@@ -963,24 +963,35 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
             ))}
           </div>
         )}
+        <div className="compose-line">
         {!web && (
           <button className="add" title={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-label={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-haspopup="menu" onClick={(e) => openMenu(e, addItems)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         )}
-        {/* adresat jest widoczny cały czas, także gdy piszesz; wpisane z ręki „@Imię ” go zmienia */}
+        {/* adresat widoczny tylko w trybie Zespół; w solo wybór agenta zostaje w panelu zespołu i przez „@Imię ” */}
+        {recipient && !project.solo && <button type="button" className={busy ? 'to busy' : 'to'} aria-haspopup="menu"
+          title={t('Choose agent', 'Wybierz agenta', 'Elegir agente') + ' · @' + recipient}
+          style={{ '--color': agentColor(project.config, recipient) } as React.CSSProperties}
+          onClick={e => openMenu(e, () => project.config.agents.map(a => ({
+            label: a.name, tool: a.tool, checked: a.name === recipient, onClick: () => {
+              if (addressed.to) setDraft(addressed.text);
+              select(a.name);
+              input.current?.focus();
+            },
+          })))}>
+          <Nick name={recipient} known={known} at />
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 5 3 3 3-3" /></svg>
+        </button>}
         <div className="field">
           {/* tekst rysuje podkładka, żeby „@Nick” miał kolor i tło; pole nad nią jest przezroczyste */}
           <div className="mirror" ref={mirror} aria-hidden>
             {marked(project.config, draft).map((x, i) => (x.name ? <mark key={i} style={{ '--color': agentColor(project.config, x.name) } as React.CSSProperties}>{x.text}</mark> : x.text))}
             {'\n'}
           </div>
-        <span ref={chip} className={busy ? 'to busy' : 'to'} style={{ '--color': agentColor(project.config, addressee(project.config.agents, draft).to ?? to) } as React.CSSProperties}>
-          <Nick name={addressee(project.config.agents, draft).to ?? to} known={known} at />
-        </span>
         <textarea
           ref={input}
-          rows={1}
+          rows={2}
           value={draft}
           title={t('Enter: send, Shift+Enter: new line', 'Enter: wyślij, Shift+Enter: nowa linia', 'Enter: enviar, Shift+Enter: nueva línea')}
           placeholder={
@@ -1020,6 +1031,8 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
           }}
         />
         </div>
+        <WorkMode project={project} accounts={accounts} recipient={recipient}
+          openMenu={openMenu} changeMode={changeMode} handover={handover} />
         <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={!draft.trim() && !images.length && !paths.length} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
         </button>
@@ -1028,6 +1041,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
             ■
           </button>
         )}
+        </div>
       </div>
     </main>
   );

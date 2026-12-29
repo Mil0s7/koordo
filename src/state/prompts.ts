@@ -199,11 +199,30 @@ export function briefing(config: Config, name: string): string {
   return `\n\n${t('You lead the team:', 'Dowodzisz zespołem:', 'Diriges el equipo:')}\n${list}\n${work} ${hand}\n${taskShape()}\n${after}\n${atAgent()}\n${publicValues()}`;
 }
 
+export function runMode(project: Project, order?: Order) {
+  return order ? order.solo : project.solo;
+}
+
+export function soloAgent(agent: Agent, solo: Project['solo']): Agent {
+  if (!solo) return agent;
+  const pick = solo.choice;
+  const model = pick && pick.name === agent.name && pick.tool === agent.tool ? pick : undefined;
+  return { ...agent, model: model?.model ?? agent.model, effort: model?.effort ?? agent.effort, role: '', subagents: false };
+}
+
+const soloInstructions = () => t(
+  'Work alone. Carry out the request directly and verify your changes. Do not delegate or start subagents. Report what you checked.',
+  'Pracujesz solo. Wykonaj zadanie samodzielnie i sprawdź swoje zmiany. Nie deleguj pracy i nie uruchamiaj podagentów. Napisz, co udało się sprawdzić.',
+  'Trabaja en solitario. Realiza la tarea directamente y verifica los cambios. No delegues ni inicies subagentes. Explica qué comprobaste.',
+);
+
 /** Wszystko, co polecenie `send` w commands/run.rs dostaje o jednym uruchomieniu agenta. */
 export function sendArgs(p: Project, agent: Agent, text: string, { run, session, job, order, images = [], reply }: { run: number; session?: string; job?: Job; order?: Order; images?: string[]; reply?: Reply }) {
   const { config } = p;
   // foldery do odczytu i dopiski [koordo: …] tylko dla Twoich wiadomości, nigdy dla zleceń agentów
   const mine = !order || !!order.mine;
+  const solo = runMode(p, order);
+  agent = soloAgent(agent, solo);
   const withoutBrowser = order?.withoutBrowser;
   const recovery = withoutBrowser ? t(
     ' Continue without a browser. Do not retry the blocked operation. Check files statically and report any unverified behavior.',
@@ -212,9 +231,9 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
   ) : '';
   return {
     run, folder: config.folder, agent, session,
-    readOnly: readOnly(config, agent.name, job),
-    instructions: (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + briefing(config, agent.name) + recovery,
-    prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + remind(config, agent.name),
+    readOnly: !solo && readOnly(config, agent.name, job),
+    instructions: (solo ? soloInstructions() + ' ' + publicValues() : (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + briefing(config, agent.name)) + recovery,
+    prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + (solo ? `\n\n[koordo: ${soloInstructions()}]` : remind(config, agent.name)),
     mcp: [...config.mcp, ...(withoutBrowser ? ['!browser'] : []), ...guardianMark(config, agent.name)],
     dirs: mentionedFolders(p.posts, mine ? text : '').filter((dir) => !(mine ? reopened(config, text) : config).closed?.includes(folderKey(dir))),
   };

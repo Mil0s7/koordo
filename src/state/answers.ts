@@ -221,7 +221,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
           said = { ...said, chats: { ...said.chats, [name]: { ...said.chats[name], subagents: chat.subagents!.filter((x) => x.state === 'working') } } };
         }
         const { config } = said;
-        if (chat.ordered || !leads(config, name)) return said;
+        if (chat.last?.solo || chat.ordered || !leads(config, name)) return said;
         // zepsuty blok nie może zatrzymać pracy po cichu: wraca do zlecającego
         if (broken && !orders.length) {
           const warn = t(`The task from ${name} could not be read (broken JSON).`, `Nie udało się odczytać zlecenia od ${name} (zepsuty JSON).`, `No se pudo leer la tarea de ${name} (JSON roto).`);

@@ -1,10 +1,33 @@
 import { t } from '../i18n.ts';
 import { isFailure, isSilent, say } from './posts.ts';
+import { runMode } from './prompts.ts';
 import { resumeOrder, unpause } from './projects.ts';
 import { titles_ } from './services.ts';
 import { isRole } from './team.ts';
 import { type Agent, type Config, HANDOFFS, type Job, type Login, ME, type Order, type Post, type Project, ROLE_COLORS, type Reply, YELLOW } from './types.ts';
 import { addressee, withLogins } from './wants.ts';
+
+export function teamJob(p: Project, agent: Agent, text: string, extra: Pick<Job, 'boss'> & { left?: number; note?: string }, order?: Order): Job | undefined {
+  if (runMode(p, order)) return;
+  if (order?.job) return order.job;
+  if (!isRole(agent.role, 'programmer') || order?.report) return;
+  return { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note ?? extra.note, batch: order?.batch };
+}
+
+/** Only the latest user request may be passed on. Keep its attachments and the agent's result. */
+export function soloTask(p: Project) {
+  if (!p.solo || p.queue.length || p.checking || p.asking || p.merge !== undefined || p.batch ||
+      Object.values(p.chats).some(c => c.run !== undefined)) return;
+  for (let i = p.posts.length - 1; i >= 0; i--) {
+    const post = p.posts[i];
+    if (post.author !== ME) continue;
+    if (!post.solo) return;
+    const { text } = addressee(p.config.agents, post.text);
+    const result = p.posts.slice(i + 1).reverse().find(x => p.config.agents.some(a => a.name === x.author) && x.text);
+    const reply = result ? { author: result.author, text: result.text.slice(0, 4000) } : post.reply;
+    return { text, images: post.images, reply };
+  }
+}
 
 export function retryOrder(project: Project, post: Post): Order | undefined {
   if (post.retry) return post.retry;
@@ -13,26 +36,30 @@ export function retryOrder(project: Project, post: Post): Order | undefined {
   const at = project.posts.indexOf(post);
   for (let i = at - 1; i >= 0; i--) {
     const before = project.posts[i];
+    // Service notices also start with @name, but are never assignments.
+    if (before.author === 'koordo' && before.color === YELLOW) continue;
     // „@Ollama 2 …” zaczyna się też od „@Ollama ”, więc adresata wybiera najdłuższa pasująca nazwa
     if (addressee(project.config.agents, before.text).to !== name) continue;
     const text = before.text.slice(name.length + 2);
-    return before.author === ME ? { from: ME, to: name, text, left: HANDOFFS, mine: true, reply: before.reply } : { from: before.author, to: name, text, left: 0 };
+    return before.author === ME ? { from: ME, to: name, text, ...(before.solo && { solo: before.solo }), left: before.solo ? 0 : HANDOFFS, mine: true, reply: before.reply } : { from: before.author, to: name, text, left: 0 };
   }
 }
 
 /** Piszesz do zajętego agenta: wiadomość widać od razu, a dostanie ją, gdy skończy, przed zleceniami od innych. */
-export function queueMine(project: Project, to: string, text: string, images: string[], now: number, note?: string, reply?: Reply): Project {
+export function queueMine(project: Project, to: string, text: string, images: string[], now: number, note?: string, reply?: Reply, mode: Project['solo'] | null = project.solo): Project {
+  const solo = mode ?? undefined;
   const said = say(project, ME, '#fff', `@${to} ${text}`, now);
+  if (solo) said.posts[said.posts.length - 1].solo = solo;
   if (images.length) said.posts[said.posts.length - 1].images = images;
   if (reply) said.posts[said.posts.length - 1].reply = reply;
   const at = said.queue.filter((o) => o.mine).length;
-  const order: Order = { from: ME, to, text, left: HANDOFFS, mine: true, images, ...(note && { note }), ...(reply && { reply }) };
+  const order: Order = { from: ME, to, text, ...(solo && { solo }), left: solo ? 0 : HANDOFFS, mine: true, images, ...(note && { note }), ...(reply && { reply }) };
   return { ...said, queue: [...said.queue.slice(0, at), order, ...said.queue.slice(at)] };
 }
 
 /** Twoja wiadomość czeka, aż połączysz usługi na kartach; agent nie zaczyna bez nich i nie wymyśla obejść. */
-export function awaitLogin(project: Project, to: string, text: string, images: string[], now: number, login: Login[], linked: Login[], note?: string, reply?: Reply): Project {
-  const queued = queueMine(unpause(project), to, text, images, now, note, reply);
+export function awaitLogin(project: Project, to: string, text: string, images: string[], now: number, login: Login[], linked: Login[], note?: string, reply?: Reply, solo: Project['solo'] | null = project.solo): Project {
+  const queued = queueMine(unpause(project), to, text, images, now, note, reply, solo);
   const queue = queued.queue.map((o) => (project.queue.includes(o) ? o : { ...o, login, linked }));
   return say({ ...queued, queue }, 'koordo', YELLOW, t(`@${to} is waiting: connect ${titles_(login)} on the card below and the work starts by itself.`, `@${to} czeka: połącz ${titles_(login)} na karcie poniżej, a praca ruszy sama.`, `@${to} espera: conecta ${titles_(login)} en la tarjeta de abajo y el trabajo empezará solo.`), now);
 }
@@ -93,6 +120,9 @@ export function transfer(order: Order, agent: Agent): Order {
  */
 export function held(project: Project, order: Order): boolean {
   if (order.login?.length) return true;
+  const running = Object.values(project.chats).filter(c => c.run !== undefined);
+  if (order.solo) return !!(running.length || project.checking || project.asking || project.batch || project.merge !== undefined || project.queue.some(o => o !== order && !o.mine));
+  if (running.some(c => c.last?.solo)) return true;
   const role = project.config.agents.find((a) => a.name === order.to)?.role;
   if (order.job || order.report || !role || !isRole(role, 'programmer')) return false;
   // zlecenia z tej samej paczki nie czekają na siebie; wszystko inne czeka, aż paczka przejdzie
