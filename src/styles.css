@@ -354,6 +354,8 @@ time { font-size: 12px; color: var(--muted); }
 @keyframes glow { 50% { background: color-mix(in srgb, var(--color) 38%, transparent); } }
 .composer textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 14px; }
 .stop { color: var(--red); font-size: 14px; white-space: nowrap; }
+/* stop w miejscu strzałki: cały przycisk czerwony podczas pracy, biały znak jak w .count i .offline */
+.composer .send.stop { background: var(--red); color: #fff; }
 
 /* listy: pomysły, budowa, decyzje */
 main[hidden] { display: none; }

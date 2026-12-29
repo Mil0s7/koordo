@@ -748,6 +748,8 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
   // kto zaczął wcześniej, stoi wyżej; czas ostatniego komentarza przestawiałby karty w trakcie pracy
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
     .sort((a, b) => project.chats[a.name].started - project.chats[b.name].started);
+  const running = working.length > 0 || project.checking || project.paused;
+  const empty = !draft.trim() && !images.length && !paths.length;
 
   // trzymamy się dołu, dopóki sam nie przewiniesz w górę
   useLayoutEffect(() => {
@@ -801,7 +803,7 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
       hidden={away}
       tabIndex={-1}
       // Esc w czacie robi to samo co przycisk zatrzymania; listy z @ i menu, które same obsłużyły Esc, są pomijane
-      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (working.length > 0 || project.checking || project.paused) && (e.preventDefault(), stopAll())}
+      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && running && (e.preventDefault(), stopAll())}
       onDrop={(e) => {
         if (!hasFiles(e.dataTransfer)) return;
         e.preventDefault();
@@ -1033,12 +1035,13 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
         </div>
         <WorkMode project={project} accounts={accounts} recipient={recipient}
           openMenu={openMenu} changeMode={changeMode} handover={handover} />
-        <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={!draft.trim() && !images.length && !paths.length} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
-        </button>
-        {(working.length > 0 || project.checking || project.paused) && (
-          <button className="stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onClick={stopAll}>
+        {running && empty ? (
+          <button className="send stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onMouseDown={(e) => e.preventDefault()} onClick={stopAll}>
             ■
+          </button>
+        ) : (
+          <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={empty} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
           </button>
         )}
         </div>
