@@ -965,13 +965,7 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
             ))}
           </div>
         )}
-        <div className="compose-line">
-        {!web && (
-          <button className="add" title={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-label={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-haspopup="menu" onClick={(e) => openMenu(e, addItems)}>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-          </button>
-        )}
-        {/* adresat widoczny tylko w trybie Zespół; w solo wybór agenta zostaje w panelu zespołu i przez „@Imię ” */}
+        {/* adresat w lewym górnym rogu, nad polem; tylko Zespół — w solo wybór agenta zostaje w panelu zespołu i przez „@Imię ” */}
         {recipient && !project.solo && <button type="button" className={busy ? 'to busy' : 'to'} aria-haspopup="menu"
           title={t('Choose agent', 'Wybierz agenta', 'Elegir agente') + ' · @' + recipient}
           style={{ '--color': agentColor(project.config, recipient) } as React.CSSProperties}
@@ -1033,6 +1027,12 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
           }}
         />
         </div>
+        <div className="compose-line">
+        {!web && (
+          <button className="add" title={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-label={t('Add files or a folder', 'Dodaj pliki albo folder', 'Añadir archivos o una carpeta')} aria-haspopup="menu" onClick={(e) => openMenu(e, addItems)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+        )}
         <WorkMode project={project} accounts={accounts} recipient={recipient}
           openMenu={openMenu} changeMode={changeMode} handover={handover} />
         {running && empty ? (
