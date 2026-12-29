@@ -558,6 +558,7 @@ fn newest_studio(versions: &Path) -> Option<PathBuf> {
     exes.filter_map(|exe| Some((exe.metadata().ok()?.modified().ok()?, exe))).max().map(|(_, exe)| exe)
 }
 
+/// Nazwy otwartych gier; pusta nazwa to Studio na stronie startowej, w którym agent nie ma czego zmieniać.
 fn studio_sessions(result: &Value) -> Result<Vec<String>, String> {
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     if result["isError"] == true {
@@ -567,6 +568,7 @@ fn studio_sessions(result: &Value) -> Result<Vec<String>, String> {
     [&result["structuredContent"], &parsed].into_iter()
         .find_map(|data| data["studios"].as_array().or_else(|| data.as_array()))
         .map(|items| items.iter().map(|item| {
+            if item["name"].is_null() && item["state"] == "Place is not open" { return String::new(); }
             item["name"].as_str().or_else(|| item["placeName"].as_str()).or_else(|| item["studioName"].as_str())
                 .or_else(|| item.as_str()).unwrap_or("Roblox Studio").to_owned()
         }).collect()).ok_or_else(|| crate::engine::tr("Unknown Studio response", "Nieznany format odpowiedzi Studio", "Respuesta de Studio desconocida").into())
@@ -679,7 +681,7 @@ pub fn editor_snapshot(editor: &str) -> Option<Value> {
     let (time, result) = cache.get(editor)?;
     if time.elapsed().as_secs() > 25 { return None; }
     Some(match result {
-        Ok(names) => json!({"editor": editor, "sessions": names.len(), "names": names.iter().take(6).map(|name| name.chars().take(100).collect::<String>()).collect::<Vec<_>>()}),
+        Ok(names) => json!({"editor": editor, "sessions": names.len(), "names": names.iter().take(6).map(|name| if name.is_empty() { "(no place open)" } else { name }).map(|name| name.chars().take(100).collect::<String>()).collect::<Vec<_>>()}),
         Err(_) => json!({"editor": editor, "status": "connection check failed"}),
     })
 }
@@ -759,14 +761,14 @@ fn studio_serve(file: &Path) -> Option<()> {
 }
 
 /// Otwiera Studio z włączonym serwerem MCP. Otwarte Studio nadpisałoby ustawienia, więc wtedy ich nie zmieniamy.
-pub fn studio_start() -> Result<(), String> {
+pub fn studio_start(game: Option<&Path>) -> Result<(), String> {
     if studio_running() { return Ok(()); }
     if let (Some(local), Some(users)) = (std::env::var_os("LOCALAPPDATA"), studio_users()) {
         for id in users.as_object().into_iter().flatten().map(|(id, _)| id).filter(|id| id.chars().all(|c| c.is_ascii_digit())) {
             studio_serve(&PathBuf::from(&local).join("Roblox/AssistantSettings").join(format!("{id}.json")));
         }
     }
-    roblox_open(None)
+    roblox_open(game)
 }
 
 pub fn studio_help() -> &'static str {
@@ -784,7 +786,7 @@ fn studio_connect() -> Result<(), String> {
     lock.lock().map_err(|e| e.to_string())?;
     let connected = || roblox_check().is_ok_and(|sessions| !sessions.is_empty());
     if connected() { return Ok(()); }
-    studio_start()?;
+    studio_start(None)?;
     let deadline = Instant::now() + Duration::from_secs(40);
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(500));
@@ -1337,6 +1339,7 @@ mod integrations {
         assert_eq!(run(tools.clone(), json!({"content":[{"text":"{\"studios\":[]}"}]})), Ok(vec![]));
         assert_eq!(run(tools.clone(), json!({"structuredContent":{"studios":[{"name":"Farma"},{"placeName":"Mapa"},{}]}})),
             Ok(vec!["Farma".to_string(), "Mapa".to_string(), "Roblox Studio".to_string()]));
+        assert_eq!(run(tools.clone(), json!({"content":[{"text":"{\"studios\":[{\"name\":null,\"state\":\"Place is not open\"}]}"}]})), Ok(vec![String::new()]));
         assert!(run(tools, json!({"isError":true,"content":[{"text":"offline"}]})).unwrap_err().contains("offline"));
         // kolejne sprawdzenie używa otwartego połączenia, bez ponownego initialize
         let mut input = Vec::new();

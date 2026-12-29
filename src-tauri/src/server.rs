@@ -94,12 +94,22 @@ fn launch(folder: &Path) -> Option<Launch> {
     npm(folder).or_else(|| roblox(folder)).or_else(|| python(folder))
 }
 
+fn places(files: &[String]) -> Vec<&String> {
+    files.iter().filter(|name| [".rbxl", ".rbxlx"].iter().any(|ext| name.to_lowercase().ends_with(ext))).collect()
+}
+
+/// Jedyny plik gry w folderze głównym; z kilku nie zgadujemy.
+pub fn place(folder: &Path) -> Option<PathBuf> {
+    let files: Vec<String> = std::fs::read_dir(folder).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    match places(&files)[..] { [one] => Some(folder.join(one)), _ => None }
+}
+
 /// Gra w Robloxie: jedyny skrypt `.bat` w folderze głównym (buduje grę i otwiera ją w Studio), a bez niego jedyny plik gry.
 /// ponytail: projekt Rojo bez skryptu i bez pliku gry nie ma przycisku; dodać `rojo build`, gdy ktoś na to trafi
 fn roblox(folder: &Path) -> Option<Launch> {
     let files: Vec<String> = std::fs::read_dir(folder).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
     let ends = |name: &str, ext: &str| name.to_lowercase().ends_with(ext);
-    let places: Vec<&String> = files.iter().filter(|name| ends(name, ".rbxl") || ends(name, ".rbxlx")).collect();
+    let places = places(&files);
     if places.is_empty() && !files.iter().any(|name| name == "default.project.json") {
         return None;
     }
@@ -428,7 +438,9 @@ mod tests {
         let game = |file: &str| Some(Launch { kind: Kind::Game, run: Run::Roblox(file.into()) });
         write("ZAGRAJ.bat");
         assert_eq!(launch(&dir), None, "sam skrypt to jeszcze nie gra");
+        assert_eq!(place(&dir), None);
         write("warsztat.rbxlx");
+        assert_eq!(place(&dir), Some(dir.join("warsztat.rbxlx")));
         assert_eq!(launch(&dir), game(if cfg!(windows) { "ZAGRAJ.bat" } else { "warsztat.rbxlx" }));
         assert!(hint(&dir).contains('▶'));
         write("inny.bat");

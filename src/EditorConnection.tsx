@@ -53,14 +53,18 @@ export function useConnection(editor: Editor, enabled: boolean) {
   const source = monitors[editor];
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   useEffect(() => enabled ? source.start() : undefined, [source, enabled]);
-  const online = !!state.names?.length;
+  // Studio na stronie startowej jest połączone, ale bez gry agent nie ma czego zmieniać
+  const connected = !!state.names?.length;
+  const names = state.names?.filter(Boolean) ?? [];
+  const online = names.length > 0;
   const label = !enabled ? t('Access off', 'Dostęp wyłączony', 'Acceso desactivado')
     : state.error ? t('Connection error', 'Błąd połączenia', 'Error de conexión')
     : !state.names ? t('Checking…', 'Sprawdzam…', 'Comprobando…')
-    : online ? state.names.join(', ')
+    : online ? names.join(', ')
+    : connected ? t('Open a game in Studio', 'Otwórz grę w Studio', 'Abre un juego en Studio')
     : editor === 'roblox' ? t('Waiting for Studio', 'Czekam na Studio', 'Esperando a Studio')
     : t('Blender offline', 'Blender nie odpowiada', 'Blender sin conexión');
-  return { ...state, label, check: source.check, online, status: !enabled ? 'off' : state.error ? 'error' : online ? 'online' : 'waiting' };
+  return { ...state, label, check: source.check, connected, online, status: !enabled ? 'off' : state.error ? 'error' : online ? 'online' : 'waiting' };
 }
 
 export function EditorRow({ editor, enabled, open }: { editor: Editor; enabled: boolean; open: () => void }) {

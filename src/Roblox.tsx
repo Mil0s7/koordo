@@ -16,10 +16,10 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState('');
   // połączona sesja znaczy, że Studio jest otwarte i ma włączony serwer MCP
-  const { online } = useConnection('roblox', !!status?.ready);
+  const { connected } = useConnection('roblox', !!status?.ready);
   // okno pojawia się po kilku sekundach; do tego czasu przycisk nie otwiera drugiego
   const [opening, setOpening] = useState(false);
-  const open = online || !!status?.running;
+  const open = connected || !!status?.running;
   useEffect(() => {
     if (!opening) return;
     if (open) return setOpening(false);
@@ -54,17 +54,17 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
                 {!status.installed && <Get program="roblox" done={read} />}
               </SupabaseStep>
               {status.installed && <>
-                <SupabaseStep pending={!status.account && !online} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={status.account ? `${t('Signed in as', 'Zalogowano jako', 'Sesión iniciada como')} ${status.account}` : online ? t('Studio is open', 'Studio jest otwarte', 'Studio está abierto') : open ? t('Studio is open. Sign in there if it asks.', 'Studio jest otwarte. Zaloguj się w nim, jeśli o to poprosi.', 'Studio está abierto. Inicia sesión allí si te lo pide.') : t('Open Studio and sign in', 'Otwórz Studio i zaloguj się', 'Abre Studio e inicia sesión')}>
+                <SupabaseStep pending={!status.account && !connected} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={status.account ? `${t('Signed in as', 'Zalogowano jako', 'Sesión iniciada como')} ${status.account}` : connected ? t('Studio is open', 'Studio jest otwarte', 'Studio está abierto') : open ? t('Studio is open. Sign in there if it asks.', 'Studio jest otwarte. Zaloguj się w nim, jeśli o to poprosi.', 'Studio está abierto. Inicia sesión allí si te lo pide.') : t('Open Studio and sign in', 'Otwórz Studio i zaloguj się', 'Abre Studio e inicia sesión')}>
                   {!open && <button className={opening ? 'action spinning' : 'action'} aria-busy={opening} disabled={opening} onClick={() => {
                     setError('');
                     setOpening(true);
-                    void invoke('roblox_open', { mcp: enabled }).catch((e) => (setOpening(false), setError(String(e))));
+                    void invoke('roblox_open', { folder, mcp: enabled }).catch((e) => (setOpening(false), setError(String(e))));
                   }}>
                     {t('Open Studio', 'Otwórz Studio', 'Abrir Studio')}
                   </button>}
                 </SupabaseStep>
-                <SupabaseStep pending={!online} icon={icons.bolt} title={t('MCP server in Studio', 'Serwer MCP w Studio', 'Servidor MCP en Studio')}
-                  detail={online ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : !status.ready ? t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')
+                <SupabaseStep pending={!connected} icon={icons.bolt} title={t('MCP server in Studio', 'Serwer MCP w Studio', 'Servidor MCP en Studio')}
+                  detail={connected ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : !status.ready ? t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')
                     : !enabled ? t('Turn on MCP below', 'Włącz MCP poniżej', 'Activa MCP abajo')
                     : !open ? t('Koordo turns it on when it opens Studio', 'Koordo włączy go, otwierając Studio', 'Koordo lo activa al abrir Studio')
                     : t('Connecting… If it takes long, click “MCP off” in the bottom-right corner of Studio.', 'Łączę… Jeśli to trwa długo, kliknij „MCP off” w prawym dolnym rogu Studio.', 'Conectando… Si tarda, haz clic en «MCP off» en la esquina inferior derecha de Studio.')} />

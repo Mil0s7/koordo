@@ -331,6 +331,7 @@ export const mcp = [
       state('Otwieranie Studio', 'Otwórz Studio', { replies: { roblox_status: { supported: true, installed: true, ready: true } }, steps: ['Otwórz Studio'] }),
       state('Studio otwarte', 'Studio jest otwarte', { linked: true, replies: { roblox_status: { supported: true, installed: true, ready: true, running: true } } }),
       state('Zalogowano, brak sesji', 'Zalogowano jako studio', { linked: true, mcp: ['roblox'], replies: { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } } }),
+      state('Studio bez gry', 'Otwórz grę w Studio', { linked: true, mcp: ['roblox'], replies: { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' }, editor_check: [''] } }),
       ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } }, 'Farma.rbxl', 'Łączę…'),
     ],
   }),
