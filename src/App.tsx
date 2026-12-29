@@ -2,6 +2,7 @@ import { invoke } from './invoke.ts';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddProject } from './AddProject.tsx';
+import { enabledEditor, projectEditors } from './editors.ts';
 import type { Card } from './ServiceCard.tsx';
 import { BOARDS } from './Board.tsx';
 import { Channels } from './Channels.tsx';
@@ -116,6 +117,18 @@ export function App() {
   // repozytorium otwartego projektu na GitHubie: z nim pojawia się kanał #github (tylko na komputerze)
   const openProject = state?.projects[state.current];
   const repoFolder = openProject && !web ? s.mainOf(openProject.config.folder) : undefined;
+  const studioFolder = openProject && enabledEditor(openProject.config.mcp, 'roblox') ? repoFolder : undefined;
+  useEffect(() => {
+    if (!studioFolder) return;
+    const folder = studioFolder;
+    let active = true;
+    // A project may have its own MCP named roblox. Only start the built-in editor.
+    void invoke<s.McpServer[]>('mcp_servers', { folder }).then(async servers => {
+      if (!active || !projectEditors(servers, []).includes('roblox')) return;
+      await invoke('roblox_open', { folder, mcp: true });
+    }).catch(() => { /* The editor card reports availability and offers manual launch. */ });
+    return () => { active = false; };
+  }, [studioFolder]);
   const [origin, setOrigin] = useState<{ folder: string; repo: string }>();
   useEffect(() => {
     if (!repoFolder) return;

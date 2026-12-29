@@ -1,6 +1,6 @@
 @echo off
-cd /d "%~dp0"
-if not exist node_modules\.package-lock.json call npm install
-rem telefon dostaje pliki z dist, wiec budujemy je przed startem
-call npm run build || pause
-npm run tauri dev || pause
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1" -Dev %*
+if errorlevel 1 (
+    pause
+    exit /b 1
+)
