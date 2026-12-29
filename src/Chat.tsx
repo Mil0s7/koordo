@@ -12,7 +12,8 @@ import { TechMark } from './Tech.tsx';
 import { Review, Unproven } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
-import { clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree } from './state.ts';
+import { ChannelIcon } from './ChannelIcon.tsx';
+import { askedLine, clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree } from './state.ts';
 import { web } from './web.ts';
 import { Diagram } from './Diagram.tsx';
 import { Install } from './Install.tsx';
@@ -29,9 +30,9 @@ import type { MenuState } from './Menu.tsx';
 import { type CardStep, cardSteps, milestones, stepCards } from './milestones.ts';
 import { mentions, type Known } from './mentions.ts';
 import { pastedPaths, withPaths } from './chatPaths.ts';
-import { dropPaths, hasFiles } from './drop.ts';
+import { dropPaths, hasFiles, onCard } from './drop.ts';
 import { Commits } from './Commits.tsx';
-import { Attachment, isImage, saveImage } from './Shots.tsx';
+import { Attachment, isImage, saveImage, Attached } from './Shots.tsx';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
@@ -42,7 +43,8 @@ import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import cursor from './logos/cursor.svg';
-import { addressee, agentColor, crew, duration, engineOf, isFailure, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Server, type Subagent, type Tool } from './state.ts';
+import { tokensLabel, tokensTitle } from './tokens.ts';
+import { addressee, agentColor, crew, duration, engineOf, isFailure, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -260,13 +262,34 @@ type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
 
 /** `openMenu`: tylko na czacie, razem z nim przycisk odpowiedzi; musi być stałe, żeby memo działało.
  * `swap`: imiona tych, którzy mogą przejąć zadanie po wyczerpanym limicie, po jednym w linii (napis, żeby memo działało). */
-export const Message = memo(function Message({ post, known, again, openMenu, after, swap, login }: { post: Post; known: Known; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
+/** Ile rzeczy z tej wiadomości trafiło na kanały. Pytania pokazane jako karty pomija, bo mówią to samo. */
+function Filed({ filed, asked }: { filed: string; asked: boolean }) {
+  // zapis jest w języku z chwili wiadomości, a starsze wpisy mają znak # przed kanałem
+  const list = filed.replaceAll('#', '').split(' · ').flatMap((part) => {
+    const [name, count] = part.split(': ');
+    const channel = /^(decisions|decyzje|decisiones)$/.test(name) ? 'decisions' : /^(ideas|pomysły)$/.test(name) ? 'ideas' : 'build';
+    return asked && channel === 'decisions' ? [] : [{ name, count, channel }];
+  });
+  if (!list.length) return null;
+  return (
+    <div className="filed-list">
+      {list.map(({ name, count, channel }) => (
+        <span key={name} title={t('Saved to this channel', 'Zapisano na tym kanale', 'Guardado en este canal')}>
+          <ChannelIcon name={channel} />
+          {name} <b>+{count}</b>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export const Message = memo(function Message({ post, known, hide, again, openMenu, after, swap, login }: { post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
   const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
   const to = post.author !== ME && post.took === undefined ? seen.agents.find((a) => a.name === addressee(seen.agents, post.text).to) : undefined;
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
-  const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
+  const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „|Decisión sobre “)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
       <div className="text">
         <Markdown
@@ -298,7 +321,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             ),
           }}
         >
-          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : post.text}
+          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : (hide?.split('\0').reduce((all, line) => all.replace(line, ''), post.text) ?? post.text)}
         </Markdown>
       </div>
   );
@@ -327,6 +350,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
           <time>
             {post.time}
             {post.took !== undefined && ` · ${t('after', 'po', 'en')} ${duration(post.took)}`}
+            {post.tokens && <span title={tokensTitle(post.tokens)}>{` · ${tokensLabel(post.tokens)}`}</span>}
           </time>
         </header>}
         {decision && (
@@ -402,7 +426,7 @@ export const Message = memo(function Message({ post, known, again, openMenu, aft
             </svg>
           </button>
         )}
-        {post.filed && <small className="filed">{t('Saved', 'Zapisano', 'Guardado')} → {/* starsze wpisy mają w historii znak # przed kanałem */ post.filed.replaceAll('#', '')}</small>}
+        {post.filed && <Filed filed={post.filed} asked={!!hide} />}
       </div>
     </article>
   );
@@ -486,37 +510,8 @@ export function Web({ url }: { url: string }) {
   );
 }
 
-/** Serwer projektu jako pasek nad polem pisania: stan, adres, wyłącznik, a po rozwinięciu terminal. */
-function Terminal({ server, stop }: { server: Server; stop: () => void }) {
-  const out = useRef<HTMLPreElement>(null);
-  useLayoutEffect(() => {
-    out.current!.scrollTop = out.current!.scrollHeight;
-  });
-  const app = server.kind !== 'site';
-  const [light, status] = server.ready ? ['on', t('running', 'działa', 'en marcha')] : server.installing ? ['busy', t('installing packages…', 'instaluję paczki…', 'instalando paquetes…')] : server.running ? ['busy', app ? t('compiling…', 'kompiluje…', 'compilando…') : t('starting…', 'startuje…', 'arrancando…')] : ['off', app ? t('closed', 'zamknięta', 'cerrada') : t('did not start', 'nie wstała', 'no arrancó')];
-  return (
-    <div className="console">
-      {/* przy instalacji widać postęp, a gdy nie wstał, dlaczego */}
-      <details className="card steps terminal" open={light === 'off' || server.installing} onToggle={() => (out.current!.scrollTop = out.current!.scrollHeight)}>
-        <summary>
-          <i className={`light ${light}`} title={status} />
-          {server.script}
-          {light !== 'on' && ` · ${status}`}
-        </summary>
-        <pre ref={out}>{server.log}</pre>
-      </details>
-      <div className="tools">
-        {server.url && <Web url={server.url} />}
-        <button className="close" title={server.running ? t('Stop server', 'Wyłącz serwer', 'Parar el servidor') : t('Close', 'Zamknij', 'Cerrar')} aria-label={t('Stop server', 'Wyłącz serwer', 'Parar el servidor')} onClick={stop}>
-          ✕
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
-type Props = ModeControls & { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; server?: Server; stopServer: () => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string) => boolean };
+type Props = ModeControls & { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string, files?: string[]) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -577,7 +572,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
 
-export function Chat({ changeMode, handover, title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, server, stopServer, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ changeMode, handover, title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -603,6 +598,7 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
   useEffect(() => {
     if (web || !active) return;
     const unlisten = listen<string>('path-dropped', (e) => {
+      if (onCard.current) return;
       dropped.current = true;
       addPath(project.config.folder, e.payload);
     });
@@ -768,14 +764,17 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
     if (bottom.current) scroll.current!.scrollTop = scroll.current!.scrollHeight;
   });
   const mirror = useRef<HTMLDivElement>(null);
+  const chip = useRef<HTMLButtonElement>(null);
   const fit = () => {
     const box = input.current!;
+    // tyle miejsca w pierwszym wierszu zajmuje adresat
+    if (chip.current) box.parentElement!.style.setProperty('--to', `${chip.current.offsetWidth}px`);
     box.style.height = 'auto';
     // schowany czat (telefon na liście kanałów) mierzy 0 i pole zostałoby bez wysokości
     if (box.scrollHeight) box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
     mirror.current!.scrollTop = box.scrollTop;
   };
-  useLayoutEffect(fit, [draft, to]);
+  useLayoutEffect(fit, [draft, to, recipient, project.solo]);
   // w węższym oknie tekst zawija się inaczej; sama zmiana wysokości pochodzi stąd, więc jej nie słuchamy
   useEffect(() => {
     let width = 0;
@@ -802,10 +801,18 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
     <main
       hidden={away}
       tabIndex={-1}
-      // Esc w czacie robi to samo co przycisk zatrzymania; listy z @ i menu, które same obsłużyły Esc, są pomijane
-      onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && running && (e.preventDefault(), stopAll())}
+      // Esc w czacie robi to samo co przycisk zatrzymania. Najpierw jednak należy do tego, co jest na wierzchu (layers.ts, lista z @, <dialog>),
+      // przytrzymany nie przechodzi dalej, a w polu karty tylko z niego wychodzi
+      onKeyDown={(e) => {
+        const on = e.target as HTMLElement;
+        if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.nativeEvent.isComposing || on.closest('dialog')) return;
+        if (on !== input.current && on.matches('input, textarea, select')) return e.preventDefault(), e.currentTarget.focus();
+        if (running) (e.preventDefault(), stopAll());
+      }}
       onDrop={(e) => {
         if (!hasFiles(e.dataTransfer)) return;
+        // piszesz odpowiedź na karcie pytania: upuszczone gdziekolwiek w tym czacie trafia do niej
+        if (e.currentTarget.contains(document.activeElement?.closest('.question') ?? null)) return onCard.drop?.(e);
         e.preventDefault();
         // folder (i każdy plik niebędący obrazkiem) z Eksploratora: ścieżkę odczytuje Rust (drop.rs) i wpisuje do wiadomości
         const others = Array.from(e.dataTransfer.files).filter((file) => !isImage(file));
@@ -860,6 +867,7 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
         )}
         {withCards((breaks) => {
           const shown = project.posts.slice(hidden);
+          const questions = (post: Post) => (post.asked ?? []).flatMap((id) => project.notes.find((n) => n.id === id) ?? []);
           const groups = stepCards(shown, breaks);
           let grouped = 0;
           return shown.map((post, i) => {
@@ -870,11 +878,11 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
             return (
               // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
               <Fragment key={hidden + i}>
-                <Message post={post} known={known} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
+                <Message post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
                 {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
-                {post.asked?.map((id) => project.notes.find((n) => n.id === id)).map((note) => note && (
+                {questions(post).map((note) => (
                   <div className="ask" key={note.id}>
-                    <Answer note={note} answer={answer} />
+                    <Answer note={note} answer={answer} folder={project.config.folder} title />
                   </div>
                 ))}
               </Fragment>
@@ -920,32 +928,10 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}
       {working.length > 1 && <AgentWave agents={working} logos={LOGOS} />}
-      {server && server.kind !== 'console' && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
-        {(images.length > 0 || paths.length > 0 || problem) && (
-          <div className="attached">
-            {paths.map((path) => (
-              <div key={path}>
-                <span className="file" title={path}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1z" /></svg>
-                  <span>{path.split(/[\\/]/).filter(Boolean).pop() || path}</span>
-                </span>
-                <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove attachment', 'Usuń załącznik', 'Quitar adjunto')} onClick={() => setReferences((old) => ({ ...old, [project.config.folder]: paths.filter((x) => x !== path) }))}>
-                  ✕
-                </button>
-              </div>
-            ))}
-            {images.map((path) => (
-              <div key={path}>
-                <Attachment path={path} />
-                <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove attachment', 'Usuń załącznik', 'Quitar adjunto')} onClick={() => setImages(project.config.folder, (old) => old.filter((x) => x !== path))}>
-                  ✕
-                </button>
-              </div>
-            ))}
-            {problem && <small>{problem}</small>}
-          </div>
-        )}
+        <Attached paths={paths} files={images} problem={problem}
+          removePath={(path) => setReferences((old) => ({ ...old, [project.config.folder]: paths.filter((x) => x !== path) }))}
+          removeFile={(path) => setImages(project.config.folder, (old) => old.filter((x) => x !== path))} />
         {replying && (
           <div className="replying">
             <Quote reply={replying} known={known} />
@@ -965,21 +951,21 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
             ))}
           </div>
         )}
-        {/* adresat w lewym górnym rogu, nad polem; tylko Zespół — w solo wybór agenta zostaje w panelu zespołu i przez „@Imię ” */}
-        {recipient && !project.solo && <button type="button" className={busy ? 'to busy' : 'to'} aria-haspopup="menu"
-          title={t('Choose agent', 'Wybierz agenta', 'Elegir agente') + ' · @' + recipient}
-          style={{ '--color': agentColor(project.config, recipient) } as React.CSSProperties}
-          onClick={e => openMenu(e, () => project.config.agents.map(a => ({
-            label: a.name, tool: a.tool, checked: a.name === recipient, onClick: () => {
-              if (addressed.to) setDraft(addressed.text);
-              select(a.name);
-              input.current?.focus();
-            },
-          })))}>
-          <Nick name={recipient} known={known} at />
-          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 5 3 3 3-3" /></svg>
-        </button>}
         <div className="field">
+          {/* adresat na początku pierwszego wiersza pola; tylko Zespół — w solo wybór agenta zostaje w panelu zespołu i przez „@Imię ” */}
+          {recipient && !project.solo && <button type="button" ref={chip} className={busy ? 'to busy' : 'to'} aria-haspopup="menu"
+            title={t('Choose agent', 'Wybierz agenta', 'Elegir agente') + ' · @' + recipient}
+            style={{ '--color': agentColor(project.config, recipient) } as React.CSSProperties}
+            onClick={e => openMenu(e, () => project.config.agents.map(a => ({
+              label: a.name, tool: a.tool, checked: a.name === recipient, onClick: () => {
+                if (addressed.to) setDraft(addressed.text);
+                select(a.name);
+                input.current?.focus();
+              },
+            })))}>
+            <Nick name={recipient} known={known} at />
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 5 3 3 3-3" /></svg>
+          </button>}
           {/* tekst rysuje podkładka, żeby „@Nick” miał kolor i tło; pole nad nią jest przezroczyste */}
           <div className="mirror" ref={mirror} aria-hidden>
             {marked(project.config, draft).map((x, i) => (x.name ? <mark key={i} style={{ '--color': agentColor(project.config, x.name) } as React.CSSProperties}>{x.text}</mark> : x.text))}
@@ -997,7 +983,11 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
           }
           onChange={(e) => (setDraft(e.target.value), watch(e.target.value, e.target.selectionStart))}
           onBlur={() => setAt(null)}
-          onScroll={(e) => (mirror.current!.scrollTop = e.currentTarget.scrollTop)}
+          onScroll={(e) => {
+            mirror.current!.scrollTop = e.currentTarget.scrollTop;
+            // adresat odjeżdża razem z pierwszym wierszem
+            if (chip.current) chip.current.style.top = `${-e.currentTarget.scrollTop}px`;
+          }}
           onPaste={(e) => {
             // gdy w schowku jest też tekst (np. z arkusza), wkleja się tekst
             const text = e.clipboardData.getData('text/plain');
@@ -1035,11 +1025,12 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
         )}
         <WorkMode project={project} accounts={accounts} recipient={recipient}
           openMenu={openMenu} changeMode={changeMode} handover={handover} />
-        {running && empty ? (
+        {running && (
           <button className="send stop" title={t('Stop (Esc)', 'Zatrzymaj (Esc)', 'Parar (Esc)')} aria-label={t('Stop all', 'Zatrzymaj wszystko', 'Parar todo')} onMouseDown={(e) => e.preventDefault()} onClick={stopAll}>
             ■
           </button>
-        ) : (
+        )}
+        {!(running && empty) && (
           <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={empty} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
           </button>

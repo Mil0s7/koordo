@@ -276,6 +276,31 @@ pub fn refresh_path() {
         // SAFETY: Koordo czyta zmienne środowiska tylko przez std, a std pilnuje ich wspólną blokadą
         unsafe { std::env::set_var("PATH", path) };
     }
+    real_node();
+}
+
+/// Niektóre menedżery wersji Node (np. nvm od Author Software) dają w PATH same `npm.exe` i `npx.exe`, bez skryptów `.cmd`, których szuka Koordo.
+fn only_shims(dirs: &[PathBuf]) -> bool {
+    let has = |name: &str| dirs.iter().any(|dir| dir.join(name).is_file());
+    has("npm.exe") && !has("npm.cmd")
+}
+
+/// Dopisuje wtedy na koniec PATH folder prawdziwego Node, w którym te skrypty leżą.
+// ponytail: wersja Node z chwili startu; po przełączeniu jej w menedżerze `npm` zmieni się dopiero po ponownym uruchomieniu Koordo
+pub fn real_node() {
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&old).collect();
+    if !cfg!(windows) || !only_shims(&dirs) {
+        return;
+    }
+    let Ok(out) = crate::check::output(hidden("node").args(["-p", "process.execPath"]), 10) else { return };
+    let exe = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let Some(dir) = exe.parent().filter(|dir| dir.join("npm.cmd").is_file()) else { return };
+    dirs.push(dir.to_path_buf());
+    if let Ok(path) = std::env::join_paths(dirs) {
+        // SAFETY: jak w `refresh_path`
+        unsafe { std::env::set_var("PATH", path) };
+    }
 }
 
 /// Programy w wersji, której projekt nie przyjmie: `engines.node` projektu i jego bibliotek albo `requires-python`.
@@ -396,6 +421,19 @@ pub(crate) fn satisfies(version: &str, range: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn node_manager_without_npm_scripts_is_recognised() {
+        let dir = std::env::temp_dir().join(format!("koordo-shims-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shims = || super::only_shims(std::slice::from_ref(&dir));
+        assert!(!shims(), "bez Node nie ma czego szukać");
+        std::fs::write(dir.join("npm.exe"), "").unwrap();
+        assert!(shims());
+        std::fs::write(dir.join("npm.cmd"), "").unwrap();
+        assert!(!shims());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn reads_version_ranges() {
         use super::satisfies;

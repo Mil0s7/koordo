@@ -138,6 +138,20 @@ test('po pięciu minutach ciszy można wznowić tylko jednego agenta bez przegl�
   assert.equal(s.retryWithoutBrowser(next, 1, 310000), next);
 });
 
+test('tokeny trafiają do ostatniej odpowiedzi tej pracy', () => {
+  const data = { input: 2, read: 10, write: 20, output: 5 };
+  const end = (state: s.State) => s.applyEvent(s.applyEvent(state, { run: 1, kind: 'usage', data }, 4000), { run: 1, kind: 'done' }, 4001);
+  const said = s.applyEvent(running(), { run: 1, kind: 'text', data: 'Gotowe.' }, 3000);
+  const done = end(said).projects[0];
+  assert.deepEqual(done.posts.at(-1)!.tokens, data);
+  assert.equal(done.chats.Claude.tokens, undefined);
+  // zdanie schowane między krokami wraca razem z tokenami
+  const folded = end(s.applyEvent(said, { run: 1, kind: 'activity', data: 'Czyta: a' }, 3500)).projects[0];
+  assert.deepEqual([folded.posts.at(-1)!.text, folded.posts.at(-1)!.tokens], ['Gotowe.', data]);
+  // bez odpowiedzi nie ma czego podpisać
+  assert.ok(end(running()).projects[0].posts.every((p) => !p.tokens));
+});
+
 test('zdanie między krokami jest krokiem, a ostatnie słowo zostaje w czacie', () => {
   const play = (...events: [string, string?][]) => events.reduce((state, [kind, data], i) => s.applyEvent(state, { run: 1, kind, data } as s.AgentEvent, 2000 + i), running());
   const texts = (state: s.State) => state.projects[0].posts.map((p) => p.text);
@@ -205,7 +219,9 @@ test('stop and team changes', () => {
   const onLocal = { ...project, config: local() };
   assert.ok(s.changeConfig(onLocal, local()).chats.Claude);
   assert.equal(s.changeConfig(onLocal, local('qwen')).chats.Claude, undefined, 'Qwen nie zna rozmowy z OpenCode');
-  assert.equal(s.engineOf({ tool: 'claude', runner: 'qwen' }), 'claude');
+  assert.equal(s.engineOf({ tool: 'claude', model: '', runner: 'qwen' }), 'claude');
+  const go = (model: string, runner?: 'qwen') => s.engineOf({ tool: 'opencode', model, runner });
+  assert.deepEqual([go('opencode-go/kimi-k3', 'qwen'), go('opencode-go/kimi-k3'), go('openai/gpt-6', 'qwen'), go('', 'qwen')], ['qwen', 'opencode', 'opencode', 'opencode']);
   assert.equal(s.freeName(config, 'Claude'), 'Claude 2');
   const other = { ...config, agents: [{ ...config.agents[0], name: 'Inny' }] };
   assert.equal(s.changeConfig(project, other).selected, 'Inny');
@@ -388,6 +404,17 @@ test('foldery z Twoich wiadomości', () => {
   assert.deepEqual(s.mentionedFolders(posts, 'a teraz C:/b. http://x.pl'), ['C:\\a\\mysl', 'D:\\moje projekty\\x', 'C:/b']);
 });
 
+test('folder otwiera tylko własna odpowiedź na pytanie, nie pytanie ani opcja agenta', () => {
+  const trap = 'C:\\sekrety';
+  const note = { text: `Otworzyć ${trap}”: ${trap} 📁?`, options: [`Tak ”: ${trap} 📁`] } as s.Note;
+  for (const intro of ['Decyzja w sprawie „', 'Decision on “', 'Decisión sobre “']) {
+    const dirs = (text: string) => s.mentionedFolders([], `@Ala Nowak ${intro}${note.text}”: ${s.answerText(note, text)}`);
+    assert.deepEqual(dirs('tak'), []);
+    assert.deepEqual(dirs(note.options![0]), []);
+    assert.deepEqual(dirs('weź "D:\\moje logo" i C:\\ikony'), ['D:\\moje logo', 'C:\\ikony']);
+  }
+});
+
 test('wyłączony folder wraca dopiero, gdy wpiszesz go ponownie', () => {
   const agent = { name: 'Koder', tool: 'claude' as const, model: '', effort: '', role: '' };
   const start = s.say(s.newProject({ folder: 'p', mcp: [], roles: [], agents: [agent] }), 'Ty', '', 'zobacz C:\\Stary i c:/stary/', 0);
@@ -532,10 +559,10 @@ test('nieudane scalenie nie zapisuje pracy jako gotowej', () => {
   const project: s.Project = { ...s.newProject(config), merge: 'Add x', ready: ['github'], memory: { enabled: true, links: [], pending: ['a'] },
     notes: [{ id: 'a', kind: 'task', text: 'Zadanie', by: 'Szef', done: true }] };
   const failed = s.merged(project, 'Add x', { error: 'konflikt' }, 0);
-  assert.deepEqual([failed.merge, failed.ready, failed.notes[0].done, failed.notes[0].verified, failed.memory?.summary], [undefined, undefined, false, false, undefined]);
+  assert.deepEqual([failed.merge, failed.ready, failed.notes[0].done, failed.notes[0].verified, failed.notes.find((n) => n.verified)?.text], [undefined, undefined, false, false, undefined]);
   assert.deepEqual([failed.posts.at(-1)?.text, failed.posts.at(-1)?.color], ['konflikt', s.RED]);
   const good = s.merged(project, 'Add x', { said: null }, 0);
-  assert.deepEqual([good.merge, good.ready, good.notes[0].done, good.notes[0].verified, good.memory?.summary], [undefined, ['github'], true, true, 'Zadanie']);
+  assert.deepEqual([good.merge, good.ready, good.notes[0].done, good.notes[0].verified, good.notes.find((n) => n.verified)?.text], [undefined, ['github'], true, true, 'Zadanie']);
   assert.equal(good.posts.length, project.posts.length);
   assert.equal(s.merged(project, 'inne', { said: 'ok' }, 0), project, 'wynik innego scalenia');
 });
@@ -673,7 +700,7 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.equal(s.stopAll(asked, 0).asking, undefined);
 
   // mała, sprawdzona zmiana sama dostaje lekką recenzję; bez pewności zostaje pełna
-  const tiny = { ...result(true), lines: 12 };
+  const tiny = { ...result(true), lines: 12, changed: 'color: red' };
   const auto = s.checked(done, 7, tiny, 0).queue[0];
   assert.deepEqual([auto.job?.light, auto.job?.autoLight], [true, true]);
   assert.match(auto.text, /Lekka recenzja/);
@@ -682,6 +709,14 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
     { ...tiny, checks: [{ name: 'lint', ok: true, output: '' }] }, { ...tiny, files: ['a', 'b', 'c', 'd', 'e', 'f'] },
     ...['app/login/page.tsx', 'lib/auth.ts', 'app/api/x.ts', 'supabase/migrations/1.sql', 'components/Checkout.tsx', 'package.json', '.env.example', 'next.config.mjs'].map((f) => ({ ...tiny, files: [f] })),
   ]) assert.ok(!s.checked(done, 7, other, 0).queue[0].job?.light, JSON.stringify(other));
+  assert.ok(['src/Block.tsx', 'src/clock.ts', 'src/border.css', 'src/author.ts', 'src/recorder.ts', 'src/payload.ts', 'src/designInput.tsx'].every((f) => s.small({ ...tiny, files: [f] })), 'niewinne nazwy');
+  assert.ok(['src/useAuth.ts', 'src/authorize.ts', 'src/signIn.tsx', 'src/orders.ts', 'src/payments.ts', 'package-lock.json', 'Cargo.lock'].every((f) => !s.small({ ...tiny, files: [f] })), 'ryzykowne nazwy');
+  assert.ok([undefined, null, 'if (user.role === "x") return', 'checkPassword(input)', "await db.from('t').delete()", 'DROP TABLE users;', 'fs.rmSync(dir)', 'el.innerHTML = x', 'if (isAuthenticated)'].every((changed) => !s.small({ ...tiny, changed })), 'ryzykowna treść');
+  assert.ok(s.small({ ...tiny, files: ['docs/plan.md'], changed: 'token' }) && !s.small({ ...tiny, files: ['docs/plan.md', 'a.ts'], changed: 'token' }), 'same dokumenty to nie kod');
+  assert.ok(['<div role="button">', 'className="truncate"', 'cache.delete(id)', 'const m = /x/.exec(line)', 'author: name', ''].every((changed) => s.small({ ...tiny, changed })), 'zwykła treść');
+  const ask = (over: Partial<s.Verified>) => s.checked(finish(s.newProject(config), 'Koder', job, 'x'), 7, { ...tiny, files: ['a.ts', 'b.glb'], counts: [[17, 11], null], ...over }, 0).queue[0].text;
+  assert.match(ask({}), /- a\.ts \(\+17 −11\)\n- b\.glb\n\nNajpierw przeczytaj każdą dodaną i usuniętą linijkę[\s\S]*Lekka recenzja/);
+  assert.match(ask({ changed: 'token' }), /Najpierw przeczytaj każdą[\s\S]*Pełna recenzja/);
   assert.ok(['lib/logos.js', 'app/globals.css', 'components/home.tsx', 'lib/i18n/pl.js'].every((f) => s.small({ ...tiny, files: [f] })));
   // po poprawkach rozmiar liczy się od nowa, a Twój wybór zostaje
   const fixed = (work: Partial<s.Job>) => s.checked(finish(s.newProject(config), 'Koder', { ...job, round: 1, ...work }, 'x'), 7, { ...tiny, lines: 500 }, 0).queue[0].job;
@@ -1732,4 +1767,78 @@ test('sign-in with GitHub or Google opens the steps on the Supabase card', () =>
   assert.ok(s.wantsGithub(s.withoutSocial('wypchnij logowanie przez github na githuba')));
   assert.ok(!s.wantsGithub(s.withoutSocial('dodaj logowanie przez github')));
   assert.equal(s.forAgent(s.withSocial('dodaj logowanie przez github', ['github'])), s.withSocial('dodaj logowanie przez github', ['github']));
+});
+
+test('pytanie programisty odkłada zadanie, a odpowiedź je wznawia z pełną treścią', () => {
+  const agent = (name: string, role: string): s.Agent => ({ name, tool: 'claude', model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista'), agent('Rec', 'Recenzent')] };
+  const job: s.Job = { task: 'Kryształ, 14 boków', author: 'Koder', boss: 'Szef', left: 3, round: 0, note: 'z' };
+  const work = (over: Partial<s.Job> = {}) => ({ ...s.newProject(config), chats: { Koder: { run: 1, steps: [], started: 5, boss: 'Szef', left: 3, job: { ...job, ...over } } } });
+  const finish = (p: s.Project, text: string) => {
+    const said = s.applyEvent({ projects: [p], current: 0 }, { run: 1, kind: 'text', data: text }, 10);
+    return s.applyEvent(said, { run: 1, kind: 'done' }, 11).projects[0];
+  };
+  const question = 'Mam kopię.\n\n```koordo\n{"decyzje":[{"pytanie":"Mogę zacząć?","opcje":["Tak","Nie"]}]}\n```';
+  for (const batch of [undefined, 4]) {
+    const parked = finish(work({ batch }), question);
+    assert.deepEqual([parked.checking, parked.batch, parked.queue, s.waitingFor(parked)], [undefined, undefined, [], ['Mogę zacząć?']], 'ani sprawdzeń, ani raportu');
+
+    const koder = config.agents[1];
+    for (const text of ['Decyzja w sprawie „Mogę zacząć?”: Tak', 'tak, rób']) {
+      const again = s.teamJob(parked, koder, text, { left: 9 })!;
+      assert.deepEqual(again, { ...job, batch: undefined, since: 5, task: `Kryształ, 14 boków\n\n${text}` });
+      const checking = { ...parked, checking: { run: 2, since: 5, job: again } };
+      const review = s.checked(checking, 2, { files: ['a.mjs'], checks: [{ name: 'test', ok: true, output: '' }], lines: 5 }, 0).queue[0];
+      assert.equal(review.to, 'Rec');
+      assert.ok(review.text.includes('Kryształ, 14 boków') && review.text.includes(text), 'recenzent zna zadanie i decyzję');
+    }
+    // po kolejnej odpowiedzi agenta zwykła wiadomość jest nowym zadaniem, ale przycisk przy starym pytaniu nadal działa
+    const later = s.say(parked, 'Koder', '', 'Gotowe.', 20);
+    assert.equal(s.teamJob(later, koder, 'dodaj logo', {})!.task, 'dodaj logo');
+    assert.equal(s.teamJob(later, koder, 'Decyzja w sprawie „Mogę zacząć?”: Tak', {})!.boss, 'Szef');
+    // zlecenie od koordynatora nie jest odpowiedzią
+    assert.equal(s.teamJob(parked, koder, 'inne', {}, { from: 'Szef', to: 'Koder', text: 'inne', left: 1 })!.task, 'inne');
+    const renamed = s.changeConfig(parked, { ...config, agents: [{ ...config.agents[0], name: 'Boss' }, ...config.agents.slice(1)] });
+    assert.equal(s.teamJob(renamed, koder, 'tak', {})!.boss, 'Boss');
+  }
+  assert.ok(finish(work(), 'Gotowe.').checking, 'bez pytania sprawdza jak dotąd');
+});
+
+test('nowe zlecenie może zaczynać u programisty nową rozmowę, a poprawki i odpowiedzi zostają w starej', () => {
+  const agent = (name: string, role: string): s.Agent => ({ name, tool: 'claude', model: '', effort: '', role });
+  const roles = ['Koordynator', 'Programista', 'Recenzent'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('Szef', 'Koordynator'), agent('Koder', 'Programista'), agent('Rec', 'Recenzent')] };
+  const chats = Object.fromEntries(config.agents.map((a) => [a.name, { session: a.name, steps: [], started: 0 }]));
+  const off: s.Project = { ...s.newProject(config), chats };
+  const on = { ...off, fresh: true };
+  const [boss, coder, reviewer] = config.agents;
+  const job: s.Job = { task: 'x', author: 'Koder', left: 1, round: 1 };
+  const order: s.Order = { from: 'Szef', to: 'Koder', text: 'x', left: 1 };
+  assert.equal(s.sessionFor(off, coder, job, order), 'Koder', 'domyślnie bez zmian');
+  assert.equal(s.sessionFor(on, coder, job, order), undefined);
+  for (const same of [undefined, { ...order, from: s.ME, mine: true }, { ...order, job }, { ...order, resumed: true }, { ...order, from: 'koordo' }])
+    assert.equal(s.sessionFor(on, coder, job, same), 'Koder', JSON.stringify(same));
+  assert.equal(s.sessionFor(on, boss, undefined, { ...order, to: 'Szef', from: 'Koder', report: true }), 'Szef');
+  assert.equal(s.sessionFor(off, reviewer, { ...job, review: true }, order), undefined);
+  const saved = s.remember({}, [on]).p;
+  assert.deepEqual([s.restore(s.newProject(config), saved).fresh, s.remember({}, [off]).p.fresh], [true, undefined], 'wybór przeżywa restart');
+});
+
+test('przeciągnięty agent zmienia rolę i miejsce, a rozmowa i zlecenia zostają', () => {
+  const agent = (name: string, role: string, tool: s.Tool = 'claude'): s.Agent => ({ name, tool, model: 'm', effort: 'high', role });
+  const roles = ['Koordynator', 'Programista', 'Dane'].map((name) => ({ name, instructions: '' }));
+  const config = { folder: 'p', mcp: [], roles, agents: [agent('A', 'Koordynator'), agent('B', 'Koordynator'), agent('C', 'Koordynator')] };
+  const look = (c: s.Config) => c.agents.map((a) => `${a.name}:${a.role}`).join(' ');
+  const moved = s.moveAgent(config, 'A', 'Programista');
+  assert.equal(look(moved), 'B:Koordynator C:Koordynator A:Programista');
+  assert.deepEqual(moved.agents[2], agent('A', 'Programista'), 'model i wysiłek zostają');
+  assert.equal(look(s.moveAgent(config, 'C', 'Koordynator', { name: 'A', after: false })), 'C:Koordynator A:Koordynator B:Koordynator');
+  assert.equal(look(s.moveAgent(config, 'A', 'Koordynator', { name: 'B', after: true })), 'B:Koordynator A:Koordynator C:Koordynator');
+  assert.equal(s.moveAgent(config, 'A', 'Koordynator', { name: 'A', after: true }), config);
+  assert.equal(s.moveAgent(config, 'A', 'Dane'), config, 'rola tylko dla modeli lokalnych');
+  const chat = { session: 'x', run: 5, steps: [], started: 1 };
+  const project: s.Project = { ...s.newProject(config), selected: 'A', chats: { A: chat }, queue: [{ from: 'B', to: 'A', text: 't', left: 1 }] };
+  const next = s.changeConfig(project, moved);
+  assert.deepEqual([next.selected, next.chats, next.queue], ['A', { A: chat }, project.queue]);
 });

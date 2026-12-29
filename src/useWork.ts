@@ -1,8 +1,8 @@
 import { invoke } from './invoke.ts';
-import { startChat, observeEvent } from './chatInsights.ts';
+import { setupOf, startChat, observeEvent } from './chatInsights.ts';
 import { useEffect, useRef } from 'react';
 import { t } from './i18n.ts';
-import { contextFor, readMemory } from './memory.ts';
+import { contextFor, memoryNote, readMemory } from './memory.ts';
 import type { Card } from './ServiceCard.tsx';
 import * as s from './state.ts';
 import type { Clis } from './useClis.ts';
@@ -27,25 +27,29 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
   card: SetCard;
   latest: React.RefObject<s.State | undefined>;
 } & Pick<Clis, 'installing' | 'pendingStarts'>) {
+  // co agent dostał ostatnio z pamięci projektu
+  const told = useRef(new Map<string, string>());
   /** Uruchamia agenta: na Twoją wiadomość, na zlecenie albo z raportem. */
   const launch = (p: s.Project, agent: s.Agent, text: string, extra: Partial<s.Chat>, post?: [string, string, string], order?: s.Order, images: string[] = [], reply = order?.reply) => {
     const folder = p.config.folder;
-    const chat = p.chats[agent.name];
     const run = ++lastRun;
-    if (order?.mine || post?.[0] === s.ME) startChat(run, folder, agent.tool, post?.[2].replace(/^@\S+\s+/, '') ?? text);
-    // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
+    // praca programisty idzie potem do sprawdzeń
     const solo = s.runMode(p, order);
     const job = s.teamJob(p, agent, text, extra, order);
-    const session = job?.review ? undefined : chat?.session;
+    const session = s.sessionFor(p, agent, job, order);
+    if (order?.mine || post?.[0] === s.ME) {
+      const used = s.soloAgent(agent, solo);
+      startChat(run, folder, agent.tool, post?.[2].replace(/^@\S+\s+/, '') ?? text, undefined, setupOf(used.tool, used.model, used.effort, !!solo, !!session));
+    }
     // lekka recenzja: niski wysiłek, o ile model go zna
     if (job?.review && job.light && s.effortsFor(accounts, agent.tool, agent.model).includes('low')) agent = { ...agent, effort: 'low' };
-    trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, solo: !!solo, review: !!job?.review, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
+    trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, solo: !!solo, review: !!job?.review, resumed: !!session, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
     update(folder, (now) => {
       let next = { ...now, queue: now.queue.filter((o) => o !== order) };
       let work = job;
       // nowe zadanie programisty trafia do #budowa i samo oznaczy się jako zrobione po recenzji
       if (job && !job.note && !job.review) {
-        const filed = s.track(next, job.task, order?.from ?? s.ME, Date.now());
+        const filed = s.track(next, job.title ?? job.task, order?.from ?? s.ME, Date.now());
         next = filed.project;
         work = { ...job, note: filed.id };
       }
@@ -66,8 +70,14 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
     const branch = async () => {
       if (p.memory?.enabled) {
         const data = await readMemory(invoke, p).catch(() => undefined);
-        if (data) args.prompt += contextFor(data.docs, data.notes,
-          solo ? 'programmer' : s.isRole(agent.role, 'reviewer') ? 'reviewer' : s.isRole(agent.role, 'programmer') ? 'programmer' : 'coordinator');
+        if (data) {
+          const role = job?.review ? 'reviewer' : solo ? 'programmer' : s.isRole(agent.role, 'reviewer') ? 'reviewer' : s.isRole(agent.role, 'programmer') ? 'programmer' : 'coordinator';
+          const context = contextFor(data.docs, data.notes, role, text) + memoryNote(role, s.mainOf(folder), !!job);
+          // trwająca rozmowa ma już ten sam wyciąg w historii; po błędzie nie wiadomo, czy doszedł
+          const key = `${folder}|${agent.name}`;
+          if (!session || p.chats[agent.name]?.failed || told.current.get(key) !== context) args.prompt += context;
+          told.current.set(key, context);
+        }
       }
       if (!job || job.review) return;
       const note = await invoke<string | null>('task_start', { folder, task: text }).catch((error) => String(error));

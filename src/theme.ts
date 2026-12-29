@@ -2,9 +2,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { web } from './web.ts';
 
-const THEMES = ['dark', 'plum', 'gray', 'light'] as const;
+// pierwszy, śliwkowy, to kolor Koordo: ma go każdy, kto sam nie wybrał innego
+const THEMES = ['plum', 'dark', 'gray', 'light'] as const;
 export type Theme = (typeof THEMES)[number];
-export const theme = (): Theme => THEMES.find((id) => id === localStorage.getItem('koordo.theme')) ?? 'dark';
+export const theme = (): Theme => THEMES.find((id) => id === localStorage.getItem('koordo.theme')) ?? THEMES[0];
 
 export function applyTheme() {
   document.documentElement.dataset.theme = theme();

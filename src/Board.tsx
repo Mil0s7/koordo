@@ -13,7 +13,7 @@ export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
   decisions: { kind: 'decision', empty: t('The team asks here when it needs your answer.', 'Tu zespół zapyta, gdy będzie potrzebował Twojej odpowiedzi.', 'Aquí pregunta el equipo cuando necesita tu respuesta.') },
 };
 
-const NAMES: Record<string, [string, string]> = { general: ['ogólny', 'general'], ideas: ['pomysły', 'ideas'], build: ['budowa', 'desarrollo'], decisions: ['decyzje', 'decisiones'], github: ['github', 'github'] };
+const NAMES: Record<string, [string, string]> = { general: ['ogólny', 'general'], ideas: ['pomysły', 'ideas'], build: ['budowa', 'desarrollo'], decisions: ['decyzje', 'decisiones'], terminal: ['terminal', 'terminal'], github: ['github', 'github'] };
 export const channelName = (id: string) => t(id, ...NAMES[id]);
 
 type Props = {
@@ -22,7 +22,7 @@ type Props = {
   project: Project;
   channel: string;
   change: (notes: Note[]) => void;
-  answer: (note: Note, text: string) => boolean;
+  answer: (note: Note, text: string, files?: string[]) => boolean;
   run: (note: Note) => void;
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
 };
@@ -114,7 +114,7 @@ export function Board({ title, project, channel, change, answer, run, openMenu }
                     <Message post={{ author: note.fileAnswer ? 'DECISIONS.md' : ME, color: '#fff', time, text: note.answer }} known={known} />
                   </>
                 ) : (
-                  <Answer note={note} answer={answer} />
+                  <Answer note={note} answer={answer} folder={project.config.folder} />
                 ))}
               <button className="more" title={t('More', 'Więcej', 'Más')} onClick={(e) => openMenu(e, menu(note))}>
                 ⋯

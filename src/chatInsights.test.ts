@@ -1,6 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { observeChats, startChat, observeEvent, cardMounted, feedback } from './chatInsights.ts';
+import { observeChats, startChat, observeEvent, cardMounted, feedback, setupOf } from './chatInsights.ts';
 
 test('consent boundary, local classification and one payload per direct run', () => {
   const events = [];
@@ -13,7 +13,8 @@ test('consent boundary, local classification and one payload per direct run', ()
   observeEvent({ run: 2, kind: 'done' }, 31000);
   observeEvent({ run: 2, kind: 'interrupted' }, 32000);
   assert.equal(events.length, 1);
-  assert.deepEqual(events[0], { service: 'supabase', agent: 'codex', steps: 3, first_ms: 16000,
+  const empty = { model: null, effort: null, mode: null, resumed: null, start_ms: null, tokens_input: null, tokens_read: null, tokens_write: null, tokens_output: null };
+  assert.deepEqual(events[0], { ...empty, service: 'supabase', agent: 'codex', steps: 3, first_ms: 16000,
     duration_ms: 31000, signals: ['manual_steps', 'no_activity', 'slow_start', 'no_card'], card: false });
   assert.ok(!JSON.stringify(events).includes('secret'));
   const close = cardMounted('secret-folder', 'supabase');
@@ -47,4 +48,22 @@ test('ignores code numbering and internal blocks, keeps projects separate', () =
   assert.equal(events[0].steps, 0);
   close();
   observeChats();
+});
+
+test('sends tokens, start time and setup, but never a local model name', () => {
+  const events = [];
+  observeChats(e => events.push(e));
+  startChat(1, 'a', 'claude', 'hi', 0, setupOf('claude', 'claude-opus-5-6', 'high', true, false));
+  observeEvent({ run: 1, kind: 'session', data: 'id' }, 4900);
+  observeEvent({ run: 1, kind: 'session', data: 'id' }, 6000);
+  observeEvent({ run: 1, kind: 'usage', data: { input: 2, read: 0, write: 252329, output: 227 } }, 9000);
+  observeEvent({ run: 1, kind: 'done' }, 9001);
+  observeChats();
+  const { model, effort, mode, resumed, start_ms, tokens_input, tokens_read, tokens_write, tokens_output } = events[0];
+  assert.deepEqual([model, effort, mode, resumed, start_ms], ['claude-opus-5-6', 'high', 'solo', false, 4900]);
+  assert.deepEqual([tokens_input, tokens_read, tokens_write, tokens_output], [2, 0, 252329, 227]);
+  assert.equal(setupOf('llamacpp', 'koordo-llamacpp/C:\\secret\\q.gguf', '', false, true).model, 'local');
+  assert.equal(setupOf('opencode', 'C:\\secret\\q.gguf', '', false, true).model, 'other');
+  assert.equal(setupOf('opencode', '/home/secret/q.gguf', '', false, true).model, 'other');
+  assert.equal(setupOf('codex', '', '', false, true).model, null);
 });

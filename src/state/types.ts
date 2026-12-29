@@ -15,12 +15,16 @@ export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string; was?: string;
   /** może uruchamiać własnych podagentów */
   subagents?: boolean;
-  /** czym uruchamiać lokalny model; bez wyboru OpenCode */
+  /** czym uruchamiać lokalny model albo model planu OpenCode Go; bez wyboru OpenCode */
   runner?: 'qwen' | null };
 
-/** Program, który naprawdę rusza (`Agent::engine` w engine.rs): lokalny model działa przez OpenCode albo Qwen Code. */
-export const engineOf = ({ tool, runner }: Pick<Agent, 'tool' | 'runner'>): Tool =>
-  tool === 'ollama' || tool === 'llamacpp' ? (runner === 'qwen' ? 'qwen' : 'opencode') : tool;
+/** Lokalny model i model planu OpenCode Go działają przez OpenCode albo Qwen Code. */
+export const picksRunner = ({ tool, model }: Pick<Agent, 'tool' | 'model'>) =>
+  tool === 'ollama' || tool === 'llamacpp' || (tool === 'opencode' && model.startsWith('opencode-go/'));
+
+/** Program, który naprawdę rusza (`Agent::engine` w engine.rs). */
+export const engineOf = (agent: Pick<Agent, 'tool' | 'runner' | 'model'>): Tool =>
+  picksRunner(agent) ? (agent.runner === 'qwen' ? 'qwen' : 'opencode') : agent.tool;
 
 /** Antigravity i Cursor nie mają wyłącznika podagentów, więc nie ma czego przełączać. */
 export const canSwitchSubagents = (tool: Tool) => tool !== 'agy' && tool !== 'cursor';
@@ -49,7 +53,9 @@ export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | 'robl
 export type Subagent = { id: string; title: string; type?: string; state: 'working' | 'done' | 'failed'; step?: string; started: number; ended?: number };
 export type Worktree = { name: string; branch: string | null };
 
-export type Post = { solo?: Solo; asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
+/** Tokeny jednej pracy; `input` to wejście spoza pamięci podręcznej. */
+export type Tokens = { input: number; read: number; write: number; output: number };
+export type Post = { tokens?: Tokens; solo?: Solo; asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
   created?: number;
   worktree?: Worktree;
   /** wygląd wspomnianych agentów sprzed zmiany zespołu; bez niego obowiązuje obecny zespół */
@@ -67,9 +73,14 @@ export type Reply = { author: string; text: string };
 
 /** Rzecz odłożona na kanał: pomysł, zadanie albo pytanie do Ciebie. */
 export type Kind = 'idea' | 'task' | 'decision';
-export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean; verified?: boolean; fileAnswer?: boolean };
+export type Note = { id: string; kind: Kind; text: string; by: string; options?: string[]; answer?: string; done?: boolean; verified?: boolean; fileAnswer?: boolean;
+  /** jedno zdanie programisty o tym, co powstało; trafia do PROGRESS.md */
+  result?: string;
+  /** zadanie programisty, które stoi na tym pytaniu; odpowiedź je wznawia */
+  job?: Job };
 
 export type Chat = { live?: string;
+  tokens?: Tokens;
   lastProgressAt?: number;
   lastCommentAt?: number;
   worktree?: Worktree;
@@ -105,6 +116,10 @@ export type Job = { task: string; author: string; boss?: string; left: number; r
   since?: number;
   /** zlecenia z jednej odpowiedzi koordynatora: programiści pracują naraz, a sprawdzenia idą raz */
   batch?: number; notes?: string[];
+  /** krótka nazwa od koordynatora, na kanał i do pamięci */
+  title?: string;
+  /** fakty o projekcie z tej pracy; do pamięci trafią dopiero po scaleniu */
+  learned?: string[];
   /** sprawdzenia nie ruszyły: od kiedy liczyć zmiany, gdy klikniesz „Sprawdź teraz” */
   unchecked?: number;
   /** recenzja już przeszła i praca czeka tylko na sprawdzenia; uwagi z niej */
@@ -112,12 +127,16 @@ export type Job = { task: string; author: string; boss?: string; left: number; r
 
 export type Verified = { files: string[]; checks: { name: string; ok: boolean; output: string }[]; note?: string | null;
   /** ile wierszy zmieniono; brak, gdy nie da się policzyć */
-  lines?: number | null };
+  lines?: number | null;
+  /** dodane i usunięte wiersze każdego z `files`; brak przy pliku binarnym albo usuniętym */
+  counts?: ([number, number] | null)[];
+  /** treść zmienionych wierszy; brak, gdy zmiana jest duża albo nie da się jej przeczytać */
+  changed?: string | null };
 
 /** Obecność tego ustawienia oznacza tryb Solo. */
 export type Solo = { choice?: Pick<Agent, 'name' | 'tool' | 'model' | 'effort'> };
 /** Zlecenie czekające, aż adresat będzie wolny. */
-export type Order = { solo?: Solo; from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string;
+export type Order = { solo?: Solo; from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string; title?: string;
   withoutBrowser?: boolean;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[]; reply?: Reply;
@@ -150,6 +169,8 @@ export type Project = { solo?: Solo; memory?: Memory;
   asking?: Order;
   /** przed recenzją koordo pyta, zamiast puszczać ją samo */
   ask?: boolean;
+  /** nowe zlecenie od zespołu zaczyna u programisty nową rozmowę, bez historii poprzednich zadań */
+  fresh?: boolean;
   /** wysłany commit, którego testy na GitHubie jeszcze trwają */
   ci?: { sha: string; since: number; restored?: boolean };
   /** ile razy z rzędu testy na GitHubie nie przeszły */
@@ -168,7 +189,7 @@ export type State = { projects: Project[]; current: number };
 /** To, co przeżywa zamknięcie programu, osobno dla każdego folderu. */
 export type Commit = { task: string; text: string };
 
-export type Saved = { solo?: Solo; posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: Host | boolean; ask?: boolean;
+export type Saved = { solo?: Solo; posts: Post[]; notes?: Note[]; sessions: Record<string, string>; selected: string; commits?: Commit[]; auto?: Host | boolean; ask?: boolean; fresh?: boolean;
   /** agenci, którzy pracowali w chwili zapisu: po przeładowaniu lub zamknięciu okna ich praca jest przerwana */
   running?: Record<string, Order>;
   /** karta recenzji czekająca na Twój wybór */
@@ -179,6 +200,7 @@ export type AgentEvent =
   | { run: number; kind: 'worktree'; data: Worktree }
   | { run: number; kind: 'session' | 'text' | 'activity' | 'live' | 'error' | 'note'; data: string }
   | { run: number; kind: 'sub'; data: Partial<Omit<Subagent, 'started' | 'ended'>> & { id: string } }
+  | { run: number; kind: 'usage'; data: Tokens }
   | { run: number; kind: 'done' };
 export const ROLE_COLORS = ['#c27c0e', '#9b59b6', '#3498db', '#e91e63', '#1abc9c'];
 export const MUTED = '#94959c';

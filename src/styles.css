@@ -1,4 +1,5 @@
-:root {
+/* `data-theme` ma okno, a w ustawieniach także każda miniatura motywu; motyw niżej zmienia tylko to, co ma inne */
+:root, [data-theme] {
   --rail: #121214;
   --bar: #222327; /* ten sam kolor ma pasek tytułu (commands/window.rs) */
   --chat: #1a1a1e;
@@ -8,12 +9,12 @@
   --line: #2c2c30;
   --text: #dfe0e2;
   --muted: #94959c;
-  --blue: #5865f2;
+  --blue: #63646d; /* akcent: w odcieniu motywu, kolorowy ma tylko śliwkowy */
   --green: #43a25a;
   --red: #da3e44;
   --yellow: #ca9654;
   --strong: #fff;
-  --link: #8ea1ff;
+  --link: #d0d0d6;
   --off: #4a4b52;
   --tile: #2f3340;
   --hairline: #ffffff14;
@@ -24,33 +25,31 @@
   background: var(--bar);
 }
 
-:root[data-theme='light'] {
-  --rail: #f6f7f9;
-  --bar: #ebedf1;
-  --chat: #fff;
-  --input: #f5f6f8;
-  --hover: #eceef2;
-  --active: #e2e5ec;
-  --line: #e3e5ea;
-  --text: #23262d;
-  --muted: #626873;
-  --strong: #0b0c0f;
-  --link: #3442c4;
-  --off: #bcc1ca;
-  --tile: #eceef2;
+/* jak w ciemnych: karty i pole pisania jaśniejsze od czatu, kanały ciemniejsze */
+[data-theme='light'] {
+  --rail: #ececee;
+  --bar: #e4e4e7; /* ten sam kolor ma pasek tytułu (commands/window.rs) */
+  --chat: #f5f5f6;
+  --input: #fff;
+  --hover: #e9e9ec;
+  --active: #dcdce0;
+  --line: #dddde1;
+  --text: #26262a;
+  --muted: #5c5c65;
+  --yellow: #8a5a14;
+  --strong: #0c0c0e;
+  --blue: #52525b;
+  --link: #3f3f46;
+  --off: #b4b4bb;
+  --tile: #e4e4e8;
   --hairline: #0000001a;
   color-scheme: light;
 }
-/* na jasnym tle: pełne kolory ikon projektów, ramka z obu stron czatu i pole pisania jako biała karta */
+/* motyw zmienia tylko kolory, układ jest wspólny; wyjątek: białe litery na ikonach projektów potrzebują tu pełnego koloru */
 [data-theme='light'] :is(.server:not(.active, .add, :has(img)), .tile:not(:has(img))) { background: var(--color); }
-[data-theme='light'] .server.add { color: var(--muted); }
-[data-theme='light'] .server.add:hover { color: #fff; }
-[data-theme='light'] .team { background: var(--rail); }
-[data-theme='light'] .composer { background: var(--chat); border: 1px solid var(--off); box-shadow: 0 1px 4px #0000000f; }
-[data-theme='light'] .card { box-shadow: 0 1px 2px #0000000a; }
 
 /* ciemna śliwka: układ jak w ciemnym, inne odcienie i akcent */
-:root[data-theme='plum'] {
+[data-theme='plum'] {
   --rail: #0d060f;
   --bar: #1a0e1e; /* ten sam kolor ma pasek tytułu (commands/window.rs) */
   --chat: #120915;
@@ -67,7 +66,7 @@
 }
 
 /* szary: same neutralne odcienie, akcent też szary */
-:root[data-theme='gray'] {
+[data-theme='gray'] {
   --rail: #212121;
   --bar: #2b2b2b; /* ten sam kolor ma pasek tytułu (commands/window.rs) */
   --chat: #262626;
@@ -110,8 +109,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 /* ptaszek, bo sama zielona kropka znaczy włączoną stronę */
 .server .dot.all-done { top: -6px; right: -6px; bottom: auto; width: 18px; height: 18px; background: var(--green); }
 .dot.all-done svg { display: block; width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.server.add { background: var(--active); font-size: 20px; font-weight: 400; }
-.server.add:hover { background: var(--blue); }
+.server.add { background: var(--active); color: var(--muted); }
+.server.add svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.server.add:hover { background: var(--blue); color: #fff; }
 
 /* lista kanałów: zaokrąglony lewy górny róg, szerokość do przeciągania */
 .channels { position: relative; flex: none; display: flex; flex-direction: column; gap: 2px; background: var(--rail); border: 1px solid var(--line); border-width: 1px 1px 0 1px; border-radius: 12px 0 0 12px; }
@@ -119,19 +119,19 @@ button:disabled { opacity: 0.45; cursor: default; }
 .project:hover { background: var(--hover); }
 .channel { margin: 0 8px; height: 28px; padding: 0 8px; border-radius: 6px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
 .channel:hover { background: var(--hover); color: var(--text); }
-.channel.active { background: var(--active); color: var(--strong); }
+.channel.active { background: var(--active); color: var(--strong); outline: 0; }
+.channel:not(.active):focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .channel-row { position: relative; display: flex; flex-direction: column; }
 .wipe { position: absolute; right: 12px; top: 2px; width: 24px; height: 24px; padding: 4px; border-radius: 6px; color: var(--muted); opacity: .6; }
 .wipe svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .wipe:hover, .wipe:focus-visible { opacity: 1; }
+.wipe:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .channel:has(.count) + .wipe { right: 42px; }
 .wipe:hover { background: var(--hover); color: var(--text); }
 .channel-icon { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .channels { z-index: 2; }
 .project-memory { margin: 12px 10px; padding: 10px 6px; border-top: 1px solid var(--line); font-size: 13px; overflow: auto; overflow-wrap: anywhere; color: var(--muted); }
-.project-memory summary { cursor: pointer; color: var(--text); }
-.project-memory summary b { float: right; }
-.project-memory strong { display: block; margin-top: 12px; }
+.project-memory b { color: var(--text); }
 .project-memory p { line-height: 1.45; white-space: pre-wrap; }
 .project-memory button { margin: 6px 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--input); color: var(--strong); }
 .project-memory button:hover { background: var(--line); }
@@ -344,12 +344,17 @@ time { font-size: 12px; color: var(--muted); }
 .composer .send:disabled { color: var(--muted); opacity: 1; }
 .composer .send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .composer .field { position: relative; flex: 1 1 100%; min-width: 0; display: flex; }
+/* adresat stoi na początku pierwszego wiersza, a następne zaczynają się pod nim; `--to` to jego szerokość z Chat.tsx */
+.composer .field:has(.to) { overflow: clip; overflow-clip-margin: 2px; }
+.composer .field:has(.to) :is(textarea, .mirror) { text-indent: calc(var(--to, 0px) + 10px); }
 .composer .field textarea { position: relative; width: 100%; color: transparent; caret-color: var(--text, #ddd); }
 .composer .field .mirror { position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; line-height: 22px; pointer-events: none; }
+/* pasek przewijania długiej wiadomości zwęża textarea, więc podkładka rezerwuje to samo miejsce i łamie tekst tak samo */
+.composer .field:has(.to) :is(textarea, .mirror) { scrollbar-gutter: stable; }
 .composer .mirror mark { color: var(--color); background: color-mix(in srgb, var(--color) 18%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color) 18%, transparent); border-radius: 3px; }
 .composer .to .nick { overflow: hidden; text-overflow: ellipsis; }
 .composer .to:hover { background: color-mix(in srgb, var(--color) 28%, transparent); }
-.composer .to { flex: none; max-width: 26%; gap: 3px; padding: 0 6px; line-height: 24px; margin-block: -1px; border-radius: 6px; color: var(--color); font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); }
+.composer .to { position: absolute; z-index: 1; top: 0; left: 0; max-width: 60%; gap: 3px; padding: 0 6px; line-height: 24px; margin-block: -1px; border-radius: 6px; color: var(--color); font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); }
 .composer .to.busy { animation: glow 1.6s ease-in-out infinite; }
 @keyframes glow { 50% { background: color-mix(in srgb, var(--color) 38%, transparent); } }
 .composer textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 14px; }
@@ -386,6 +391,7 @@ main[hidden] { display: none; }
 .pane.target::after { content: ''; position: absolute; z-index: 6; inset: 0; border: 2px solid var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); pointer-events: none; }
 .channel-title { flex: none; display: flex; align-items: center; gap: 6px; height: 32px; margin-left: -8px; padding: 0 8px; border-radius: 6px; white-space: nowrap; }
 .channel-title:hover { background: var(--active); }
+.channel-title:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .channel-title svg { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.8; }
 .panes:not(.n1) .header { padding-right: 46px; }
 .panes.n1 .header { padding-right: 90px; }
@@ -411,7 +417,7 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .app.no-left .pane.bottom-left.target::after { border-bottom-left-radius: 12px; }
 .split svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .phone-view .panes, .phone-view .pane { display: contents; }
-.count { margin-left: auto; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--red); color: #fff; font: 600 12px/18px 'Segoe UI', sans-serif; text-align: center; }
+.count { margin-left: auto; min-width: 18px; padding: 0 5px; border-radius: 9px; background: color-mix(in srgb, var(--red) 90%, #000); color: #fff; font: 600 12px/18px 'Segoe UI', sans-serif; text-align: center; }
 .filed { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .board .empty { margin: 0 !important; padding: 16px 20px; }
 .empty { color: var(--muted); margin: 0; }
@@ -434,15 +440,28 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .filter button { padding: 3px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; font-weight: 400; }
 .filter button:hover { color: var(--strong); }
 .filter button.on { background: var(--active); color: var(--strong); }
-.note .options { margin: 6px 24px 8px 64px; }
+.note .question { max-width: calc(100% - 88px); margin: 6px 24px 8px 64px; }
 .more { position: absolute; top: 16px; right: 24px; opacity: 0; padding: 0 6px; border-radius: 6px; color: var(--muted); }
 .note:hover .more, .more:focus { opacity: 1; }
 .more:hover { background: var(--active); color: var(--strong); }
-.options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.options button { padding: 6px 14px; border-radius: 8px; background: var(--active); }
-.options button:hover { background: var(--blue); color: #fff; }
-.options input { flex: 1; min-width: 200px; padding: 6px 10px; background: var(--rail); border: 1px solid var(--line); border-radius: 8px; outline: 0; }
-.ask { margin: -4px 24px 10px 64px; }
+/* pytanie agenta wygląda jak karta kroków: nagłówek z kreską i kółka przy odpowiedziach */
+.card.question { width: min(500px, 100%); margin-top: 0; padding: 12px 18px; gap: 2px; border-radius: 14px; animation: none; }
+.question > strong { display: flex; gap: 10px; margin-bottom: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--strong); font-weight: 600; }
+.question i { display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; flex: none; border-radius: 50%; font-style: normal; }
+.question > strong i { margin-top: -2px; font-size: 13px; color: var(--yellow); background: color-mix(in srgb, var(--yellow) 16%, transparent); }
+.question span { min-width: 0; overflow-wrap: anywhere; }
+.question .choice { display: flex; align-items: center; gap: 10px; margin: 0 -8px; padding: 4px 8px; border-radius: 8px; font-size: 13px; line-height: 1.4; text-align: left; color: var(--text); }
+.question .choice i { border: 1.5px solid var(--off); }
+.question .choice svg { width: 14px; height: 14px; fill: none; stroke: var(--green); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.question button.choice:is(:hover, :focus-visible), .question .choice.own:focus-within { background: var(--active); }
+:is(.question button.choice:is(:hover, :focus-visible), .question .choice.picked) i { border-color: transparent; background: color-mix(in srgb, var(--green) 14%, transparent); }
+:is(.question button.choice:is(:hover, :focus-visible), .question .choice.picked) svg, .question .choice.own svg { opacity: 1; }
+.question .choice.own { align-items: flex-start; cursor: text; scroll-margin: 40px; }
+.question .choice.own i { border-color: transparent; }
+.question .choice.own svg { stroke: var(--muted); stroke-width: 1.4; }
+.question .attached { gap: 12px; margin: 4px 0; padding: 8px 0 4px; border: 0; }
+.question .choice.own textarea { flex: 1; min-width: 0; max-height: 200px; padding: 3px 0; border: 0; outline: 0; resize: none; background: none; font: inherit; color: inherit; overflow-wrap: anywhere; }
+.ask { margin: 8px 24px 10px 64px; }
 .reply { position: relative; display: flex; align-items: center; gap: 6px; margin: 4px 24px -4px 64px; font-size: 13px; color: var(--muted); min-width: 0; }
 .reply::before { content: ''; position: absolute; left: -28px; top: 50%; width: 22px; height: 55%; border-left: 2px solid var(--line); border-top: 2px solid var(--line); border-top-left-radius: 6px; }
 .reply b { flex: none; font-weight: 600; }
@@ -456,7 +475,6 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .message { position: relative; }
 /* słabsze niż --hover: karty i kod mają dokładnie jego kolor i zlałyby się z wierszem */
 .messages > .message:hover { background: color-mix(in srgb, var(--hover) 50%, var(--chat)); }
-[data-theme='light'] .messages > .message:hover { background: color-mix(in srgb, var(--hover) 25%, var(--chat)); }
 .reply-button { position: absolute; z-index: 1; top: -14px; right: 20px; display: grid; place-items: center; width: 34px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--muted); opacity: 0; }
 .reply-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .message:hover .reply-button, .reply-button:focus-visible { opacity: 1; }
@@ -473,6 +491,10 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .team h3 { margin: 0; padding: 14px 12px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .member { width: 100%; display: flex; align-items: center; gap: 10px; padding: 4px 12px; border-radius: 8px; }
 .member:hover { background: var(--hover); }
+.team section.drop { border-radius: 8px; background: var(--hover); }
+.member.dragged { opacity: .45; }
+.member.drop-before { box-shadow: 0 -2px var(--text); }
+.member.drop-after { box-shadow: 0 2px var(--text); }
 .member.active { background: var(--active); }
 .badge { position: relative; display: flex; }
 .badge .dot { position: absolute; right: -3px; bottom: -3px; border-color: var(--chat); }
@@ -511,7 +533,7 @@ img.mark { object-fit: contain; }
 .mcp-tile .art input { position: absolute; z-index: 2; top: 12px; right: 12px; }
 .mcp-tile .text { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; text-transform: none; letter-spacing: -0.01em; }
 .mcp-tile .text b { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; text-transform: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mcp-tile small { flex: none; white-space: nowrap; padding: 3px 10px; font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: rgba(255,255,255,.7); background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.12); border-radius: 999px; }
+.mcp-tile small { flex: none; white-space: nowrap; padding: 3px 10px; font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: color-mix(in srgb, var(--strong) 70%, transparent); background: color-mix(in srgb, var(--strong) 4%, transparent); border: 1px solid color-mix(in srgb, var(--strong) 12%, transparent); border-radius: 999px; }
 .mcp-tile.off .art { filter: grayscale(.85); opacity: .45; }
 .mcp-tile.off { cursor: default; }
 .mcp-tile.link { cursor: pointer; }
@@ -531,6 +553,7 @@ img.mark { object-fit: contain; }
 .menu button { width: 100%; display: flex; align-items: center; gap: 16px; padding: 6px 8px; border-radius: 4px; }
 .menu button > span.label { flex: 1; white-space: nowrap; }
 .menu button { gap: 10px; }
+.menu button[aria-current] { background: var(--active); color: var(--strong); }
 .menu button:hover:not(:disabled) { background: var(--active); color: var(--strong) !important; }
 /* pozycje z kolorem (usuwanie): ciemne czerwone tło i czerwony tekst, jak na Discordzie */
 .menu button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger) !important; }
@@ -592,6 +615,37 @@ img.mark { object-fit: contain; }
 .pick-remove:hover, .pick-add:hover { color: var(--strong); background: var(--active); }
 .buttons button { padding: 8px 18px; border-radius: 8px; background: var(--active); }
 .buttons .primary { background: var(--blue); color: #fff; }
+/* okno z pytaniem przed czymś, czego nie da się cofnąć. Przezroczystość i miejsce zmieniają się też przy zamykaniu, więc wyjście jest równie miękkie. */
+.confirm { --ease: 160ms cubic-bezier(.2, 0, 0, 1); margin: auto; width: min(440px, 100vw - 32px); max-height: calc(100dvh - 32px); padding: 0; overflow: auto; background: var(--chat); color: var(--text); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: 0 16px 48px #00000059; opacity: 0; transform: translateY(6px) scale(.985); transition: opacity var(--ease), transform var(--ease), display var(--ease) allow-discrete, overlay var(--ease) allow-discrete; }
+.confirm[open] { opacity: 1; transform: none; }
+.confirm::backdrop { background: #0009; opacity: 0; transition: opacity 160ms, display 160ms allow-discrete, overlay 160ms allow-discrete; }
+.confirm[open]::backdrop { opacity: 1; }
+@starting-style {
+  .confirm[open] { opacity: 0; transform: translateY(6px) scale(.985); }
+  .confirm[open]::backdrop { opacity: 0; }
+}
+.confirm > div { padding: 24px; }
+.confirm h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; line-height: 24px; color: var(--strong); text-wrap: balance; }
+.confirm p { margin: 0; line-height: 21px; text-wrap: pretty; }
+.confirm p + p { margin-top: 12px; }
+.confirm .kept { font-size: 13px; line-height: 20px; color: var(--muted); }
+/* sama czerwień ma na tym tle za mały kontrast dla tekstu */
+.confirm .loss { color: color-mix(in srgb, var(--red) 65%, var(--strong)); }
+.confirm .buttons { flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.confirm .buttons button { min-height: 36px; padding: 0 16px; font-weight: 600; text-align: center; transition: background-color 120ms; }
+.confirm .buttons button:hover { background: color-mix(in srgb, var(--active) 88%, var(--strong)); }
+.confirm .buttons button:active { background: color-mix(in srgb, var(--active) 80%, var(--strong)); }
+.confirm .buttons .destroy { --danger: color-mix(in srgb, var(--red) 88%, #000); background: var(--danger); color: #fff; }
+.confirm .buttons .destroy:hover { background: color-mix(in srgb, var(--danger) 90%, #000); }
+.confirm .buttons .destroy:active { background: color-mix(in srgb, var(--danger) 80%, #000); }
+.confirm .buttons button:focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
+.confirm .buttons button:disabled { opacity: .45; pointer-events: none; }
+@media (max-width: 440px) {
+  .confirm .buttons button { flex: 1 1 100%; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .confirm, .confirm::backdrop, .confirm .buttons button { transition: none; }
+}
 
 /* nicki, projekty i programy w tekście */
 .mention.m-agent { color: var(--color); font-weight: 600; background: color-mix(in srgb, var(--color) 18%, transparent); border-radius: 4px; padding: 0 3px; }
@@ -612,16 +666,26 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .mcp .run:hover { background: var(--active); }
 .mcp .run.stop { color: var(--red); }
 .mcp .run svg { width: 14px; height: 14px; fill: currentColor; }
-.card.steps.terminal, .card.steps.terminal[open] { width: 100%; margin: 0; padding: 7px 14px; }
-.terminal pre { margin: 8px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; background: var(--bar); border-radius: 6px; user-select: text; }
+/* kanał „terminal”: logi na całą wysokość */
+i.light { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+i.light.on { background: var(--green); }
+i.light.busy { background: var(--yellow); }
+/* równo z koszem przy „ogólny” */
+.channel > i.light { margin: 0 4px 0 auto; }
+.terminal a { color: var(--link); text-decoration: underline; text-decoration-color: var(--off); text-underline-offset: 2px; }
+.terminal a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
+.terminal > pre { flex: 1; min-height: 0; margin: 0; padding: 14px 20px; overflow: auto; outline: 0; font: 12px/1.6 'Cascadia Code', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* pasek tej samej szerokości co pole pisania */
 .console { position: relative; flex: none; margin: 0 10px 6px; }
-.console .light { display: inline-block; width: 8px; height: 8px; margin: 0 8px 1px 2px; border-radius: 50%; background: var(--red); }
-.console .light.on { background: var(--green); }
-.console .light.busy { background: var(--yellow); }
 .attached { flex-basis: 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .attached > div { position: relative; width: min(128px, 100%); height: 88px; padding: 4px; background: var(--active); border: 1px solid var(--line); border-radius: 8px; }
 .attached .shot, .attached .shot img { width: 100%; height: 100%; object-fit: contain; }
+.filed-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.filed-list span { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--muted); font-size: 12px; }
+.filed-list svg { width: 14px; height: 14px; }
+.filed-list b { color: var(--text); font-weight: 600; }
+/* niewidoczne „Ponów” nie zostawia pustego wiersza: pokazuje się obok „Odpowiedz” */
+.body > .retry.soft { position: absolute; z-index: 1; top: -14px; right: 60px; height: 30px; margin: 0; border: 1px solid var(--line); background: var(--input); }
 .attached .filed { max-height: 100%; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
 .file { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; margin: 4px 8px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--active); font-size: 13px; overflow-wrap: anywhere; }
 .file svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linejoin: round; }
@@ -756,6 +820,21 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .choice button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
 .flag { flex: none; width: 20px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px #ffffff26; }
 /* język i format czasu: opis, a pod nim pełnowymiarowy wybór jak w Discordzie */
+.themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 720px; margin: 0; padding: 14px 0 20px; border: 0; }
+.themes legend { display: flex; flex-direction: column; gap: 2px; padding: 20px 0 0; }
+.themes legend small { font-size: 13px; color: var(--muted); }
+.themes label { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; font-weight: 600; cursor: pointer; transition: border-color 120ms; }
+.themes label:hover { border-color: var(--off); }
+.themes label:has(:checked) { color: var(--strong); }
+/* bez obrysu: wybór pokazuje ptaszek, a klawiaturę lekkie tło */
+.themes label:has(:focus-visible) { background: var(--hover); }
+.themes input { position: absolute; opacity: 0; pointer-events: none; }
+.themes [data-theme] { grid-column: 1 / -1; display: block; width: 100%; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
+.themes span { padding-left: 2px; }
+.themes i { display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--off); border-radius: 50%; }
+.themes i svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.themes :checked ~ i { border-color: var(--blue); background: var(--blue); }
+.themes :checked ~ i svg { opacity: 1; }
 .prefs .row.lang { flex-direction: column; align-items: stretch; gap: 12px; }
 .prefs .row.lang .choices button { flex: 1 1 auto; padding: 6px 8px; text-align: center; white-space: nowrap; }
 .lang-select { position: relative; }
@@ -1320,7 +1399,7 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .tech-page .tech-head .primary { padding: 6px 14px; border-radius: 6px; background: var(--blue); color: #fff; font-weight: 600; }
 .tech-page .tech-head .primary:disabled { opacity: .6; }
 /* kółko z liczbą technologii do aktualizacji, obok nagłówka i zakładki; kolory jak znaczki „↑ wersja” (.tag) */
-.count { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; margin-left: 7px; padding: 0 5px; border-radius: 9px; background: var(--active); color: #e8a33d; font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; text-transform: none; }
+.outdated { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; margin-left: 7px; padding: 0 5px; border-radius: 9px; background: var(--active); color: #e8a33d; font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; text-transform: none; }
 /* napis nagłówka i kółko w jednej osi */
 .services h3 > span { display: inline-flex; align-items: center; }
 small.warn { color: #e8a33d; }

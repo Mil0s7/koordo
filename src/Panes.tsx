@@ -2,6 +2,7 @@ import { invoke } from './invoke.ts';
 import { useRef, useState } from 'react';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { ChannelIcon } from './ChannelIcon.tsx';
+import { logged, Terminal } from './Terminal.tsx';
 import { Chat } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Issues } from './Issues.tsx';
@@ -50,7 +51,11 @@ function ChatName({ name, set }: { name: string; set: (name: string) => void }) 
       aria-label={t('Chat name', 'Nazwa rozmowy', 'Nombre del chat')}
       onFocus={(e) => e.currentTarget.select()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') e.currentTarget.value = name;
+        if (e.key === 'Escape') {
+          // ten Esc tylko porzuca nazwę, nie zatrzymuje agentów
+          e.preventDefault();
+          e.currentTarget.value = name;
+        }
         if (e.key === 'Escape' || (e.key === 'Enter' && !e.nativeEvent.isComposing)) e.currentTarget.blur();
       }}
       onBlur={(e) => {
@@ -62,7 +67,7 @@ function ChatName({ name, set }: { name: string; set: (name: string) => void }) 
 }
 
 /** Rozmowy obok siebie: układ okien, ich granice i menu, a w każdym oknie czat albo tablica. */
-export function Panes({ state, project, setState, update, view, chats, shown, channels, channelOf, repo, accounts, servers, readServers, cards, card, loginDone, setLogins, openMenu, setMenu, handover, sendTo, answerIn, runNote, setNotes, dismiss, stopAll, forget }: {
+export function Panes({ state, project, setState, update, view, chats, shown, channels, channelOf, repo, accounts, servers, cards, card, loginDone, setLogins, openMenu, setMenu, handover, sendTo, answerIn, runNote, setNotes, dismiss, stopAll, forget }: {
   state: s.State;
   project: s.Project;
   setState: SetState;
@@ -75,7 +80,6 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
   repo?: string;
   accounts: s.Accounts;
   servers: s.Server[];
-  readServers: () => void;
   cards: Record<string, Partial<Record<Card, number>>>;
   card: SetCard;
   loginDone: (from: string, service: string, connected: boolean) => void;
@@ -207,7 +211,7 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
       aria-haspopup="menu"
       onClick={(e) => {
         const { left, bottom } = e.currentTarget.getBoundingClientRect();
-        setMenu({ x: left, y: bottom + 4, items: () => channels.map((name) => ({ label: channelName(name), checked: channelOf(p) === name, onClick: () => update(p.config.folder, (now) => ({ ...now, channel: name })) })) });
+        setMenu({ x: left, y: bottom + 4, items: () => channels.map((name) => ({ label: channelName(name), icon: <ChannelIcon name={name} />, current: channelOf(p) === name, onClick: () => update(p.config.folder, (now) => ({ ...now, channel: name })) })) });
       }}
     >
       <ChannelIcon name={channelOf(p)} />
@@ -271,7 +275,10 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
             <Chat changeMode={(solo, selected) => {
               if (web) void act('mode', dir, !!solo, selected, solo?.choice?.model);
               update(dir, now => ({ ...now, solo, selected }));
-            }} handover={() => handover(p)} title={channelTitle(p)} openMenu={openMenu} active={p === project} accounts={accounts} countLogins={s.isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} server={servers.find((x) => x.folder === dir)} stopServer={() => invoke('server_stop', { folder: dir }).finally(readServers)} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text) => answerIn(p, note, text)} />
+            }} handover={() => handover(p)} title={channelTitle(p)} openMenu={openMenu} active={p === project} accounts={accounts} countLogins={s.isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text, files) => answerIn(p, note, text, files)} />
+            {channelOf(p) === 'terminal' && (
+              <Terminal title={channelTitle(p)} server={logged(servers, dir)!} />
+            )}
             {channelOf(p) === 'github' && repo && (
               <Issues
                 title={channelTitle(p)}
@@ -290,7 +297,7 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
                 project={p}
                 channel={p.channel}
                 change={(notes) => setNotes(dir, notes)}
-                answer={(note, text) => answerIn(p, note, text)}
+                answer={(note, text, files) => answerIn(p, note, text, files)}
                 run={(note) => runNote(p, note)}
                 openMenu={openMenu}
               />

@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
+import { useLayer } from './layers.ts';
 import type { Tool } from './state.ts';
 
 export type Item =
@@ -15,6 +16,10 @@ export type Item =
       keep?: boolean;
       /** logo narzędzia przed napisem */
       tool?: Tool;
+      /** ikona przed napisem */
+      icon?: React.ReactNode;
+      /** wybrana pozycja listy, w której wybiera się jedną: podświetlony wiersz zamiast ptaszka */
+      current?: boolean;
       disabled?: boolean;
       children?: Item[];
       /** rząd obrazków zamiast napisu, np. układ okien; `label` opisuje cały rząd */
@@ -54,6 +59,7 @@ function List({ items, close, custom, keep }: { items: Item[]; close: () => void
             <div key={i} className="menu-row" onMouseEnter={() => setOpen(item.label)}>
               <button
                 disabled={item.disabled}
+                aria-current={item.current || undefined}
                 className={item.color ? 'danger' : undefined}
                 style={{ color: item.color, '--danger': item.color } as React.CSSProperties}
                 onClick={() => {
@@ -63,6 +69,7 @@ function List({ items, close, custom, keep }: { items: Item[]; close: () => void
                 }}
               >
                 {item.checked !== undefined && <span className={item.checked ? 'check on' : 'check'} />}
+                {item.icon}
                 {item.tool && <Avatar name="" color="" tool={item.tool} size={20} />}
                 <span className="label">{item.label}</span>
                 {item.children && <span className="arrow">›</span>}
@@ -126,15 +133,11 @@ function Sub({ item, close }: { item: Exclude<Item, 'sep'>; close: () => void })
 export function Menu({ menu, close }: { menu: MenuState; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useInside(ref, menu.anchor?.top);
+  useLayer(close);
   useEffect(() => {
     const outside = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
-    const escape = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('mousedown', outside);
-    window.addEventListener('keydown', escape);
-    return () => {
-      window.removeEventListener('mousedown', outside);
-      window.removeEventListener('keydown', escape);
-    };
+    return () => window.removeEventListener('mousedown', outside);
   }, [close]);
   return (
     <div ref={ref} className="menu" style={{ left: menu.x, top: menu.y, minWidth: menu.anchor?.width }}>

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect } from 'react';
 import { t } from './i18n.ts';
+import { useLayer } from './layers.ts';
 
 export type Lan = { url: string; qr: string; fingerprint: string };
 
@@ -14,15 +15,11 @@ export function Phone({ phone, setPhone, lan, lanError, toggleLan, openAccount }
   openAccount: () => void;
 }) {
   // karta telefonu zamyka się kliknięciem obok i klawiszem Escape
+  useLayer(() => setPhone(undefined));
   useEffect(() => {
     const close = (e: Event) => !(e instanceof MouseEvent && (e.target as Element).closest('.pop, .phone')) && setPhone(undefined);
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setPhone(undefined);
     window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', key);
-    return () => {
-      window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', key);
-    };
+    return () => window.removeEventListener('mousedown', close);
   }, []);
 
   return (

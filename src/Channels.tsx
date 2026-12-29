@@ -1,15 +1,18 @@
 import { ChannelIcon } from './ChannelIcon.tsx';
 import { channelName } from './Board.tsx';
+import { ClearChat } from './ClearChat.tsx';
 import { Face } from './Face.tsx';
 import { t } from './i18n.ts';
 import type { Item, MenuState } from './Menu.tsx';
 import { ProjectMemory } from './ProjectMemory.tsx';
 import * as s from './state.ts';
+import { serverState } from './Terminal.tsx';
 import type { Update } from './useWork.ts';
 import { web } from './web.ts';
 
 /** Kolumna otwartego projektu: jego nazwa, kanały i pamięć. */
-export function Channels({ state, project, update, width, setWidth, channels, channelOf, logins, openMenu, setMenu, projectMenu, showChat, host, offline }: {
+export function Channels({ server, state, project, update, width, setWidth, channels, channelOf, logins, openMenu, projectMenu, showChat, host, offline }: {
+  server?: s.Server;
   state: s.State;
   project: s.Project;
   update: Update;
@@ -19,7 +22,6 @@ export function Channels({ state, project, update, width, setWidth, channels, ch
   channelOf: (p: s.Project) => string;
   logins: number;
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
-  setMenu: (menu: MenuState) => void;
   projectMenu: (index: number) => () => Item[];
   showChat: () => void;
   host: string | null;
@@ -53,25 +55,14 @@ export function Channels({ state, project, update, width, setWidth, channels, ch
           >
             <ChannelIcon name={name} />
             {channelName(name)}
+            {name === 'terminal' && server && <i className={`light ${serverState(server)[0]}`} title={serverState(server)[1]} />}
             {name === 'decisions' && open > 0 && <i className="count">{open}</i>}
             {name === 'general' && logins > 0 && <i className="count" title={t('Sign-ins needed', 'Trzeba się zalogować', 'Hay que iniciar sesión')}>{logins}</i>}
           </button>
-          {name === 'general' && !web && (
-            <button
-              className="wipe"
-              title={t('Clear the chat', 'Wyczyść czat', 'Vaciar el chat')}
-              aria-label={t('Clear the chat', 'Wyczyść czat', 'Vaciar el chat')}
-              // skasowanych wiadomości nie da się przywrócić, więc potrzebne drugie kliknięcie
-              onClick={(e) => setMenu({ x: e.clientX, y: e.clientY, items: () => [{ label: project.paused ? t('Delete all messages and drop the interrupted work', 'Usuń wiadomości i przerwaną pracę (nie da się cofnąć)', 'Borrar los mensajes y el trabajo interrumpido') : t('Delete all messages (cannot be undone)', 'Usuń wszystkie wiadomości (nie da się cofnąć)', 'Borrar todos los mensajes (no se puede deshacer)'), color: s.RED, onClick: () => update(folder, s.clearChat) }] })}
-            >
-              <svg viewBox="0 0 16 16">
-                <path d="M2.5 4h11M6 4V2.8h4V4M4 4l.7 9.2h6.6L12 4M6.6 6.5v4.5M9.4 6.5v4.5" />
-              </svg>
-            </button>
-          )}
+          {name === 'general' && !web && <ClearChat paused={!!project.paused} clear={() => update(folder, s.clearChat)} />}
         </div>
       ))}
-      {!web && state.projects.filter(p => s.isMain(p.config.folder)).map(p => <ProjectMemory key={p.config.folder} project={p} channel={project.channel} visible={p.config.folder===s.mainOf(folder)} update={update} />)}
+      {!web && state.projects.filter(p => s.isMain(p.config.folder)).map(p => <ProjectMemory key={p.config.folder} project={p} visible={p.config.folder===s.mainOf(folder)} update={update} />)}
       {web && (
         <div className="me">
           <span className="account online">{(host ?? t('Guest', 'Gość', 'Invitado'))[0].toUpperCase()}</span>

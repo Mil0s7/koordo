@@ -32,6 +32,16 @@ export const isRole = (role: string, kind: keyof typeof ROLES) => ROLES[kind].te
 export const roleLabel = (role: string) =>
   isRole(role, 'coordinator') ? t('Coordinator', 'Koordynator', 'Coordinador') : isRole(role, 'programmer') ? t('Programmer', 'Programista', 'Programador') : isRole(role, 'reviewer') ? t('Reviewer', 'Recenzent', 'Revisor') : isRole(role, 'data') ? t('Data', 'Dane', 'Datos') : role;
 
+/** Agent przeciągnięty na liście: do roli `role`, obok agenta `at` albo na jej koniec. */
+export function moveAgent(config: Config, name: string, role: string, at?: { name: string; after: boolean }): Config {
+  const agent = config.agents.find((a) => a.name === name);
+  if (!agent || at?.name === name || (agent.role !== role && role && !fits(role, agent.tool))) return config;
+  const agents = config.agents.filter((a) => a !== agent);
+  const near = at ? agents.findIndex((a) => a.name === at.name) : -1;
+  agents.splice(near < 0 ? agents.length : near + (at!.after ? 1 : 0), 0, { ...agent, role });
+  return { ...config, agents };
+}
+
 /** Usunięta rola; jej agenci zostają w zespole bez roli. */
 export const deleteRole = (config: Config, role: Role): Config => ({
   ...config,
@@ -154,6 +164,7 @@ export function changeConfig(project: Project, config: Config): Project {
       unproven: project.unproven && work(project.unproven),
       checking: project.checking && { ...project.checking, job: work(project.checking.job) },
       batch: project.batch && { ...project.batch, jobs: project.batch.jobs.map(work) },
+      notes: project.notes.map((n) => (n.job ? { ...n, job: work(n.job) } : n)),
     }),
   };
 }

@@ -27,10 +27,6 @@ export function WorkMode({ project, accounts, recipient, openMenu, changeMode, h
   const pass = t('Hand off to team', 'Przekaż zespołowi', 'Pasar al equipo');
   return (
     <div className="work-mode">
-      {s.soloTask(project) && <button type="button" className="handover" onClick={handover} title={pass} aria-label={pass}>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13V9a3 3 0 0 1 3-3h9m-4-4 4 4-4 4" /></svg>
-        <span>{pass}</span>
-      </button>}
       <div role="group" aria-label={t('Work mode', 'Tryb pracy', 'Modo de trabajo')}>
         <button type="button" aria-label="Solo" aria-pressed={!!solo} onClick={() => !solo && changeMode({}, recipient)}
           title={t('Solo · One agent edits and tests directly', 'Solo · Jeden agent edytuje i testuje bez recenzji', 'Solo · Un agente edita y prueba sin revisión')}>
@@ -41,6 +37,10 @@ export function WorkMode({ project, accounts, recipient, openMenu, changeMode, h
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1 14v-1a5 4 0 0 1 10 0v1M11 3a2.5 2.5 0 0 1 0 5m1 2q3 0 3 4"/></svg><span>{team}</span>
         </button>
       </div>
+      {s.soloTask(project) && <button type="button" className="handover" onClick={handover} title={pass} aria-label={pass}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13V9a3 3 0 0 1 3-3h9m-4-4 4 4-4 4" /></svg>
+        <span>{pass}</span>
+      </button>}
       {current && <button type="button" className={`mode-choice${solo ? '' : ' is-hidden'}`} title={model} aria-label={model} aria-haspopup="menu"
         aria-hidden={!solo || undefined} disabled={!solo} tabIndex={solo ? undefined : -1}
         onClick={e => openMenu(e, () => [

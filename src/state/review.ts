@@ -1,5 +1,5 @@
 import { t } from '../i18n.ts';
-import { mergedMemory } from '../memory.ts';
+import { learned, mergedMemory } from '../memory.ts';
 import { type ReviewReport, instructions } from '../reviewReport.ts';
 import { report } from './answers.ts';
 import { say } from './posts.ts';
@@ -43,7 +43,7 @@ export function settle(project: Project): Project {
   const last = jobs.at(-1)!;
   const all = (pick: (job: Job) => string) => (jobs.length > 1 ? jobs.map((job) => `${job.author}: ${pick(job)}`).join('\n\n') : pick(last));
   // poprawki bierze ten, kto skończył ostatni, i dostaje opis całości
-  const job: Job = { ...last, batch: undefined, task: all((j) => j.task), said: all((j) => j.said ?? ''), left: Math.min(...jobs.map((j) => j.left)), notes: jobs.flatMap((j) => (j.note ? [j.note] : [])) };
+  const job: Job = { ...last, batch: undefined, task: all((j) => j.task), said: all((j) => j.said ?? ''), left: Math.min(...jobs.map((j) => j.left)), notes: jobs.flatMap((j) => (j.note ? [j.note] : [])), learned: jobs.flatMap((j) => j.learned ?? []) };
   return { ...next, checking: { run: pool.run, since: pool.since, job } };
 }
 
@@ -68,7 +68,12 @@ const sendBack = (project: Project, job: Job, why: string, text: string, now: nu
 
 /** Zadanie programisty ląduje w #budowa (albo wraca do już zapisanego), żeby samo oznaczyło się jako zrobione. */
 export function track(project: Project, text: string, by: string, now: number): { project: Project; id: string } {
-  const first = (x: string) => x.split('\n').find((l) => l.trim())?.trim().slice(0, 140) ?? x.slice(0, 140);
+  // zlecenia zaczynają się od opisu projektu, który jest zawsze ten sam; o zadaniu mówi dopiero cel
+  const first = (x: string) => {
+    const whole = x.split('\n').find((l) => l.trim())?.trim() ?? x;
+    const line = whole.length > 140 ? whole.replace(/^.*?\b(?:Cel|Goal|Objetivo):\s*/, '') : whole;
+    return line.length > 140 ? line.slice(0, 140).replace(/\s+\S*$/, '') + '…' : line;
+  };
   const line = first(text);
   const old = project.notes.find((n) => n.kind === 'task' && !n.done && first(n.text) === line);
   if (old) return { project, id: old.id };
@@ -82,7 +87,7 @@ const finish = (project: Project, job: Job): Project => {
   if (!job.note) return project;
   const pending = [...new Set(ids.filter((id): id is string => !!id))];
   return { ...project,
-    memory: project.memory?.enabled ? { ...project.memory, pending } : project.memory,
+    memory: project.memory?.enabled ? { ...project.memory, pending, found: job.learned } : project.memory,
     notes: project.notes.map(n => pending.includes(n.id) ? { ...n, done: true, kind: n.kind === 'idea' ? 'task' : n.kind } : n),
   };
 };
@@ -124,13 +129,17 @@ function attachReport(project: Project, review: ReviewReport, worktree?: Worktre
 }
 
 // logowanie, płatności, baza, serwer i ustawienia projektu: tu mała zmiana też potrafi dużo zepsuć
-const RISKY = /auth|log-?in|sign-?(in|up)|session|passw|token|secret|crypt|permission|polic(y|ies)\.|pay|checkout|billing|stripe|order|webhook|middleware|proxy|migrat|supabase|firebase|prisma|drizzle|schema|database|sql|server|actions?\.|(^|\/)(api|db|\.github)\/|(^|\/)route\.|(^|\/)\.|config|package(-lock)?\.json|lock|\.(sh|ps1|bat|cmd|ya?ml|toml)$/i;
+const RISKY = /auth(?!or(?!i[sz]))|log-?in|(?<!de)sign-?(in|up)|session|passw|token|secret|crypt|permission|polic(y|ies)\.|pay(?!load)|checkout|billing|stripe|(?<!b|rec)order|webhook|middleware|proxy|migrat|supabase|firebase|prisma|drizzle|schema|database|sql|server|actions?\.|(^|\/)(api|db|\.github)\/|(^|\/)route\.|(^|\/)\.|config|package(-lock)?\.json|[-.]lock|\.(sh|ps1|bat|cmd|ya?ml|toml)$/i;
+
+// to samo w treści zmienionych wierszy: logowanie i uprawnienia, sekrety, płatności, usuwanie danych, uruchamianie poleceń, wstrzykiwanie HTML
+const SENSITIVE = /auth(?!or(?!i[sz]))|log-?in\b|passw|secret|credential|api[-_]?key|token|permission|\brole\b(?!=["'{])|admin|session|cookie|jwt|crypt|payment|checkout|refund|stripe|delete\s+from|drop\s+(table|column|policy|schema|database|function)|truncate\s+table|alter\s+table|\bgrant\b|\brevoke\b|row level security|\.delete\(\s*\)|delete(Many|One|All)\b|(axios|api|client|http)\.delete\(|method:\s*['"`]delete|\bunlink|\brm(Sync|tree|dir)|\brm\s+-|fs\.rm|remove_(dir|file)|remove-item|innerHTML|\beval\(|new Function\(|child_process|\bexec(Sync|File)|\bspawn|Command::new|subprocess|os\.system|(process|import\.meta)\.env|\bcors\b/i;
 
 /**
  * Mała zmiana, którą testy albo build już sprawdziły: wystarczy lekka recenzja. Bez pewności zostaje pełna.
- * ponytail: ryzyko poznajemy po nazwie pliku, nie po treści; czytać różnicę, jeśli coś się prześlizgnie
+ * ponytail: ryzyko poznajemy po słowach w nazwach plików i w zmienionych wierszach, a nie po znaczeniu; błędny rachunek w zwykłym pliku dostanie lekką
  */
-export const small = ({ files, checks, lines }: Verified): boolean =>
+export const small = ({ files, checks, lines, changed }: Verified): boolean =>
+  typeof changed === 'string' && (files.every((f) => /\.(md|txt)$/i.test(f)) || !SENSITIVE.test(changed)) &&
   typeof lines === 'number' && lines <= 60 && files.length <= 5 && !files.some((f) => RISKY.test(f)) &&
   checks.every((c) => c.ok) && checks.some((c) => c.name !== 'lint');
 
@@ -147,6 +156,8 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   if (!result.files.length) {
     // pusty branch zadania też trzeba sprzątnąć
     next.merge = '';
+    // samo sprawdzenie projektu też czegoś uczy, a nie ma czego scalać
+    next.memory = learned(next, job.learned).memory;
     if (!job.boss) return next;
     return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text: report(job.author, job.said || t('Finished without changing any files.', 'Koniec pracy bez zmian w plikach.', 'Terminó sin cambiar ningún archivo.')), left: job.left, report: true }] };
   }
@@ -169,11 +180,14 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   const reviewer = project.config.agents.find((a) => isRole(a.role, 'reviewer') && a.name !== job.author);
   if (!reviewer) return marks ? passed(noted, job, marks, now) : unverified(next, job, now,
     result.note || t('No checks or reviewer.', 'Brak sprawdzeń i recenzenta.', 'Sin comprobaciones ni revisor.'));
-  const list = result.files.map((f) => `- ${f}`).join('\n');
+  const list = result.files.map((f, i) => {
+    const count = result.counts?.[i];
+    return `- ${f}${count ? ` (+${count[0]} −${count[1]})` : ''}`;
+  }).join('\n');
   const unsent = (project.commits ?? []).map((c) => `- ${c.text}`).join('\n');
   const text = t(
-    `Review a change in the project. Do not fix anything.\n\nThe task was:\n${job.task}\n\nChanged files (git diff shows the details if this is a repository):\n${list}\n\nJudge whether the change does what was asked, whether it has bugs or security holes, and whether it holds unneeded, duplicated or overcomplicated code. Report FIX only for what breaks behavior or security or clearly does not do what was asked; style, preferences and small improvements go after OK in a short list of notes. Do not report what you cannot check in the files (for example which version of a package exists online). After its checks the app itself raises packages to their newest versions, so a version newer than the one in the task is not an error: do not report it and do not ask to lower it. If there is nothing, start your answer with the word OK. Otherwise start with the word FIX and list the remarks with file and line. When it is OK, put in the block {"commit": "..."}: one line of at most 72 characters that sums up everything not yet committed, not just this task. Descriptions so far:\n${unsent}`,
-    `Przejrzyj zmianę w projekcie. Niczego nie poprawiaj.\n\nZadanie było takie:\n${job.task}\n\nZmienione pliki (szczegóły pokaże git diff, jeśli to repozytorium):\n${list}\n\nOceń, czy zmiana robi to, o co proszono, czy ma błędy lub dziury w bezpieczeństwie i czy nie ma w niej zbędnego, powielonego albo przekombinowanego kodu. POPRAW zgłaszaj tylko za to, co psuje działanie lub bezpieczeństwo albo wyraźnie nie robi tego, o co proszono; styl, upodobania i drobne ulepszenia dopisz po OK jako krótką listę uwag. Nie zgłaszaj tego, czego nie da się sprawdzić w plikach (np. jaka wersja pakietu istnieje w sieci). Po sprawdzeniach program sam podnosi paczki do najnowszych wersji, więc wersja nowsza niż w zadaniu nie jest błędem: nie zgłaszaj jej i nie każ jej obniżać. Gdy nic, zacznij odpowiedź słowem OK. Inaczej zacznij słowem POPRAW i wypisz uwagi z plikiem i linią. Gdy jest OK, dodaj w bloku {"commit": "..."}: jedną linię do 72 znaków, która streszcza wszystko, co nie jest jeszcze w commicie, nie tylko to zadanie. Dotychczasowe opisy:\n${unsent}`, `Revisa un cambio en el proyecto. No corrijas nada.\n\nLa tarea era:\n${job.task}\n\nArchivos cambiados (git diff muestra los detalles si es un repositorio):\n${list}\n\nValora si el cambio hace lo que se pidió, si tiene errores o agujeros de seguridad y si contiene código innecesario, duplicado o demasiado complicado. Marca FIX solo para lo que rompe el comportamiento o la seguridad o claramente no hace lo pedido; el estilo, las preferencias y las mejoras pequeñas van después de OK en una lista corta de notas. No informes de lo que no puedas comprobar en los archivos (por ejemplo, qué versión de un paquete existe en internet). Tras las comprobaciones, la propia app sube los paquetes a sus versiones más nuevas, así que una versión más nueva que la de la tarea no es un error: no la señales ni pidas bajarla. Si no hay nada, empieza la respuesta con la palabra OK. Si no, empieza con la palabra FIX y enumera las observaciones con archivo y línea. Cuando esté OK, pon en el bloque {"commit": "..."}: una línea de 72 caracteres como máximo que resuma todo lo que aún no tiene commit, no solo esta tarea. Descripciones hasta ahora:\n${unsent}`,
+    `Review a change in the project. Do not fix anything.\n\nThe task was:\n${job.task}\n\nChanged files (added and removed lines in brackets):\n${list}\n\nFirst read every added and removed line of code: git diff HEAD shows them. Read whole any file it does not show (new, already committed or outside a repository). Do not read binary, generated and lock files line by line; check their source and the result. If you could not read a change, report it as skip with the file name.\n\nJudge whether the change does what was asked, whether it has bugs or security holes, and whether it holds unneeded, duplicated or overcomplicated code. Report FIX only for what breaks behavior or security or clearly does not do what was asked; style, preferences and small improvements go after OK in a short list of notes. Do not report what you cannot check in the files (for example which version of a package exists online). After its checks the app itself raises packages to their newest versions, so a version newer than the one in the task is not an error: do not report it and do not ask to lower it. If there is nothing, start your answer with the word OK. Otherwise start with the word FIX and list the remarks with file and line. When it is OK, put in the block {"commit": "..."}: one line of at most 72 characters that sums up everything not yet committed, not just this task. Descriptions so far:\n${unsent}`,
+    `Przejrzyj zmianę w projekcie. Niczego nie poprawiaj.\n\nZadanie było takie:\n${job.task}\n\nZmienione pliki (w nawiasie dodane i usunięte linijki):\n${list}\n\nNajpierw przeczytaj każdą dodaną i usuniętą linijkę kodu: pokaże je git diff HEAD. Plik, którego tam nie ma (nowy, już w commicie albo poza repozytorium), przeczytaj w całości. Plików binarnych, generowanych i lockfile nie czytaj linijka po linijce, tylko sprawdź ich źródło i wynik. Zmianę, której nie udało się przeczytać, zgłoś jako skip z nazwą pliku.\n\nOceń, czy zmiana robi to, o co proszono, czy ma błędy lub dziury w bezpieczeństwie i czy nie ma w niej zbędnego, powielonego albo przekombinowanego kodu. POPRAW zgłaszaj tylko za to, co psuje działanie lub bezpieczeństwo albo wyraźnie nie robi tego, o co proszono; styl, upodobania i drobne ulepszenia dopisz po OK jako krótką listę uwag. Nie zgłaszaj tego, czego nie da się sprawdzić w plikach (np. jaka wersja pakietu istnieje w sieci). Po sprawdzeniach program sam podnosi paczki do najnowszych wersji, więc wersja nowsza niż w zadaniu nie jest błędem: nie zgłaszaj jej i nie każ jej obniżać. Gdy nic, zacznij odpowiedź słowem OK. Inaczej zacznij słowem POPRAW i wypisz uwagi z plikiem i linią. Gdy jest OK, dodaj w bloku {"commit": "..."}: jedną linię do 72 znaków, która streszcza wszystko, co nie jest jeszcze w commicie, nie tylko to zadanie. Dotychczasowe opisy:\n${unsent}`, `Revisa un cambio en el proyecto. No corrijas nada.\n\nLa tarea era:\n${job.task}\n\nArchivos cambiados (líneas añadidas y eliminadas entre paréntesis):\n${list}\n\nPrimero lee cada línea de código añadida y eliminada: git diff HEAD las muestra. Lee entero el archivo que no aparezca ahí (nuevo, ya con commit o fuera de un repositorio). No leas línea a línea los archivos binarios, generados ni de bloqueo; comprueba su origen y el resultado. Si no pudiste leer un cambio, indícalo como skip con el nombre del archivo.\n\nValora si el cambio hace lo que se pidió, si tiene errores o agujeros de seguridad y si contiene código innecesario, duplicado o demasiado complicado. Marca FIX solo para lo que rompe el comportamiento o la seguridad o claramente no hace lo pedido; el estilo, las preferencias y las mejoras pequeñas van después de OK en una lista corta de notas. No informes de lo que no puedas comprobar en los archivos (por ejemplo, qué versión de un paquete existe en internet). Tras las comprobaciones, la propia app sube los paquetes a sus versiones más nuevas, así que una versión más nueva que la de la tarea no es un error: no la señales ni pidas bajarla. Si no hay nada, empieza la respuesta con la palabra OK. Si no, empieza con la palabra FIX y enumera las observaciones con archivo y línea. Cuando esté OK, pon en el bloque {"commit": "..."}: una línea de 72 caracteres como máximo que resuma todo lo que aún no tiene commit, no solo esta tarea. Descripciones hasta ahora:\n${unsent}`,
   );
   const checks = result.checks.map(({ name, ok }) => ({ name, ok }));
   const order: Order = { from: 'koordo', to: reviewer.name, text, left: job.left, job: { ...job, marks: marks || (result.note ? t('checks not run', 'sprawdzenia nieuruchomione', 'comprobaciones no ejecutadas') : ''), checks, review: true } };
@@ -185,12 +199,12 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   return { ...noted, queue: [...noted.queue, sized({ ...order, job: { ...order.job!, light: light || chosen, autoLight } }, light)] };
 }
 
-/** Lekka recenzja to ten sam recenzent na niskim wysiłku (useWork.ts), który czyta tylko różnicę. */
+/** Lekka recenzja to ten sam recenzent na niskim wysiłku (useWork.ts), który czyta tylko różnicę; pełna obejmuje też kod, który z niej korzysta. */
 const sized = (base: Order, light: boolean): Order => {
   const order = { ...base, text: base.text + instructions(light) };
   return light
     ? { ...order, text: `${order.text}\n\n${t('Quick check: read only the diff of the changed files, do not explore the rest of the project and do not open the browser.', 'Lekka recenzja: przeczytaj tylko różnicę w zmienionych plikach, nie przeglądaj reszty projektu i nie otwieraj przeglądarki.', 'Revisión rápida: lee solo el diff de los archivos cambiados, no explores el resto del proyecto ni abras el navegador.')}` }
-    : order;
+    : { ...order, text: `${order.text}\n\n${t('Full review: also check the places in the project that use the changed code.', 'Pełna recenzja: sprawdź też miejsca w projekcie, które korzystają ze zmienionego kodu.', 'Revisión completa: comprueba también los lugares del proyecto que usan el código cambiado.')}` };
 };
 
 /** Twój wybór na karcie recenzji. */

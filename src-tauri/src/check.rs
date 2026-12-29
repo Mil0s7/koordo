@@ -24,6 +24,10 @@ pub struct Report {
     note: Option<String>,
     /// ile wierszy zmieniono; brak, gdy nie da się policzyć
     lines: Option<usize>,
+    /// dodane i usunięte wiersze każdego z `files`
+    counts: Vec<Option<(usize, usize)>>,
+    /// treść zmienionych wierszy, gdy zmiana jest mała; z niej okno poznaje, czy zmiana jest ryzykowna
+    changed: Option<String>,
 }
 
 impl Report {
@@ -130,17 +134,53 @@ fn changed(root: &Path, dir: &Path, since: SystemTime, found: &mut Vec<String>) 
     }
 }
 
-/// Ile wierszy dodano i usunięto w `files`. Plik, którego git nie pokazuje jako zmieniony (nowy, już w commicie albo bez repozytorium), liczy się w całości.
+/// Ile wierszy dodano i usunięto w każdym z `files` oraz treść tych wierszy. Plik, którego git nie pokazuje jako zmieniony (nowy, już w commicie albo bez repozytorium), liczy się w całości.
+/// Treści nie ma, gdy choć jednego pliku nie da się przeczytać albo zmiana jest duża: taka i tak dostaje pełną recenzję.
 /// ponytail: wcześniejsze niezacommitowane zmiany w tych samych plikach też się liczą, więc wynik bywa za duży, nigdy za mały
-fn size(folder: &Path, files: &[String]) -> Option<usize> {
-    let diff = crate::update::git(folder, &["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-renames", "--relative", "--numstat", "-z", "HEAD"]).unwrap_or_default();
-    let known: std::collections::HashMap<&str, Option<usize>> = diff.split('\0').filter_map(|row| {
+fn changes(folder: &Path, files: &[String]) -> (Vec<Option<(usize, usize)>>, Option<String>) {
+    const LIMIT: usize = 64 * 1024;
+    let diff = |args: &[&str]| crate::update::git(folder, &[&["--literal-pathspecs", "-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--relative"], args].concat());
+    let numbers = diff(&["--numstat", "-z", "HEAD"]).unwrap_or_default();
+    let known: std::collections::HashMap<&str, Option<(usize, usize)>> = numbers.split('\0').filter_map(|row| {
         let mut parts = row.trim_start().splitn(3, '\t');
         let (added, removed, path) = (parts.next()?, parts.next()?, parts.next()?);
         // pliki binarne mają tu „-”
-        Some((path, added.parse::<usize>().ok().zip(removed.parse::<usize>().ok()).map(|(a, b)| a + b)))
+        Some((path, added.parse().ok().zip(removed.parse().ok())))
     }).collect();
-    files.iter().map(|file| known.get(file.as_str()).copied().unwrap_or_else(|| std::fs::read_to_string(folder.join(file)).ok().map(|text| text.lines().count()))).sum()
+    let (mut tracked, mut text) = (vec!["-U0", "HEAD", "--"], String::new());
+    let counts: Vec<_> = files.iter().map(|file| match known.get(file.as_str()) {
+        Some(count) => {
+            tracked.push(file);
+            *count
+        }
+        None => std::fs::read_to_string(folder.join(file)).ok().map(|whole| {
+            if text.len() <= LIMIT {
+                text += &whole;
+                text.push('\n');
+            }
+            (whole.lines().count(), 0)
+        }),
+    }).collect();
+    if counts.contains(&None) || text.len() > LIMIT {
+        return (counts, None);
+    }
+    if tracked.len() > 3 {
+        let Ok(patch) = diff(&tracked) else { return (counts, None) };
+        // nagłówek pliku kończy się na pierwszym `@@`
+        let mut inside = false;
+        for line in patch.lines() {
+            if line.starts_with("diff --git ") {
+                inside = false;
+            } else if line.starts_with("@@") {
+                inside = true;
+            } else if let Some(changed) = line.strip_prefix(['+', '-']).filter(|_| inside) {
+                text += changed;
+                text.push('\n');
+            }
+        }
+    }
+    let text = (text.len() <= LIMIT).then_some(text);
+    (counts, text)
 }
 
 /// Paczki pobrane już przez `npx`; blokada trwa przez całe pobieranie.
@@ -534,8 +574,9 @@ pub fn verify(folder: &Path, since: SystemTime, before: Option<serde_json::Value
     // usunięcie też jest zmianą, choć żaden plik nie ma po nim nowej daty
     files.extend(crate::remove::since(folder, since));
     // przed instalacją i buildem, żeby nie doliczyć tego, co zmienią same
-    let lines = size(folder, &files);
-    let mut report = Report { files, checks: Vec::new(), note: None, lines };
+    let (counts, text) = changes(folder, &files);
+    let lines = counts.iter().map(|count| count.map(|(added, removed)| added + removed)).sum();
+    let mut report = Report { files, checks: Vec::new(), note: None, lines, counts, changed: text };
     // agent mógł nic nie zmienić, bo `package.json` był już dobry, a brakowało samej instalacji
     let behind = stale(folder);
     if report.files.is_empty() {
@@ -731,7 +772,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| crate::update::git(&dir, args).unwrap();
         let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-        let size = |names: &[&str]| size(&dir, &names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        let read = |names: &[&str]| changes(&dir, &names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        let size = |names: &[&str]| read(names).0.iter().map(|c| c.map(|(a, b)| a + b)).sum::<Option<usize>>();
         write("ó.txt", "1\n2\n3\n");
         assert_eq!(size(&["ó.txt"]), Some(3), "bez repozytorium cały plik");
         git(&["init", "-q"]);
@@ -743,6 +785,10 @@ mod tests {
         write("nowy.txt", "a\nb\n");
         assert_eq!(size(&["ó.txt", "nowy.txt"]), Some(4));
         assert_eq!(size(&["ó.txt", "brak.txt (usunięty)"]), None);
+        assert_eq!(read(&["ó.txt", "nowy.txt"]), (vec![Some((1, 1)), Some((2, 0))], Some("a\nb\n\n2\nx\n".into())), "tylko zmienione wiersze");
+        assert_eq!(read(&["ó.txt", "brak.txt (usunięty)"]).1, None);
+        write("nowy.txt", &"a".repeat(70_000));
+        assert_eq!(read(&["nowy.txt"]), (vec![Some((1, 0))], None), "za duże na ocenę treści");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -769,6 +815,8 @@ mod tests {
     /// Paczki są lokalne, więc test nie potrzebuje sieci.
     #[test]
     fn installs_packages_the_agent_changed_before_checking() {
+        // w programie robi to `main`
+        crate::install::real_node();
         let dir = std::env::temp_dir().join(format!("koordo-stale-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for v in ["1", "2"] {

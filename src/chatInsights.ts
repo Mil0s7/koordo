@@ -1,9 +1,15 @@
-﻿import type { AgentEvent, Tool } from './state/types.ts';
+﻿import type { AgentEvent, Tokens, Tool } from './state/types.ts';
 
 export const services = ['general', 'cloud', 'vercel', 'netlify', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'oauth'] as const;
 type Service = typeof services[number];
 export type Feedback = 'feedback_steps' | 'feedback_card' | 'feedback_confusing' | 'feedback_missing' | 'feedback_slow';
-export type Insight = {
+/** How the task was started. */
+export type Setup = { model: string | null; effort: string | null; mode: 'solo' | 'team' | null; resumed: boolean | null };
+type Measured = Setup & {
+  start_ms: number | null;
+  tokens_input: number | null; tokens_read: number | null; tokens_write: number | null; tokens_output: number | null;
+};
+export type Insight = Measured & {
   service: Service; agent: Tool | null; signals: string[]; steps: number;
   card: boolean | null; first_ms: number | null; duration_ms: number;
 };
@@ -13,7 +19,25 @@ function serviceOf(text: string): Service {
   return match === 'cloudflare' ? 'cloud' : match === 'google cloud' ? 'gcloud' : (match as Service) ?? 'general';
 }
 
+const unknown: Setup = { model: null, effort: null, mode: null, resumed: null };
+
+/** Names of local models can be file paths, so they never leave the computer. */
+export function setupOf(tool: Tool, model: string, effort: string, solo: boolean, resumed: boolean): Setup {
+  const name = model.trim();
+  return {
+    model: tool === 'ollama' || tool === 'llamacpp' ? 'local' : !name ? null : /^[\w.:@-]+(\/[\w.:@-]+){0,3}$/.test(name) && name.length <= 80 ? name : 'other',
+    effort: /^[a-z]{1,12}$/.test(effort) ? effort : null,
+    mode: solo ? 'solo' : 'team', resumed,
+  };
+}
+
+const measured = (setup: Setup, started?: number, tokens?: Tokens): Measured => ({
+  ...setup, start_ms: started ?? null,
+  tokens_input: tokens?.input ?? null, tokens_read: tokens?.read ?? null, tokens_write: tokens?.write ?? null, tokens_output: tokens?.output ?? null,
+});
+
 type Run = {
+  setup: Setup; started?: number; tokens?: Tokens;
   folder: string; agent: Tool; service: Service; start: number; first?: number;
   signals: Set<string>; cards: Set<string>; steps: number; answered: boolean; activity: boolean;
 };
@@ -39,7 +63,7 @@ export function cardMounted(folder: string, kind: string) {
   };
 }
 
-export function startChat(id: number, folder: string, agent: Tool, request: string, now = Date.now()) {
+export function startChat(id: number, folder: string, agent: Tool, request: string, now = Date.now(), setup = unknown) {
   if (!send) return;
   const text = request.toLowerCase().trim().replace(/\s+/g, ' ');
   const signals = new Set<string>();
@@ -55,7 +79,7 @@ export function startChat(id: number, folder: string, agent: Tool, request: stri
   let service = serviceOf(text);
   if (service === 'general' && last && (signals.has('next_step') || signals.has('negative'))) service = last.service;
   previous.set(folder, { hash, at: now, service });
-  runs.set(id, { folder, agent, service, start: now, signals, cards: new Set(mounted.get(folder)), steps: 0, answered: false, activity: false });
+  runs.set(id, { setup, folder, agent, service, start: now, signals, cards: new Set(mounted.get(folder)), steps: 0, answered: false, activity: false });
 }
 
 const elapsed = (ms: number) => Math.min(86400000, Math.max(0, ms));
@@ -65,6 +89,8 @@ export function observeEvent(event: AgentEvent | { kind: 'interrupted'; run: num
   if (!run || !send) return;
   const duration = elapsed(now - run.start);
   const { signals } = run;
+  if (event.kind === 'session') run.started ??= duration;
+  if (event.kind === 'usage') run.tokens = event.data;
   if (event.kind === 'activity' || event.kind === 'live' || event.kind === 'text') run.first ??= duration;
   if (event.kind === 'activity') {
     run.activity = true;
@@ -91,9 +117,9 @@ export function observeEvent(event: AgentEvent | { kind: 'interrupted'; run: num
   const card = run.service === 'general' ? null : run.cards.has(run.service);
   if (card === false && (signals.has('manual_steps') || signals.has('commands'))) signals.add('no_card');
   send({ service: run.service, agent: run.agent, signals: [...signals], steps: run.steps,
-    card, first_ms: run.first ?? null, duration_ms: duration });
+    card, first_ms: run.first ?? null, duration_ms: duration, ...measured(run.setup, run.started, run.tokens) });
 }
 
 export function feedback(service: Service, signal: Feedback) {
-  send?.({ service, agent: null, signals: [signal], steps: 0, card: null, first_ms: null, duration_ms: 0 });
+  send?.({ service, agent: null, signals: [signal], steps: 0, card: null, first_ms: null, duration_ms: 0, ...measured(unknown) });
 }

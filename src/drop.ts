@@ -7,6 +7,9 @@ import { web } from './web.ts';
  */
 export const hasFiles = (data: DataTransfer) => data.types.includes('Files') || (navigator.userAgent.includes('Linux') && data.types.includes('text/uri-list'));
 
+/** `current`: the drop landed on a question card, so the chat field must not take the paths too. `drop`: the card whose answer was focused last. */
+export const onCard: { current: boolean; drop?: (e: React.DragEvent) => void } = { current: false };
+
 /** A page never sees the paths of dropped files: Rust reads them (drop.rs) and answers with `path-dropped` (chat) or `folder-dropped`. */
 export function dropPaths(files: FileList, chat: boolean) {
   if (web) return;

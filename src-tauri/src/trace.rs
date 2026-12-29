@@ -9,13 +9,18 @@ use std::path::Path;
 pub fn write(folder: &Path, kind: &str, data: Value) {
     let dir = folder.join(".koordo");
     let mut metadata = json!({});
-    for key in ["run", "round", "mine", "report", "review", "blockLeftInText"] {
+    for key in ["run", "round", "mine", "report", "review", "resumed", "blockLeftInText"] {
         if data[key].is_boolean() || data[key].is_u64() {
             metadata[key] = data[key].clone();
         }
     }
-    if let Some(event) = data["event"]["kind"].as_str().filter(|s| matches!(*s, "session" | "text" | "activity" | "sub" | "error" | "done")) {
+    if let Some(event) = data["event"]["kind"].as_str().filter(|s| matches!(*s, "session" | "text" | "activity" | "sub" | "usage" | "error" | "done")) {
         metadata["event"] = json!(event);
+    }
+    if data["event"]["kind"] == "usage" {
+        for key in ["input", "read", "write", "output"] {
+            metadata["tokens"][key] = json!(data["event"]["data"][key].as_u64());
+        }
     }
     if let Some(checks) = data["report"]["checks"].as_array() {
         metadata["checks"] = json!(checks.iter().map(|c| c["ok"].as_bool()).collect::<Vec<_>>());
@@ -41,9 +46,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koordo-trace-{}", std::process::id()));
         write(&dir, "a", json!({ "x": 1 }));
         write(&dir, "b", json!({"run": 42, "prompt": "private", "event": {"data": "private"}, "report": {"output": "private"}}));
+        write(&dir, "c", json!({"event": {"kind": "usage", "data": {"input": 7, "other": "private"}}}));
         let text = std::fs::read_to_string(dir.join(".koordo/log.jsonl")).unwrap();
         let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(lines.iter().map(|l| l["type"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(lines.iter().map(|l| l["type"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(lines[2]["data"]["tokens"]["input"], 7);
         assert!(!text.contains("private"));
         assert_eq!(lines[1]["data"]["run"], 42);
         assert_eq!(std::fs::read_to_string(dir.join(".koordo/.gitignore")).unwrap(), "*\n");

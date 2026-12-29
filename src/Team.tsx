@@ -3,6 +3,7 @@ import { invoke } from './invoke.ts';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
+import { useLayer } from './layers.ts';
 import { Mark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import { TechPage, TechRows, techGroups, updateAllLabel, useTech } from './Tech.tsx';
@@ -85,10 +86,12 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
   const live = useRef({ project, accounts, change });
   live.current = { project, accounts, change };
 
-  // wyłącza je checkbox na karcie recenzji, a tu można włączyć z powrotem
-  const askItems = (role: string, { ask, config }: s.Project): Item[] =>
+  // recenzję wyłącza też checkbox na jej karcie, a tu można włączyć z powrotem
+  const modeItems = (role: string, { ask, fresh, config }: s.Project): Item[] =>
     s.isRole(role, 'reviewer')
       ? [{ label: t('Automatic review', 'Automatyczna recenzja', 'Revisión automática'), checked: !ask, keep: true, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, ask: !ask } })) }]
+      : s.isRole(role, 'programmer')
+      ? [{ label: t('New conversation for each task', 'Nowa rozmowa do każdego zlecenia', 'Conversación nueva para cada tarea'), checked: !!fresh, keep: true, onClick: () => void window.dispatchEvent(new CustomEvent('review-mode', { detail: { folder: config.folder, fresh: !fresh } })) }]
       : [];
 
   const agentMenu = (opened: s.Agent) => {
@@ -112,7 +115,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
       ...(!web && s.signedOut(agent.tool, account) ? [{ label: t('Sign in', 'Zaloguj się', 'Iniciar sesión'), onClick: () => void window.dispatchEvent(new CustomEvent('agent-login', { detail: agent.tool })) }] : []),
       // darmowe modele działają bez konta, więc OpenCode nigdy nie wygląda na wylogowane; zalogować się można zawsze
       ...(!web && agent.tool === 'opencode' && account?.loggedIn ? [{ label: t('Sign in (account or provider)', 'Zaloguj się (konto lub dostawca)', 'Iniciar sesión (cuenta o proveedor)'), onClick: () => void window.dispatchEvent(new CustomEvent('agent-login', { detail: agent.tool })) }] : []),
-      ...askItems(agent.role, project),
+      ...modeItems(agent.role, project),
       'sep',
       {
         label: t('Role', 'Rola', 'Rol'),
@@ -148,7 +151,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         label: t('Effort', 'Wysiłek', 'Esfuerzo'),
         children: stay(effortItems(accounts, agent, (effort) => set({ effort }))),
       },
-      ...(local(agent.tool) ? [{
+      ...(s.picksRunner(agent) ? [{
         label: t('Run with', 'Uruchamiaj przez', 'Ejecutar con'),
         children: stay((['opencode', 'qwen'] as const).map((tool) => ({
           label: s.TITLES[tool] + (accounts[tool]?.missing ? unavailable(tool, accounts[tool]) : ''),
@@ -168,7 +171,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
   };
 
   const roleMenu = (role: s.Role) => (): Item[] => [
-    ...askItems(role.name, live.current.project),
+    ...modeItems(role.name, live.current.project),
     { label: t('Add agent', 'Dodaj agenta', 'Añadir agente'), children: addAgentItems(config, accounts, change, role.name) },
     { label: t('Edit role and instructions', 'Edytuj rolę i instrukcję', 'Editar rol e instrucciones'), onClick: () => editRole({ original: role.name, ...role }) },
     {
@@ -197,6 +200,31 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
     </button>
   );
 
+  // przeciągany agent i miejsce, w które trafi po upuszczeniu
+  const [dragged, setDragged] = useState<string>();
+  const [spot, setSpot] = useState<{ role: string; at?: { name: string; after: boolean } }>();
+  const drop = (role: string, at?: s.Agent) => ({
+    onDragOver: (e: React.DragEvent) => {
+      const agent = config.agents.find((a) => a.name === dragged);
+      if (!agent) return;
+      e.stopPropagation();
+      if (role && agent.role !== role && !s.fits(role, agent.tool)) return setSpot(undefined);
+      e.preventDefault();
+      const box = e.currentTarget.getBoundingClientRect();
+      const next = { role, ...(at && { at: { name: at.name, after: e.clientY > box.top + box.height / 2 } }) };
+      if (JSON.stringify(next) !== JSON.stringify(spot)) setSpot(next);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!dragged) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (spot) change(s.moveAgent(config, dragged, spot.role, spot.at));
+      setDragged(undefined);
+      setSpot(undefined);
+    },
+  });
+  const roleClass = (role: string) => (dragged && spot?.role === role ? 'drop' : undefined);
+
   const member = (agent: s.Agent) => {
     const account = accounts[agent.tool];
     const chat = project.chats[agent.name];
@@ -214,7 +242,12 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
     return (
       <button
         key={agent.name}
-        className={project.selected === agent.name ? 'member active' : 'member'}
+        className={['member', project.selected === agent.name && 'active', dragged === agent.name && 'dragged', dragged !== agent.name && spot?.at?.name === agent.name && (spot.at.after ? 'drop-after' : 'drop-before')].filter(Boolean).join(' ')}
+        // z klawiatury to samo robi „Rola” w menu agenta
+        draggable={!web}
+        onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDragged(agent.name); }}
+        onDragEnd={() => { setDragged(undefined); setSpot(undefined); }}
+        {...drop(agent.role, agent)}
         // na telefonie nie ma prawego przycisku: drugie dotknięcie wybranego otwiera jego menu
         onClick={(e) => (web && project.selected === agent.name ? openMenu(e, agentMenu(agent)) : select(agent.name))}
         onContextMenu={(e) => openMenu(e, agentMenu(agent))}
@@ -244,7 +277,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
       {config.roles.map((role) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
-          <section key={role.name}>
+          <section key={role.name} className={roleClass(role.name)} {...drop(role.name)}>
             <h3 onContextMenu={(e) => e.preventDefault()}>
               {s.roleLabel(role.name)} — {members.length}
               {dots(s.roleLabel(role.name), roleMenu(role))}
@@ -254,7 +287,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         );
       })}
       {free.length > 0 && (
-        <section>
+        <section className={roleClass('')} {...drop('')}>
           <h3>{t('No role', 'Bez roli', 'Sin rol')} — {free.length}</h3>
           {free.map(member)}
         </section>
@@ -571,7 +604,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
       <h3>
         <span>
           {t('Technologies', 'Technologie', 'Tecnologías')}
-          {techs.outdated.length > 0 && <span className="count" title={t('Technologies with a newer version', 'Technologie z nowszą wersją', 'Tecnologías con una versión más nueva')}>{techs.outdated.length}</span>}
+          {techs.outdated.length > 0 && <span className="outdated" title={t('Technologies with a newer version', 'Technologie z nowszą wersją', 'Tecnologías con una versión más nueva')}>{techs.outdated.length}</span>}
         </span>
         {dots(t('Technologies', 'Technologie', 'Tecnologías'), () => [
           { label: updateAllLabel(techs.outdated.length), disabled: !techs.outdated.length || !!techs.updating, onClick: () => techs.update(techs.outdated) },
@@ -871,11 +904,12 @@ function mcpRow({ config, change }: McpProps, tile = false) {
 
 /** Krok po utworzeniu projektu: zaznaczasz usługi, a „Zacznij budować” otwiera ich karty w czacie. Wszystko można pominąć i podłączyć później w oknie MCP. */
 export function StartWindow({ project, change, close, openCard }: { openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void }) {
+  useLayer(close);
   const [picked, setPicked] = useState<Card[]>([]);
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
   return (
     <div className="overlay">
-      <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title} onKeyDown={(e) => e.key === 'Escape' && close()}>
+      <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title}>
         <div className="page">
           <header><span>{title}</span></header>
           <McpPage start picked={picked} openCard={(kind) => setPicked((all) => all.includes(kind) ? all.filter((k) => k !== kind) : [...all, kind])} config={project.config} change={change} project={project} />
@@ -909,6 +943,7 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
     setAt(roles.length);
   };
   const title = (r: RoleDraft) => (r.name.trim() ? s.roleLabel(r.name) : t('New role', 'Nowa rola', 'Nuevo rol'));
+  useLayer(close);
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     if (page !== 'role') return;
@@ -921,7 +956,7 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
   };
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={save} onKeyDown={(e) => e.key === 'Escape' && close()}>
+      <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={save}>
         <nav>
           <h3>{t('Roles', 'Role', 'Roles')}</h3>
           {roles.map((r, i) => (
@@ -938,7 +973,7 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
           </button>
           <button type="button" className={page === 'tech' ? 'on' : ''} onClick={() => setPage('tech')}>
             {t('Technologies', 'Technologie', 'Tecnologías')}
-            {tech.outdated.length > 0 && <span className="count">{tech.outdated.length}</span>}
+            {tech.outdated.length > 0 && <span className="outdated">{tech.outdated.length}</span>}
             {fold('tech')}
           </button>
           {!folded.tech && <Branch items={techGroups(tech.stack).map((g) => ({ id: g.id, name: g.category }))} open={() => setPage('tech')} />}

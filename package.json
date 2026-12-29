@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "frontend:map": "node docs/frontend-map.mjs",
+    "frontend:check": "node docs/preview/check.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "build:site": "tsc && vite build --mode site --base=/remote/ --outDir dist-site",
@@ -26,6 +27,8 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "axe-core": "^4.14.1",
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

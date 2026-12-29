@@ -121,6 +121,8 @@ const guardianMark = (config: Config, name: string) => {
   return guardian && guardian.name !== name ? [`!private=${guardian.tool}|${guardian.model}`] : [];
 };
 
+const titleField = () => t('what will change, up to 60 characters', 'co się zmieni, do 60 znaków', 'qué cambiará, hasta 60 caracteres');
+
 /** Co wpisać w pole zlecenia. */
 const taskField = () =>
   t('the goal, the files to change, what to leave alone and how to tell it is done; that person does not see this conversation', 'cel, pliki do zmiany, czego nie ruszać i po czym poznać, że gotowe; ta osoba nie widzi tej rozmowy', 'el objetivo, los archivos que cambiar, qué no tocar y cómo saber que está hecho; esa persona no ve esta conversación');
@@ -135,10 +137,10 @@ const taskShape = () =>
 
 /** Pole zlecenia w bloku; nazwy kluczy są częścią protokołu i nie zależą od języka. */
 const orderBlock = (to: string) =>
-  `\`\`\`koordo\n{"zlec":{"komu":"${to}","zadanie":"${taskField()}"}}\n\`\`\``;
+  `\`\`\`koordo\n{"zlec":{"komu":"${to}","tytul":"${titleField()}","zadanie":"${taskField()}"}}\n\`\`\``;
 
 const manyBlock = (names: string[]) =>
-  `\`\`\`koordo\n{"zlec":[${names.slice(0, 2).map((name) => `{"komu":"${name}","zadanie":"${taskField()}"}`).join(',')}]}\n\`\`\``;
+  `\`\`\`koordo\n{"zlec":[${names.slice(0, 2).map((name) => `{"komu":"${name}","tytul":"${titleField()}","zadanie":"${taskField()}"}`).join(',')}]}\n\`\`\``;
 const coders = (config: Config, lead: string) => config.agents.filter((a) => a.name !== lead && isRole(a.role, 'programmer')).map((a) => a.name);
 
 const together = () =>

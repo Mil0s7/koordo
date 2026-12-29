@@ -1,18 +1,19 @@
 import { t } from '../i18n.ts';
 import { readProgress } from '../reviewReport.ts';
+import { cleanFacts, learned } from '../memory.ts';
 import { LOST_SESSION } from './accounts.ts';
 import { folderKey } from './folders.ts';
 import { agentColor, mentionedFolders, say } from './posts.ts';
 import { resumeOrder } from './projects.ts';
 import { leads } from './prompts.ts';
 import { reviewed, settle } from './review.ts';
-import { findAgent, isRole } from './team.ts';
-import { type AgentEvent, type Chat, type Commit, type Config, type Kind, type Note, type Project, RED, type State, type Subagent, YELLOW } from './types.ts';
+import { findAgent, guardianOf, isRole } from './team.ts';
+import { type AgentEvent, type Chat, type Commit, type Config, type Job, type Kind, type Note, type Project, RED, type State, type Subagent, YELLOW } from './types.ts';
 
 // blok dla programu, o który prosi instrukcja w engine.rs
 // Małe modele (Ollama) piszą „json” zamiast „koordo” i wrzucają kilka obiektów do jednego bloku
 const BLOCK = /```(koordo|json)[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
-const KEYS = ['zlec', 'pomysly', 'zadania', 'decyzje', 'commit', 'uruchom', 'usun'];
+const KEYS = ['zlec', 'pomysly', 'zadania', 'decyzje', 'commit', 'uruchom', 'usun', 'wiedza', 'wynik'];
 
 /** Obiekty z bloku. Zwykły „json” liczy się tylko wtedy, gdy ma same klucze protokołu; inaczej to treść odpowiedzi. */
 function blockData(fence: string, body: string): Record<string, any>[] {
@@ -37,10 +38,12 @@ export const reopened = (config: Config, text: string): Config => {
 };
 
 /** Wyjmuje z odpowiedzi to, co ma trafić na kanały. Niezrozumiały blok zostaje w tekście. */
-export function sortOut(text: string, by: string, now: number): { text: string; notes: Note[]; orders: { to: string; text: string }[]; commit?: string; broken: boolean } {
+export function sortOut(text: string, by: string, now: number): { text: string; notes: Note[]; orders: { to: string; text: string; title?: string }[]; commit?: string; facts: string[]; result?: string; broken: boolean } {
   const notes: Note[] = [];
-  let orders: { to: string; text: string }[] = [];
+  let orders: { to: string; text: string; title?: string }[] = [];
   let commit: string | undefined;
+  const facts: string[] = [];
+  let result: string | undefined;
   let broken = false;
   const add = (kind: Kind, value: unknown, options?: unknown) => {
     if (typeof value !== 'string' || !value.trim()) return;
@@ -54,7 +57,9 @@ export function sortOut(text: string, by: string, now: number): { text: string; 
         for (const task of data.zadania ?? []) add('task', task);
         for (const d of data.decyzje ?? []) add('decision', d?.pytanie, d?.opcje);
         if (typeof data.commit === 'string') commit = data.commit.replace(/\s+/g, ' ').trim().slice(0, 100) || commit;
-        const wanted = [data.zlec ?? []].flat().flatMap(({ komu, zadanie }) => (typeof komu === 'string' && typeof zadanie === 'string' && zadanie.trim() ? [{ to: komu, text: zadanie.trim() }] : []));
+        facts.push(...cleanFacts(data.wiedza));
+        if (typeof data.wynik === 'string') result = data.wynik.replace(/\s+/g, ' ').trim().slice(0, 240) || result;
+        const wanted = [data.zlec ?? []].flat().flatMap(({ komu, zadanie, tytul }) => (typeof komu === 'string' && typeof zadanie === 'string' && zadanie.trim() ? [{ to: komu, text: zadanie.trim(), ...(typeof tytul === 'string' && tytul.trim() && { title: tytul.replace(/\s+/g, ' ').trim().slice(0, 100) }) }] : []));
         if (wanted.length) orders = wanted;
       }
       return '';
@@ -63,7 +68,7 @@ export function sortOut(text: string, by: string, now: number): { text: string; 
       return block;
     }
   });
-  return { text: rest.trim(), notes, orders, commit, broken };
+  return { text: rest.trim(), notes, orders, commit, facts, result, broken };
 }
 
 /** Kolejny opis tego samego zadania (poprawka albo recenzent, który czytał różnicę) zastępuje poprzedni. */
@@ -81,6 +86,9 @@ export function commitMessage(commits: Commit[] | undefined, files: string[]): s
   return names.length ? `Update ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}` : '';
 }
 
+/** Pytanie w treści wiadomości; czat pokazuje je jako kartę i wycina ten wiersz. */
+export const askedLine = (n: Note) => `❓ ${n.text}${n.options?.length ? ` (${n.options.join(' / ')})` : ''}`;
+
 function reply(project: Project, name: string, raw: string, now: number): Project {
   const { text, notes } = sortOut(raw, name, now);
   const fresh = notes.filter((n) => !project.notes.some((old) => old.kind === n.kind && old.text === n.text));
@@ -89,7 +97,7 @@ function reply(project: Project, name: string, raw: string, now: number): Projec
     .flatMap(([kind, channel]) => (count(kind) ? [`${channel}: ${count(kind)}`] : []))
     .join(' · ');
   // decyzja zostaje też w rozmowie, żeby można było odpowiedzieć od razu; #decyzje to historia budowy
-  const asked = fresh.filter((n) => n.kind === 'decision').map((n) => `❓ ${n.text}${n.options?.length ? ` (${n.options.join(' / ')})` : ''}`);
+  const asked = fresh.filter((n) => n.kind === 'decision').map(askedLine);
   const said = say(project, name, agentColor(project.config, name), [text, ...asked].filter(Boolean).join('\n\n'), now);
   if (!fresh.length) return said;
   const ids = fresh.filter((n) => n.kind === 'decision').map((n) => n.id);
@@ -147,12 +155,19 @@ export function unfoldAside(project: Project, name: string, now: number): Projec
   return { ...said, posts, chats: { ...said.chats, [name]: { ...chat, steps: [] } } };
 }
 
+/** Zużycie całej pracy trafia do jej ostatniej odpowiedzi. */
+function withTokens(project: Project, name: string): Project {
+  const { tokens, started } = project.chats[name];
+  const mine = project.posts.filter((x) => x.author === name && (x.created ?? 0) >= started).at(-1);
+  return tokens && mine ? { ...project, posts: project.posts.map((x) => (x === mine ? { ...x, tokens } : x)) } : project;
+}
+
 /** Zdarzenie z działającego agenta. Nieznany numer (zatrzymany, usunięty) jest ignorowany. */
 export function applyEvent(state: State, event: AgentEvent, now: number): State {
   const projects = state.projects.map((before) => {
     const name = Object.keys(before.chats).find((key) => before.chats[key].run === event.run);
     if (name === undefined) return before;
-    const project = event.kind === 'activity' ? foldAside(before, name) : event.kind === 'done' || event.kind === 'error' ? unfoldAside(before, name, now) : before;
+    const project = event.kind === 'activity' ? foldAside(before, name) : event.kind === 'done' ? withTokens(unfoldAside(before, name, now), name) : event.kind === 'error' ? unfoldAside(before, name, now) : before;
     const chat = project.chats[name];
     const update = (change: Partial<Chat>) => ({ ...project, chats: { ...project.chats, [name]: {
       ...chat, ...change, lastProgressAt: event.kind === 'worktree' ? chat.lastProgressAt : now,
@@ -172,6 +187,8 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         return update({ steps: [...chat.steps, event.data], ...(chat.live !== undefined && { live: '' }) });
       case 'live':
         return update({ live: event.data });
+      case 'usage':
+        return update({ tokens: event.data });
       case 'sub':
         return update({ subagents: withSubagent(chat.subagents, event.data, now) });
       case 'note':
@@ -180,10 +197,16 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       case 'done': {
         // kto nie zdążył skończyć przed agentem, ten już nie pracuje
         const cut = (chat.subagents ?? []).map((x): Subagent => (x.state === 'working' ? { ...x, state: 'failed', ended: now } : x));
-        let next = keepSubagents(update({ run: undefined, steps: [], subagents: undefined, live: undefined, job: undefined, worktree: undefined, orderPost: undefined }), name, cut);
+        let next = keepSubagents(update({ run: undefined, steps: [], subagents: undefined, live: undefined, tokens: undefined, job: undefined, worktree: undefined, orderPost: undefined }), name, cut);
         const { job } = chat;
         const good = !chat.failed;
         const began = job?.since ?? chat.started;
+        // zapytał i czeka: bez sprawdzeń i raportu, bo koordynator zapytałby o to samo i zlecił pracę drugi raz
+        const asked = job && !job.review && good && chat.said !== undefined ? next.posts.filter((p) => p.author === name).at(-1)?.asked : undefined;
+        if (asked) {
+          const parked: Job = { ...job!, batch: undefined, since: began };
+          return settle({ ...next, notes: next.notes.map((n) => (asked.includes(n.id) ? { ...n, job: parked } : n)) });
+        }
         if (job?.batch && !job.review) {
           // zmiany liczymy od pierwszego z nich, także gdy skończył błędem i nie ma czego zgłaszać
           const pool = next.batch;
@@ -205,11 +228,16 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         {
         const progress = chat.job?.review ? readProgress(event.data, chat.job.findings) : undefined;
         const raw = progress?.text ?? event.data;
-        const job = progress && chat.job ? { ...chat.job, findings: progress.findings } : chat.job;
+        let job = progress && chat.job ? { ...chat.job, findings: progress.findings } : chat.job;
         if (progress && !raw) return update({ job });
-        const { text, orders, commit, broken } = sortOut(raw, name, now);
+        const { text, orders, commit, facts, result, broken } = sortOut(raw, name, now);
+        // recenzent tylko ocenia, a strażnik widzi prywatne dane: ich słowa nie trafiają do pamięci
+        const teaches = facts.length > 0 && !job?.review && guardianOf(project.config)?.name !== name;
+        if (teaches && job) job = { ...job, learned: [...(job.learned ?? []), ...facts] };
         if (progress && !text && commit) return { ...update({ job }), commits: [{ task: chat.job!.task, text: commit }] };
         let said = reply(update({ job, steps: [], said: text, lastCommentAt: text ? now : chat.lastCommentAt }), name, raw, now);
+        if (teaches && !job) said = learned(said, facts);
+        if (result && job?.note && !job.review) said = { ...said, notes: said.notes.map((n) => (n.id === job!.note ? { ...n, result } : n)) };
         // recenzent widzi całą niewysłaną różnicę, więc jego jedno zdanie zastępuje listę
         if (commit) said = chat.job?.review ? { ...said, commits: [{ task: chat.job.task, text: commit }] } : noteCommit(said, chat.job?.task ?? commit, commit);
         // zrobione kroki zostają przy odpowiedzi, którą poprzedziły
@@ -249,7 +277,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         );
         const handed = found.map((o) => {
           const shared = batch !== undefined && coding.includes(o);
-          return { from: name, to: o.target!.name, text: shared ? `${o.text}\n\n${others}` : o.text, left: chat.left! - 1, ...(chat.note && { note: chat.note }), ...(shared && { batch }) };
+          return { from: name, to: o.target!.name, text: shared ? `${o.text}\n\n${others}` : o.text, left: chat.left! - 1, ...(o.title && { title: o.title }), ...(chat.note && { note: chat.note }), ...(shared && { batch }) };
         });
         return {
           ...said,

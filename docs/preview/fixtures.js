@@ -1,11 +1,12 @@
 // The sandbox has no storage or backend. Reopening a scene resets every change.
 const store = new Map(Object.entries({
-  lang: 'pl', 'koordo.theme': scene.theme, 'koordo.reports': 'off', seenVersion: '0.1.0',
+  lang: scene.lang || 'pl', 'koordo.theme': scene.theme, 'koordo.reports': 'off', seenVersion: '0.1.0',
 }));
 Object.defineProperty(window, 'localStorage', { value: {
   getItem: key => store.get(key) ?? null,
-  setItem: (key, value) => store.set(key, String(value)),
-  removeItem: key => store.delete(key),
+  // like the real ones, these return nothing: React would run a returned value as a cleanup
+  setItem: (key, value) => { store.set(key, String(value)); },
+  removeItem: key => { store.delete(key); },
 }});
 Object.defineProperty(window, 'sessionStorage', { value: localStorage });
 const id = scene.id;
@@ -27,35 +28,43 @@ const notes = [
   ['task','Sprawdź widok portfolio na telefonie.'],
   ['decision','Jak otwieramy szczegóły projektu?', ['Panel boczny', 'Osobna strona']],
 ].map(([kind,text,options],i) => ({ id: String(i+1), kind, text, options, by: 'Maja' }));
-const post = (author,text,time,color) => ({ author, text, time, color });
-const posts = [
-  post('Ty','@Maja Zaplanuj widok portfolio dla naszej pracowni.','10:24','#fff'),
-  post('Maja','Proponuję **siatkę projektów** z dużymi zdjęciami. Nad nią damy filtry kategorii, a na telefonie przejdziemy do jednej kolumny.','10:25','#bc9aff'),
-  post('Ty','@Leon Dodaj filtry i pokaż liczbę projektów w każdej kategorii.','10:28','#fff'),
+// colour and logo come from the app, as in a real conversation
+const post = (author,text,time,color) => {
+  const { agentColor, ME, RED } = window.preview.s;
+  const tool = agents.find(a => a.name === author)?.tool;
+  return { author, text, time, color: color ?? (author === ME ? '#fff' : author === 'koordo' ? RED : agentColor(config, author)), ...(tool && { tool }) };
+};
+const posts = () => [
+  post('Ty','@Maja Zaplanuj widok portfolio dla naszej pracowni.','10:24'),
+  post('Maja','Proponuję **siatkę projektów** z dużymi zdjęciami. Nad nią damy filtry kategorii, a na telefonie przejdziemy do jednej kolumny.','10:25'),
+  post('Ty','@Leon Dodaj filtry i pokaż liczbę projektów w każdej kategorii.','10:28'),
 ];
-const success = post('Leon','Filtry są gotowe. Po wybraniu kategorii licznik i lista projektów aktualizują się razem.\n\nSprawdziłem również obsługę klawiaturą i widok mobilny.','10:30','#5bcdb6');
+const success = () => post('Leon','Filtry są gotowe. Po wybraniu kategorii licznik i lista projektów aktualizują się razem.\n\nSprawdziłem również obsługę klawiaturą i widok mobilny.','10:30');
 const work = { run: 42, started: Date.now()-12000, steps: ['Czytam Portfolio.tsx', 'Aktualizuję filtry', 'Sprawdzam układ mobilny'] };
 function sample(p) {
   if (scene.flow) return Object.assign(p, { posts:[], notes:[], selected:'Leon' });
-  Object.assign(p, { posts: [...posts], notes, selected: 'Leon' });
+  Object.assign(p, { posts: [...posts(), ...(state.posts || [])], notes: state.notes || notes, selected: 'Leon' });
   if (['ideas','build','decisions'].includes(id)) p.channel = id;
   if (id === 'busy' || id === 'queue' || state.busy) {
     p.chats.Leon = work;
     if (id === 'queue') {
       p.queue.push({ from:'Ty', to:'Leon', text:'Dodaj przycisk resetowania.', left:2 });
-      p.posts.push(post('Ty','@Leon Dodaj przycisk resetowania.','10:29','#fff'));
+      p.posts.push(post('Ty','@Leon Dodaj przycisk resetowania.','10:29'));
     }
   } else if (id === 'error') {
-    p.posts.push(post('koordo','Leon: Przerwano połączenie z agentem.','10:29','#da3e44'));
+    p.posts.push(post('koordo','Leon: Przerwano połączenie z agentem.','10:29'));
   } else {
-    p.posts.push(success);
+    p.posts.push(success());
   }
   if (id === 'review') p.asking = { from:'Leon', to:'Nina', text:'Sprawdź filtry', left:2,
     job:{ task:'Filtry', author:'Leon', left:2, round:1, marks:'✓ TypeScript  ✓ Testy', checks:['Testy'] } };
   return p;
 }
 window.preview = {
+  calls: [], // every command the app asked for
+  unanswered: [], // commands this file does not know; the check fails on them
   start(first, ui) {
+    this.ui = ui;
     if (first.length) sample(first[0]);
     ui.setState({ projects:first, current:0 });
     if (['workflow','mcp','start'].includes(id)) ui.setRole(id);
@@ -91,8 +100,10 @@ let connected = mailStep >= 1, sender = null, serial = 0;
 const social = { github:{ enabled:false, clientId:null }, google:{ enabled:false, clientId:null }, gitlab:{ enabled:false, clientId:null }, discord:{ enabled:false, clientId:null } };
 const callbacks = new Map(), events = new Map();
 const google = { node:true, installed:id !== 'gcloud', projects:['studio-demo','portfolio-demo'] };
+const soon = hours => new Date(Date.now()+hours*3600e3).toISOString();
 const account = { loggedIn:true, models:agents.map(a => ({ id:a.model, label:a.model, efforts:['medium'] })) };
 async function invoke(cmd, args = {}) {
+  window.preview.calls.push(cmd);
   const given = replies[cmd];
   if (given?.$wait) return new Promise(() => {});
   if (given?.$fail) throw given.$fail;
@@ -120,7 +131,18 @@ async function answer(cmd, args) {
     case 'pick_folder': return 'C:/Demo/Nowy';
     case 'default_roles': return roles;
     case 'account': return account;
-    case 'usage': return ['','','',''];
+    case 'agent_accounts': return args.tool === 'claude'
+      ? { max:3, logins:[{ slot:1, email:'studio@example.com', active:true }, { slot:2, email:null, active:false }] }
+      : { max:1, logins:[{ slot:1, email:null, active:true }] };
+    case 'usage': return [
+      JSON.stringify({ five_hour:{ utilization:42, resets_at:soon(2) }, seven_day:{ utilization:81, resets_at:soon(70) } }),
+      JSON.stringify({ payload:{ rate_limits:{ primary:{ window_minutes:300, used_percent:17, resets_at:Date.parse(soon(3))/1000 }, secondary:{ window_minutes:10080, used_percent:96, resets_at:Date.parse(soon(50))/1000 } } } }),
+      '', '',
+    ];
+    case 'spending': return { prices:true, rows:Array.from({ length:28 }, (_,i) => ({
+      hour:soon(-24*Math.floor(i/2)).slice(0,13), tool:i%2 ? 'codex' : 'claude', model:i%2 ? 'gpt-5' : 'sonnet',
+      input:40000+i*3000, output:9000+i*700, read:210000+i*9000, write:i%2 ? 0 : 12000, cost:(i*7%5+1)*(i%2 ? 0.11 : 0.23),
+    })) };
     case 'update_check': return { current:'0.1.0', news:[] };
     case 'plugin:app|version': return '0.1.0';
     case 'project_memory': return { ideas:null, progress:null, decisions:null, status:null, agents:null };
@@ -162,17 +184,46 @@ async function answer(cmd, args) {
       if (args.login) google.account = 'studio@example.com';
       return { ...google };
     case 'gcloud_select': google.project = args.project; return;
-    case 'mcp_servers': return google.project ? [{ name:'gcloud', target:'gcloud', cloud_project:google.project }] : [];
+    // these two come with Koordo, so a real project always has them
+    case 'mcp_servers': return [
+      { name:'context7', target:'https://mcp.context7.com/mcp', builtin:true },
+      { name:'browser', target:'npx -y @playwright/mcp@latest --isolated', builtin:true },
+      ...(google.project ? [{ name:'gcloud', target:'gcloud', cloud_project:google.project }] : []),
+    ];
     case 'commits': case 'server_status': case 'cli_versions': case 'project_skills':
     case 'missing_programs': case 'outdated_programs': case 'shared_folders':
     case 'cloud_env_names': case 'cloud_secret_names': case 'host_secret_names':
-    case 'project_updates': case 'project_stack': case 'opencode_providers': return [];
-    default: return cmd.endsWith('_status') ? { connected:false, prepared:false, loggedIn:false } : null;
+    case 'github_runs': case 'sentry_issues': case 'opencode_providers': return [];
+    case 'project_stack': return [
+      { category:'Framework', name:'React', version:'19.2.0', package:'react' },
+      { category:'Język', name:'TypeScript', version:'5.9.3', package:'typescript' },
+    ];
+    case 'project_updates': return [{ name:'React', latest:'19.3.1' }];
+    // the empty answers below are what the Rust side gives for a fresh project (docs/preview/check.mjs verifies the names)
+    case 'cloud_status': return { config:false, turnstile:false, loggedIn:false, email:null, authType:null, url:null, connect:null };
+    case 'netlify_status': return { loggedIn:false, account:null };
+    case 'railway_status': return { installed:true, loggedIn:false };
+    case 'sentry_status': return { loggedIn:false, project:null, error:null, readOnly:false, loginMethods:[] };
+    case 'roblox_status': return { supported:true, installed:false, ready:false, running:false, account:null };
+    case 'blender_status': return { installed:false, ready:false };
+    case 'oauth_login_start': return 'https://example.com/login';
+    case 'vercel_logged_in': case 'reports_ready': case 'netlify_auto': case 'cloud_fetching': return false;
+    case 'plugin:window|is_focused': return true;
+    case 'sentry_trace': return '';
+    case 'github': case 'gitlab': case 'vercel': case 'netlify': case 'railway': case 'sentry': case 'vercel_site': case 'vercel_refresh':
+    case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'lan_current': case 'remote_config': case 'magic_email': return null;
+    // nothing leaves the preview: these only confirm that the app asked
+    case 'set_theme': case 'card_close': case 'oauth_migrate': case 'save': case 'save_history': case 'trace': case 'open_url': case 'oauth_login_cancel':
+    case 'social_cancel': case 'supabase_login_cancel': case 'vercel_connect': case 'roblox_open': return null;
+    default:
+      window.preview.unanswered.push(cmd);
+      throw 'Podgląd nie zna polecenia ' + cmd;
   }
 }
 if (id === 'mobile') {
-  const shared = { current:0, projects:[sample({ config, channel:'general', chats:{}, queue:[] })] };
+  let shared;
   window.fetch = async (path,options) => {
+    shared ??= { current:0, projects:[sample({ config, channel:'general', chats:{}, queue:[] })] };
     const body = JSON.parse(options.body || '{}');
     const data = path === '/state' ? { state:shared, servers:[], accounts:{}, lang:'pl', user:'Studio' }
       : { value: body.cmd ? await invoke(body.cmd,body.args) : null };

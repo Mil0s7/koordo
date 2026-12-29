@@ -37,8 +37,8 @@ type Entry = {
   result: string; duration_ms: number; rendered: boolean | null;
 };
 type EventRow = Entry | (Insight & { id: string; version: string });
-type State = { chats: boolean; tester: boolean; enabled: boolean; pending: number; retry: boolean; last?: EventRow };
-const initial: State = { chats: false, tester: false, enabled: false, pending: 0, retry: false };
+type State = { tester: boolean; enabled: boolean; pending: number; retry: boolean; last?: EventRow };
+const initial: State = { tester: false, enabled: false, pending: 0, retry: false };
 let state = initial;
 const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
@@ -54,7 +54,8 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let queue: EventRow[] = [];
 let generation = 0;
 let version = '0.0.0';
-const key = () => 'koordo.diagnostics.' + owner;
+// One consent for integrations and chat statistics. Older keys covered less, so they do not count.
+const key = () => 'koordo.diagnostics.' + owner + '.chats2';
 const pending = new Map<EventRow, { message: string; until: number }>();
 
 function reset() {
@@ -90,28 +91,19 @@ export async function refreshTester() {
     if (!data) {
       reset();
       localStorage.removeItem(key());
-      localStorage.removeItem(key() + '.chats');
     } else if (!state.tester) {
-      update({ ...initial, tester: true, enabled: localStorage.getItem(key()) === '1' });
-      if (state.enabled && localStorage.getItem(key() + '.chats') === '1') enableChats(true);
+      update({ ...initial, tester: true });
+      if (localStorage.getItem(key()) === '1') enable(true);
     }
   } catch { /* Retry on the next tick. */ }
 }
 
 export function enable(enabled: boolean) {
   if (!state.tester) return;
-  if (!enabled) localStorage.removeItem(key() + '.chats');
   localStorage.setItem(key(), enabled ? '1' : '0');
   reset();
+  if (enabled) observeChats(insight => enqueue({ ...insight, id: crypto.randomUUID(), version }));
   update({ ...initial, tester: true, enabled });
-}
-
-export function enableChats(chats: boolean) {
-  if (!state.tester || !state.enabled || state.chats === chats) return;
-  localStorage.setItem(key() + '.chats', chats ? '1' : '0');
-  observeChats(chats ? insight => enqueue({ ...insight, id: crypto.randomUUID(), version }) : undefined);
-  if (!chats) queue = queue.filter(e => 'operation' in e);
-  update({ ...state, chats, pending: queue.length, last: undefined });
 }
 
 export type ReportRow = { version: string; service: string; signal: string; hits: number; runs: number };
@@ -121,6 +113,19 @@ export async function adminReport(): Promise<ReportRow[] | undefined> {
   const admin = await client.rpc('is_admin');
   if (account !== owner || !admin.data) return;
   const { data, error } = await client.rpc('chat_insights_report');
+  if (account !== owner || !state.tester) return;
+  if (error) throw error;
+  return data;
+}
+
+export type UsageRow = {
+  version: string; agent: string; runs: number; median_ms: number; p90_ms: number; start_ms: number | null;
+  measured: number; input: number | null; read: number | null; written: number | null; output: number | null; total: number | null; p90_total: number | null;
+};
+export async function usageReport(): Promise<UsageRow[] | undefined> {
+  const account = owner;
+  if (!client || !state.tester) return;
+  const { data, error } = await client.rpc('chat_usage_report');
   if (account !== owner || !state.tester) return;
   if (error) throw error;
   return data;
@@ -140,7 +145,6 @@ export async function flush() {
     if (data !== true) {
       reset();
       localStorage.removeItem(key());
-      localStorage.removeItem(key() + '.chats');
       return;
     }
     queue = queue.filter(e => !batch.includes(e));

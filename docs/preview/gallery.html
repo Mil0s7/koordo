@@ -33,7 +33,8 @@ iframe{position:absolute;top:50%;left:50%;border:0;transform-origin:center;backg
 </style>
 <header><strong>Koordo</strong><small>Podgląd interfejsu · dane demonstracyjne</small>
 <select id="pick" aria-label="Scena"></select>
-<select id="theme" aria-label="Motyw"><option value="dark">Ciemny</option><option value="plum">Śliwkowy</option><option value="light">Jasny</option></select>
+<select id="theme" aria-label="Motyw"><option value="plum">Śliwkowy</option><option value="dark">Ciemny</option><option value="gray">Szary</option><option value="light">Jasny</option></select>
+<select id="size" aria-label="Rozmiar okna"><option value="">Dopasowany rozmiar</option><option>900×500</option><option>1280×800</option><option>1920×1080</option></select>
 <button id="reset">↻ Od początku</button><button id="play">▶ Pokaz</button>
 <button id="full">Pełny ekran</button></header>
 <main><nav></nav><section id="preview">
@@ -111,8 +112,9 @@ for (const [name,items] of Object.entries(groups)) {
 function resize(){
   const {clientWidth:w,clientHeight:h} = $('#stage');
   const mobile = scenes[current][0] === 'mobile';
-  const width = mobile ? 390 : Math.max(1160,w);
-  const height = mobile ? Math.max(620,Math.min(h,844)) : Math.max(700,h*width/w);
+  const size = $('#size').value.split('×').map(Number);
+  const width = mobile ? 390 : size[1] ? size[0] : Math.max(1160,w);
+  const height = !mobile && size[1] ? size[1] : mobile ? Math.max(620,Math.min(h,844)) : Math.max(700,h*width/w);
   const el = $('iframe');
   el.width = width;
   el.height = height;
@@ -140,6 +142,7 @@ function go(index) {
 }
 $('#pick').onchange = e => go(Number(e.target.value));
 $('#theme').onchange = $('#reset').onclick = () => go(current);
+$('#size').onchange = resize;
 $('#prev').onclick = () => go(current-1);
 $('#next').onclick = () => go(current+1);
 $('#play').onclick = () => {

@@ -20,6 +20,36 @@ export const Attachment = ({ path }: { path: string }) =>
     </span>
   );
 
+/** Załączniki czekające na wysłanie: foldery i pliki, każdy z przyciskiem usuwania. */
+export function Attached({ paths, files, problem, removePath, removeFile }: { paths: string[]; files: string[]; problem: string; removePath: (path: string) => void; removeFile: (path: string) => void }) {
+  if (!paths.length && !files.length && !problem) return null;
+  const remove = (onClick: () => void) => (
+    <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove attachment', 'Usuń załącznik', 'Quitar adjunto')} onClick={onClick}>
+      ✕
+    </button>
+  );
+  return (
+    <div className="attached">
+      {paths.map((path) => (
+        <div key={path}>
+          <span className="file" title={path}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1z" /></svg>
+            <span>{path.split(/[\\/]/).filter(Boolean).pop() || path}</span>
+          </span>
+          {remove(() => removePath(path))}
+        </div>
+      ))}
+      {files.map((path) => (
+        <div key={path}>
+          <Attachment path={path} />
+          {remove(() => removeFile(path))}
+        </div>
+      ))}
+      {problem && <small>{problem}</small>}
+    </div>
+  );
+}
+
 /** Miniatura z pliku; kliknięcie pokazuje całość. */
 function Shot({ path }: { path: string }) {
   const [src, setSrc] = useState<string>();

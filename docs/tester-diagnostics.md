@@ -30,13 +30,14 @@ Serwer usuwa wpisy starsze niż 14 dni co godzinę.
 
 ## Analiza nowych zadań z czatu
 
-Po włączeniu diagnostyki integracji można osobno włączyć analizę czatu. Domyślnie
-jest wyłączona. Analiza obejmuje bezpośrednie zadania użytkownika uruchomione
-od chwili włączenia, także z kolejki. Nie wczytuje historii. Wyłączenie analizy
+Jeden przełącznik obejmuje diagnostykę integracji i statystyki czatu. Domyślnie
+jest wyłączony. Analiza obejmuje bezpośrednie zadania użytkownika uruchomione
+od chwili włączenia, także z kolejki. Nie wczytuje historii. Wyłączenie
 usuwa rozpoczęte pomiary i niewysłane wpisy czatu. Trwająca wysyłka może się zakończyć.
 
 Reguły działają lokalnie. Serwer otrzymuje wersję, identyfikator losowy zdarzenia,
-usługę, rodzaj agenta, czasy, liczbę numerowanych kroków, obecność pasującej karty
+usługę, rodzaj agenta, nazwę modelu, wysiłek, tryb solo lub zespół, informację o wznowieniu
+rozmowy, czasy (także do startu agenta), tokeny, liczbę numerowanych kroków, obecność pasującej karty
 i kategorie sygnałów. Dane są przypisane do konta. Teksty, skróty wiadomości, ścieżki
 i identyfikatory projektów pozostają na komputerze. Uwaga ręczna dotyczy wybranej
 usługi i kategorii. Jest liczona oddzielnie od uruchomień.
@@ -55,3 +56,17 @@ Zadanie może mieć kilka sygnałów. Raport nie ocenia estetyki ani skutecznoś
   co najmniej 30 s pracy bez zdarzenia aktywności. Nie dowodzi to zawieszenia.
 - `no_answer` oznacza brak końcowej odpowiedzi tekstowej. Sprawdź również
   `agent_error` i `interrupted`. Nieukończone zadania przepadają przy zamknięciu aplikacji.
+
+## Time and tokens
+
+`chat_usage_report()` groups the last 7 days by app version and agent. Admins see it in Settings → Account.
+It shows medians and the 90th percentile, so one very long task does not distort the result.
+
+- Tokens cover every model call in one task, without subagents. `input` never includes cached tokens.
+- Claude and Cursor report one turn. Codex reports the whole thread, so Koordo subtracts the state
+  from before the task. Antigravity and OpenCode are summed per step, Qwen per message.
+- `measured` counts tasks with token data. It is empty for older app versions, stopped tasks
+  and local servers that do not report usage.
+- `start_ms` is the time until the agent reports its session. OpenCode reports it with its first step.
+- Local models are sent as `local`. Names that look like file paths are sent as `other`.
+- One consent covers integrations and chat statistics. Older, narrower consent does not count.

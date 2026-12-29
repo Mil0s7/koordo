@@ -100,7 +100,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
         </button>;
       })}
       {!web && <button className="server add" title={t('Add project', 'Dodaj projekt', 'Añadir proyecto')} onClick={addProject}>
-        <span>+</span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
       </button>}
       {tipped && (
         <div className="tip" style={{ left: tip.x, top: tip.y }}>

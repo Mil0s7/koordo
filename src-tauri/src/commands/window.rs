@@ -122,7 +122,7 @@ pub(crate) fn set_theme(app: tauri::AppHandle, theme: String) {
     // te same kolory co --bar w styles.css
     #[cfg(windows)]
     paint_title_bar(&main, match theme.as_str() {
-        "light" => [0xeb, 0xed, 0xf1],
+        "light" => [0xe4, 0xe4, 0xe7],
         "plum" => [0x1a, 0x0e, 0x1e],
         "gray" => [0x2b, 0x2b, 0x2b],
         _ => [0x22, 0x23, 0x27],

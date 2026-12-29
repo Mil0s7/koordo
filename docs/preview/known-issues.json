@@ -1,0 +1,351 @@
+{
+  "account dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "account gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "account light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "account plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "add dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "add gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "add light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "add plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "agents dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "agents gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "agents light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "agents plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "alerts dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "alerts gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "alerts light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "alerts plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "appearance dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "appearance gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "appearance light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "appearance plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "build dark": {
+    "color-contrast": 2,
+    "label-content-name-mismatch": 2
+  },
+  "build gray": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "build light": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "build plum": {
+    "color-contrast": 2,
+    "label-content-name-mismatch": 2
+  },
+  "chat dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "chat gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "chat light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "chat plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "decisions dark": {
+    "color-contrast": 2,
+    "label-content-name-mismatch": 2
+  },
+  "decisions gray": {
+    "color-contrast": 4,
+    "label-content-name-mismatch": 2
+  },
+  "decisions light": {
+    "color-contrast": 7,
+    "label-content-name-mismatch": 2
+  },
+  "decisions plum": {
+    "color-contrast": 2,
+    "label-content-name-mismatch": 2
+  },
+  "draft dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "draft gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "draft light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "draft plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "empty dark": {
+    "color-contrast": 1
+  },
+  "empty gray": {
+    "color-contrast": 1
+  },
+  "empty light": {
+    "color-contrast": 1
+  },
+  "empty plum": {
+    "color-contrast": 1
+  },
+  "error dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "error gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "error light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "error plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "general dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 3
+  },
+  "general gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 3
+  },
+  "general light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 3
+  },
+  "general plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 3
+  },
+  "ideas dark": {
+    "color-contrast": 2,
+    "label-content-name-mismatch": 2
+  },
+  "ideas gray": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "ideas light": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "ideas plum": {
+    "color-contrast": 2,
+    "label-content-name-mismatch": 2
+  },
+  "mcp dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "mcp gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "mcp light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "mcp plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "mobile dark": {
+    "label-content-name-mismatch": 1
+  },
+  "mobile gray": {
+    "label-content-name-mismatch": 1
+  },
+  "mobile light": {
+    "color-contrast": 1,
+    "label-content-name-mismatch": 1
+  },
+  "mobile plum": {
+    "label-content-name-mismatch": 1
+  },
+  "phone dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "phone gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "phone light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "phone plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "queue dark": {
+    "color-contrast": 7,
+    "label-content-name-mismatch": 2
+  },
+  "queue gray": {
+    "color-contrast": 9,
+    "label-content-name-mismatch": 2
+  },
+  "queue light": {
+    "color-contrast": 12,
+    "label-content-name-mismatch": 2
+  },
+  "queue plum": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "review dark": {
+    "color-contrast": 7,
+    "label-content-name-mismatch": 2
+  },
+  "review gray": {
+    "color-contrast": 10,
+    "label-content-name-mismatch": 2
+  },
+  "review light": {
+    "color-contrast": 12,
+    "label-content-name-mismatch": 2
+  },
+  "review plum": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "spending dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2,
+    "target-size": 30
+  },
+  "spending gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2,
+    "target-size": 30
+  },
+  "spending light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2,
+    "target-size": 30
+  },
+  "spending plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2,
+    "target-size": 30
+  },
+  "start dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "start gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "start light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "start plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "updates dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "updates gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "updates light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "updates plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  },
+  "workflow dark": {
+    "color-contrast": 6,
+    "label-content-name-mismatch": 2
+  },
+  "workflow gray": {
+    "color-contrast": 8,
+    "label-content-name-mismatch": 2
+  },
+  "workflow light": {
+    "color-contrast": 11,
+    "label-content-name-mismatch": 2
+  },
+  "workflow plum": {
+    "color-contrast": 5,
+    "label-content-name-mismatch": 2
+  }
+}

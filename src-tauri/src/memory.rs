@@ -12,8 +12,8 @@ const FILES: [(&str, &str); 5] = [
     ("ideas", "IDEAS.md"),
     ("progress", "PROGRESS.md"),
     ("decisions", "DECISIONS.md"),
-    ("status", "STATUS.md"),
     ("agents", "AGENTS.md"),
+    ("knowledge", "KNOWLEDGE.md"),
 ];
 const LIMIT: usize = 1024 * 1024;
 static WRITER: Mutex<()> = Mutex::new(());
@@ -118,9 +118,12 @@ pub fn project_memory(folder: PathBuf, edit: Option<Edit>) -> Result<Snapshot, S
 
 /// Newly initialized private documents stay out of automatic commits and pushes.
 pub fn local_document(folder: &Path, path: &str) -> bool {
+    // STATUS.md is no longer used, but older versions left it in projects
     FILES
         .iter()
-        .any(|(_, name)| path.eq_ignore_ascii_case(name))
+        .map(|(_, name)| *name)
+        .chain(["STATUS.md"])
+        .any(|name| path.eq_ignore_ascii_case(name))
         && read(&folder.join(path))
             .ok()
             .flatten()
@@ -177,7 +180,9 @@ mod tests {
             assert!(sync(&dir, Some(edit)).is_err());
         }
         assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "mine");
-        fs::write(dir.join("STATUS.md"), vec![b'a'; LIMIT + 1]).unwrap();
+        fs::write(dir.join("STATUS.md"), "<!-- koordo:memory -->\n").unwrap();
+        assert!(local_document(&dir, "STATUS.md"));
+        fs::write(dir.join("PROGRESS.md"), vec![b'a'; LIMIT + 1]).unwrap();
         assert!(snapshot(&dir).is_err());
         fs::remove_dir_all(dir).unwrap();
     }

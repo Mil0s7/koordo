@@ -99,11 +99,12 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
   };
 
   /** Odpowiedź na pytanie idzie do tego, kto pytał; gdy go już nie ma, do wybranego. */
-  const answerIn = (project: s.Project, note: s.Note, text: string) => {
+  const answerIn = (project: s.Project, note: s.Note, text: string, files: string[] = []) => {
     const { folder } = project.config;
     if (web) return void act('answer', folder, note.id, text), true;
     const to = project.config.agents.some((a) => a.name === note.by) ? note.by : project.selected;
-    if (!sendTo(project, t(`Decision on “${note.text}”: ${text}`, `Decyzja w sprawie „${note.text}”: ${text}`, `Decisión sobre “${note.text}”: ${text}`), [], to)) return false;
+    const said = s.answerText(note, text);
+    if (!sendTo(project, t(`Decision on “${note.text}”: ${said}`, `Decyzja w sprawie „${note.text}”: ${said}`, `Decisión sobre “${note.text}”: ${said}`), files, to)) return false;
     update(folder, (p) => ({ ...p, channel: 'general', notes: p.notes.map((n) => (n.id === note.id ? { ...n, answer: text } : n)) }));
     return true;
   };

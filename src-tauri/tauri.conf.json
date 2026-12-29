@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Koordo", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 500, "theme": "Dark", "dragDropEnabled": false, "backgroundColor": "#1a1a1e" }
+      { "label": "main", "title": "Koordo", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 500, "theme": "Dark", "dragDropEnabled": false, "backgroundColor": "#120915" }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co",

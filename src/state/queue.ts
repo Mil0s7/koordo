@@ -11,7 +11,23 @@ export function teamJob(p: Project, agent: Agent, text: string, extra: Pick<Job,
   if (runMode(p, order)) return;
   if (order?.job) return order.job;
   if (!isRole(agent.role, 'programmer') || order?.report) return;
-  return { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note ?? extra.note, batch: order?.batch };
+  if (!order || order.mine) {
+    // odpowiedź na pytanie, także wpisana ręcznie, wznawia odłożone zadanie: recenzent widzi całe, a raport wraca do zlecającego
+    const asked = p.posts.filter((x) => x.author === agent.name).at(-1)?.asked;
+    const parked = p.notes.filter((n) => n.job && (asked?.includes(n.id) || text.includes(`“${n.text}”`) || text.includes(`„${n.text}”`))).at(-1)?.job;
+    if (parked) return { ...parked, author: agent.name, task: `${parked.task}\n\n${text}` };
+  }
+  return { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note ?? extra.note, batch: order?.batch, ...(order?.title && { title: order.title }) };
+}
+
+/**
+ * Rozmowa, którą agent ma kontynuować. Recenzent zawsze zaczyna od nowa, bez tłumaczeń autora. Programista z `fresh` też,
+ * ale tylko przy nowym zleceniu od zespołu: poprawki, wznowienia i Twoje wiadomości nawiązują do tego, co już zrobił.
+ */
+export function sessionFor(p: Project, agent: Agent, job?: Job, order?: Order): string | undefined {
+  if (job?.review) return;
+  if (p.fresh && order && !order.mine && !order.job && !order.resumed && isRole(agent.role, 'programmer') && bossOf(p.config, order)) return;
+  return p.chats[agent.name]?.session;
 }
 
 /** Only the latest user request may be passed on. Keep its attachments and the agent's result. */

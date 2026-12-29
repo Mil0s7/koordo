@@ -92,8 +92,10 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       update(folder, (p) => s.unpause(s.decide(p, choice, Date.now())));
     };
     const mode = (e: Event) => {
-      const { folder, ask } = (e as CustomEvent<{ folder: string; ask: boolean }>).detail;
-      update(folder, (p) => ({ ...p, ask }));
+      const { folder, ...mode } = (e as CustomEvent<{ folder: string } & Pick<s.Project, 'ask' | 'fresh'>>).detail;
+      update(folder, (p) => mode.fresh && !p.memory?.enabled
+        ? s.say({ ...p, ...mode }, 'koordo', s.MUTED, t('A new conversation for each task works best with project memory on. You will find it in the project menu (…).', 'Nowa rozmowa do każdego zlecenia działa najlepiej z włączoną pamięcią projektu. Znajdziesz ją w menu projektu (…).', 'Una conversación nueva para cada tarea funciona mejor con la memoria del proyecto activada. Está en el menú del proyecto (…).'), Date.now())
+        : { ...p, ...mode });
     };
     const merge = (e: Event) => {
       const { folder, branch } = (e as CustomEvent<{ folder: string; branch: string }>).detail;

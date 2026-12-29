@@ -67,7 +67,7 @@ export const chatsOf = (projects: Project[], folder: string) =>
 const shareWith = (chat: Project, from: Project): Project => ({
   ...chat,
   notes: from.notes,
-  memory: from.memory && { ...from.memory, pending: chat.memory?.pending },
+  memory: from.memory && { ...from.memory, pending: chat.memory?.pending, found: chat.memory?.found },
   config: { ...chat.config, mcp: from.config.mcp },
 });
 
@@ -154,7 +154,7 @@ export function restore(project: Project, saved: Saved | undefined): Project {
   const back: Project = { ...project, solo: saved.solo, posts: saved.posts, notes: saved.notes ?? [], chats, selected, title: saved.title,
     // rozmowy sprzed nazw biorą ją ze starych wiadomości
     topic: saved.topic ?? saved.posts.filter((p) => p.author === ME).map((p) => topicOf(p.text, project.config.agents)).find(Boolean),
-    commits: saved.commits, auto: saved.auto === true ? 'Cloudflare' : saved.auto || undefined, ask: saved.ask, asking: saved.asking };
+    commits: saved.commits, auto: saved.auto === true ? 'Cloudflare' : saved.auto || undefined, ask: saved.ask, fresh: saved.fresh, asking: saved.asking };
   // przerwane prace idą na początek kolejki, a całość czeka na „Wznów”
   const cut = Object.entries(saved.running ?? {}).filter(([name]) => agents.includes(name)).map(([, order]) => order);
   // karty po restarcie nie ma, więc wiadomość nie może na nią dalej czekać
@@ -236,7 +236,7 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { ...(p.solo && { solo: p.solo }), posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.unproven && { unproven: p.unproven }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { ...(p.solo && { solo: p.solo }), posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.fresh && { fresh: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.unproven && { unproven: p.unproven }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }

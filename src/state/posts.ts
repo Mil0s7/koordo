@@ -2,7 +2,7 @@ import { t } from '../i18n.ts';
 import { reopened } from './answers.ts';
 import { folderKey } from './folders.ts';
 import { topicOf } from './projects.ts';
-import { type Chat, type Config, ME, MUTED, type Post, type Project, RED, ROLE_COLORS, type Reply, type Tool } from './types.ts';
+import { type Chat, type Config, ME, MUTED, type Note, type Post, type Project, RED, ROLE_COLORS, type Reply, type Tool } from './types.ts';
 
 export function agentColor(config: Config, name: string): string {
   const role = config.agents.find((a) => a.name === name)?.role;
@@ -52,14 +52,26 @@ export function say(project: Project, author: string, color: string, text: strin
 /** Błąd agenta od programu: „Nazwa: komunikat”. */
 export const isFailure = (post: Post) => post.author === 'koordo' && post.color === RED && /^[^:\n]{1,40}: /.test(post.text) && !post.text.startsWith('✗ Sentry');
 
+const SHARED = '📁';
+
+/** Odpowiedź na pytanie agenta. Znak folderu dostaje tylko własna, ze ścieżką; opcję napisał agent, więc jej kliknięcie niczego nie otwiera. */
+export const answerText = (note: Note, text: string): string => {
+  const plain = text.replaceAll(SHARED, '').trim();
+  return !note.options?.includes(text) && mentionedFolders([], plain).length ? `${plain} ${SHARED}` : plain;
+};
+
 /**
  * Foldery, które wskazałeś w swoich wiadomościach (ze spacjami: w cudzysłowie). Agent dostaje je do odczytu.
- * Odpowiedzi na decyzje pomijamy, bo cytują pytanie agenta, więc mógłby sam sobie otworzyć folder.
+ * Odpowiedź na decyzję cytuje pytanie agenta, więc mógłby sam sobie otworzyć folder: liczy się tylko to, co po cytacie wpisałeś własnymi słowami (`answerText`).
  */
 export function mentionedFolders(posts: Post[], text: string): string[] {
   const mine = [...posts.filter((p) => p.author === ME).map((p) => p.text), text];
   const found = mine
-    .filter((m) => !/^(@.+? )?(Decyzja w sprawie „|Decision on “)/.test(m))
+    .map((m) => {
+      if (!/^(@.+? )?(Decyzja w sprawie „|Decision on “|Decisión sobre “)/.test(m)) return m;
+      const own = m.slice(m.lastIndexOf('”: ') + 3);
+      return own.includes(SHARED) ? own : '';
+    })
     .flatMap((t) => [...t.matchAll(/"([A-Za-z]:[\\/][^"\n]+)"|\b[A-Za-z]:[\\/][^\s"'`<>|*?]*/g)])
     .map((m) => m[1] ?? m[0].replace(/[.,;:!)\]”]+$/, ''));
   return [...new Map(found.map((dir) => [folderKey(dir), dir])).values()];

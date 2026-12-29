@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcile, contextFor, mergedMemory, syncMemory } from './memory.ts';
-import { newProject, restore, remember, checked, type Note } from './state.ts';
+import { cleanFacts, factsFor, learn, reconcile, contextFor, mergedMemory, syncMemory } from './memory.ts';
+import { applyEvent, newProject, restore, remember, checked, sortOut, track, type Note, type Project } from './state.ts';
 
 const note = (kind: Note['kind'], text: string, id = text): Note => ({ kind, text, id, by: 'A' });
-const docs = { ideas: '# Pomysły\r\n\r\n- [ ] Offline\r\n', progress: '# Progress\n\n| Data | Osiągnięcie | Dowód |\n|---|---|---|\n| 2026-01-03 | Build | CI |\n\n## Ręcznie\n', decisions: '| Data | Decyzja | Dlaczego |\n|---|---|---|\n| 2026-01-01 | SQLite | lokalnie |\n', status: '# Stan\nOpis własny\n', agents: 'Reguły użytkownika' };
+const docs = { ideas: '# Pomysły\r\n\r\n- [ ] Offline\r\n', progress: '# Progress\n\n| Data | Osiągnięcie | Dowód |\n|---|---|---|\n| 2026-01-03 | Build | CI |\n\n## Ręcznie\n', decisions: '| Data | Decyzja | Dlaczego |\n|---|---|---|\n| 2026-01-01 | SQLite | lokalnie |\n', agents: 'Reguły użytkownika' };
+Object.assign(docs, { knowledge: '# Project knowledge\n' });
 const initial = { enabled: true, links: [] };
 const date = '2026-12-20';
 test('import, deduplikacja, bez nadpisywania tekstu i bez pętli', () => {
@@ -17,12 +18,11 @@ test('import, deduplikacja, bez nadpisywania tekstu i bez pętli', () => {
   assert.equal(a.docs.ideas, docs.ideas + '- [ ] nowy\r\n');
   assert.match(a.docs.progress,/## Ręcznie/);
   assert.equal(a.docs.agents, docs.agents);
-  assert.equal(a.docs.status, docs.status);
   assert.doesNotMatch(a.docs.decisions,/\| Baza\? \|/);
   assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
 });
 test('nowy projekt dostaje pliki po angielsku, a projekt z polskimi plikami zostaje przy polskich',()=>{
-  const none = {ideas:null,progress:null,decisions:null,status:null,agents:null};
+  const none = {ideas:null,progress:null,decisions:null,agents:null,knowledge:null};
   const local = [note('idea','Offline'), {...note('task','Build'),done:true,verified:true}, {...note('decision','DB?'),answer:'SQLite'}];
   const a = reconcile(none,local,initial,date);
   assert.match(a.docs.progress,/# Project progress[\s\S]*\| Date \| Achievement \| Evidence \|[\s\S]*\| Build \|/);
@@ -55,22 +55,21 @@ test('zmiana na dysku i w kanale nie gubi danych',()=>{
   assert.ok(b.notes.some(n=>n.text==='Edited'));
   assert.ok(!b.notes.some(n=>n.text==='Test'));
 });
-test('decyzja po odpowiedzi, zwykłe odhaczenie nie aktualizuje STATUS',()=>{
+test('decyzja po odpowiedzi, ręczne odhaczenie nie udaje sprawdzonej pracy',()=>{
   const a = reconcile(docs,[{...note('decision','Co | dalej?'),answer:'A | B'}, {...note('task','Ręcznie'),done:true}],initial,date);
-  assert.equal(a.docs.status,docs.status);
+  assert.match(a.docs.progress,/- \[x\] Ręcznie/);
   assert.match(a.docs.decisions,/A \\\| B/);
   assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
 });
-test('dopiero po weryfikacji i udanym zakończeniu gałęzi powstaje status',()=>{
+test('dopiero po weryfikacji i udanym zakończeniu gałęzi powstaje wpis w tabeli',()=>{
   const config = {folder:'p',agents:[],roles:[],mcp:[]};
   const p = {...newProject(config),memory:initial,notes:[note('task','Zmiana')],checking:{run:7,since:1,job:{task:'Zmiana',author:'A',left:0,round:0,note:'Zmiana'}}};
   const finished = checked(p,7,{files:['a'],checks:[{name:'test',ok:true,output:''}]},1);
   const back = restore(newProject(config),remember({},[finished]).p);
   const failed = mergedMemory(back,false);
-  assert.equal(reconcile(docs,failed.notes,failed.memory!,date).docs.status,docs.status);
+  assert.doesNotMatch(reconcile(docs,failed.notes,failed.memory!,date).docs.progress,/\| Zmiana \|/);
   const good = mergedMemory(back,true);
   const a = reconcile(docs,good.notes,good.memory!,date);
-  assert.match(a.docs.status,/Opis własny[\s\S]*Zmiana/);
   assert.match(a.docs.progress,/\| Zmiana \|/);
   assert.deepEqual(reconcile(a.docs,a.notes,a.memory,date),a);
 });
@@ -99,7 +98,7 @@ test('synchronizacja czeka na koniec pracy i zapisuje tylko zmienione pliki',asy
 });
 test('kontekst ma limit, rozdziela role i wyłączony nic nie wysyła',()=>{
   const a = reconcile(docs,[note('decision','Nierozstrzygnięte')],initial,date);
-  const input = {...a.docs, status:'x'.repeat(10000)};
+  const input = {...a.docs, agents:'x'.repeat(10000)};
   const prompt = contextFor(input,a.notes,'coordinator');
   assert.ok(prompt.length <= 5000 && prompt.includes('Offline') && prompt.includes('SQLite'));
   assert.ok(!contextFor(input,a.notes,'programmer').includes('Offline'));
@@ -109,4 +108,47 @@ test('kontekst ma limit, rozdziela role i wyłączony nic nie wysyła',()=>{
   assert.ok(bounded.length<=5000);
   assert.doesNotThrow(()=>JSON.parse(bounded.slice(bounded.indexOf('{'))));
   assert.equal(contextFor(undefined,a.notes,'reviewer'),'');
+});
+test('wiedza: temat zastępuje stary fakt, sam temat go usuwa, a dopiski zostają',()=>{
+  const text = '# Project knowledge\r\nmój opis\r\n- Testy: npm test\r\n- Stare: x\r\n';
+  const next = learn(text,['testy: node --test','Stare:','Logowanie: src/login.ts']);
+  assert.equal(next,'# Project knowledge\r\nmój opis\r\n- testy: node --test\r\n- Logowanie: src/login.ts\r\n');
+  assert.equal(learn(next,['testy: node --test','Stare:','Logowanie: src/login.ts']),next,'ponowny zapis niczego nie dubluje');
+  assert.deepEqual(cleanFacts(['- Build: vite build',5,'API: sk-abcdefghijklmnop1234','hasło: tajne123','Klucze: nazwy są w .env.example','Panel: src/components/admin/very-long-directory-name/panel.tsx']),
+    ['Build: vite build','Klucze: nazwy są w .env.example','Panel: src/components/admin/very-long-directory-name/panel.tsx']);
+  assert.deepEqual(cleanFacts('x'),[]);
+});
+test('wiedza: gdy się nie mieści, wchodzi to, co dotyczy zadania',()=>{
+  const text = ['- Logowanie: src/login.ts',...Array.from({length:50},(_,i)=>`- Temat ${i}: ${'y'.repeat(80)}`)].join('\n');
+  const facts = factsFor(text,'popraw przycisk logowania',1000);
+  assert.ok(facts.includes('Logowanie: src/login.ts') && facts.some(f=>f.startsWith('Temat 49')) && facts.join('').length<=1000);
+  assert.equal(factsFor(text,'',1e6).length,51);
+});
+test('programista uczy pamięć dopiero po scaleniu, a koordynator od razu',()=>{
+  const agent = (name: string, role: string) => ({name,role,tool:'claude' as const,model:'',effort:''});
+  const config = {folder:'p',mcp:[],agents:[agent('Szef','Koordynator'),agent('Koder','Programista')],roles:['Koordynator','Programista'].map(name=>({name,instructions:''}))};
+  const long = 'Projekt: strona (Next.js), pracuj w swoim folderze. '.repeat(4);
+  const {project,id} = track({...newProject(config),memory:initial},long+'Cel: dodać logowanie przez Discord','Szef',1);
+  assert.equal(project.notes[0].text,'dodać logowanie przez Discord');
+  assert.equal(track(project,'Logowanie przez Discord','Szef',2).project.notes[1].text,'Logowanie przez Discord');
+  const block = 'Gotowe.\n\n```koordo\n{"wiedza":["Logowanie: src/login.ts"],"wynik":"Discord działa, src/login.ts"}\n```';
+  const run = (p: Project, name: string) => ['text','done'].reduce((st,kind)=>applyEvent(st,{run:7,kind,data:block} as never,5),{projects:[p],current:0}).projects[0];
+  const chat = {run:7,steps:[],started:1};
+  const boss = run({...project,chats:{Szef:chat}},'Szef');
+  assert.deepEqual(boss.memory?.learned,['Logowanie: src/login.ts']);
+  const working = run({...project,chats:{Koder:{...chat,job:{task:'x',author:'Koder',left:0,round:0,note:id}}}},'Koder');
+  assert.equal(working.memory?.learned,undefined);
+  const passed = checked(working,7,{files:['a'],checks:[{name:'t',ok:true,output:''}]},6);
+  assert.equal(mergedMemory(passed,false).memory?.learned,undefined,'odrzucona praca niczego nie uczy');
+  const done = mergedMemory(passed,true);
+  const saved = reconcile(docs as never,done.notes,done.memory!,date);
+  assert.match(saved.docs.knowledge,/- Logowanie: src\/login\.ts/);
+  assert.match(saved.docs.progress,/\| dodać logowanie przez Discord \| Discord działa, src\/login\.ts \|/);
+  const old = Array.from({length:9},(_,i)=>({...note('task','stare '+i)}));
+  assert.match(contextFor(saved.docs,[...saved.notes,...old],'programmer'),/Discord działa/,'otwarte zadania nie wypychają ostatniego wyniku');
+  assert.deepEqual(reconcile(saved.docs,saved.notes,saved.memory,date),saved);
+  assert.match(contextFor(saved.docs,saved.notes,'programmer','logowanie'),/"knowledge":\["Logowanie: src\/login\.ts"\]/);
+  const idle = checked(working,7,{files:[],checks:[]},6);
+  assert.deepEqual(idle.memory?.learned,['Logowanie: src/login.ts'],'sprawdzenie bez zmian też uczy');
+  assert.equal(sortOut('```koordo\n{"zlec":{"komu":"Koder","tytul":"Logowanie","zadanie":"x"}}\n```','Szef',1).orders[0].title,'Logowanie');
 });

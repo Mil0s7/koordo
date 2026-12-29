@@ -1,3 +1,4 @@
+import { Appearance } from './Appearance.tsx';
 import { TesterSettings } from './TesterSettings.tsx';
 // Ustawienia programu: język i aktualizacja z GitHuba.
 import { invoke } from '@tauri-apps/api/core';
@@ -8,8 +9,8 @@ import { AgentLimits, LimitSwitch, useUsage } from './Usage.tsx';
 import { Pick, Spending } from './Spending.tsx';
 import { Report } from './Report.tsx';
 import { LANGS, lang, switchLang, t, type Lang } from './i18n.ts';
+import { useLayer } from './layers.ts';
 import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, type Tone } from './alerts.ts';
-import { setTheme, theme, type Theme } from './theme.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
 import { providers, type Provider } from './accountLogin.ts';
@@ -217,21 +218,6 @@ function Account() {
         <p className="note">{t('Signing in is not set up in this build.', 'Logowanie nie jest skonfigurowane w tej wersji.', 'El inicio de sesión no está configurado en esta versión.')}</p>
       )}
     </>
-  );
-}
-
-/** Strona „Wygląd”. */
-function Appearance() {
-  const [picked, setPicked] = useState<Theme>(theme);
-  const names: Record<Theme, string> = { dark: t('Dark', 'Ciemny', 'Oscuro'), plum: t('Plum', 'Śliwkowy', 'Ciruela'), gray: t('Gray', 'Szary', 'Gris'), light: t('Light', 'Jasny', 'Claro') };
-  return (
-    <div className="row lang">
-      <div>
-        <b>{t('Theme', 'Motyw', 'Tema')}</b>
-        <small>{t('Colors of the window.', 'Kolory okna.', 'Colores de la ventana.')}</small>
-      </div>
-      <Pick label={t('Theme', 'Motyw', 'Tema')} value={picked} set={(id) => (setTheme(id), setPicked(id))} options={Object.entries(names) as [Theme, string][]} />
-    </div>
   );
 }
 
@@ -473,6 +459,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
     });
   useEffect(check, []);
 
+  useLayer(close);
   const pages = [
     ['account', t('Account', 'Konto', 'Cuenta'), <><circle cx="12" cy="8" r="4" /><path d="M4 21c.7-4.4 4-6.5 8-6.5s7.3 2.1 8 6.5" /></>],
     ['general', t('Language & time', 'Język i czas', 'Idioma y hora'), <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>],
@@ -485,7 +472,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
   ] as const;
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="window prefs" role="dialog" aria-label={t('Settings', 'Ustawienia', 'Ajustes')} onKeyDown={(e) => e.key === 'Escape' && close()}>
+      <div className="window prefs" role="dialog" aria-label={t('Settings', 'Ustawienia', 'Ajustes')}>
         <nav>
           {!web && <button className="me" onClick={() => setPage('account')}>
             <Profile email={email} size={44} />

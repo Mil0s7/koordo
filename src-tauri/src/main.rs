@@ -81,7 +81,9 @@ fn main() {
             unsafe { std::env::remove_var(name) };
         }
     }
-    if cfg!(not(windows)) {
+    if cfg!(windows) {
+        install::real_node();
+    } else {
         install::refresh_path();
     }
     // `tauri dev` startuje w src-tauri, a koordo.json leży w folderze projektu

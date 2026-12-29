@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useState } from 'react';
 import { t } from './i18n.ts';
+import { useLayer } from './layers.ts';
 import * as s from './state.ts';
 import { Avatar } from './Chat.tsx';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
@@ -83,6 +84,7 @@ function TeamPick({ team, standard, accounts, change, menu, openMenu }: { team: 
 /** `current`: ustawienia otwartego projektu; nowy proponujemy obok niego i z takim samym zespołem. */
 export function AddProject({ current, accounts, add, close }: { current?: s.Config; accounts: s.Accounts; add: (folder: string, team?: s.Config, fresh?: boolean) => void; close: () => void }) {
   const near = current?.folder;
+  useLayer(close);
   const [team, setTeam] = useState(current);
   const [standard, setStandard] = useState<s.Role[]>([]);
   const [menu, setMenu] = useState<Picking>();
@@ -119,7 +121,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const title = fresh ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !menu && close()}>
-      <form className={fresh ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create} onKeyDown={(e) => e.key === 'Escape' && !menu && close()}>
+      <form className={fresh ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
         <h2>{title}</h2>
         {fresh ? (
           <>

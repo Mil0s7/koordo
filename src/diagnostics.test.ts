@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { feedback } from './chatInsights.ts';
-import { enableChats, begin, enable, flush, identify, outcome, refreshTester, rendered, snapshot } from './diagnostics.ts';
+import { begin, enable, flush, identify, outcome, refreshTester, rendered, snapshot } from './diagnostics.ts';
 
 test('classifies structured failures and empty lists without forwarding text', () => {
   assert.equal(outcome({ ok: false, log: 'HTTP 403 private' }), 'permission');
@@ -44,14 +44,26 @@ test('requires tester and consent, retries safe events, forgets pending work on 
     assert.ok(!JSON.stringify(calls).includes('private'));
     assert.equal(calls[0].events[0].rendered, true);
     assert.equal(calls[0].events[0].result, 'auth');
+    // one switch covers chat statistics too
+    enable(false);
     feedback('vercel', 'feedback_card');
     assert.equal(snapshot().pending, 0);
-    enableChats(true);
+    enable(true);
     feedback('vercel', 'feedback_card');
     assert.equal(snapshot().pending, 1);
-    enableChats(false);
+    enable(false);
     assert.equal(snapshot().pending, 0);
-    enableChats(true);
+    // consent is remembered; the older, narrower one is not enough
+    values.set('koordo.diagnostics.one', '1');
+    identify(db, '', '');
+    identify(db, 'one', '1.2.3');
+    await refreshTester();
+    assert.equal(snapshot().enabled, false);
+    enable(true);
+    identify(db, '', '');
+    identify(db, 'one', '1.2.3');
+    await refreshTester();
+    assert.equal(snapshot().enabled, true);
     feedback('vercel', 'feedback_card');
     begin('github')('private');
     await flush();

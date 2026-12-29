@@ -12,6 +12,7 @@ import { WhatsNew } from './WhatsNew.tsx';
 import { hasFiles } from './drop.ts';
 import { LANGS, lang, switchLang, t } from './i18n.ts';
 import { Panes } from './Panes.tsx';
+import { logged } from './Terminal.tsx';
 import type { Lan } from './Phone.tsx';
 import { Rail } from './Rail.tsx';
 import * as remote from './remote.ts';
@@ -21,6 +22,7 @@ import { loginAsked } from './SupabaseLogin.tsx';
 import { mailAsked } from './SupabaseMail.tsx';
 import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
+import { learnTask, memoryBusy } from './memory.ts';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
 import { useSentryWatch } from './sentryWatch.ts';
@@ -145,7 +147,7 @@ export function App() {
   }, [repoFolder]);
   const repo = origin && origin.folder === repoFolder ? origin.repo : undefined;
   /** Kanał, który da się pokazać: #github znika bez repozytorium i w przeglądarce, a zapisany wybór zostaje. */
-  const channelOf = (p: s.Project) => (BOARDS[p.channel] || (p.channel === 'github' && repo) ? p.channel : 'general');
+  const channelOf = (p: s.Project) => (BOARDS[p.channel] || (p.channel === 'github' && repo) || (p.channel === 'terminal' && logged(servers, p.config.folder)) ? p.channel : 'general');
   const closeMenu = useCallback(() => setMenu(undefined), []);
   // rozmowy, które skończyły pracę, gdy patrzyłeś na inny projekt; znak znika po wejściu do projektu
   const [fresh, setFresh] = useState<string[]>([]);
@@ -302,7 +304,7 @@ export function App() {
     running.current = ids;
 
     // historia: serializujemy tylko, gdy zmieniły się wiadomości, sesje lub wybrany agent
-    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.solo, p.ask, p.asking, p.queue, p.checking, p.unproven, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
+    const keys = state.projects.flatMap((p) => [p.posts, p.title, p.notes, p.memory, p.selected, p.solo, p.ask, p.fresh, p.asking, p.queue, p.checking, p.unproven, p.merge, p.batch, p.ci, p.ready, p.paused, Object.values(p.chats).map((c) => `${c.session}:${c.run}`).join()]);
     if (!historyBroken.current && (keys.length !== lastPosts.current.length || keys.some((k, i) => k !== lastPosts.current[i]))) {
       lastPosts.current = keys;
       history.current = s.remember(history.current, state.projects);
@@ -408,11 +410,23 @@ export function App() {
   const projectMenu = (index: number) => (): Item[] => {
     const target = state.projects[index].config;
     const open = () => setState((st) => st && { ...st, current: index });
+    // pamięć jest jedna dla wszystkich rozmów projektu
+    const main = state.projects.find((p) => p.config.folder === s.mainOf(target.folder));
+    const on = !!main?.memory?.enabled;
     return [
       { label: t('Open project folder', 'Otwórz folder projektu', 'Abrir la carpeta del proyecto'), onClick: () => invoke('open_folder', { folder: target.folder }).catch((error) => update(target.folder, (p) => s.say(p, 'koordo', s.RED, String(error), Date.now()))) },
       'sep',
       { label: t('Add agent', 'Dodaj agenta', 'Añadir agente'), children: addAgentItems(target, accounts, (c) => (open(), change(target.folder)(c))) },
       { label: t('Add role…', 'Dodaj rolę…', 'Añadir rol…'), onClick: () => (open(), setRole({ name: '', instructions: '' })) },
+      ...(main && !web ? [{
+        label: t('Project memory', 'Pamięć projektu', 'Memoria del proyecto'), checked: on, children: [
+          { label: on ? t('Turn off (files stay)', 'Wyłącz (pliki zostają)', 'Desactivar (los archivos se quedan)') : t('Turn on: .md files in the project, excerpts for agents', 'Włącz: pliki .md w projekcie, fragmenty dla agentów', 'Activar: archivos .md en el proyecto, extractos para los agentes'),
+            onClick: () => update(main.config.folder, (p) => ({ ...p, memory: { links: [], ...p.memory, enabled: !on } })) },
+          ...(on ? [{ label: t('Sync now', 'Synchronizuj teraz', 'Sincronizar ahora'), disabled: memoryBusy(main), onClick: () => void window.dispatchEvent(new CustomEvent('memory-sync', { detail: main.config.folder })) },
+            { label: t('Learn the project (one task for an agent)', 'Poznaj projekt (jedno zadanie dla agenta)', 'Conocer el proyecto (una tarea para un agente)'), disabled: memoryBusy(main),
+              onClick: () => (setState((st) => st && { ...st, current: st.projects.findIndex((p) => p.config.folder === main.config.folder) }), sendTo(main, learnTask(), [], main.solo ? main.selected : s.starter(main.config))) }] : []),
+        ],
+      }] : []),
       'sep',
       {
         label: t('Remove from the list (files stay)', 'Usuń z listy (pliki zostają)', 'Quitar de la lista (los archivos se quedan)'),
@@ -470,7 +484,7 @@ export function App() {
   // rozmowy obok siebie: główna zawsze, kolejne, dopóki ich nie schowasz; telefon mieści jedną
   const chats = project ? s.chatsOf(state.projects, folder) : [];
   const shown = web ? [project] : chats.filter((p) => s.isMain(p.config.folder) || p === project || !folded.includes(p.config.folder));
-  const channels = [...CHANNELS, ...(repo ? ['github'] : [])];
+  const channels = [...CHANNELS, ...(project && logged(servers, folder) ? ['terminal'] : []), ...(repo ? ['github'] : [])];
   const agentsBusy = state.projects.some((p) => s.look(p).busy);
   const showChat = () => setScreen('chat');
   const rail = <Rail state={state} project={project} setState={setState} update={update} servers={servers} menu={menu} openMenu={openMenu} projectMenu={projectMenu} move={move} fresh={fresh} setFresh={setFresh} addProject={() => setAdding(true)} lan={lan} setLan={setLan} phone={phone} setPhone={setPhone} setSettings={setSettings} clis={clis} updating={updating} waiting={waiting} updateCli={updateCli} account={account} host={host} showChat={showChat} />;
@@ -510,8 +524,8 @@ export function App() {
       }}
     >
       {rail}
-      <Channels state={state} project={project} update={update} width={width} setWidth={view.setWidth} channels={channels} channelOf={channelOf} logins={logins} openMenu={openMenu} setMenu={setMenu} projectMenu={projectMenu} showChat={showChat} host={host} offline={offline} />
-      <Panes state={state} project={project} setState={setState} update={update} view={view} chats={chats} shown={shown} channels={channels} channelOf={channelOf} repo={repo} accounts={accounts} servers={servers} readServers={readServers} cards={cards} card={card} loginDone={loginDone} setLogins={setLogins} openMenu={openMenu} setMenu={setMenu} handover={handover} sendTo={sendTo} answerIn={answerIn} runNote={runNote} setNotes={setNotes} dismiss={dismiss} stopAll={stopAll} forget={(dir) => delete history.current[dir]} />
+      <Channels server={logged(servers, folder)} state={state} project={project} update={update} width={width} setWidth={view.setWidth} channels={channels} channelOf={channelOf} logins={logins} openMenu={openMenu} projectMenu={projectMenu} showChat={showChat} host={host} offline={offline} />
+      <Panes state={state} project={project} setState={setState} update={update} view={view} chats={chats} shown={shown} channels={channels} channelOf={channelOf} repo={repo} accounts={accounts} servers={servers} cards={cards} card={card} loginDone={loginDone} setLogins={setLogins} openMenu={openMenu} setMenu={setMenu} handover={handover} sendTo={sendTo} answerIn={answerIn} runNote={runNote} setNotes={setNotes} dismiss={dismiss} stopAll={stopAll} forget={(dir) => delete history.current[dir]} />
       {!web && !hidden.includes('right') && (
         <div className="edge">
           <div

@@ -111,7 +111,9 @@ fn cost(call: &Call, prices: &Prices) -> Option<f64> {
     if call.cost > 0.0 {
         return Some(call.cost);
     }
-    let price = prices.get(&call.provider)?.get(&call.model)?;
+    let known = |provider: &str| prices.get(provider)?.get(&call.model);
+    // w zapisach Qwen Code nie ma dostawcy, a mógł nim być plan Go
+    let price = known(&call.provider).or_else(|| known("opencode-go").filter(|_| call.provider == "alibaba"))?;
     // długie zapytanie jest droższe w całości, razem z tym, co przyszło z pamięci podręcznej
     let prompt = call.input + call.read + call.write;
     let tier = price.tiers.iter().filter(|t| t.tier.kind == "context" && prompt > t.tier.size).max_by_key(|t| t.tier.size);

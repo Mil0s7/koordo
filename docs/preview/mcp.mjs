@@ -1,5 +1,6 @@
 // Every MCP server and every state of its card. The real components render them; only the Tauri replies are given here.
-// `see`: text that must appear on the card. The gallery reports a state that no longer matches the app (open the map with #check to test all).
+// `see`: text (or texts) that must appear on the card; title and detail of a row read as one text. `can`: buttons that must be ready to click.
+// `not`: text that must be absent. `has`: selector that must match. `npm run frontend:check` tests every state.
 const wait = { $wait: true };
 const fail = message => ({ $fail: message });
 const folder = 'C:/Demo/Pracownia';
@@ -7,9 +8,14 @@ const url = 'https://pracownia.example';
 const denied = 'Anulowano logowanie w przeglądarce.';
 const log = 'npm run build\nerror TS2322: Type "string" is not assignable to type "number".';
 const npx = (...args) => ['npx', '-y', ...args].join(' ');
-const FIND = ['Zaloguj się na swoje konto', 'Dokończ logowanie w przeglądarce'];
+const working = 'button.action[aria-busy="true"]:disabled';
+const browserLogin = 'Dokończ logowanie w przeglądarce';
+const offline = 'Brak połączenia z internetem.';
 
 const state = (name, see, more = {}) => ({ name, see, ...more });
+const signIn = more => state('Logowanie', 'KontoNie zalogowano', { can: ['Zaloguj'], ...more });
+const broken = (name, more) => state(name, ['KontoNie udało się sprawdzić konta', offline], { can: ['Ponów'], ...more });
+const secrets = (host, more) => state('Brakujące sekrety', `Sekrety z .envBrakuje w ${host}: STRIPE_SECRET_KEY`, { can: ['Wyślij'], linked: true, ...more });
 
 /** `server`: entry of the MCP window. `base`: replies shared by all states. `after`: replies that change once a command succeeds. */
 function service({ key, title, card, server, tile = title, base = {}, after = {}, states = [], extra = [], found = false }) {
@@ -40,26 +46,26 @@ function oauth(key, title, address, more = []) {
     after: { oauth_login_wait: joined, oauth_connect: joined, oauth_disconnect: { [status]: off, mcp_servers: [] } },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { [status]: wait } }),
-      state('Logowanie', FIND[0]),
-      state('Czekanie na przeglądarkę', FIND[1], { replies: { oauth_login_wait: wait }, steps: ['Zaloguj'] }),
+      signIn(),
+      state('Czekanie na przeglądarkę', browserLogin, { replies: { oauth_login_wait: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { oauth_login_wait: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: { [status]: off } }),
-      state('Połączono, MCP włączone', `${title} MCP: włączone`, { linked: true, replies: { [status]: on } }),
+      state('Połączono, MCP włączone', `Dostęp agentów${title} MCP`, { not: 'MCP: wyłączone', linked: true, replies: { [status]: on } }),
       state('Połączono, MCP wyłączone', `${title} MCP: wyłączone`, { linked: true, replies: { [status]: on }, mcp: [`!${key}`] }),
       ...more,
-      state('Błąd wczytywania', `Nie udało się wczytać ${title}`, { replies: { [status]: fail('Brak połączenia z internetem.') } }),
+      broken('Błąd wczytywania', { replies: { [status]: fail(offline) } }),
     ],
   });
 }
 
 /** Rows shared by the cards that deploy a site. */
-const deploying = (key, ready, live, steps = []) => [
-  state('Gotowe do wdrożenia', 'Wdróż', { linked: true, replies: ready, steps }),
+const deploying = (key, ready, live, steps = [], done = 'Stronapracownia.example') => [
+  state('Gotowe do wdrożenia', 'Strona', { can: ['Wdróż'], linked: true, replies: ready, steps }),
   state('Czekanie na zespół', 'Czekam, aż zespół skończy', { linked: true, replies: ready, steps, busy: true }),
   state('Wdrażanie', 'Sprawdzam i wdrażam', { linked: true, replies: { ...ready, [`${key}_deploy`]: wait }, steps: [...steps, 'Wdróż'] }),
   state('Błąd wdrożenia', 'Wdrożenie nie wyszło', { linked: true, replies: { ...ready, [`${key}_deploy`]: { ok: false, url: null, log } }, steps: [...steps, 'Wdróż'] }),
   state('npm blokuje paczkę', 'Zezwól w tym projekcie i ponów', { linked: true, replies: { ...ready, [`${key}_deploy`]: { ok: false, url: null, log: 'npm error code EALLOWGIT\nRefusing to fetch "github:demo/kit"' } }, steps: [...steps, 'Wdróż'] }),
-  state('Wdrożone', 'Wdróż ponownie', { linked: true, replies: { ...ready, ...live }, steps }),
+  state('Wdrożone', done, { can: ['Wdróż'], linked: true, replies: { ...ready, ...live }, steps }),
 ];
 
 /** Access switch and live connection shared by the local editors. */
@@ -73,7 +79,7 @@ const editing = (editor, ready, open, closed) => [
 
 const mcpLogin = (off, on, server) => [
   state('MCP: do połączenia', off),
-  state('MCP: czekanie na przeglądarkę', FIND[1], { replies: { oauth_login_wait: wait }, steps: ['Połącz'] }),
+  state('MCP: czekanie na przeglądarkę', browserLogin, { replies: { oauth_login_wait: wait }, steps: ['Połącz'] }),
   state('MCP: błąd logowania', denied, { replies: { oauth_login_wait: fail(denied) }, steps: ['Połącz'] }),
   state('MCP: połączone', on, { replies: { oauth_status: { connected: true, loggedIn: true }, mcp_servers: [server] } }),
 ];
@@ -93,7 +99,8 @@ function repository(site, title, cli, server) {
     after: { repo_publish: clean, install_program: { repo_status: { ...ready, account: null }, missing_programs: [] }, ...mcpAfter(server) },
     states: [
       state('Sprawdzanie konta', 'Sprawdzam konto', { replies: { repo_status: wait } }),
-      state('Błąd sprawdzania konta', 'Nie udało się sprawdzić konta', { replies: { repo_status: fail('Brak połączenia z internetem.') } }),
+      // the only card without a „Ponów” button after this error
+      state('Błąd sprawdzania konta', ['Nie udało się sprawdzić konta', offline], { replies: { repo_status: fail(offline) } }),
       state('Brak Gita', 'Nie zainstalowano', { replies: { repo_status: fail('Nie znaleziono programu git.'), missing_programs: ['git'] } }),
       state(`Brak ${cli}`, 'Nie zainstalowano', { replies: status({ cli: false, account: null }) }),
       state('Logowanie', 'Nie zalogowano', { replies: status({ account: null, repo: null }) }),
@@ -101,11 +108,11 @@ function repository(site, title, cli, server) {
       state('Błąd logowania', denied, { replies: { ...status({ account: null, repo: null }), repo_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: status({ repo: null }) }),
       state('Nowe repozytorium', 'Nowe repozytorium', { replies: status({ repo: null }), steps: ['Użyj tego'] }),
-      state('Wybór widoczności', 'Nowe repozytorium', { replies: status({ repo: null }), steps: ['Użyj tego', { press: '[aria-label="Widoczność"]' }] }),
+      state('Wybór widoczności', 'Nowe repozytorium', { can: ['publiczne'], replies: status({ repo: null }), steps: ['Użyj tego', { press: '[aria-label="Widoczność"]' }] }),
       state('Publiczne repozytorium', 'commity mają Twój e-mail', { replies: status({ repo: null }), steps: ['Użyj tego', { press: '[aria-label="Widoczność"]' }, 'publiczne'] }),
-      state('Pliki i opis zmiany', 'Gotowe do wysłania', { steps: [{ press: 'details.files summary' }] }),
-      state('Aktualizacja strony', 'Zaktualizuj od razu stronę na', { replies: status({ host: 'Vercel' }) }),
-      state('Wysłane bez wdrożenia', 'Wysłane na gałąź koordo-preview', { replies: status({ host: 'Vercel' }), steps: [{ press: 'label.step input' }, 'Wyślij'], after: { repo_publish: {} } }),
+      state('Pliki i opis zmiany', 'src/Portfolio.tsx', { has: 'details.files[open]', steps: [{ press: 'details.files summary' }] }),
+      state('Aktualizacja strony', 'VercelSam wdroży stronę po wysłaniu', { can: ['Wyślij'], replies: status({ host: 'Vercel' }) }),
+      state('Wysłane bez wdrożenia', 'Wysłane na gałąź koordo-preview', { replies: status({ host: 'Vercel' }), steps: [{ press: 'input[aria-label="Zaktualizuj stronę na Vercel"]' }, 'Wyślij'], after: { repo_publish: {} } }),
       state('Klucz w pliku', 'Wygląda na klucz w: .env.local', { replies: status({ blocked: ['.env.local'] }) }),
       state('Czekanie na zespół', 'Czekam, aż zespół skończy', { busy: true }),
       state('Wysyłanie', 'Wysyłam', { replies: { repo_publish: wait }, steps: ['Wyślij'] }),
@@ -151,19 +158,19 @@ export const mcp = [
     after: { supabase_login_code: { supabase_status: supabase }, supabase_connect: supaLinked, supabase_create: supaLinked },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { supabase_status: wait } }),
-      state('Błąd wczytywania', 'Nie udało się wczytać Supabase', { replies: { supabase_status: fail('Brak połączenia z internetem.') } }),
-      state('Logowanie', FIND[0], { replies: { supabase_status: { ...supabase, projects: null } } }),
+      broken('Błąd wczytywania', { replies: { supabase_status: fail(offline) } }),
+      signIn({ replies: { supabase_status: { ...supabase, projects: null } } }),
       state('Kod z przeglądarki', 'Wpisz kod z przeglądarki', { replies: { supabase_status: { ...supabase, projects: null } }, steps: ['Zaloguj'] }),
       state('Błędny kod', 'Kod wygasł', { replies: { supabase_status: { ...supabase, projects: null }, supabase_login_code: fail('Kod wygasł.') }, steps: ['Zaloguj', { fill: 'Kod', value: '123456' }, 'Potwierdź'] }),
       state('Wybór konta', 'Użyj tego'),
-      state('Wybór albo nowy projekt', 'Albo załóż nowy projekt', { steps: ['Użyj tego'] }),
-      state('Lista projektów', 'Użyj istniejącego projektu', { steps: ['Użyj tego', { press: '.pick' }] }),
+      state('Wybór albo nowy projekt', ['Użyj istniejącego projektu', 'Albo nowy projekt'], { can: ['Połącz'], steps: ['Użyj tego'] }),
+      state('Lista projektów', 'Użyj istniejącego projektu', { can: ['Atlas'], steps: ['Użyj tego', { press: '.pick' }] }),
       state('Błąd łączenia', 'Brak dostępu do projektu', { replies: { supabase_connect: fail('Brak dostępu do projektu.') }, steps: ['Użyj tego', 'Połącz'] }),
-      state('Zakładanie projektu', 'Albo załóż nowy projekt', { replies: { supabase_create: wait }, steps: ['Użyj tego', { fill: 'Nazwa projektu', value: 'Portfolio' }, 'Załóż'] }),
-      state('Błąd zakładania', 'Limit darmowych projektów', { replies: { supabase_create: fail('Limit darmowych projektów został wykorzystany.') }, steps: ['Użyj tego', { fill: 'Nazwa projektu', value: 'Portfolio' }, 'Załóż'] }),
+      state('Zakładanie projektu', 'Albo nowy projekt', { has: working, replies: { supabase_create: wait }, steps: ['Użyj tego', { fill: 'Nazwa projektu', value: 'Portfolio' }, 'Utwórz'] }),
+      state('Błąd zakładania', 'Limit darmowych projektów', { replies: { supabase_create: fail('Limit darmowych projektów został wykorzystany.') }, steps: ['Użyj tego', { fill: 'Nazwa projektu', value: 'Portfolio' }, 'Utwórz'] }),
       state('Projekt połączony', 'E-maile logowania', { linked: true, replies: supaLinked }),
       state('Zmiana projektu', 'Użyj istniejącego projektu', { linked: true, replies: supaLinked, steps: ['Zmień'] }),
-      state('E-mail: zgoda w Resend', 'Dokończ w przeglądarce', { linked: true, replies: { ...supaLinked, resend_status: { connected: false, loggedIn: false }, oauth_login_wait: wait }, steps: ['Włącz wysyłanie', 'Połącz Resend'] }),
+      state('E-mail: zgoda w Resend', 'Dokończ w przeglądarce', { linked: true, replies: { ...supaLinked, resend_status: { connected: false, loggedIn: false }, oauth_login_wait: wait }, steps: ['Włącz', 'Połącz Resend'] }),
       state('E-mail: linki na localhost', 'prowadzą na localhost', { linked: true, replies: { ...supaLinked, smtp_status: { project: 'Pracownia', host: 'smtp.resend.com', sender: 'no-reply@pracownia.example', localSite: true } } }),
       state('Logowanie: GitHub', 'Połącz z GitHubem', { linked: true, replies: { ...supaLinked, smtp_status: null }, steps: ['Włącz'] }),
       state('Logowanie: czekanie na GitHub', 'Dokończ w przeglądarce', { linked: true, replies: { ...supaLinked, smtp_status: null, social_github: wait }, steps: ['Włącz', 'Połącz z GitHubem'] }),
@@ -199,18 +206,18 @@ export const mcp = [
     after: { vercel_login: { account_name: 'studio', vercel_logged_in: true }, vercel_deploy: { vercel_site: url }, host_send_secrets: { host_secret_names: [] }, ...mcpAfter(servers.vercel) },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { account_name: wait } }),
-      state('Błąd wczytywania', 'Nie udało się wczytać Vercela', { replies: { account_name: fail('Brak połączenia z internetem.') } }),
-      state('Logowanie', FIND[0], { replies: { account_name: null, vercel_logged_in: false } }),
-      state('Czekanie na przeglądarkę', FIND[1], { replies: { account_name: null, vercel_logged_in: false, vercel_login: wait }, steps: ['Zaloguj'] }),
+      broken('Błąd wczytywania', { replies: { account_name: fail(offline) } }),
+      signIn({ replies: { account_name: null, vercel_logged_in: false } }),
+      state('Czekanie na przeglądarkę', browserLogin, { replies: { account_name: null, vercel_logged_in: false, vercel_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { account_name: null, vercel_logged_in: false, vercel_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego'),
       ...deploying('vercel', vercelReady, { vercel_site: url }),
-      state('Wdrażanie po pushu', 'Wdrażaj po wysłaniu na', { linked: true, replies: { ...vercelReady, vercel_site: url } }),
+      state('Wdrażanie po pushu', 'Wdrażanie po pushuWyłączone', { can: ['Włącz'], linked: true, replies: { ...vercelReady, vercel_site: url } }),
       state('Czekanie na repozytorium', 'Czekam na repozytorium na GitHubie', { linked: true, replies: { ...vercelReady, vercel_site: url, github: null }, steps: ['Włącz'] }),
       state('Łączenie repozytorium', 'Łączę repozytorium', { linked: true, replies: { ...vercelReady, vercel_site: url, vercel_connect: wait }, steps: ['Włącz'] }),
       state('Brak dostępu do GitHuba', 'Daj dostęp', { linked: true, replies: { ...vercelReady, vercel_site: url, vercel_connect: fail('Vercel nie widzi repozytorium studio/portfolio.') }, steps: ['Włącz'] }),
-      state('Repozytorium połączone', 'Wdraża się sam po wysłaniu na', { linked: true, replies: { ...vercelReady, vercel_site: url }, steps: ['Włącz'] }),
-      state('Brakujące sekrety', 'Wyślij jako sekrety', { linked: true, replies: { ...vercelReady, vercel_site: url, host_secret_names: ['STRIPE_SECRET_KEY'] } }),
+      state('Repozytorium połączone', 'Wdrażanie po pushuWłączone, z GitHuba', { linked: true, replies: { ...vercelReady, vercel_site: url }, steps: ['Włącz'] }),
+      secrets('Vercel', { replies: { ...vercelReady, vercel_site: url, host_secret_names: ['STRIPE_SECRET_KEY'] } }),
       ...mcpLogin('Pozwól agentom widzieć wdrożenia', 'Agenci widzą wdrożenia', servers.vercel).map(s => ({ ...s, replies: { ...vercelReady, ...s.replies } })),
     ],
   }),
@@ -220,13 +227,13 @@ export const mcp = [
     after: { netlify_login: { netlify_status: { loggedIn: true, account: 'studio' } }, netlify_deploy: { netlify: url }, host_send_secrets: { host_secret_names: [] } },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { netlify_status: wait } }),
-      state('Błąd wczytywania', 'Nie udało się wczytać Netlify', { replies: { netlify_status: fail('Brak połączenia z internetem.') } }),
-      state('Logowanie', FIND[0], { replies: netlifyOut }),
-      state('Czekanie na przeglądarkę', FIND[1], { replies: { ...netlifyOut, netlify_login: wait }, steps: ['Zaloguj'] }),
+      broken('Błąd wczytywania', { replies: { netlify_status: fail(offline) } }),
+      signIn({ replies: netlifyOut }),
+      state('Czekanie na przeglądarkę', browserLogin, { replies: { ...netlifyOut, netlify_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { ...netlifyOut, netlify_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego'),
       ...deploying('netlify', { netlify: '' }, { netlify: url }),
-      state('Brakujące sekrety', 'Wyślij jako sekrety', { linked: true, replies: { netlify: url, host_secret_names: ['STRIPE_SECRET_KEY'] } }),
+      secrets('Netlify', { replies: { netlify: url, host_secret_names: ['STRIPE_SECRET_KEY'] } }),
     ],
   }),
   service({
@@ -235,21 +242,21 @@ export const mcp = [
     after: { cloud_login: { cloud_status: cloud }, cloud_deploy: { cloud_status: { ...cloud, url }, cloudflare: { config: true, url } }, cloud_send_secrets: { cloud_secret_names: [] } },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { cloud_status: wait } }),
-      state('Błąd sprawdzania konta', 'Nie udało się sprawdzić konta', { replies: { cloud_status: fail('Brak połączenia z internetem.') } }),
-      state('Logowanie', FIND[0], { replies: { cloud_status: { ...cloud, loggedIn: false } } }),
-      state('Czekanie na przeglądarkę', FIND[1], { replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: wait }, steps: ['Zaloguj'] }),
+      broken('Błąd sprawdzania konta', { replies: { cloud_status: fail(offline) } }),
+      signIn({ replies: { cloud_status: { ...cloud, loggedIn: false } } }),
+      state('Czekanie na przeglądarkę', browserLogin, { replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: { cloud_status: { ...cloud, config: false }, cloudflare: { config: false, url: null } } }),
-      state('MCP: sprawdzanie', 'Sprawdzam MCP', { linked: true, replies: { cloud_mcp: wait } }),
+      state('MCP: sprawdzanie', 'Sprawdzam dostęp agentów', { linked: true, replies: { cloud_mcp: wait } }),
       state('MCP: nie odpowiada', 'MCP Cloudflare nie odpowiada', { linked: true, replies: { cloud_mcp: false } }),
-      state('MCP: połączone', 'Połączono z MCP Cloudflare', { linked: true }),
+      state('MCP: połączone', 'Dostęp agentówCloudflare MCP', { not: 'nie odpowiada', linked: true }),
       state('Brak konfiguracji', 'Zespół przygotuje wrangler.jsonc', { linked: true, mcp: ['cloudflare'], replies: { cloud_status: { ...cloud, config: false } } }),
-      state('Turnstile', 'Wykryto Turnstile w projekcie', { linked: true, replies: { cloud_status: { ...cloud, config: false, turnstile: true }, cloudflare: { config: false, url: null, turnstile: true } } }),
-      ...deploying('cloud', {}, { cloud_status: { ...cloud, url }, cloudflare: { config: true, url } }),
-      state('Wdrażanie po pushu', 'Wdrażaj po pushu na', { linked: true, replies: { cloud_status: { ...cloud, connect: 'https://dash.cloudflare.com' } } }),
-      state('Potwierdzenie zmiany', 'Potwierdź zmianę', { linked: true, replies: { cloud_status: { ...cloud, connect: 'https://dash.cloudflare.com' } }, steps: [{ press: 'label.step input' }] }),
-      state('Brakujące sekrety', 'Wyślij jako sekrety', { linked: true, replies: { cloud_secret_names: ['STRIPE_SECRET_KEY'] } }),
-      state('Klucze tylko lokalnie', 'Wdróż z kluczami', { linked: true, replies: { cloud_env_names: ['VITE_API_URL'] } }),
+      state('Turnstile', 'ProjektTurnstile', { linked: true, replies: { cloud_status: { ...cloud, config: false, turnstile: true }, cloudflare: { config: false, url: null, turnstile: true } } }),
+      ...deploying('cloud', {}, { cloud_status: { ...cloud, url }, cloudflare: { config: true, url } }, [], 'StronaWdrożona'),
+      state('Wdrażanie po pushu', 'Wdrażanie po pushuWyłączone', { can: ['Włącz'], linked: true, replies: { cloud_status: { ...cloud, connect: 'https://dash.cloudflare.com' } } }),
+      state('Potwierdzenie zmiany', 'Połącz repozytorium w Settings → Builds.', { can: ['Anuluj', 'Potwierdź'], linked: true, replies: { cloud_status: { ...cloud, connect: 'https://dash.cloudflare.com' } }, steps: ['Włącz'] }),
+      secrets('Cloudflare', { replies: { cloud_secret_names: ['STRIPE_SECRET_KEY'] } }),
+      state('Klucze tylko lokalnie', ['Tylko „Wdróż” dodaje klucze z .env (1)', 'VITE_API_URL'], { linked: true, replies: { cloud_status: { ...cloud, connect: 'https://dash.cloudflare.com' }, cloud_env_names: ['VITE_API_URL'] } }),
     ],
   }),
   service({
@@ -258,11 +265,11 @@ export const mcp = [
     after: { railway_install: railwayOut, railway_login: railwayIn, railway_deploy: { railway: url } },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { railway_status: wait } }),
-      state('Brak CLI', 'Nie ma zainstalowanego CLI Railway', { replies: { railway_status: { installed: false, loggedIn: false } } }),
+      state('Brak CLI', 'Railway CLINie zainstalowano', { can: ['Zainstaluj'], replies: { railway_status: { installed: false, loggedIn: false } } }),
       state('Instalowanie CLI', 'Instaluję CLI Railway', { replies: { railway_status: { installed: false, loggedIn: false }, railway_install: wait }, steps: ['Zainstaluj'] }),
       state('Błąd instalacji', 'npm nie odpowiada', { replies: { railway_status: { installed: false, loggedIn: false }, railway_install: fail('npm nie odpowiada.') }, steps: ['Zainstaluj'] }),
-      state('Logowanie', FIND[0], { replies: railwayOut }),
-      state('Czekanie na przeglądarkę', FIND[1], { replies: { ...railwayOut, railway_login: wait }, steps: ['Zaloguj'] }),
+      signIn({ replies: railwayOut }),
+      state('Czekanie na przeglądarkę', browserLogin, { replies: { ...railwayOut, railway_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { ...railwayOut, railway_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego'),
       ...deploying('railway', {}, { railway: url }, ['Użyj tego']),
@@ -279,13 +286,13 @@ export const mcp = [
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { sentry_status: wait } }),
       state('Logowanie', 'Nie zalogowano', { replies: { sentry_status: { ...sentry, loggedIn: false } } }),
-      state('Czekanie na przeglądarkę', FIND[1], { replies: { sentry_status: { ...sentry, loggedIn: false }, sentry_login: wait }, steps: ['Zaloguj'] }),
+      state('Czekanie na przeglądarkę', browserLogin, { replies: { sentry_status: { ...sentry, loggedIn: false }, sentry_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { sentry_status: { ...sentry, loggedIn: false }, sentry_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Token wygasł', 'Token wygasł', { replies: { sentry_status: { ...sentry, loggedIn: false, error: 'Token wygasł.' } } }),
       state('Tylko odczyt', 'Tylko odczyt', { linked: true, replies: { sentry_status: { ...sentry, readOnly: true } } }),
       state('Czytanie projektów', 'Czytam Twoje projekty w Sentry', { replies: { ...sentryNew, sentry_projects: wait } }),
       state('Wybór albo nowy projekt', 'Projekty tej aplikacji', { replies: sentryNew }),
-      state('Lista projektów', 'Projekty tej aplikacji', { replies: sentryNew, steps: [{ press: '.pick' }] }),
+      state('Lista projektów', 'Projekty tej aplikacji', { can: ['Wszystkie projekty (studio)'], replies: sentryNew, steps: [{ press: '.pick' }] }),
       state('Tworzenie projektu', 'Tworzę', { replies: { ...sentryNew, sentry_create: wait }, steps: ['Utwórz'] }),
       state('Brak prawa tworzenia', 'z prawem tworzenia projektów', { replies: { ...sentryNew, sentry_create: fail('Brak uprawnienia project:write') }, steps: ['Utwórz'] }),
       state('Konto bez projektów', 'nie ma jeszcze projektów w Sentry', { replies: { ...sentryNew, sentry_projects: [] } }),
@@ -309,13 +316,13 @@ export const mcp = [
     after: { install_program: { gcloud_status: { node: true, installed: true } } },
     states: [
       state('Połączenie od zera', 'Nie zalogowano', { hint: 'Zaloguj się, wybierz studio-demo i włącz dostęp dla agentów.' }),
-      state('Czekanie na gcloud', 'Czekam na gcloud', { replies: { gcloud_status: wait } }),
+      state('Czekanie na gcloud', 'Sprawdzam Google Cloud', { replies: { gcloud_status: wait } }),
       state('Brak Node.js', 'Nie zainstalowano', { replies: { gcloud_status: { node: false, installed: true } } }),
       state('Brak Google Cloud CLI', 'Nie zainstalowano', { replies: { gcloud_status: { node: true, installed: false } } }),
       state('Instalowanie', 'Trwa pobieranie i instalacja', { replies: { gcloud_status: { node: true, installed: false }, install_program: wait }, steps: ['Zainstaluj'] }),
       state('Błąd instalacji', 'winget nie odpowiada', { replies: { gcloud_status: { node: true, installed: false }, install_program: fail('winget nie odpowiada.') }, steps: ['Zainstaluj'] }),
       state('Instalacja tylko ręczna', 'Instrukcja', { replies: { gcloud_status: { node: true, installed: false }, install_plan: null } }),
-      state('Czekanie na logowanie', 'Czekam na gcloud', { replies: { gcloud_status: { node: true, installed: true } }, after: { gcloud_status: { gcloud_status: wait } }, steps: ['Zaloguj'] }),
+      state('Czekanie na logowanie', browserLogin, { replies: { gcloud_status: { node: true, installed: true } }, after: { gcloud_status: { gcloud_status: wait } }, steps: ['Zaloguj'] }),
       state('Wybór projektu', 'Domyślny projekt', { replies: { gcloud_status: google } }),
       state('MCP: wyłączone', 'Dostęp agentówWyłączony', { linked: true, replies: { gcloud_status: { ...google, project: 'studio-demo' } } }),
       state('MCP: włączone', 'Dostęp agentówWłączony', { linked: true, mcp: ['gcloud'], replies: { gcloud_status: { ...google, project: 'studio-demo' } } }),
@@ -332,7 +339,7 @@ export const mcp = [
       state('Do połączenia', 'Zainstaluj i połącz'),
       state('Łączenie', 'Łączę', { replies: { blender_connect: wait }, steps: ['Zainstaluj i połącz'] }),
       state('Błąd łączenia', 'Zamknij Blendera i spróbuj', { replies: { blender_connect: fail('Zamknij Blendera i spróbuj ponownie.') }, steps: ['Zainstaluj i połącz'] }),
-      state('Otwieranie Blendera', 'Otwórz Blendera', { linked: true, mcp: ['blender'], replies: { blender_status: { installed: true, ready: true }, blender_open: wait }, steps: ['Otwórz Blendera'] }),
+      state('Otwieranie Blendera', 'Otwórz Blendera', { has: working, linked: true, mcp: ['blender'], replies: { blender_status: { installed: true, ready: true }, blender_open: wait }, steps: ['Otwórz Blendera'] }),
       ...editing('blender', { blender_status: { installed: true, ready: true } }, 'modele.blend', 'Blender nie odpowiada'),
     ],
   }),
@@ -346,7 +353,7 @@ export const mcp = [
       state('Instalowanie', 'Instaluję', { replies: { roblox_status: { supported: true, installed: false, ready: false }, install_program: wait }, steps: ['Zainstaluj'] }),
       state('Czekanie na pliki Studio', 'Czekam na pliki Studio'),
       state('Błąd otwierania', 'Nie udało się otworzyć Studio', { replies: { roblox_open: fail('Nie udało się otworzyć Studio.') }, steps: ['Otwórz Studio'] }),
-      state('Otwieranie Studio', 'Otwórz Studio', { replies: { roblox_status: { supported: true, installed: true, ready: true } }, steps: ['Otwórz Studio'] }),
+      state('Otwieranie Studio', 'Otwórz Studio', { has: working, replies: { roblox_status: { supported: true, installed: true, ready: true } }, steps: ['Otwórz Studio'] }),
       state('Studio otwarte', 'Studio jest otwarte', { linked: true, replies: { roblox_status: { supported: true, installed: true, ready: true, running: true } } }),
       state('Zalogowano, brak sesji', 'Zalogowano jako studio', { linked: true, mcp: ['roblox'], replies: { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } } }),
       state('Studio bez gry', 'Otwórz grę w Studio', { linked: true, mcp: ['roblox'], replies: { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' }, editor_check: [''] } }),

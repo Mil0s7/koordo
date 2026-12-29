@@ -15,9 +15,10 @@ const { output } = await build({
       if (!id.endsWith('/src/App.tsx')) return;
       const start = 'setState({ projects: first, current: 0 });';
       if (!code.includes(start)) throw Error('Sprawdź inicjalizację projektów w App.tsx');
+      // `s` gives the scenes the app's own colours and texts instead of copies
       return code.replace(start, `window.preview.start(first, {
         setState, setRole, setSettings, setAdding, setPhone, card, mailAsked
-      });`);
+      });`) + '\nwindow.preview.s = s;';
     },
   }],
   build: {
@@ -29,11 +30,12 @@ const scripts = output.filter(file => file.type === 'chunk');
 if (scripts.length !== 1) throw Error('Podgląd wymaga pojedynczego skryptu');
 const css = output.find(file => file.fileName.endsWith('.css')).source;
 const read = file => readFileSync('docs/preview/' + file, 'utf8');
-const frame = `<!doctype html><html lang="pl"><meta charset="utf-8">
+export const frame = `<!doctype html><html lang="pl"><meta charset="utf-8"><title>Koordo</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'">
 <style>${css}</style><body><div id="root"></div>
 <script>const scene = __SCENE__;\n${read('playback.js')}\n${read('states.js')}\n${read('fixtures.js')}</script>
 <script type="module">${scripts[0].code.replaceAll('</script','<\\/script')}</script></body></html>`;
+export { mcp };
 writeFileSync('docs/frontend-map.html', read('gallery.html')
   .replace('__FLOWS__', () => JSON.stringify(flows).replaceAll('<', '\\u003c'))
   .replace('__MCP__', () => JSON.stringify(mcp).replaceAll('<', '\\u003c'))

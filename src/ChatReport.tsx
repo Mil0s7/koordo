@@ -1,7 +1,9 @@
 ﻿import { useEffect, useState } from 'react';
 import { feedback, services, type Feedback } from './chatInsights.ts';
-import { adminReport, type ReportRow } from './diagnostics.ts';
-import { t } from './i18n.ts';
+import { adminReport, usageReport, type ReportRow, type UsageRow } from './diagnostics.ts';
+import { lang, t } from './i18n.ts';
+import { TITLES, type Tool } from './state.ts';
+import { compact } from './tokens.ts';
 
 const labels = () => ({
   feedback_steps: t('Missing steps', 'Brakuje kroków', 'Faltan pasos'),
@@ -45,18 +47,41 @@ export function FeedbackForm() {
   </details>;
 }
 
+const seconds = (ms: number | null) => ms === null ? '—' : new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(ms / 1000) + ' s';
+const amount = (n: number | null) => n === null ? '—' : compact(n);
+
+/** Speed and tokens per app version and agent. */
+function UsageReport({ rows }: { rows: UsageRow[] }) {
+  return <>
+    <h4>{t('Time and tokens', 'Czas i tokeny', 'Tiempo y tokens')}</h4>
+    <small>{t('Median per task, without subagents.', 'Mediana na zadanie, bez podagentów.', 'Mediana por tarea, sin subagentes.')}</small>
+    {rows.length === 0 && <p>{t('No tasks yet', 'Brak zadań', 'Sin tareas')}</p>}
+    {rows.map(r => <p key={r.version + '/' + r.agent}>
+      <b>{r.version} · {TITLES[r.agent as Tool] ?? r.agent} · {t('tasks', 'zadania', 'tareas')}: {r.runs}</b><br />
+      {t('Time', 'Czas', 'Tiempo')}: {seconds(r.median_ms)} · {t('slowest 10%', 'najwolniejsze 10%', '10% más lento')}: {seconds(r.p90_ms)} · {t('agent start', 'start agenta', 'inicio del agente')}: {seconds(r.start_ms)}<br />
+      {t('Tokens', 'Tokeny', 'Tokens')}: {amount(r.total)} · {t('top 10%', 'największe 10%', '10% mayor')}: {amount(r.p90_total)} · {t('input', 'wejście', 'entrada')} {amount(r.input)} · {t('cache read', 'odczyt z cache', 'lectura de caché')} {amount(r.read)} · {t('cache write', 'zapis do cache', 'escritura en caché')} {amount(r.written)} · {t('output', 'wyjście', 'salida')} {amount(r.output)} ({t('measured', 'zmierzone', 'medidas')}: {r.measured})
+    </p>)}
+  </>;
+}
+
 export function AdminReport() {
   const [rows, setRows] = useState<ReportRow[]>();
+  const [usage, setUsage] = useState<UsageRow[]>();
   const [failed, setFailed] = useState(false);
-  const load = () => { setFailed(false); void adminReport().then(setRows).catch(() => setFailed(true)); };
+  const load = () => {
+    setFailed(false);
+    void adminReport().then(async (next) => { setRows(next); if (next) setUsage(await usageReport()); }).catch(() => setFailed(true));
+  };
   useEffect(load, []);
   if (!rows && !failed) return null;
   const names = labels();
   return <details className="note">
-    <summary>{t('Admin · Chat signals, last 7 days', 'Admin · Sygnały z czatu z 7 dni', 'Admin · Señales del chat de 7 días')}</summary>
-    <p>{t('Counts by app version and service. Signals can overlap and need review.', 'Liczby według wersji i usługi. Jedno zadanie może dać kilka sygnałów. Każdy wymaga weryfikacji.', 'Recuentos por versión y servicio. Las señales pueden coincidir y requieren revisión.')}</p>
+    <summary>{t('Admin · Last 7 days', 'Admin · Ostatnie 7 dni', 'Admin · Últimos 7 días')}</summary>
     <button className="act" onClick={load}>{t('Refresh', 'Odśwież', 'Actualizar')}</button>
     {failed && <p>{t('Report unavailable', 'Raport niedostępny', 'Informe no disponible')}</p>}
+    {usage && <UsageReport rows={usage} />}
+    <h4>{t('Chat signals', 'Sygnały z czatu', 'Señales del chat')}</h4>
+    <small>{t('Hits / tasks. One task can give several signals.', 'Trafienia / zadania. Jedno zadanie może dać kilka sygnałów.', 'Casos / tareas. Una tarea puede dar varias señales.')}</small>
     {rows?.length === 0 && <p>{t('No signals yet', 'Brak sygnałów', 'Sin señales')}</p>}
     {rows?.map(r => <p key={[r.version,r.service,r.signal].join('/')}>
       <b>{r.version} · {r.service} · {r.hits}{!r.signal.startsWith('feedback_') && ' / ' + r.runs}</b>

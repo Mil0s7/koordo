@@ -3,9 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { lang, t } from './i18n.ts';
+import { compact as count } from './tokens.ts';
 import { clock, spendingDays, spendingModels, TITLES, tokensOf, type SpendingModel, type SpendingRow } from './state.ts';
 
-const count = (n: number) => new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 const money = (usd: number): string => (usd > 0 && usd < 0.01 ? `< ${money(0.01)}` : new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(usd));
 /** Lokalny model bywa podany całą ścieżką do pliku. */
 const short = (model: string) => model.split(/[\\/]/).pop()!.replace(/\.gguf$/i, '');

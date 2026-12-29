@@ -1007,7 +1007,7 @@ pub fn claude_args(on: &[Server]) -> Vec<String> {
                 Some(url) => json!({ "type": "http", "url": url, "headers": s.headers }),
                 None => json!({ "command": s.command[0], "args": s.command[1..], "env": s.env }),
             };
-            // Claude działa z ograniczoną listą narzędzi bez ToolSearch.
+            // narzędzia Studia mają być od razu, bez szukania przez ToolSearch
             if s.name == "roblox" {
                 v["alwaysLoad"] = true.into();
             }
@@ -1362,7 +1362,7 @@ mod integrations {
     }
 
     #[test]
-    fn claude_loads_studio_tools_without_tool_search() {
+    fn claude_loads_studio_tools_upfront() {
         let Some(server) = roblox() else { return };
         let mut all = vec![server, blender()];
         for preview in [false, true] {

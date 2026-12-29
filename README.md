@@ -29,7 +29,7 @@
 | | |
 |---|---|
 | Category | Desktop app that coordinates AI coding agents |
-| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, Antigravity, Cursor CLI, and local Ollama or llama.cpp models (run through OpenCode or Qwen Code, your choice per agent), mixed in one team |
+| Agents | Claude Code, Codex CLI, OpenCode, Qwen Code, Antigravity, Cursor CLI, and local Ollama or llama.cpp models (run through OpenCode or Qwen Code, your choice per agent; OpenCode Go models have the same choice), mixed in one team |
 | Quality gate | `typecheck`, `lint`, `test`, `build` run by the app, not by a model |
 | Ship | One click to GitHub or GitLab and to Cloudflare, plus a Supabase card |
 | Remote | Work from your phone or another computer on the same network |
@@ -67,25 +67,27 @@
 - Paste or drop images into the chat.
 - **Usage and cost** in Settings: tokens per day and per model for the last 30 days, and what they would cost at public API prices. It is counted on your computer from the logs Claude Code, Codex, OpenCode and Qwen Code keep there; only the price list is downloaded, from models.dev.
 - Shows the project's MCP servers, skills, and usage limits: Codex from its logs on your computer, Claude by asking Anthropic with your Claude Code sign-in (Windows and Linux; the token is sent only to api.anthropic.com), OpenCode Go by asking opencode.ai with your own key. MCP servers from the project's own files are off until you switch them on. Servers for services connected to the project (Sentry, GitHub in read-only mode, Supabase, Resend, Stripe, Railway, the Shopify docs server in Shopify projects, Firebase in Firebase projects, and Cloudflare where the project uses it) are on until you switch them off, and agents can use all of their tools.
-- English, Polish and Spanish interface, with dark, plum, gray and light themes.
+- English, Polish and Spanish interface, with plum (default), dark, gray and light themes.
 - Tells you when a new version is out. One click installs it and restarts the app; the Linux `.deb` asks for your password first.
 - Tells you when an agent CLI has an update and runs it for you.
 - **Settings → Agents** installs any supported agent and signs you in to it. Each agent runs its own sign-in and keeps its keys in its own files; Koordo does not store them. Qwen Code finishes its sign-in in a terminal window.
 
 ## Shared project memory
 
-In the desktop sidebar, expand **Memory Keeper** below the channels and choose **Enable here**. This setting starts off for each project. Review the project folder first. Koordo reads and updates Markdown files there and sends short excerpts to the configured agents. This adds prompt tokens without a separate AI call.
+Open the project menu (**…** next to the project name), then **Project memory**, and turn it on. This setting starts off for each project. Review the project folder first. Koordo reads and updates Markdown files there and sends short excerpts to the configured agents. This adds prompt tokens without a separate AI call.
 
 | Channel | File | What is shared |
 | --- | --- | --- |
-| General | STATUS.md | Latest verified task titles after the Git step succeeds, plus a preview of existing status when no summary exists. The conversation stays in Koordo. |
 | Ideas | IDEAS.md | Markdown checklists. |
-| Build | PROGRESS.md | Tasks as checkboxes and verified work in a progress table. |
+| Build | PROGRESS.md | Tasks as checkboxes, and verified work with its result in a progress table. The conversation stays in Koordo. STATUS.md from older versions is no longer used; you can delete it. |
+| (no channel) | KNOWLEDGE.md | Lasting facts agents learned about the project, one `topic: fact` per line. You can edit it. |
 | Decisions | DECISIONS.md | Open questions as checklist items and answers in a decision table. Only answered decisions enter agent context. |
+
+Agents save facts as they work: a programmer's facts are kept only after the change is merged, and a new fact replaces the old one with the same topic. Values that look like keys or passwords are dropped. **Learn the project** in the same menu asks one agent to read the project and fill KNOWLEDGE.md; it uses that agent's tokens. A continuing conversation gets the excerpt again only when it changed.
 
 Koordo also reads AGENTS.md and creates a short index if it is missing. Existing instructions stay untouched. Coordinators receive recent ideas too. Reviewers receive a shorter task list.
 
-Memory Keeper checks files when the app regains focus and every ten seconds while the project is idle. After a conflict, review the files and channels before retrying or discarding conflicting channel edits. Each file is saved separately. Use regular UTF-8 files up to 1 MiB each.
+Koordo checks memory files when the app regains focus and every ten seconds while the project is idle. A conflict or error appears below the channels. After a conflict, review the files and channels before retrying or discarding conflicting channel edits. Each file is saved separately. Use regular UTF-8 files up to 1 MiB each.
 
 Disabling sync leaves files and imported notes in place. Koordo skips new files marked `<!-- koordo:memory -->` during automatic Git staging. Existing project files remain subject to normal Git and deployment rules. Review them before sharing.
 
@@ -145,6 +147,8 @@ The default team uses all three tools. If you only have one, right-click an agen
 ## Development
 
 Run `npm run frontend:map` to rebuild the interactive UI preview in `docs/frontend-map.html`. Open the file locally. The preview uses the app's React components with simulated projects and services. Edit scenes in `docs/preview/`.
+
+Run `npm run frontend:check` to test the interface in that preview (needs Google Chrome or Edge; nothing leaves your computer). It covers every integration state, keyboard behaviour, and the main screens in four themes and three window sizes, with axe and screenshots in `node_modules/.cache/koordo-preview/`. Run one part with `npm run frontend:check -- states`, `behaviour` or `screens`. Accessibility problems that are already known are listed in `docs/preview/known-issues.json`; a run fails when there are more. After fixing some, save the lower numbers with `npm run frontend:check -- screens accept`. The preview does not test the Rust engine or the real window.
 
 ```bat
 dev.bat     :: live reload
