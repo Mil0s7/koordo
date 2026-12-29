@@ -10,6 +10,15 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the tests of the older one. Runs started by hand and release tests are never cancelled.
+concurrency:
+  group: test-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # smaller and faster test builds; panics still show file and line
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 jobs:
   test:
     strategy:
@@ -23,6 +32,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # Compiled libraries from earlier runs. Only main saves them, and release files are never built from them.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: test
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install system libraries
         if: runner.os == 'Linux'
         run: |

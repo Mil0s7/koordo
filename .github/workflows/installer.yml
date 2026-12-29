@@ -1,25 +1,58 @@
 name: installer
+run-name: installer${{ !inputs.publish && ' (trial, not published)' || '' }}
 
+# Builds the version from package.json on every system while the tests run. Nothing is published until all tests pass:
+# then the Windows installer creates the release, and the macOS and Linux files join it as they get ready.
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: Installer version
-        default: '0.0.30'
+      publish:
+        description: Publish the release (off builds and tests everything without publishing)
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # public address of the Sentry project; without it the app has no error reports
   KOORDO_SENTRY_DSN: ${{ vars.KOORDO_SENTRY_DSN }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the version and check that it can be released
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          version=$(jq -r .version package.json)
+          tauri=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          if [ "$version" != "$tauri" ] || [ "$version" != "$cargo" ]; then
+            echo "::error::Different versions: package.json $version, tauri.conf.json $tauri, Cargo.toml $cargo"
+            exit 1
+          fi
+          if [ "$PUBLISH" = true ] && gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::Koordo $version is already released. Raise the version first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Koordo $version" >> "$GITHUB_STEP_SUMMARY"
+
   test:
+    needs: version
     uses: ./.github/workflows/test.yml
 
+  # The builds below use no cache, so every released file comes from clean sources.
   windows:
-    needs: test
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -32,24 +65,18 @@ jobs:
         shell: pwsh
         run: |
           $config = Join-Path $env:RUNNER_TEMP 'installer.json'
-          Set-Content $config '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["nsis"],"windows":{"nsis":{"template":"installer.nsi"}}}}'
+          Set-Content $config '{"bundle":{"active":true,"targets":["nsis"],"windows":{"nsis":{"template":"installer.nsi"}}}}'
           npm run tauri build -- --config $config
-      - name: Publish release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $setup = (Get-Item src-tauri/target/release/bundle/nsis/*.exe).FullName
-          $notes = "docs/releases/${{ inputs.version }}.md"
-          $description = if (Test-Path -LiteralPath $notes) {
-            @('--notes-file', $notes)
-          } else {
-            @('--notes', 'Windows installer. It is not code-signed, so Windows SmartScreen may warn on first run.')
-          }
-          gh release create "v${{ inputs.version }}" $setup --target "$env:GITHUB_SHA" --title "Koordo ${{ inputs.version }}" @description
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   macos:
-    needs: windows
+    needs: version
     # Intel builds both versions: Apple Silicon runners were often unavailable and the release went out without them
     runs-on: macos-15-intel
     strategy:
@@ -61,27 +88,33 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       - run: npm ci
       - name: Build DMG
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           npx tauri icon src-tauri/icons/icon.png
-          echo '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["dmg"],"macOS":{"signingIdentity":"-"},"icon":["icons/icon.icns","icons/icon.png"]}}' > "$RUNNER_TEMP/dmg.json"
-          npm run tauri build -- --target ${{ matrix.target }} --config "$RUNNER_TEMP/dmg.json"
+          echo '{"bundle":{"active":true,"targets":["dmg"],"macOS":{"signingIdentity":"-"},"icon":["icons/icon.icns","icons/icon.png"]}}' > "$RUNNER_TEMP/dmg.json"
+          npm run tauri build -- --target "$TARGET" --config "$RUNNER_TEMP/dmg.json"
           # Without a signature macOS on Apple Silicon says that the downloaded app is damaged
           mkdir -p "$RUNNER_TEMP/dmg"
-          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/koordo.app"
           hdiutil detach "$RUNNER_TEMP/dmg"
-      - name: Add to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ inputs.version }}" src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-macos-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   linux:
-    needs: windows
+    needs: version
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -89,7 +122,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -98,9 +133,76 @@ jobs:
       - name: Build deb and AppImage
         run: |
           npx tauri icon src-tauri/icons/icon.png
-          echo '{"version":"${{ inputs.version }}","bundle":{"active":true,"targets":["deb","appimage"],"linux":{"deb":{"recommends":["libsecret-tools"]}},"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png"]}}' > "$RUNNER_TEMP/linux.json"
+          echo '{"bundle":{"active":true,"targets":["deb","appimage"],"linux":{"deb":{"recommends":["libsecret-tools"]}},"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png"]}}' > "$RUNNER_TEMP/linux.json"
           npm run tauri build -- --config "$RUNNER_TEMP/linux.json"
-      - name: Add to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ inputs.version }}" src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-linux
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # Only the jobs below may change the repository, and they run no code from npm or Cargo.
+  publish:
+    needs: [version, test, windows]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-windows
+          path: files
+      - name: Publish release
+        run: |
+          notes="docs/releases/$VERSION.md"
+          if [ -f "$notes" ]; then
+            description=(--notes-file "$notes")
+          else
+            description=(--notes 'Windows installer. It is not code-signed, so Windows SmartScreen may warn on first run.')
+          fi
+          gh release create "v$VERSION" files/*.exe --target "$GITHUB_SHA" --title "Koordo $VERSION" "${description[@]}"
+
+  add-macos:
+    needs: [version, publish, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-macos-*
+          merge-multiple: true
+          path: files
+      - run: gh release upload "v$VERSION" files/*.dmg
+
+  add-linux:
+    needs: [version, publish, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-linux
+          path: files
+      - run: gh release upload "v$VERSION" files/*.deb files/*.AppImage
