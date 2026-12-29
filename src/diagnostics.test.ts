@@ -1,6 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { begin, enable, flush, identify, outcome, refreshTester, rendered, snapshot } from './diagnostics.ts';
+import { feedback } from './chatInsights.ts';
+import { enableChats, begin, enable, flush, identify, outcome, refreshTester, rendered, snapshot } from './diagnostics.ts';
 
 test('classifies structured failures and empty lists without forwarding text', () => {
   assert.equal(outcome({ ok: false, log: 'HTTP 403 private' }), 'permission');
@@ -43,6 +44,20 @@ test('requires tester and consent, retries safe events, forgets pending work on 
     assert.ok(!JSON.stringify(calls).includes('private'));
     assert.equal(calls[0].events[0].rendered, true);
     assert.equal(calls[0].events[0].result, 'auth');
+    feedback('vercel', 'feedback_card');
+    assert.equal(snapshot().pending, 0);
+    enableChats(true);
+    feedback('vercel', 'feedback_card');
+    assert.equal(snapshot().pending, 1);
+    enableChats(false);
+    assert.equal(snapshot().pending, 0);
+    enableChats(true);
+    feedback('vercel', 'feedback_card');
+    begin('github')('private');
+    await flush();
+    assert.equal(calls[2].events.length, 2);
+    assert.deepEqual(calls[2].events[0].signals, ['feedback_card']);
+    assert.ok(!JSON.stringify(calls).includes('private'));
     const end = begin('github');
     enable(false);
     end('secret');

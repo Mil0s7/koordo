@@ -1,4 +1,5 @@
 // Logowanie przez GitHub, Google, GitLab i Discord na karcie Supabase: aplikacja u dostawcy, klucze i zapis po Twoim kliknięciu.
+import { useObservedCard } from './useObservedCard.ts';
 import { invoke } from './invoke.ts';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Row } from './Cloud.tsx';
@@ -58,6 +59,7 @@ export function SupabaseLogin({ folder, id }: { folder: string; id: string }) {
   // zamknięta karta przestaje czekać na przeglądarkę
   useEffect(() => () => void invoke('social_cancel'), []);
 
+  useObservedCard(folder, 'oauth', !!status);
   if (status === null) return null;
   if (!status) return error ? <pre>{error}</pre> : <Row state="now" text={t('Checking sign-in methods…', 'Sprawdzam metody logowania…', 'Comprobando los métodos de acceso…')} />;
 

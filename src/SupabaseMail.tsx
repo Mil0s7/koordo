@@ -1,4 +1,5 @@
 // Wysyłanie maili logowania na karcie Supabase: Resend, domena, DNS i zapis w Supabase po Twoim kliknięciu.
+import { useObservedCard } from './useObservedCard.ts';
 import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
@@ -131,6 +132,7 @@ export function SupabaseMail({ folder, id }: { folder: string; id: string }) {
       }
     });
 
+  useObservedCard(folder, 'resend', !!status);
   if (status === null) return null;
   if (!status) return error ? <pre>{error}</pre> : <Row state="now" text={t('Checking e-mail settings…', 'Sprawdzam ustawienia maili…', 'Comprobando el correo…')} />;
   const at = arrived ? 5 : !resend?.connected || signing ? 1 : !domain ? 2 : !domain.verified ? 3 : 4;

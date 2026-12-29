@@ -1,4 +1,5 @@
 import { invoke } from './invoke.ts';
+import { observeEvent } from './chatInsights.ts';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddProject } from './AddProject.tsx';
@@ -216,6 +217,7 @@ export function App() {
   useEffect(() => {
     if (web) return;
     const unlisten = listen<s.AgentEvent>('agent', (e) => {
+      observeEvent(e.payload);
       // Only operational metadata is retained by the trace writer.
       if (e.payload.kind === 'text') {
         const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === e.payload.run));
@@ -295,6 +297,7 @@ export function App() {
     const ids = s.runningIds(state);
     const gone = running.current.filter((id) => !ids.includes(id));
     for (const id of gone) pendingStarts.current.delete(id);
+    for (const run of gone) observeEvent({ run, kind: 'interrupted' });
     if (gone.length) invoke('stop', { ids: gone });
     running.current = ids;
 

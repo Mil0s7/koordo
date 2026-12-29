@@ -1,4 +1,5 @@
 import { invoke } from './invoke.ts';
+import { startChat, observeEvent } from './chatInsights.ts';
 import { useEffect, useRef } from 'react';
 import { t } from './i18n.ts';
 import { contextFor, readMemory } from './memory.ts';
@@ -31,6 +32,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
     const folder = p.config.folder;
     const chat = p.chats[agent.name];
     const run = ++lastRun;
+    if (order?.mine || post?.[0] === s.ME) startChat(run, folder, agent.tool, post?.[2].replace(/^@\S+\s+/, '') ?? text);
     // praca programisty idzie potem do sprawdzeń; recenzent dostaje świeżą rozmowę, bez tłumaczeń autora
     const job = order?.job ?? (s.isRole(agent.role, 'programmer') && !order?.report ? { task: text, author: agent.name, boss: extra.boss, left: extra.left ?? 0, round: 0, note: order?.note, batch: order?.batch } : undefined);
     const session = job?.review ? undefined : chat?.session;
@@ -70,6 +72,8 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
       if (note) update(folder, (now) => s.say(now, 'koordo', s.YELLOW, note, Date.now()));
     };
     s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.delete(run), () => branch().then(() => invoke<void>('send', args))).catch((error) => {
+      observeEvent({ run, kind: 'error', data: '' });
+      observeEvent({ run, kind: 'done' });
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));
     });

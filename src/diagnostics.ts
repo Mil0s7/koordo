@@ -1,5 +1,7 @@
 ﻿import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { observeChats, type Insight } from './chatInsights.ts';
+
 const operations = new Set([
   'github', 'gitlab', 'vercel', 'cloudflare', 'mcp_servers', 'blender_status', 'blender_connect',
   'blender_open', 'roblox_status', 'roblox_open', 'agent_login', 'account_name', 'account_switch',
@@ -34,8 +36,9 @@ type Entry = {
   id: string; version: string; os: string; operation: string;
   result: string; duration_ms: number; rendered: boolean | null;
 };
-type State = { tester: boolean; enabled: boolean; pending: number; retry: boolean; last?: Entry };
-const initial: State = { tester: false, enabled: false, pending: 0, retry: false };
+type EventRow = Entry | (Insight & { id: string; version: string });
+type State = { chats: boolean; tester: boolean; enabled: boolean; pending: number; retry: boolean; last?: EventRow };
+const initial: State = { chats: false, tester: false, enabled: false, pending: 0, retry: false };
 let state = initial;
 const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
@@ -48,13 +51,14 @@ function update(next: State) {
 let owner = '';
 let client: SupabaseClient | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
-let queue: Entry[] = [];
+let queue: EventRow[] = [];
 let generation = 0;
 let version = '0.0.0';
 const key = () => 'koordo.diagnostics.' + owner;
-const pending = new Map<Entry, { message: string; until: number }>();
+const pending = new Map<EventRow, { message: string; until: number }>();
 
 function reset() {
+  observeChats();
   generation++;
   queue = [];
   pending.clear();
@@ -86,17 +90,40 @@ export async function refreshTester() {
     if (!data) {
       reset();
       localStorage.removeItem(key());
+      localStorage.removeItem(key() + '.chats');
     } else if (!state.tester) {
       update({ ...initial, tester: true, enabled: localStorage.getItem(key()) === '1' });
+      if (state.enabled && localStorage.getItem(key() + '.chats') === '1') enableChats(true);
     }
   } catch { /* Retry on the next tick. */ }
 }
 
 export function enable(enabled: boolean) {
   if (!state.tester) return;
+  if (!enabled) localStorage.removeItem(key() + '.chats');
   localStorage.setItem(key(), enabled ? '1' : '0');
   reset();
   update({ ...initial, tester: true, enabled });
+}
+
+export function enableChats(chats: boolean) {
+  if (!state.tester || !state.enabled || state.chats === chats) return;
+  localStorage.setItem(key() + '.chats', chats ? '1' : '0');
+  observeChats(chats ? insight => enqueue({ ...insight, id: crypto.randomUUID(), version }) : undefined);
+  if (!chats) queue = queue.filter(e => 'operation' in e);
+  update({ ...state, chats, pending: queue.length, last: undefined });
+}
+
+export type ReportRow = { version: string; service: string; signal: string; hits: number; runs: number };
+export async function adminReport(): Promise<ReportRow[] | undefined> {
+  const account = owner;
+  if (!client || !state.tester) return;
+  const admin = await client.rpc('is_admin');
+  if (account !== owner || !admin.data) return;
+  const { data, error } = await client.rpc('chat_insights_report');
+  if (account !== owner || !state.tester) return;
+  if (error) throw error;
+  return data;
 }
 
 let sending: number | undefined;
@@ -107,12 +134,13 @@ export async function flush() {
   const token = generation;
   sending = token;
   try {
-    const { data, error } = await client.rpc('submit_integration_events', { owner_id: owner, events: batch });
+    const { data, error } = await client.rpc(batch.some(e => 'signals' in e) ? 'submit_diagnostics' : 'submit_integration_events', { owner_id: owner, events: batch });
     if (token !== generation) return;
     if (error) throw error;
     if (data !== true) {
       reset();
       localStorage.removeItem(key());
+      localStorage.removeItem(key() + '.chats');
       return;
     }
     queue = queue.filter(e => !batch.includes(e));
@@ -129,7 +157,7 @@ export async function flush() {
 export function rendered(el: HTMLPreElement | null) {
   if (!el || !pending.size) return;
   for (const [entry, match] of pending) {
-    if (match.until >= Date.now() && match.message === el.textContent) {
+    if ('rendered' in entry && match.until >= Date.now() && match.message === el.textContent) {
       entry.rendered = true;
       pending.delete(entry);
       if (state.last === entry) update({ ...state });
@@ -160,9 +188,13 @@ export function begin(operation: string) {
         setTimeout(() => pending.delete(entry), 5000);
       }
     }
-    if (queue.length >= 300) pending.delete(queue.shift()!);
-    queue.push(entry);
-    update({ ...state, pending: queue.length, last: entry });
-    if (queue.length >= 50) void flush();
+    enqueue(entry);
   };
+}
+
+function enqueue(entry: EventRow) {
+  if (queue.length >= 300) pending.delete(queue.shift()!);
+  queue.push(entry);
+  update({ ...state, pending: queue.length, last: entry });
+  if (queue.length >= 50) void flush();
 }

@@ -27,3 +27,31 @@ Operacje w tle również są liczone. Czas odbioru może różnić się od czasu
 Kolejka mieści 300 zdarzeń w pamięci. Wylogowanie, zamknięcie aplikacji lub wyłączenie
 diagnostyki usuwa niewysłane zdarzenia. Wysyłka obejmuje do 50 zdarzeń jednocześnie.
 Serwer usuwa wpisy starsze niż 14 dni co godzinę.
+
+## Analiza nowych zadań z czatu
+
+Po włączeniu diagnostyki integracji można osobno włączyć analizę czatu. Domyślnie
+jest wyłączona. Analiza obejmuje bezpośrednie zadania użytkownika uruchomione
+od chwili włączenia, także z kolejki. Nie wczytuje historii. Wyłączenie analizy
+usuwa rozpoczęte pomiary i niewysłane wpisy czatu. Trwająca wysyłka może się zakończyć.
+
+Reguły działają lokalnie. Serwer otrzymuje wersję, identyfikator losowy zdarzenia,
+usługę, rodzaj agenta, czasy, liczbę numerowanych kroków, obecność pasującej karty
+i kategorie sygnałów. Dane są przypisane do konta. Teksty, skróty wiadomości, ścieżki
+i identyfikatory projektów pozostają na komputerze. Uwaga ręczna dotyczy wybranej
+usługi i kategorii. Jest liczona oddzielnie od uruchomień.
+
+W Ustawienia → Konto administrator widzi sygnały z ostatnich 7 dni.
+Wartość 3 / 12 oznacza 3 zadania z danym sygnałem na 12 uruchomień tej usługi
+i wersji, włącznie z zadaniami bez sygnałów. Porównuj odsetki przy podobnej liczbie prób.
+Zadanie może mieć kilka sygnałów. Raport nie ocenia estetyki ani skuteczności rozwiązania.
+
+- `no_card` oznacza co najmniej trzy numerowane kroki lub komendę bez dopasowanej
+  karty w trakcie zadania. Karta mogła pojawić się później. Obecność karty w aplikacji
+  nie potwierdza, że tester ją widział. Rozpoznawana jest jedna usługa na zadanie.
+- `repeat` porównuje kolejne prośby w projekcie w ciągu 10 minut po uproszczeniu
+  odstępów i wielkości liter. Ponowienie może być zamierzone.
+- `slow_start` oznacza 15 s do pierwszej aktywności lub tekstu, a `no_activity`
+  co najmniej 30 s pracy bez zdarzenia aktywności. Nie dowodzi to zawieszenia.
+- `no_answer` oznacza brak końcowej odpowiedzi tekstowej. Sprawdź również
+  `agent_error` i `interrupted`. Nieukończone zadania przepadają przy zamknięciu aplikacji.

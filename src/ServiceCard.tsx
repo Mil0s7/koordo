@@ -1,4 +1,5 @@
 // Karta jednej usługi (logowanie, wybór projektu, wdrożenie). Stoi w czacie albo w oknie MCP.
+import { useObservedCard } from './useObservedCard.ts';
 import { Blender } from './Blender.tsx';
 import { enabledEditor } from './editors.ts';
 import { Cloud } from './Cloud.tsx';
@@ -19,6 +20,7 @@ export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
   const { folder, mcp } = project.config;
+  useObservedCard(folder, kind);
   const busy = project.config.agents.some((a) => project.chats[a.name]?.run !== undefined) || !!project.checking;
   switch (kind) {
     case 'gcloud': return <GoogleCloud folder={folder} enabled={mcp.includes('gcloud')} close={close} />;
