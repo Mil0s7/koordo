@@ -27,6 +27,7 @@ import { Mark } from './Mark.tsx';
 import type { MenuState } from './Menu.tsx';
 import { type CardStep, cardSteps, milestones, stepCards } from './milestones.ts';
 import { mentions, type Known } from './mentions.ts';
+import { pastedPaths, withPaths } from './chatPaths.ts';
 import { dropPaths, hasFiles } from './drop.ts';
 import { Commits } from './Commits.tsx';
 import { Attachment, isImage, saveImage } from './Shots.tsx';
@@ -592,10 +593,11 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   const [drafts, setDrafts] = useState<Record<string, string>>(() => ({ ...unsent }));
   const draft = drafts[project.config.folder] ?? '';
   useEffect(() => void (unsent[project.config.folder] = draft), [project.config.folder, draft]);
-  // ścieżka folderu upuszczonego na czat (ze spacjami w cudzysłowie, jak rozpoznaje je `mentionedFolders`)
-  const addPath = (chat: string, added: string) => {
-    const path = /\s/.test(added) ? `"${added}"` : added;
-    setDrafts((d) => ({ ...d, [chat]: `${d[chat] ?? ''}${d[chat]?.trim() ? ' ' : ''}${path} ` }));
+  const [references, setReferences] = useState<Record<string, string[]>>({});
+  const paths = references[project.config.folder] ?? [];
+  const addPath = (chat: string, ...added: string[]) => {
+    setProblem('');
+    setReferences((old) => ({ ...old, [chat]: [...new Set([...(old[chat] ?? []), ...added])] }));
   };
   useEffect(() => {
     if (web || !active) return;
@@ -787,7 +789,8 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   useEffect(() => void (active && matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder, active]);
   const submit = () => {
     bottom.current = true;
-    if (!send(draft.trim(), images, replying)) return;
+    if (!send(withPaths(draft, paths), images, replying)) return;
+    setReferences((old) => ({ ...old, [project.config.folder]: [] }));
     setReplying();
     setDraft('');
     setImages(project.config.folder, () => []);
@@ -917,8 +920,19 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
       {working.length > 1 && <AgentWave agents={working} logos={LOGOS} />}
       {server && server.kind !== 'console' && (server.running || server.log) && <Terminal server={server} stop={stopServer} />}
       <div className="composer">
-        {(images.length > 0 || problem) && (
+        {(images.length > 0 || paths.length > 0 || problem) && (
           <div className="attached">
+            {paths.map((path) => (
+              <div key={path}>
+                <span className="file" title={path}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1z" /></svg>
+                  <span>{path.split(/[\\/]/).filter(Boolean).pop() || path}</span>
+                </span>
+                <button className="remove" title={t('Remove', 'Usuń', 'Quitar')} aria-label={t('Remove attachment', 'Usuń załącznik', 'Quitar adjunto')} onClick={() => setReferences((old) => ({ ...old, [project.config.folder]: paths.filter((x) => x !== path) }))}>
+                  ✕
+                </button>
+              </div>
+            ))}
             {images.map((path) => (
               <div key={path}>
                 <Attachment path={path} />
@@ -979,7 +993,15 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
           onScroll={(e) => (mirror.current!.scrollTop = e.currentTarget.scrollTop)}
           onPaste={(e) => {
             // gdy w schowku jest też tekst (np. z arkusza), wkleja się tekst
-            if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;
+            const text = e.clipboardData.getData('text/plain');
+            if (text) {
+              const added = pastedPaths(text);
+              if (!added.length) return;
+              e.preventDefault();
+              addPath(project.config.folder, ...added);
+              return;
+            }
+            if (!e.clipboardData.files.length) return;
             e.preventDefault();
             attach(e.clipboardData.files);
           }}
@@ -998,7 +1020,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
           }}
         />
         </div>
-        <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={!draft.trim() && !images.length} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
+        <button className="send" title={t('Send', 'Wyślij', 'Enviar')} aria-label={t('Send', 'Wyślij', 'Enviar')} disabled={!draft.trim() && !images.length && !paths.length} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
         </button>
         {(working.length > 0 || project.checking || project.paused) && (

@@ -16,7 +16,7 @@ export const Attachment = ({ path }: { path: string }) =>
   isShot(path) ? <Shot path={path} /> : (
     <span className="file" title={path}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-8zM9 1.5v4h4" /></svg>
-      {path.split(/[\\/]/).pop()!.replace(/^\d+-/, '')}
+      <span>{path.split(/[\\/]/).pop()!.replace(/^\d+-/, '')}</span>
     </span>
   );
 

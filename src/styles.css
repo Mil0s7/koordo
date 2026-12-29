@@ -581,12 +581,15 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .console .light { display: inline-block; width: 8px; height: 8px; margin: 0 8px 1px 2px; border-radius: 50%; background: var(--red); }
 .console .light.on { background: var(--green); }
 .console .light.busy { background: var(--yellow); }
-.attached { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-.attached > div { position: relative; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
-.attached .shot img { max-width: 180px; max-height: 120px; }
+.attached { flex-basis: 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.attached > div { position: relative; width: min(128px, 100%); height: 88px; padding: 4px; background: var(--active); border: 1px solid var(--line); border-radius: 8px; }
+.attached .shot, .attached .shot img { width: 100%; height: 100%; object-fit: contain; }
+.attached .filed { max-height: 100%; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
 .file { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; margin: 4px 8px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--active); font-size: 13px; overflow-wrap: anywhere; }
 .file svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linejoin: round; }
-.attached .file { margin: 0; }
+.attached .file { display: flex; flex-direction: column; justify-content: center; width: 100%; height: 100%; margin: 0; padding: 4px; gap: 6px; background: none; }
+.attached .file svg { width: 26px; height: 26px; }
+.attached .file span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .attached .remove { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; text-align: center; border-radius: 6px; background: var(--active); color: var(--red); }
 .shot { display: block; width: fit-content; cursor: zoom-in; }
 .shot img { display: block; max-width: min(420px, 100%); max-height: 300px; border-radius: 8px; }
