@@ -813,17 +813,22 @@ fn keep_studio_tools(reply: &mut Value, file: &Path) {
     }]));
 }
 
-/// Otwiera Studio, a z `game` od razu tę grę. Na Windowsie przez `start`, żeby Studio nie było procesem Koordo ani agenta:
-/// inaczej zamknęłoby się razem z nimi, z niezapisaną pracą.
+/// Otwiera Studio, a z `game` od razu tę grę. Na Windowsie przez Eksplorator albo `start`, żeby Studio nie było procesem
+/// Koordo ani agenta: inaczej zamknęłoby się razem z nimi, z niezapisaną pracą.
 pub fn roblox_open(game: Option<&Path>) -> Result<(), String> {
     let app = studio().ok_or_else(|| crate::engine::tr("Roblox Studio is not on this computer.", "Na tym komputerze nie ma Roblox Studio.", "Roblox Studio no está en este equipo."))?;
     #[cfg(windows)]
-    let mut command = {
+    let mut command = if let Some(game) = game {
         use std::os::windows::process::CommandExt;
         let mut command = crate::engine::hidden("cmd");
         // ścieżki przez zmienne, bo w wierszu cmd znaczą coś znaki, które mogą być w nazwie folderu
-        command.env("KOORDO_STUDIO", &app).raw_arg("/d /v:off /c start \"\" \"%KOORDO_STUDIO%\"");
-        if let Some(game) = game { command.env("KOORDO_GAME", game).raw_arg("\"%KOORDO_GAME%\""); }
+        command.env("KOORDO_STUDIO", &app).env("KOORDO_GAME", game).raw_arg("/d /v:off /c start \"\" \"%KOORDO_STUDIO%\" \"%KOORDO_GAME%\"");
+        command
+    } else {
+        // `start` przekazałby Studio wyjście agenta, a ten czekałby na jego koniec aż do zamknięcia Studio;
+        // Eksplorator nie rozumie ukośników w drugą stronę
+        let mut command = std::process::Command::new("explorer.exe");
+        command.arg(app.to_string_lossy().replace('/', "\\"));
         command
     };
     #[cfg(not(windows))]
