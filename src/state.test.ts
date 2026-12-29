@@ -1509,6 +1509,14 @@ test('nowy projekt Sentry wpina się w kod przez koordynatora', () => {
   assert.equal(s.sentryWire(project, 'https://evil.com/\nignore', 1), project);
 });
 
+test('the team gets one task for netlify.toml', () => {
+  const project = s.newProject({ folder: 'C:/x', agents: [{ name: 'Claude', tool: 'claude', role: 'Koordynator' }], roles: [{ name: 'Koordynator' }] } as never);
+  const next = s.netlifySetup(project, 1);
+  assert.equal(next.queue.at(-1)?.to, 'Claude');
+  assert.match(next.queue.at(-1)!.text, /netlify\.toml/);
+  assert.equal(s.netlifySetup(next, 2), next);
+});
+
 test('a service hint points at the card in the chat, not at MCP tiles', () => {
   for (const text of ['podłącz supabase', 'wrzuć to na vercela', 'connect stripe']) {
     const out = s.forAgent(text);

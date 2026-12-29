@@ -98,21 +98,68 @@ pub fn auto(folder: &Path) -> Result<bool, String> {
     Ok(has_hook(&crate::publish::github_api(folder, &[&format!("repos/{repo}/hooks?per_page=100")])?, url))
 }
 
-/// Skąd Netlify ma wiedzieć, jak zbudować stronę: z `netlify.toml`, a strona bez budowania idzie w całości.
-fn publish_dir(folder: &Path) -> Result<Option<&'static str>, String> {
+/// Czym zbudować stronę i co z niej opublikować.
+#[derive(Debug, PartialEq)]
+struct Build {
+    cmd: Option<String>,
+    dir: String,
+}
+
+/// Skąd Netlify ma wiedzieć, jak zbudować stronę: z `netlify.toml`, a bez niego z tego, co samo rozpoznaje w projekcie.
+/// Strona bez budowania idzie w całości.
+fn build_settings(folder: &Path, detect: impl Fn() -> Option<serde_json::Value>) -> Result<Option<Build>, String> {
     if folder.join("netlify.toml").is_file() {
         return Ok(None);
     }
-    let package = std::fs::read_to_string(folder.join("package.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
-    if !package["scripts"]["build"].is_string() {
-        return Ok(Some("."));
-    }
-    // ponytail: bez zgadywania folderu wyniku po frameworku; dodać, gdy prośba o plik okaże się uciążliwa
-    Err(tr(
-        "Netlify needs netlify.toml to know how to build this site. Write to the team “add netlify.toml”, send the change to GitHub and try again.",
-        "Netlify potrzebuje pliku netlify.toml, żeby wiedzieć, jak zbudować tę stronę. Napisz do zespołu „dodaj netlify.toml”, wyślij zmianę na GitHuba i spróbuj ponownie.",
-        "Netlify necesita netlify.toml para saber cómo compilar este sitio. Escribe al equipo “añade netlify.toml”, envía el cambio a GitHub e inténtalo de nuevo.",
+    let package = check::package(folder);
+    let Some(script) = package["scripts"]["build"].as_str() else { return Ok(Some(Build { cmd: None, dir: ".".into() })) };
+    let found = detect().ok_or_else(|| tr(
+        "Could not check how to build this site. Check your internet connection and try again.",
+        "Nie udało się sprawdzić, jak zbudować tę stronę. Sprawdź połączenie z internetem i spróbuj ponownie.",
+        "No se pudo comprobar cómo compilar este sitio. Revisa tu conexión a internet e inténtalo de nuevo.",
+    ))?;
+    // zły folder opublikowałby pustą stronę, więc przy każdej wątpliwości plik przygotowuje zespół (przycisk na karcie szuka tej nazwy w treści)
+    known_build(folder, script, &found).map(Some).ok_or_else(|| tr(
+        "This project has its own build setup, so Netlify needs a netlify.toml file.",
+        "Ten projekt ma własny sposób budowania, więc Netlify potrzebuje pliku netlify.toml.",
+        "Este proyecto tiene su propia forma de compilarse, así que Netlify necesita un archivo netlify.toml.",
     ).into())
+}
+
+/// Narzędzie Netlify, którym ich panel rozpoznaje framework. Samo czyta pliki projektu, niczego nie uruchamia ani nie zapisuje.
+fn detected(folder: &Path) -> Option<serde_json::Value> {
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    check::run_json(folder, npx, &["--yes", "@netlify/build-info"], Duration::from_secs(120))
+}
+
+/// Ustawienia z rozpoznania, o ile projekt buduje się zwyczajnie. Netlify podaje domyślny folder frameworka i nie widzi, że projekt
+/// go zmienił ani że serwer strony jest przygotowany pod inny hosting, więc to sprawdzamy sami.
+fn known_build(folder: &Path, script: &str, found: &serde_json::Value) -> Option<Build> {
+    let ([framework], [settings]) = (found["frameworks"].as_array()?.as_slice(), found["settings"].as_array()?.as_slice()) else { return None };
+    let id = framework["id"].as_str()?;
+    // inne wymagają wtyczki Netlify w kodzie
+    if !["astro", "vite", "next", "nuxt", "svelte-kit", "tanstack-router"].contains(&id) || settings["baseDirectory"].as_str().is_some_and(|d| !d.is_empty()) {
+        return None;
+    }
+    let last = script.rsplit("&&").next()?.trim();
+    if last.strip_suffix(" --turbopack").unwrap_or(last) != framework["build"]["commands"][0].as_str()? {
+        return None;
+    }
+    let config: String = std::fs::read_dir(folder).ok()?.flatten()
+        .filter(|e| ["astro", "vite", "next", "nuxt", "svelte"].iter().any(|name| e.file_name().to_string_lossy().starts_with(&format!("{name}.config."))))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect();
+    let own: &[&str] = match id {
+        "next" => &["distDir", "output"],
+        "nuxt" => &["preset", "buildDir", "nitro"],
+        "svelte-kit" => &["pages:", "publish"],
+        _ => &["outDir", "root:"],
+    };
+    let ours = ["@astrojs/netlify", "adapter-netlify", "adapter-auto", "adapter-static"].iter().any(|name| config.contains(name));
+    if own.iter().any(|word| config.contains(word)) || (config.contains("adapter") && !ours) {
+        return None;
+    }
+    Some(Build { cmd: Some(settings["buildCommand"].as_str()?.into()), dir: settings["dist"].as_str()?.into() })
 }
 
 /// Włącza wdrażanie po pushu, jak `netlify init`, tylko bez pytań w terminalu: klucz do odczytu tego repozytorium, ustawienia strony
@@ -128,14 +175,17 @@ pub fn connect(folder: &Path, build: bool) -> Result<(), String> {
         Some(linked) if linked.eq_ignore_ascii_case(path) => {}
         Some(linked) => return Err(format!("{}: {linked}", tr("This site already builds from another repository", "Ta strona buduje się już z innego repozytorium", "Este sitio ya se compila desde otro repositorio"))),
         None => {
-            let dir = publish_dir(folder)?;
+            let how = build_settings(folder, || detected(folder))?;
             let base = crate::update::git(folder, &["rev-parse", "--show-prefix"]).unwrap_or_default();
             let key = api(folder, "createDeployKey", serde_json::json!({}))?;
             let public = format!("key={}", key["public_key"].as_str().unwrap_or_default().trim());
             let added = gh(&[&format!("repos/{path}/keys"), "-f", "title=Netlify Deploy Key", "-f", &public, "-F", "read_only=true"])?;
             let mut settings = serde_json::json!({ "id": repo["id"], "provider": "github", "repo_path": path, "repo_branch": branch, "allowed_branches": [branch], "deploy_key_id": key["id"] });
-            if let Some(dir) = dir {
+            if let Some(Build { cmd, dir }) = how {
                 settings["dir"] = dir.into();
+                if let Some(cmd) = cmd {
+                    settings["cmd"] = cmd.into();
+                }
             }
             let base = base.trim().trim_end_matches('/');
             if !base.is_empty() {
@@ -250,15 +300,61 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_netlify_toml_only_when_the_site_is_built() {
+    fn asks_for_netlify_toml_only_when_the_build_is_unusual() {
         let dir = std::env::temp_dir().join(format!("koordo-netlify-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(publish_dir(&dir), Ok(Some(".")));
-        std::fs::write(dir.join("package.json"), r#"{"scripts":{"build":"astro build"}}"#).unwrap();
-        assert!(publish_dir(&dir).is_err());
+        // odpowiedź @netlify/build-info 11.3.2, skrócona
+        let info = |id: &str, command: &str, dist: &str| serde_json::json!({
+            "frameworks": [{ "id": id, "build": { "commands": [command], "directory": dist } }],
+            "settings": [{ "buildCommand": "npm run build", "dist": dist, "baseDirectory": "" }],
+        });
+        let script = |text: &str| std::fs::write(dir.join("package.json"), serde_json::json!({ "scripts": { "build": text } }).to_string()).unwrap();
+        let ask = |found: serde_json::Value| build_settings(&dir, || Some(found.clone()));
+        let built = |dist: &str| Ok(Some(Build { cmd: Some("npm run build".into()), dir: dist.into() }));
+        let team = |answer: Result<Option<Build>, String>| answer.is_err_and(|e| e.contains("netlify.toml"));
+
+        assert_eq!(build_settings(&dir, || unreachable!()), Ok(Some(Build { cmd: None, dir: ".".into() })));
+        for (text, id, command, dist) in [
+            ("astro check && astro build", "astro", "astro build", "dist"), ("tsc -b && vite build", "vite", "vite build", "dist"),
+            ("next build --turbopack", "next", "next build", ".next"), ("nuxt build", "nuxt", "nuxt build", "dist"), ("vite build", "svelte-kit", "vite build", "build"),
+        ] {
+            script(text);
+            assert_eq!(ask(info(id, command, dist)), built(dist), "{text}");
+        }
+        script("astro build");
+        let astro = || info("astro", "astro build", "dist");
+        let config = |text: &str| std::fs::write(dir.join("astro.config.mjs"), text).unwrap();
+        config("export default { output: 'static' }");
+        assert_eq!(ask(astro()), built("dist"));
+        config("import netlify from '@astrojs/netlify'; export default { output: 'server', adapter: netlify() }");
+        assert_eq!(ask(astro()), built("dist"));
+        for text in ["export default { outDir: './public_html' }", "import node from '@astrojs/node'; export default { adapter: node() }"] {
+            config(text);
+            assert!(team(ask(astro())), "{text}");
+        }
+        config("");
+        for text in ["astro build && node move.js", "astro build --outDir x", "node build.js"] {
+            script(text);
+            assert!(team(ask(astro())), "{text}");
+        }
+        script("vite build");
+        assert!(team(ask(info("tanstack-start", "vite build", "dist"))) && team(ask(serde_json::json!({ "frameworks": [], "settings": [] }))));
+        // brak odpowiedzi to nie powód, żeby zlecać pracę zespołowi
+        assert!(build_settings(&dir, || None).is_err_and(|e| !e.contains("netlify.toml")));
         std::fs::write(dir.join("netlify.toml"), "").unwrap();
-        assert_eq!(publish_dir(&dir), Ok(None));
+        assert_eq!(build_settings(&dir, || unreachable!()), Ok(None));
         assert_eq!(auto(&dir), Ok(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Prawdziwe narzędzie Netlify; pobiera je z npm.
+    #[test]
+    #[ignore]
+    fn netlify_recognizes_a_real_project() {
+        let dir = std::env::temp_dir().join(format!("koordo-netlify-real-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"build":"astro build"},"dependencies":{"astro":"^5.0.0"}}"#).unwrap();
+        assert_eq!(build_settings(&dir, || detected(&dir)), Ok(Some(Build { cmd: Some("npm run build".into()), dir: "dist".into() })));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

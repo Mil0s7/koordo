@@ -197,6 +197,8 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       update(folder, (p) => s.sentryWire(p, dsn, Date.now()));
     };
     window.addEventListener('sentry-created', created);
+    const netlify = (event: Event) => update((event as CustomEvent<string>).detail, (p) => s.netlifySetup(p, Date.now()));
+    window.addEventListener('netlify-setup', netlify);
     // projekt Supabase wybrany albo założony na karcie
     const linked = (event: Event) => {
       const { folder, name, created } = (event as CustomEvent<{ folder: string; name: string; created: boolean }>).detail;
@@ -252,6 +254,7 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       window.removeEventListener('sentry', sentry);
       window.removeEventListener('sentry-fix', fix);
       window.removeEventListener('sentry-created', created);
+      window.removeEventListener('netlify-setup', netlify);
       window.removeEventListener('supabase-linked', linked);
       window.removeEventListener('actions-done', actions);
       window.removeEventListener('oauth-linked', signedIn);

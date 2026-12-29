@@ -143,6 +143,7 @@ const google = { node: true, installed: true, account: 'studio@example.com', pro
 const vercelReady = { account_name: 'studio', vercel: 'pracownia' };
 const railwayIn = { railway_status: { installed: true, loggedIn: true } };
 const railwayOut = { railway_status: { installed: true, loggedIn: false } };
+const unusual = 'Ten projekt ma własny sposób budowania, więc Netlify potrzebuje pliku netlify.toml.';
 const netlifyOut = { netlify_status: { loggedIn: false, account: null }, netlify: null };
 
 export const mcp = [
@@ -234,6 +235,12 @@ export const mcp = [
       state('Błąd logowania', denied, { replies: { ...netlifyOut, netlify_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego'),
       ...deploying('netlify', { netlify: '' }, { netlify: url }),
+      state('Wdrażanie po pushu', 'Wdrażanie po pushuWyłączone', { can: ['Włącz'], linked: true, replies: { netlify: url } }),
+      state('Łączenie repozytorium', 'Łączę repozytorium', { linked: true, replies: { netlify: url, github: 'studio/portfolio', netlify_connect: wait }, steps: ['Włącz'] }),
+      state('Błąd łączenia', 'Nie udało się połączyć repozytorium', { can: ['Ponów'], not: 'Zleć zespołowi', linked: true, replies: { netlify: url, github: 'studio/portfolio', netlify_connect: fail(offline) }, steps: ['Włącz'] }),
+      state('Nietypowe budowanie', 'Potrzebny netlify.toml', { can: ['Zleć zespołowi'], linked: true, replies: { netlify: url, github: 'studio/portfolio', netlify_connect: fail(unusual) }, steps: ['Włącz'] }),
+      state('Zlecone zespołowi', 'Zespół dodaje netlify.toml', { not: 'własny sposób budowania', linked: true, replies: { netlify: url, github: 'studio/portfolio', netlify_connect: fail(unusual) }, steps: ['Włącz', 'Zleć zespołowi'] }),
+      state('Repozytorium połączone', 'Wdrażanie po pushuWłączone, z GitHuba', { linked: true, replies: { netlify: url, github: 'studio/portfolio' }, steps: ['Włącz'] }),
       secrets('Netlify', { replies: { netlify: url, host_secret_names: ['STRIPE_SECRET_KEY'] } }),
     ],
   }),

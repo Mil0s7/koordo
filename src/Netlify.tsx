@@ -35,6 +35,8 @@ export function Netlify({ folder, busy, openGithub, close }: { folder: string; b
   const [connected, setConnected] = useState<boolean>();
   // projekt bez repozytorium: najpierw karta GitHub, po wysyłce łączymy dalej
   const [waiting, setWaiting] = useState(false);
+  // zespół dostał zlecenie na netlify.toml
+  const [asked, setAsked] = useState(false);
   const [accountSelected, use] = useAccount('netlify', folder);
   const loggedIn = status?.loggedIn;
   const url = status?.url ?? null;
@@ -64,8 +66,16 @@ export function Netlify({ folder, busy, openGithub, close }: { folder: string; b
     return () => { active = false; };
   }, [folder, deployed]);
 
+  const setup = failed?.step === 'connect' && failed.log.includes('netlify.toml');
+  const askTeam = () => {
+    setAsked(true);
+    setFailed(undefined);
+    window.dispatchEvent(new CustomEvent('netlify-setup', { detail: folder }));
+  };
+
   const run = (step: Step, action: () => Promise<void>) => {
     setDoing(step);
+    setAsked(false);
     setFailed(undefined);
     action()
       .catch((error) => setFailed({ step, log: String(error) }))
@@ -154,9 +164,16 @@ export function Netlify({ folder, busy, openGithub, close }: { folder: string; b
           ) : (
             <SupabaseStep pending={!connected} icon={failed?.step === 'connect' ? icons.alert : icons.upload} title={t('Deploy after a push', 'Wdrażanie po pushu', 'Desplegar tras un push')}
               detail={connected ? t('On, from GitHub', 'Włączone, z GitHuba', 'Activado, desde GitHub')
+                : asked ? t('The team is adding netlify.toml. When it is done, send it to GitHub and turn this on.', 'Zespół dodaje netlify.toml. Gdy skończy, wyślij zmianę na GitHuba i włącz.', 'El equipo añade netlify.toml. Cuando termine, envíalo a GitHub y activa esto.')
+                : setup ? t('Needs netlify.toml', 'Potrzebny netlify.toml', 'Falta netlify.toml')
                 : failed?.step === 'connect' ? t('Could not connect the repository', 'Nie udało się połączyć repozytorium', 'No se pudo conectar el repositorio') : t('Off', 'Wyłączone', 'Desactivado')}>
-              {!connected && (
-                <button className="action quiet" onClick={turnOn}>
+              {setup && (
+                <button className="action" onClick={askTeam}>
+                  {t('Give it to the team', 'Zleć zespołowi', 'Encargar al equipo')}
+                </button>
+              )}
+              {!connected && !setup && (
+                <button className="action quiet" disabled={asked && busy} onClick={turnOn}>
                   {failed?.step === 'connect' ? t('Try again', 'Ponów', 'Reintentar') : t('Turn on', 'Włącz', 'Activar')}
                 </button>
               )}
