@@ -965,6 +965,24 @@ export const wantsSupabase = (text: string) => wants('supabase', text);
 /** Prośba o podłączenie Resend. Otwiera tylko kartę; logujesz się Ty. */
 export const wantsResend = (text: string) => wants('resend', text);
 
+/** Prośba o wysyłanie maili logowania. O tym, czy projekt ma Supabase, decyduje dopiero program (App.tsx). */
+export const wantsMail = (text: string) => {
+  const m = plain(text);
+  const sends = /\b(wysyl|docho|przycho|wlacz|ustaw|skonfig|dodaj|podlacz|napraw|send|arriv|receiv|turn on|enable|set ?up|configur|fix|add|envi|lleg|activ|arregl)/.test(m);
+  const mail = /\bsmtp\b/.test(m) || (/\b(e-?)?(mail|correo)/.test(m) && /\b(potwierdz|logowan|rejestrac|supabase|confirm|verif|sign ?(in|up)|auth|registr)/.test(m));
+  // „połącz resend z supabase” to też ta prośba, nawet bez słowa o mailach
+  return (((sends || acts(m)) && mail) || (wantsResend(text) && wantsSupabase(text))) && !OPINION.test(m) && !EXPLAIN.test(m);
+};
+/** Agent zaczął sam ustawiać domenę do wysyłania; od tego miejsca prowadzą kroki na karcie. */
+export const mailStep = (step: string) => /(^|_)resend: (create-domain|get-domain-connect-link|verify-domain)\b/.test(step);
+/** Dopisek dla agenta, gdy na czacie stoi karta z krokami. */
+export const withMail = (text: string) =>
+  `${text}\n\n[koordo: ${t(
+    'The app has just shown the Supabase card in this chat with numbered steps for sign-in e-mails: Resend account, domain, DNS records, turning on SMTP in Supabase. The user does it there. Do NOT add a domain, create a Resend API key or ask for one, and do not repeat the steps; point to the card and do the rest of the task.',
+    'Program właśnie pokazał w tym czacie kartę Supabase z numerowanymi krokami wysyłania maili logowania: konto Resend, domena, rekordy DNS, włączenie SMTP w Supabase. Robi to na niej użytkownik. NIE dodawaj domeny, NIE twórz klucza API Resend ani o niego nie proś i nie powtarzaj kroków; wskaż kartę i zrób resztę zadania.',
+    'La app acaba de mostrar en este chat la tarjeta de Supabase con pasos numerados para los correos de acceso: cuenta de Resend, dominio, registros DNS y activar SMTP en Supabase. Lo hace el usuario allí. NO añadas un dominio, NO crees ni pidas una clave API de Resend y no repitas los pasos; señala la tarjeta y haz el resto de la tarea.',
+  )}]`;
+
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
 export const wantsNeon = (text: string) => wants('neon', text);

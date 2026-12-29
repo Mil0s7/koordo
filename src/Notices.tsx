@@ -15,9 +15,9 @@ const DONE_MS = 8000;
 const text = (kind: Kind) => (kind === 'wait' ? t('Waiting for you', 'Czeka na Ciebie', 'Te está esperando') : t('Work is finished', 'Praca skończona', 'El trabajo ha terminado'));
 
 /** Dźwięk i karta w rogu ekranu; kartę Rust pokazuje tylko wtedy, gdy okno nie jest na wierzchu. */
-export function alertUser(folder: string, title: string, kind: Kind, channel: string) {
+export function alertUser(folder: string, title: string, kind: Kind, channel: string, body = text(kind)) {
   if (soundOn()) chime();
-  if (!web) invoke('card_show', { card: { folder, kind, channel, title, body: text(kind) } }).catch(console.error);
+  if (!web) invoke('card_show', { card: { folder, kind, channel, title, body } }).catch(console.error);
 }
 
 type ViewProps = { folder: string; title: string; kind: Kind; body: string; open: () => void; close: () => void };

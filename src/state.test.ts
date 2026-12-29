@@ -1626,3 +1626,11 @@ test('a problem report has errors but no paths, keys, e-mails or chat', () => {
   const url = s.issueUrl('Title\nrest', 'ż😀'.repeat(5000));
   assert.ok(url.length <= 7000 && new URL(url).searchParams.get('title') === 'Title');
 });
+
+test('sign-in e-mails open the steps on the Supabase card', () => {
+  for (const text of ['czy jestes w stanie polaczyc resend z naszym suapabse smtp', 'połącz resend z supabase', 'connect resend to supabase smtp', 'ustaw smtp', 'włącz wysyłanie maili w supabase', 'maile potwierdzające nie dochodzą', 'set up confirmation emails', 'configura los correos de confirmación']) assert.ok(s.wantsMail(text), text);
+  for (const text of ['jak działa smtp?', 'dodaj maila do stopki', 'dodaj bazę supabase', 'czy warto wysyłać maile z supabase?']) assert.ok(!s.wantsMail(text), text);
+  assert.ok(s.mailStep('resend: create-domain') && s.mailStep('koordo_resend: verify-domain') && !s.mailStep('resend: list-domains'));
+  // drugi dopisek o karcie Resend by temu przeczył
+  assert.equal(s.forAgent(s.withMail('ustaw smtp w resend')), s.withMail('ustaw smtp w resend'));
+});

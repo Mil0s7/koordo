@@ -5,6 +5,7 @@ import { IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
+import { mailSteps, SupabaseMail } from './SupabaseMail.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
@@ -51,7 +52,8 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           window.dispatchEvent(new Event('project-changed'));
           // ślad na czacie, jak przy wdrożeniu na Cloudflare
           window.dispatchEvent(new CustomEvent('supabase-linked', { detail: { folder, name: (result as Project).name, created: step === 'create' } }));
-          setTimeout(close, 4000);
+          // przy krokach maili połączenie projektu to dopiero początek
+          if (!mailSteps.get(folder)) setTimeout(close, 4000);
         }
       })
       // np. projekt założył się, ale połączenie nie wyszło: odświeżona lista pokazuje go do wybrania
@@ -166,6 +168,8 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
                 </div>
               </>
             ))}
+
+          {status?.projects && !form && chosen && linked && <SupabaseMail key={linked.id} folder={folder} id={linked.id} />}
 
           {error && <pre>{error}</pre>}
         </IntegrationCard>
