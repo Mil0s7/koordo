@@ -7,7 +7,7 @@ export type Known = { agents: Look[]; projects: { folder: string; color: string 
 export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech' | 'sign'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
-const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', '21st.dev', 'context7', 'firebase', 'blender', 'roblox', 'koordo'];
+const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', '21st.dev', 'context7', 'firebase', 'blender', 'roblox', 'forgegui', 'higgsfield', 'koordo'];
 
 // „Vite 8.4.2 → 8.4.4” w linii o aktualizacji; samo „Go” albo „React” w rozmowie to zwykłe słowo
 const TECH = '(?<=[:,] )[^\\s:,@→]+(?: [^\\s:,@→]+){0,2}?(?= \\S+ → \\S)';

@@ -35,10 +35,39 @@ function service({ key, title, card, server, tile = title, base = {}, after = {}
   return { key, title, items: [...list, ...extra, ...pages].map((s, i) => ({ id: `${key}:${i}`, ...s })) };
 }
 
-function oauth(key, title, address, more = []) {
+/** Signing in to Higgsfield does not give agents access: every use costs credits, so it has its own switch. */
+const higgsfield = () => oauth('higgsfield', 'Higgsfield', 'https://mcp.higgsfield.ai/mcp', [], false);
+
+/** ForgeGUI does not accept Koordo's sign-in, so its card takes a key instead. */
+function forgegui() {
+  const on = { connected: true, loggedIn: true }, off = { connected: false, loggedIn: true };
+  const server = { name: 'forgegui', target: 'https://forgegui.com/mcp', auto: true };
+  const joined = { forgegui_status: on, mcp_servers: [server] };
+  const key = [{ fill: 'Klucz ForgeGUI', value: 'demo' }, 'Połącz'], refused = 'ForgeGUI odrzuciło ten klucz.';
+  return service({
+    key: 'forgegui', title: 'ForgeGUI', card: 'forgegui', server,
+    base: { forgegui_status: { connected: false, loggedIn: false } },
+    after: { forgegui_key: joined, oauth_connect: joined, oauth_disconnect: { forgegui_status: off, mcp_servers: [] } },
+    states: [
+      state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { forgegui_status: wait } }),
+      state('Klucz', ['Wklej klucz z ForgeGUI', 'generation:write'], { can: ['Otwórz ForgeGUI'] }),
+      state('Sprawdzanie klucza', 'Sprawdzam klucz', { replies: { forgegui_key: wait }, steps: key }),
+      state('Odrzucony klucz', refused, { replies: { forgegui_key: fail(refused) }, steps: key }),
+      state('Klucz przyjęty', 'Dostęp agentówForgeGUI MCP', { steps: key }),
+      state('Zapisany klucz', 'Użyj tego', { replies: { forgegui_status: off } }),
+      state('Połączono, MCP włączone', 'Dostęp agentówForgeGUI MCP', { not: 'MCP: wyłączone', linked: true, replies: { forgegui_status: on } }),
+      state('Zmiana klucza', 'Wklej klucz z ForgeGUI', { can: ['Wstecz'], linked: true, replies: { forgegui_status: on }, steps: ['Inny klucz'] }),
+      state('Połączono, MCP wyłączone', 'ForgeGUI MCP: wyłączone', { linked: true, replies: { forgegui_status: on }, mcp: ['!forgegui'] }),
+      broken('Błąd wczytywania', { replies: { forgegui_status: fail(offline) } }),
+    ],
+  });
+}
+
+function oauth(key, title, address, more = [], auto = true) {
   const status = `${key}_status`;
   const on = { connected: true, loggedIn: true }, off = { connected: false, loggedIn: true };
-  const server = { name: key, target: address, auto: true };
+  const server = { name: key, target: address, auto };
+  const access = auto ? {} : { mcp: [key], can: ['Wyłącz'] };
   const joined = { [status]: on, mcp_servers: [server] };
   return service({
     key, title, card: key, server,
@@ -50,8 +79,8 @@ function oauth(key, title, address, more = []) {
       state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { oauth_login_wait: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { oauth_login_wait: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: { [status]: off } }),
-      state('Połączono, MCP włączone', `Dostęp agentów${title} MCP`, { not: 'MCP: wyłączone', linked: true, replies: { [status]: on } }),
-      state('Połączono, MCP wyłączone', `${title} MCP: wyłączone`, { linked: true, replies: { [status]: on }, mcp: [`!${key}`] }),
+      state('Połączono, MCP włączone', `Dostęp agentów${title} MCP`, { not: 'MCP: wyłączone', linked: true, replies: { [status]: on }, ...access }),
+      state('Połączono, MCP wyłączone', `${title} MCP: wyłączone`, { linked: true, replies: { [status]: on }, ...(auto ? { mcp: [`!${key}`] } : { can: ['Włącz'] }) }),
       ...more,
       broken('Błąd wczytywania', { replies: { [status]: fail(offline) } }),
     ],
@@ -198,6 +227,8 @@ export const mcp = [
     state('Aktywny nadawca', 'Nadawca: no-reply@pracownia.example', { linked: true, replies: { resend_status: { connected: true, loggedIn: true, sender: 'no-reply@pracownia.example' } } }),
   ]),
   oauth('magic', '21st.dev', 'https://21st.dev/api/mcp'),
+  forgegui(),
+  higgsfield(),
   repository('github', 'GitHub', 'GitHub CLI', { name: 'github', target: 'https://api.githubcopilot.com/mcp/readonly', auto: true }),
   repository('gitlab', 'GitLab', 'GitLab CLI', servers.gitlab),
   service({

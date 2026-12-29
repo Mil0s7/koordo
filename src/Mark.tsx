@@ -5,6 +5,8 @@ import figma from './logos/figma.svg';
 import figmaColor from './logos/figma-color.svg';
 import firebase from './logos/firebase.svg';
 import github from './logos/github.svg';
+import forgegui from './logos/forgegui.svg';
+import higgsfield from './logos/higgsfield.png';
 import gcloud from './logos/gcloud.svg';
 import gitlab from './logos/gitlab.svg';
 import netlify from './logos/netlify.svg';
@@ -22,7 +24,7 @@ import supabase from './logos/supabase.svg';
 import vercel from './logos/vercel.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { blender, cloudflare, context7, figma, gcloud, github, gitlab, netlify, railway, resend, roblox, sentry, shadcn, shopify, stripe, supabase, vercel, magic, neon, firebase };
+const ICONS: Record<Service, string> = { blender, cloudflare, context7, figma, gcloud, github, gitlab, netlify, railway, resend, roblox, sentry, shadcn, shopify, stripe, supabase, vercel, magic, neon, forgegui, higgsfield, firebase };
 
 // oryginalne kolorowe logo, w płomieniu Firebase maska zostawiłaby jeden kształt; na kolorowym kaflu (white) zostaje biały kształt
 const COLOR: Partial<Record<Service, string>> = { figma: figmaColor, neon: neonColor, firebase };

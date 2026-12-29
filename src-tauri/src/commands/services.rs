@@ -149,6 +149,24 @@ pub(crate) fn magic_status(folder: PathBuf) -> StripeStatus {
     StripeStatus { prepared: mcp::uses_21st(&folder), connected: magic.connected(&folder), logged_in: magic.logged_in() }
 }
 
+#[tauri::command]
+pub(crate) fn higgsfield_status(folder: PathBuf) -> StripeStatus {
+    let higgsfield = &oauth::HIGGSFIELD;
+    StripeStatus { prepared: false, connected: higgsfield.connected(&folder), logged_in: higgsfield.logged_in() }
+}
+
+/// ForgeGUI podpowiadamy w projektach gier Roblox.
+#[tauri::command]
+pub(crate) fn forgegui_status(folder: PathBuf) -> StripeStatus {
+    let forge = &oauth::FORGEGUI;
+    StripeStatus { prepared: crate::engine::runs_on(&folder).contains(&"roblox"), connected: forge.connected(&folder), logged_in: forge.logged_in() }
+}
+
+#[tauri::command(async)]
+pub(crate) fn forgegui_key(folder: PathBuf, key: String) -> Result<(), String> {
+    oauth::FORGEGUI.use_key(&folder, &key)
+}
+
 /// Osobno od statusu, bo pyta serwer 21st.dev, a karta ma się otworzyć od razu.
 #[tauri::command(async)]
 pub(crate) fn magic_email() -> Option<String> {

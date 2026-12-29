@@ -211,7 +211,7 @@ export const YELLOW = '#ca9654';
 export const ME = 'Ty';
 
 /** Usługi, które dają agentom narzędzia dopiero po połączeniu, więc praca na nie czeka. Hosting tu nie należy: wdraża się go po pracy. */
-export type Login = 'gcloud' | 'supabase' | 'resend' | 'stripe' | 'magic' | 'neon';
+export type Login = 'gcloud' | 'supabase' | 'resend' | 'stripe' | 'magic' | 'neon' | 'forgegui' | 'higgsfield';
 export type SentryIssue = { id?: string; firstSeen?: string; title: string; culprit: string; count: string; userCount: number; lastSeen: string; permalink: string; level: string; project?: string };
 
 /** Ile zleceń może paść po jednej Twojej wiadomości. */

@@ -20,6 +20,8 @@ export const SERVICES = {
   shadcn: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: 'var(--text)' },
   magic: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: '#0040ff' },
   neon: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#00e599' },
+  forgegui: { category: ['Game graphics', 'Grafika do gier', 'Gráficos para juegos'], color: 'var(--text)' },
+  higgsfield: { category: ['Images and video', 'Zdjęcia i wideo', 'Imágenes y vídeo'], color: 'var(--text)' },
   firebase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#ff9100' },
   blender: { category: ['Modeling', 'Modelowanie', 'Modelado'], color: '#e87d0d' },
   roblox: { category: ['Games', 'Gry', 'Juegos'], color: '#00a2ff' },
@@ -47,7 +49,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */

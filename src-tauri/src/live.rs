@@ -214,7 +214,7 @@ fn live_mcp_servers() {
         }
     }
     // logowanie przez stronę: adres musi istnieć (przekierowanie albo błąd o brakujących danych, nie 404)
-    for service in crate::oauth::ALL {
+    for service in crate::oauth::ALL.iter().filter(|s| !s.authorize.is_empty()) {
         let got = http(service.authorize, false);
         if !matches!(got.as_str(), "200" | "302" | "303" | "400") {
             failed.push(format!("{} authorize: {got}", service.id));

@@ -87,8 +87,35 @@ pub(crate) fn read_image(path: PathBuf) -> Option<Vec<u8>> {
     ours.then(|| std::fs::read(path).ok())?
 }
 
+/// Obraz, który agent pokazuje w odpowiedzi. Ścieżkę napisał agent, więc liczy się tylko plik leżący naprawdę w projekcie (także po rozwinięciu `..` i dowiązań).
+#[tauri::command(async)]
+pub(crate) fn project_image(folder: PathBuf, path: PathBuf) -> Option<Vec<u8>> {
+    let root = folder.canonicalize().ok()?;
+    let file = root.join(path).canonicalize().ok()?;
+    let ext = file.extension()?.to_str()?.to_lowercase().replace("jpeg", "jpg");
+    let fits = file.starts_with(&root) && IMAGES.contains(&ext.as_str()) && file.metadata().ok()?.len() <= 10_000_000;
+    fits.then(|| std::fs::read(file).ok())?
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shows_only_images_from_the_project() {
+        use super::project_image;
+        let base = std::env::temp_dir().join(format!("koordo-project-image-{}", std::process::id()));
+        let root = base.join("project");
+        std::fs::create_dir_all(root.join("public")).unwrap();
+        for file in ["project/public/cat.png", "project/public/dog.JPEG", "project/.env", "outside.png"] {
+            std::fs::write(base.join(file), "x").unwrap();
+        }
+        let read = |path: &str| project_image(root.clone(), path.into()).is_some();
+        assert!(read("public/cat.png") && read("./public/dog.JPEG"));
+        assert!(project_image(root.clone(), root.join("public/cat.png")).is_some());
+        assert!(!read("../outside.png") && !read("public/../../outside.png") && !read(".env") && !read("missing.png"));
+        assert!(project_image(root.clone(), base.join("outside.png")).is_none());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn opens_only_web_addresses() {
         use super::web_address;

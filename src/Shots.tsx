@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { t } from './i18n.ts';
 import { isShot } from './state.ts';
 
@@ -50,28 +51,35 @@ export function Attached({ paths, files, problem, removePath, removeFile }: { pa
   );
 }
 
-/** Miniatura z pliku; kliknięcie pokazuje całość. */
-function Shot({ path }: { path: string }) {
+/** Miniatura z pliku; kliknięcie pokazuje całość. Z `folder` to obraz agenta: ścieżka jest względem projektu, a `alt` to jego opis. */
+export function Shot({ path, folder, alt }: { path: string; folder?: string; alt?: string }) {
   const [src, setSrc] = useState<string>();
   const full = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    invoke<number[] | null>('read_image', { path }).then((bytes) => {
-      if (!bytes) return;
-      const mime = Object.keys(TYPES).find((type) => path.endsWith(`.${TYPES[type]}`));
+    let stale = false;
+    setSrc(undefined);
+    invoke<number[] | null>(folder ? 'project_image' : 'read_image', { path, ...(folder && { folder }) }).then((bytes) => {
+      if (!bytes || stale) return;
+      const mime = Object.keys(TYPES).find((type) => path.toLowerCase().replace(/jpeg$/, 'jpg').endsWith(`.${TYPES[type]}`));
       const reader = new FileReader();
-      reader.onload = () => setSrc(reader.result as string);
+      reader.onload = () => !stale && setSrc(reader.result as string);
       reader.readAsDataURL(new Blob([new Uint8Array(bytes)], { type: mime }));
-    });
-  }, [path]);
+    }, () => {});
+    return () => {
+      stale = true;
+    };
+  }, [path, folder]);
+  const title = alt || t('Attached image', 'Załączony obraz', 'Imagen adjunta');
   if (!src) return <small className="filed">{t('image', 'obraz', 'imagen')}: {path}</small>;
   return (
     <>
       <button className="shot" title={t('Enlarge', 'Powiększ', 'Ampliar')} onClick={() => full.current!.showModal()}>
-        <img src={src} alt={t('Attached image', 'Załączony obraz', 'Imagen adjunta')} />
+        <img src={src} alt={title} />
       </button>
-      <dialog className="full" ref={full} onClick={() => full.current!.close()}>
-        <img src={src} alt={t('Attached image', 'Załączony obraz', 'Imagen adjunta')} />
-      </dialog>
+      {/* poza akapitem odpowiedzi, w którym <dialog> nie może stać */}
+      {createPortal(<dialog className="full" ref={full} onClick={() => full.current!.close()}>
+        <img src={src} alt={title} />
+      </dialog>, document.body)}
     </>
   );
 }

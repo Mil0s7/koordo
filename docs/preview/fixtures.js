@@ -152,11 +152,13 @@ async function answer(cmd, args) {
     case 'supabase_status': return { projects:[linked], account:'studio', linked:mailStep >= 0 || connections.has('supabase') ? linked : null };
     case 'supabase_linked': return { prepared:mailStep >= 0, linked:mailStep >= 0 || connections.has('supabase') ? linked : null };
     case 'smtp_status': return { project:'Pracownia', host:sender ? 'smtp.resend.com' : null, sender, localSite:false };
-    case 'resend_status': case 'stripe_status': case 'magic_status': case 'neon_status': {
+    case 'resend_status': case 'stripe_status': case 'magic_status': case 'neon_status': case 'forgegui_status': case 'higgsfield_status': {
       const service = cmd.split('_')[0];
       const active = connections.has(service) || (service === 'resend' && connected);
       return { connected:active, loggedIn:active || (!playback && service === 'resend'), prepared:false };
     }
+    case 'project_image': return args.path === 'public/kot.png' ? [...atob('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwAQMAAACbhe5cAAAAA1BMVEUAAACnej3aAAAAE0lEQVR42mP8zwABTAyjjCHAAAAAHwFfK6Xn5QAAAABJRU5ErkJggg==')].map(c => c.charCodeAt(0)) : null;
+    case 'forgegui_key': connections.add('forgegui'); return;
     case 'oauth_connect': case 'oauth_login_wait':
       await playback?.login(args.service);
       connections.add(args.service);

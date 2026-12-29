@@ -232,6 +232,14 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
     window.addEventListener('editor-access', editorAccess);
     const signedIn = (event: Event) => {
       const { folder, service, title } = (event as CustomEvent<{ folder: string; service: string; title: string }>).detail;
+      // Higgsfield wydaje kredyty, więc samo logowanie nie daje dostępu: praca czeka na „Włącz” na karcie (`shared` w projects.ts)
+      if (service === 'higgsfield') {
+        update(folder, (p) => {
+          const next = s.say(p, 'koordo', s.YELLOW, `✓ ${title}: ${t('connected', 'połączono', 'conectado')}`, Date.now());
+          return p.config.mcp.includes(service) ? s.loginDone(next, service, true) : next;
+        });
+        return;
+      }
       update(folder, (p) => ({
         ...s.say(p, 'koordo', s.YELLOW, `✓ ${title}: ${t('connected', 'połączono', 'conectado')}`, Date.now()),
         config: { ...p.config, mcp: [...new Set([...p.config.mcp, service])] },

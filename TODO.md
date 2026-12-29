@@ -57,6 +57,8 @@ The percentage is a count of passed steps, not an estimate of quality. Steps tha
 | Context7 | ✓ | — | ✓ | | | 50% | No sign-in needed; on by default |
 | Browser (Playwright) | ✓ | — | ✓ | | | 50% | Claude uses Claude in Chrome instead, not checked |
 | Mintlify | | ✓ | ✓ | | | 40% | On a branch, see the section above |
+| ForgeGUI | | — | ✓ | | | 25% | On the `forgegui-card` branch. The user pastes an MCP key, because ForgeGUI rejects Koordo's OAuth client. Not tried with a real key |
+| Higgsfield | | ✓ | ✓ | | | 40% | On the `forgegui-card` branch. Connecting does not give agents access; it has its own switch, because every generation costs credits. Not tried with a real account |
 | Firebase | | — | ✓ | | | 25% | No card yet; sign-in with `npx firebase-tools login`. Not tried with a real project |
 | Figma | ✓ | — | | | | 25% | Needs the Figma desktop app with Dev Mode |
 

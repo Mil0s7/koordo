@@ -338,6 +338,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
   const [pay, setPay] = useState({ prepared: false, connected: false });
   const [ui, setUi] = useState({ prepared: false, connected: false });
   const [db, setDb] = useState({ prepared: false, connected: false });
+  const [forge, setForge] = useState({ prepared: false, connected: false });
+  const [film, setFilm] = useState({ prepared: false, connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
     let stale = false;
@@ -358,9 +360,11 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         get('stripe_status', { prepared: false, connected: false }),
         get('magic_status', { prepared: false, connected: false }),
         get('neon_status', { prepared: false, connected: false }),
+        get('forgegui_status', { prepared: false, connected: false }),
+        get('higgsfield_status', { prepared: false, connected: false }),
         get<string | null>('gitlab', null),
         get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
-      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, lab, base]) => {
+      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, forge, film, lab, base]) => {
         if (stale) return;
         setServers(servers);
         setRepo(repo ?? lab);
@@ -375,6 +379,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         setPay(pay);
         setUi(ui);
         setDb(db);
+        setForge(forge);
+        setFilm(film);
         setBase(base);
       });
     read();
@@ -584,6 +590,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         ['stripe', 'Stripe', pay, 'https://dashboard.stripe.com', t('payments', 'płatności', 'pagos')],
         ['magic', '21st.dev', ui, 'https://21st.dev', t('UI components', 'komponenty UI', 'componentes UI')],
         ['neon', 'Neon', db, 'https://console.neon.tech', t('database', 'baza danych', 'base de datos')],
+        ['forgegui', 'ForgeGUI', forge, 'https://forgegui.com', t('game graphics', 'grafika do gier', 'gráficos para juegos')],
+        ['higgsfield', 'Higgsfield', film, 'https://higgsfield.ai', t('images and video', 'zdjęcia i wideo', 'imágenes y vídeo')],
       ] as const).map(([kind, name, state, url, what]) => (state.prepared || state.connected) && (
         <div className="mcp repo" key={kind}>
           <span className="open">
@@ -710,14 +718,14 @@ function Skills({ folder }: { folder: string }) {
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', roblox: 'roblox', blender: 'blender' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
 const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
 
 // nowy projekt: najpierw to, co zmienia sam kod; hosting i błędy przydają się dopiero, gdy jest co wdrożyć
 const START: s.Service[] = ['github', 'supabase', 'neon', 'stripe', 'resend', 'magic'];
-const LATER: s.Service[] = ['vercel', 'netlify', 'cloudflare', 'gcloud', 'railway', 'sentry', 'gitlab'];
+const LATER: s.Service[] = ['vercel', 'netlify', 'cloudflare', 'gcloud', 'railway', 'sentry', 'gitlab', 'higgsfield', 'forgegui'];
 
 /** Czy na tym komputerze jest już konto tej usługi; brak odpowiedzi to „nie wiadomo”. */
 const signedIn = async (kind: Card, folder: string): Promise<boolean> => {
@@ -848,7 +856,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#0084d6', firebase: '#ff9100' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', forgegui: '#24272c', higgsfield: '#5f7d00', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#0084d6', firebase: '#ff9100' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
