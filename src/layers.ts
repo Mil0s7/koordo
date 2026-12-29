@@ -1,7 +1,7 @@
 // Esc należy do tego, co leży na wierzchu: menu, okna albo karty. Dopiero bez nich trafia do czatu, gdzie zatrzymuje agentów.
 import { useEffect, useRef } from 'react';
 
-type Key = Pick<KeyboardEvent, 'key' | 'isComposing' | 'preventDefault' | 'stopImmediatePropagation'>;
+type Key = Pick<KeyboardEvent, 'key' | 'repeat' | 'isComposing' | 'preventDefault' | 'stopImmediatePropagation'>;
 const layers: symbol[] = [];
 
 /** Dokłada warstwę na wierzch; zwraca jej obsługę klawisza i zdjęcie. */
@@ -14,7 +14,8 @@ export function openLayer(close: () => void, dialogOpen = () => false) {
       if (e.key !== 'Escape' || e.isComposing || layers.at(-1) !== id || dialogOpen()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      close();
+      // przytrzymany klawisz zamyka jedną warstwę, a nie wszystkie po kolei
+      if (!e.repeat) close();
     },
     remove: () => void layers.splice(layers.indexOf(id), 1),
   };
@@ -33,4 +34,13 @@ export function useLayer(close: () => void) {
       layer.remove();
     };
   }, []);
+}
+
+/** To samo dla warstwy, która nie ma własnego komponentu. */
+export const Layer = ({ close }: { close: () => void }) => (useLayer(close), null);
+
+/** Oddaje fokus temu, co otworzyło warstwę. Element narysowany w międzyczasie od nowa poznajemy po `id`. */
+export function giveBack(from: Element | null) {
+  const to = from?.isConnected ? from : from?.id ? document.getElementById(from.id) : null;
+  (to as HTMLElement | null)?.focus({ preventScroll: true });
 }

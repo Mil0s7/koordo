@@ -6,7 +6,7 @@ import { logged, Terminal } from './Terminal.tsx';
 import { Chat } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Issues } from './Issues.tsx';
-import type { Item, MenuState } from './Menu.tsx';
+import { type Item, type MenuState, under } from './Menu.tsx';
 import type { Sender } from './send.ts';
 import type { Card } from './ServiceCard.tsx';
 import * as s from './state.ts';
@@ -210,8 +210,7 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
       title={t('Change the channel in this chat', 'Zmień kanał w tej rozmowie', 'Cambiar el canal de este chat')}
       aria-haspopup="menu"
       onClick={(e) => {
-        const { left, bottom } = e.currentTarget.getBoundingClientRect();
-        setMenu({ x: left, y: bottom + 4, items: () => channels.map((name) => ({ label: channelName(name), icon: <ChannelIcon name={name} />, current: channelOf(p) === name, onClick: () => update(p.config.folder, (now) => ({ ...now, channel: name })) })) });
+        setMenu({ ...under(e.currentTarget), items: () => channels.map((name) => ({ label: channelName(name), icon: <ChannelIcon name={name} />, current: channelOf(p) === name, onClick: () => update(p.config.folder, (now) => ({ ...now, channel: name })) })) });
       }}
     >
       <ChannelIcon name={channelOf(p)} />
@@ -319,8 +318,7 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
           aria-label={t('Chats side by side', 'Rozmowy obok siebie', 'Chats en paralelo')}
           aria-haspopup="menu"
           onClick={(e) => {
-            const { right, bottom } = e.currentTarget.getBoundingClientRect();
-            setMenu({ x: right, y: bottom + 4, items: () => chatsMenuNow.current() });
+            setMenu({ ...under(e.currentTarget), items: () => chatsMenuNow.current() });
           }}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M12 4v16" /></svg>

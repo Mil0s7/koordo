@@ -5,7 +5,7 @@ import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Mark } from './Mark.tsx';
-import { Menu, type MenuState } from './Menu.tsx';
+import { Menu, type MenuState, under } from './Menu.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Status = { node: boolean; installed: boolean; project?: string; account?: string; projects?: string[]; error?: string };
@@ -131,11 +131,11 @@ export function GoogleCloud({ folder, enabled, close }: { folder: string; enable
               </SupabaseStep>
               {status.account && <SupabaseStep pending={!status.project || changed} icon={icons.folder} title={t('Default project', 'Domyślny projekt', 'Proyecto predeterminado')}
                 detail={<span className="fields">
-                  <button className="pick" aria-label={`${t('Default project', 'Domyślny projekt', 'Proyecto predeterminado')}: ${project || t('not chosen', 'nie wybrano', 'sin elegir')}`} aria-haspopup="menu" disabled={busy} onClick={e => {
+                  <button className="pick" aria-label={`${t('Default project', 'Domyślny projekt', 'Proyecto predeterminado')}: ${project || t('not chosen', 'nie wybrano', 'sin elegir')}`} aria-haspopup="listbox" disabled={busy} onClick={e => {
                     const box = e.currentTarget.getBoundingClientRect();
                     // typing an ID stays possible: the list may be empty or miss a new project
                     const choose = (id: string) => { turn.current++; select(id); };
-                    setMenu({ x: box.left, y: box.bottom + 4, anchor: box, custom: choose, items: () => (status.projects ?? []).map(id => ({ label: id, checked: id === project, onClick: () => choose(id) })) });
+                    setMenu({ ...under(e.currentTarget), list: true, custom: choose, items: () => (status.projects ?? []).map(id => ({ label: id, checked: id === project, onClick: () => choose(id) })) });
                   }}>
                     <span>{project || t('Choose a project', 'Wybierz projekt', 'Elige un proyecto')}</span>
                     <span className="arrow">⌄</span>

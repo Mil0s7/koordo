@@ -7,7 +7,7 @@ import { Avatar } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
-import { Menu, type MenuState } from './Menu.tsx';
+import { Menu, type MenuState, under } from './Menu.tsx';
 import { fixingIn, lookAsked, sentrySeen } from './sentryWatch.ts';
 import type { SentryIssue, Server } from './state.ts';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
@@ -231,10 +231,9 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
                           <button
                             className="pick"
                             aria-label={t('Pick the Sentry projects of this app', 'Wybierz projekty tej aplikacji w Sentry', 'Elige los proyectos de Sentry de esta app')}
-                            aria-haspopup="menu"
+                            aria-haspopup="listbox"
                             onClick={(e) => {
-                              const box = e.currentTarget.getBoundingClientRect();
-                              setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items });
+                              setMenu({ ...under(e.currentTarget), list: true, items });
                             }}
                           >
                             <span>{choices.filter((c) => pick.includes(key(c))).map(label).join(', ')}</span>

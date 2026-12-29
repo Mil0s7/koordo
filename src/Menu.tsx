@@ -1,8 +1,9 @@
 // Menu pod prawym klikiem jak na Discordzie, z podmenu i (dla modeli) szukaniem.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
-import { useLayer } from './layers.ts';
+import { giveBack, useLayer } from './layers.ts';
 import type { Tool } from './state.ts';
 
 export type Item =
@@ -28,59 +29,136 @@ export type Item =
       custom?: (typed: string) => void;
     };
 
-/** `anchor`: pole, pod którym lista się otwiera; gdy się nie mieści, idzie nad nie. `custom`: jak w pozycji menu, dodaje szukanie. */
-export type MenuState = { x: number; y: number; items: () => Item[]; anchor?: { top: number; width: number }; custom?: (typed: string) => void };
+/** `anchor`: pole, pod którym menu się otwiera; gdy się nie mieści, idzie nad nie. `list`: pole wyboru wartości, a nie menu poleceń. `custom`: jak w pozycji menu, dodaje szukanie. */
+export type MenuState = { x: number; y: number; items: () => Item[]; anchor?: { top: number; width: number }; list?: boolean; custom?: (typed: string) => void };
 
-function List({ items, close, custom, keep }: { items: Item[]; close: () => void; custom?: (typed: string) => void; keep?: boolean }) {
-  // po napisie, nie po numerze: w otwartym menu pozycji może przybyć lub ubyć
-  const [open, setOpen] = useState<string>();
+/** Miejsce menu przy elemencie, który je otwiera. */
+export const under = (element: Element) => {
+  const { left, top, bottom, width } = element.getBoundingClientRect();
+  return { x: left, y: bottom + 4, anchor: { top, width } };
+};
+
+const narrow = () => window.matchMedia('(max-width: 700px)').matches;
+
+/** Klawiatura jednego poziomu menu; Enter i spacja to zwykłe kliknięcie, a Esc obsługuje layers.ts. */
+function keys(e: React.KeyboardEvent<HTMLElement>, close: () => void, back?: () => void) {
+  // klawisz z menu nie jest skrótem okna ani czatu pod spodem
+  e.stopPropagation();
+  if (e.nativeEvent.isComposing) return;
+  // Tab wychodzi z menu: fokus wraca na przycisk, a przeglądarka przenosi go dalej
+  if (e.key === 'Tab') return close();
+  // Enter przytrzymany od otwarcia menu nie wybiera od razu pierwszej pozycji
+  if (e.key === 'Enter' && e.repeat) return e.preventDefault();
+  const box = e.currentTarget;
+  const on = document.activeElement as HTMLElement;
+  const search = [...box.querySelectorAll<HTMLInputElement>('.menu-search')].find((x) => x.closest('.menu') === box);
+  const all = [...box.querySelectorAll<HTMLElement>('button:not(:disabled)')].filter((x) => x.closest('.menu') === box);
+  const at = all.indexOf(on);
+  const go = (i: number) => (e.preventDefault(), all.at(i % all.length)?.focus());
+  const typing = on === search;
+  const row = on.closest('.menu-choices');
+  if (e.key === 'ArrowDown') return go(at + 1);
+  if (e.key === 'ArrowUp') return search && at === 0 ? (e.preventDefault(), search.focus()) : go(at < 0 ? -1 : at - 1);
+  if (e.key === 'ArrowRight' && !typing) return row ? go(at + 1) : on.ariaHasPopup ? (e.preventDefault(), on.click()) : undefined;
+  if (e.key === 'ArrowLeft' && !(typing && search!.selectionEnd)) return row ? go(at - 1) : (e.preventDefault(), back?.());
+  if (typing) return void (e.key === 'Enter' && (e.preventDefault(), box.querySelector<HTMLElement>('.first')?.click()));
+  if (e.key === 'Home') return go(0);
+  if (e.key === 'End') return go(-1);
+  if (e.key.length > 1 || e.key === ' ' || e.ctrlKey || e.altKey || e.metaKey) return;
+  // litera: w liście z szukaniem trafia do pola, w zwykłej przechodzi do następnej pozycji na tę literę
+  if (search) return search.focus();
+  const next = [...all.slice(at + 1), ...all.slice(0, at + 1)].find((x) => x.querySelector('.label')?.textContent.toLowerCase().startsWith(e.key.toLowerCase()));
+  if (next) go(all.indexOf(next));
+}
+
+/** Fokus po otwarciu: wybrana pozycja listy, a w menu pierwsza. Tam, gdzie się szuka, dostaje go pole. */
+function enter(box: HTMLElement) {
+  const chosen = box.querySelector<HTMLElement>('[aria-selected=true], [aria-current]');
+  const search = box.querySelector<HTMLElement>('.menu-search');
+  if (search) return search.focus(), chosen?.scrollIntoView({ block: 'nearest' });
+  (chosen ?? box.querySelector<HTMLElement>('button:not(:disabled)') ?? box).focus({ preventScroll: !chosen });
+}
+
+/** `done`: przed poleceniem, które zamyka menu, oddaje fokus przyciskowi, żeby okno otwarte przez polecenie wiedziało, dokąd ma wrócić. */
+function List({ items, close, done, custom, keep, list, label }: { items: Item[]; close: () => void; done: () => void; custom?: (typed: string) => void; keep?: boolean; list?: boolean; label?: string }) {
+  // po napisie, nie po numerze: w otwartym menu pozycji może przybyć lub ubyć. `keys`: otwarte z klawiatury, więc fokus wchodzi do środka
+  const [open, setOpen] = useState<{ label: string; row: HTMLElement; keys: boolean }>();
+  const id = useId();
   const [typed, setTyped] = useState('');
   const filter = typed.trim().toLowerCase();
   // ponytail: najwyżej 200 pozycji naraz; reszta wychodzi z szukania
   const shown = custom
     ? items.filter((i) => i !== 'sep' && i.label.toLowerCase().includes(filter)).slice(0, 200)
     : items;
+  // lista samych wyborów jednej wartości; przełączniki wśród poleceń zostają przełącznikami
+  const one = items.every((i) => i !== 'sep' && i.checked !== undefined);
+  const kind = (item: Exclude<Item, 'sep'>) => {
+    const on = item.checked ?? item.current;
+    if (list || custom) return { role: 'option', 'aria-selected': !!on };
+    return on === undefined || item.children ? { role: 'menuitem' } : { role: one || item.current !== undefined ? 'menuitemradio' : 'menuitemcheckbox', 'aria-checked': on };
+  };
+  // Enter w polu szukania wybiera podświetloną, pierwszą pozycję
+  const first = filter ? shown.findIndex((i) => i !== 'sep' && !i.disabled) : -1;
   return (
     <>
-      {custom && <input className="menu-search" autoFocus placeholder={t('search…', 'szukaj…', 'buscar…')} value={typed} onChange={(e) => setTyped(e.target.value)} />}
-      <div className={custom ? 'menu-scroll' : undefined}>
+      {custom && <input className="menu-search" autoFocus role="combobox" aria-expanded aria-autocomplete="list" aria-controls={id} aria-activedescendant={first < 0 ? undefined : `${id}-${first}`} aria-label={`${t('Search', 'Szukaj', 'Buscar')}${label ? `: ${label}` : ''}`} placeholder={t('search…', 'szukaj…', 'buscar…')} value={typed} onChange={(e) => setTyped(e.target.value)} />}
+      <div id={id} className={custom ? 'menu-scroll' : undefined} role={list || custom ? 'listbox' : 'menu'} aria-label={label} aria-multiselectable={(list && items.some((i) => i !== 'sep' && i.keep)) || undefined}>
         {shown.map((item, i) =>
           item === 'sep' ? (
             <hr key={i} />
           ) : item.choices ? (
             <div key={i} className="menu-choices" role="group" aria-label={item.label} onMouseEnter={() => setOpen(undefined)}>
               {item.choices.map((c) => (
-                <button key={c.label} className={c.on ? 'on' : undefined} title={c.label} aria-label={c.label} aria-pressed={c.on} onClick={c.onClick}>
+                <button key={c.label} type="button" tabIndex={-1} role="menuitemradio" className={c.on ? 'on' : undefined} title={c.label} aria-label={c.label} aria-checked={c.on} onClick={c.onClick}>
                   {c.icon}
                 </button>
               ))}
             </div>
           ) : (
-            <div key={i} className="menu-row" onMouseEnter={() => setOpen(item.label)}>
+            <div
+              key={i}
+              className="menu-row"
+              role="none"
+              // fokus idzie za kursorem, więc podświetlona jest zawsze jedna pozycja; pisania w polu szukania nie przerywa
+              onMouseEnter={(e) => {
+                if (!custom) e.currentTarget.querySelector('button')?.focus({ preventScroll: true });
+                setOpen({ label: item.label, row: e.currentTarget, keys: false });
+              }}
+              onFocus={() => setOpen((now) => (now?.label === item.label ? now : undefined))}
+            >
               <button
+                type="button"
+                tabIndex={-1}
+                id={`${id}-${i}`}
+                {...kind(item)}
+                aria-haspopup={item.children && (item.custom ? 'listbox' : 'menu')}
+                aria-expanded={item.children && open?.label === item.label}
                 disabled={item.disabled}
                 aria-current={item.current || undefined}
-                className={item.color ? 'danger' : undefined}
+                className={[item.color && 'danger', i === first && 'first'].filter(Boolean).join(' ') || undefined}
                 style={{ color: item.color, '--danger': item.color } as React.CSSProperties}
-                onClick={() => {
-                  if (item.children) return setOpen(item.label);
+                onClick={(e) => {
+                  if (item.children) return setOpen({ label: item.label, row: e.currentTarget.parentElement!, keys: e.detail === 0 });
+                  if (!item.keep) done();
                   item.onClick?.();
                   if (!item.keep) close();
                 }}
               >
-                {item.checked !== undefined && <span className={item.checked ? 'check on' : 'check'} />}
+                {item.checked !== undefined && <span className={item.checked ? 'check on' : 'check'} aria-hidden="true" />}
                 {item.icon}
                 {item.tool && <Avatar name="" color="" tool={item.tool} size={20} />}
                 <span className="label">{item.label}</span>
-                {item.children && <span className="arrow">›</span>}
+                {item.children && <span className="arrow" aria-hidden="true">›</span>}
               </button>
-              {item.children && open === item.label && <Sub item={item} close={close} />}
+              {item.children && open?.label === item.label && (
+                <Sub item={item} row={open.row} keys={open.keys} close={close} done={done} back={() => (open.row.querySelector('button')?.focus(), setOpen(undefined))} />
+              )}
             </div>
           ),
         )}
       </div>
       {custom && typed.trim() && (
-        <button onClick={() => (custom(typed.trim()), keep ? setTyped('') : close())}>{t('use', 'użyj', 'usar')} „{typed.trim()}”</button>
+        <button type="button" tabIndex={-1} className={first < 0 ? 'first' : undefined} onClick={() => (keep || done(), custom(typed.trim()), keep ? setTyped('') : close())}>{t('use', 'użyj', 'usar')} „{typed.trim()}”</button>
       )}
     </>
   );
@@ -115,33 +193,63 @@ function useInside(ref: React.RefObject<HTMLDivElement | null>, above?: number) 
   });
 }
 
-function Sub({ item, close }: { item: Exclude<Item, 'sep'>; close: () => void }) {
+/** Podmenu stoi obok menu, a nie w nim: długie menu może się przewijać i niczego nie ucina. Na wąskim ekranie rozwija się pod pozycją. */
+function Sub({ item, row, keys: byKeys, close, done, back }: { item: Exclude<Item, 'sep'>; row: HTMLElement; keys: boolean; close: () => void; done: () => void; back: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [left, setLeft] = useState(false);
+  const [inline] = useState(narrow);
   useLayoutEffect(() => {
-    const parent = ref.current?.parentElement?.getBoundingClientRect();
-    if (parent && parent.right + ref.current!.offsetWidth > window.innerWidth) setLeft(true);
-  }, []);
+    if (inline) return;
+    const at = row.getBoundingClientRect();
+    const { style, offsetWidth } = ref.current!;
+    const right = at.right + 4 + offsetWidth <= window.innerWidth - 8;
+    style.left = `${right ? at.right + 4 : Math.max(8, at.left - 4 - offsetWidth)}px`;
+    style.top = `${at.top - 7}px`;
+  });
   useInside(ref);
-  return (
-    <div ref={ref} className={left ? 'menu sub left' : 'menu sub'}>
-      <List items={item.children!} close={close} custom={item.custom} keep={item.keep} />
+  useEffect(() => void ((byKeys || item.custom) && enter(ref.current!)), [byKeys]);
+  const box = (
+    <div ref={ref} className="menu sub" tabIndex={-1} onKeyDown={(e) => keys(e, close, back)}>
+      <List items={item.children!} close={close} done={done} custom={item.custom} keep={item.keep} label={item.label} />
     </div>
   );
+  return inline ? box : createPortal(box, row.closest('.menus')!);
 }
 
 export function Menu({ menu, close }: { menu: MenuState; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const all = useRef<HTMLDivElement>(null);
+  const [from] = useState(() => document.activeElement);
+  const button = from?.matches('[aria-haspopup]') ? from : undefined;
+  const latest = useRef(close);
+  latest.current = close;
   useInside(ref, menu.anchor?.top);
   useLayer(close);
-  useEffect(() => {
-    const outside = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
+  useLayoutEffect(() => {
+    const box = all.current!;
+    button?.setAttribute('aria-expanded', 'true');
+    enter(ref.current!);
+    const outside = (e: MouseEvent) => {
+      if (box.contains(e.target as Node)) return;
+      // drugie kliknięcie w ten sam przycisk zamyka menu, zamiast otworzyć je od nowa
+      if (e.button === 0 && button?.contains(e.target as Node)) {
+        if (e.type === 'click') (e.stopPropagation(), latest.current());
+      } else if (e.type === 'mousedown') latest.current();
+    };
     window.addEventListener('mousedown', outside);
-    return () => window.removeEventListener('mousedown', outside);
-  }, [close]);
+    window.addEventListener('click', outside, true);
+    return () => {
+      window.removeEventListener('mousedown', outside);
+      window.removeEventListener('click', outside, true);
+      button?.setAttribute('aria-expanded', 'false');
+      // polecenie mogło już przenieść fokus tam, gdzie trzeba
+      if (box.contains(document.activeElement) || document.activeElement === document.body) giveBack(from);
+    };
+  }, []);
   return (
-    <div ref={ref} className="menu" style={{ left: menu.x, top: menu.y, minWidth: menu.anchor?.width }}>
-      <List items={menu.items()} close={close} custom={menu.custom} />
+    <div className="menus" ref={all}>
+      <div ref={ref} className="menu" tabIndex={-1} style={{ left: menu.x, top: menu.y, minWidth: menu.anchor?.width }} onKeyDown={(e) => keys(e, close)}>
+        <List items={menu.items()} close={close} done={() => giveBack(from)} custom={menu.custom} list={menu.list} label={button ? button.getAttribute('aria-label') ?? button.textContent ?? undefined : t('Options', 'Opcje', 'Opciones')} />
+      </div>
     </div>
   );
 }

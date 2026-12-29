@@ -9,7 +9,8 @@ import { AgentLimits, LimitSwitch, useUsage } from './Usage.tsx';
 import { Pick, Spending } from './Spending.tsx';
 import { Report } from './Report.tsx';
 import { LANGS, lang, switchLang, t, type Lang } from './i18n.ts';
-import { useLayer } from './layers.ts';
+import { Layer, useLayer } from './layers.ts';
+import { Modal } from './Modal.tsx';
 import { chime, notifyOn, setNotify, setSound, setTone, soundOn, tone, TONES, type Tone } from './alerts.ts';
 import logo from './logos/logo.png';
 import * as remote from './remote.ts';
@@ -460,6 +461,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
   useEffect(check, []);
 
   useLayer(close);
+  const [langs, setLangs] = useState(false);
   const pages = [
     ['account', t('Account', 'Konto', 'Cuenta'), <><circle cx="12" cy="8" r="4" /><path d="M4 21c.7-4.4 4-6.5 8-6.5s7.3 2.1 8 6.5" /></>],
     ['general', t('Language & time', 'Język i czas', 'Idioma y hora'), <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>],
@@ -471,8 +473,8 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
     ['report', t('Report a problem', 'Zgłoś problem', 'Informar de un problema'), <path d="M12 8v5m0 3v.5M12 3l9.5 17h-19z" />],
   ] as const;
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="window prefs" role="dialog" aria-label={t('Settings', 'Ustawienia', 'Ajustes')}>
+    <Modal close={close}>
+      <div className="window prefs" role="dialog" aria-modal="true" aria-label={t('Settings', 'Ustawienia', 'Ajustes')}>
         <nav>
           {!web && <button className="me" onClick={() => setPage('account')}>
             <Profile email={email} size={44} />
@@ -492,7 +494,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
         <div className="page">
           <header>
             <span>{pages.find(([id]) => id === page)![1]}</span>
-            <button className="x" autoFocus aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
+            <button className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
               <svg viewBox="0 0 24 24">
                 <path d="M6 6l12 12M18 6L6 18" />
               </svg>
@@ -508,7 +510,8 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
                     <b>{t('Language', 'Język', 'Idioma')}</b>
                     <small>{t('Language of the app and of the messages it writes.', 'Język aplikacji i komunikatów, które pisze.', 'Idioma de la app y de los mensajes que escribe.')}</small>
                   </div>
-                  <details className="lang-select">
+                  <details className="lang-select" open={langs} onToggle={(e) => setLangs(e.currentTarget.open)}>
+                    {langs && <Layer close={() => setLangs(false)} />}
                     <summary aria-label={t('Choose language', 'Wybierz język', 'Elegir idioma')}>
                       <LangFlag id={lang} />
                       <span>{LANG_NAMES[lang]}</span>
@@ -623,6 +626,6 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

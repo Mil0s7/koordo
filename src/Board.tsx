@@ -116,7 +116,7 @@ export function Board({ title, project, channel, change, answer, run, openMenu }
                 ) : (
                   <Answer note={note} answer={answer} folder={project.config.folder} />
                 ))}
-              <button className="more" title={t('More', 'Więcej', 'Más')} onClick={(e) => openMenu(e, menu(note))}>
+              <button className="more" aria-haspopup="menu" title={t('More', 'Więcej', 'Más')} onClick={(e) => openMenu(e, menu(note))}>
                 ⋯
               </button>
             </div>

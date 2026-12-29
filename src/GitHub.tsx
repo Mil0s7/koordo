@@ -8,7 +8,7 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Get, missingPrograms } from './Install.tsx';
 import { Mark } from './Mark.tsx';
-import { Menu, type MenuState } from './Menu.tsx';
+import { Menu, type MenuState, under } from './Menu.tsx';
 import { McpLogin } from './McpLogin.tsx';
 import { DeployStep, skipsDeploy } from './DeployStep.tsx';
 import { commitMessage, type Commit, type Host } from './state.ts';
@@ -193,10 +193,9 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
                       <button
                         className="pick"
                         aria-label={t('Visibility', 'Widoczność', 'Visibilidad')}
-                        aria-haspopup="menu"
+                        aria-haspopup="listbox"
                         onClick={(e) => {
-                          const box = e.currentTarget.getBoundingClientRect();
-                          setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items: () => [false, true].map((value) => ({ label: visibility(value), checked: value === open, onClick: () => setOpen(value) })) });
+                          setMenu({ ...under(e.currentTarget), list: true, items: () => [false, true].map((value) => ({ label: visibility(value), checked: value === open, onClick: () => setOpen(value) })) });
                         }}
                       >
                         <span>{visibility(open)}</span>
