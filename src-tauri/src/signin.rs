@@ -19,9 +19,14 @@ fn browser_args(tool: Tool) -> Option<&'static [&'static str]> {
 }
 
 /// Czeka na koniec logowania; w terminalu na Macu i Linuksie tylko je otwiera (`false`: jeszcze nie wiadomo, czy się udało).
-pub fn run(tool: Tool) -> Result<bool, String> {
+/// `slot`: konto, na które się logujesz; bez niego to, które jest w użyciu.
+pub fn run(tool: Tool, slot: Option<usize>) -> Result<bool, String> {
     let Some(args) = browser_args(tool) else { return terminal(tool) };
-    let child = start(command(tool).args(args))?;
+    let mut login = command(tool);
+    if let Some(slot) = slot {
+        crate::accounts::apply(&mut login, tool, slot);
+    }
+    let child = start(login.args(args))?;
     let id = child.id();
     if let Some(mut old) = PENDING.lock().map_err(|e| e.to_string())?.replace(child) {
         engine::kill_tree(&mut old);
@@ -94,7 +99,7 @@ mod tests {
 
     #[test]
     fn local_models_have_no_sign_in() {
-        assert!(run(Tool::Ollama).is_err() && run(Tool::LlamaCpp).is_err());
+        assert!(run(Tool::Ollama, None).is_err() && run(Tool::LlamaCpp, None).is_err());
     }
 
     /// Bez terminala i bez wejścia logowanie nadal czeka na przeglądarkę, a nie kończy się od razu.

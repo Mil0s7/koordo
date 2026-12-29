@@ -1,7 +1,7 @@
 //! Programy agentów: konta, instalacja, aktualizacje, zużycie i serwery MCP.
 
 use crate::engine::{Account, Tool};
-use crate::{engine, install, mcp, opencode, reports, signin, spending};
+use crate::{accounts, engine, install, mcp, opencode, reports, signin, spending};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -45,7 +45,28 @@ pub(crate) fn outdated_programs(folder: PathBuf) -> Vec<Value> {
 /// Logowanie do agenta z przycisku; `true`, gdy już się udało.
 #[tauri::command(async)]
 pub(crate) fn agent_login(tool: Tool) -> Result<bool, String> {
-    signin::run(tool)
+    signin::run(tool, None)
+}
+
+/// Konta agenta z e-mailami, tylko dla okna ustawień.
+#[tauri::command(async)]
+pub(crate) fn agent_accounts(tool: Tool) -> accounts::Logins {
+    accounts::list(tool)
+}
+
+#[tauri::command(async)]
+pub(crate) fn agent_account_add(tool: Tool) -> Result<bool, String> {
+    accounts::add(tool)
+}
+
+#[tauri::command(async)]
+pub(crate) fn agent_account_use(tool: Tool, slot: usize) -> Result<(), String> {
+    accounts::choose(tool, slot)
+}
+
+#[tauri::command(async)]
+pub(crate) fn agent_account_remove(tool: Tool, slot: usize) -> Result<(), String> {
+    accounts::remove(tool, slot)
 }
 
 /// Logowanie OpenCode w oknie (opencode.rs); poświadczenia zapisuje samo OpenCode.

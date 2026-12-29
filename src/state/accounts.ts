@@ -2,8 +2,8 @@ import { isFailure } from './posts.ts';
 import { retryOrder } from './queue.ts';
 import type { Account, Accounts, Agent, Config, Post, Project, Tool } from './types.ts';
 
-// narzędzie nie zna już zapisanej sesji (np. wyczyszczona), więc kolejna wiadomość zaczyna nową
-export const LOST_SESSION = /no conversation found|no saved session|(session|thread|conversation)\b.*not found/i;
+// narzędzie nie zna już zapisanej sesji (np. wyczyszczona) albo Codex nie odczyta jej na innym koncie, więc kolejna wiadomość zaczyna nową
+export const LOST_SESSION = /no conversation found|no saved session|(session|thread|conversation)\b.*not found|invalid_encrypted_content|encrypted content .*could not be/i;
 
 /**
  * Zlecenie do ponowienia po błędzie. Nowsze błędy niosą je ze sobą; w starszych wpisach bierzemy ostatnią

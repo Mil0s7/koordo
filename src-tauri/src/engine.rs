@@ -1,5 +1,6 @@
 //! Role i uruchamianie agentów (Claude Code, Codex, OpenCode) w tle. Nie wie nic o oknie.
 
+use crate::accounts;
 use crate::mcp;
 use crate::subagents::{self, State};
 use serde::{Deserialize, Serialize};
@@ -1125,6 +1126,7 @@ fn cursor_script() -> Option<PathBuf> {
     agent_dirs().into_iter().map(|dir| dir.join("cursor-agent.ps1")).find(|script| script.is_file())
 }
 
+/// Program agenta na koncie wybranym w ustawieniach.
 pub(crate) fn command(tool: Tool) -> Command {
     let mut command = match (tool, qwen_launcher()) {
         (Tool::Cursor, _) if cfg!(windows) && cursor_script().is_some() => {
@@ -1141,6 +1143,7 @@ pub(crate) fn command(tool: Tool) -> Command {
     };
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
+    accounts::apply(&mut command, tool, accounts::active(tool));
     command
 }
 
@@ -1376,7 +1379,7 @@ pub fn account(tool: Tool) -> Account {
     let models = match tool {
         Tool::Claude => claude_models(&ask_claude().unwrap_or_default()),
         Tool::Codex => {
-            let cached = codex_models(&home_file(".codex/models_cache.json"));
+            let cached = codex_models(&std::fs::read_to_string(accounts::file(tool, "models_cache.json")).unwrap_or_default());
             // tuż po pierwszym logowaniu Codex nie ma jeszcze tego pliku; to samo podaje jego polecenie
             if cached.is_empty() {
                 let output = crate::check::output(command(tool).args(["debug", "models"]), 30);
@@ -1482,8 +1485,8 @@ fn home_file(path: &str) -> String {
 /// Limity: Codex zapisuje je w swoich logach, a Claude, OpenCode Go i Antigravity podają je przez sieć.
 /// `usage_cache.json` tworzą tylko niektóre skrypty linii statusu, więc to zapas, gdy Anthropic nie odpowie.
 pub fn usage() -> (String, String, String, String) {
-    let codex = codex_usage(&home(".codex/sessions"));
-    let claude = claude_usage().unwrap_or_else(|| home_file(".claude/usage_cache.json"));
+    let codex = codex_usage(&home(".codex/sessions"), &accounts::codex_seen());
+    let claude = claude_usage().unwrap_or_else(|| std::fs::read_to_string(accounts::file(Tool::Claude, "usage_cache.json")).unwrap_or_default());
     (claude, codex, opencode_usage().unwrap_or_default(), agy_usage().unwrap_or_default())
 }
 
@@ -1499,6 +1502,13 @@ fn claude_token(credentials: &str, now_ms: u64) -> Option<String> {
 
 /// Kiedy ostatnio pytaliśmy o limity Claude (`None`: zapytaj od razu) i co wtedy wiedzieliśmy.
 static CLAUDE_USAGE: Mutex<Option<(Option<Instant>, Option<String>)>> = Mutex::new(None);
+
+/// Po zmianie konta: limity poprzedniego nic już nie znaczą.
+pub fn forget_claude_usage() {
+    if let Ok(mut cache) = CLAUDE_USAGE.lock() {
+        *cache = None;
+    }
+}
 
 /// Claude odmówił pracy przez limit: zapamiętane okno jest pełne, a następny odczyt pyta od nowa, zamiast czekać 5 minut.
 fn claude_limit_hit(error: &str) {
@@ -1526,9 +1536,9 @@ fn full_window(usage: &str, error: &str) -> String {
 
 /// Limity planu Claude, najwyżej jedno pytanie na 5 minut, także po błędzie. Gdy nie ma odpowiedzi, zostaje ostatnia dobra.
 fn claude_usage() -> Option<String> {
-    let credentials = home_file(".claude/.credentials.json");
     // blokada trwa przez całe pytanie, żeby pasek i ustawienia nie pytały naraz
     let mut cache = CLAUDE_USAGE.lock().ok()?;
+    let credentials = std::fs::read_to_string(accounts::file(Tool::Claude, ".credentials.json")).unwrap_or_default();
     if !credentials.contains("claudeAiOauth") {
         *cache = None; // wylogowany: nie pokazujemy limitów poprzedniego konta
         return None;
@@ -1680,7 +1690,14 @@ struct SessionTail {
 
 type SessionCache = std::collections::HashMap<PathBuf, SessionTail>;
 
-fn codex_usage(dir: &Path) -> String {
+/// Limity zmierzone po `after`: rozmowy wszystkich kont leżą razem, więc starszy pomiar jest z poprzedniego konta.
+// ponytail: praca zaczęta przed zmianą konta może jeszcze dopisać pomiar starego; wtedy trzeba by zapisywać konto przy rozmowie
+fn codex_usage(dir: &Path, after: &str) -> String {
+    codex_newest(dir).filter(|(at, _)| at.as_str() > after).map(|(_, limits)| json!({"payload": {"rate_limits": limits}}).to_string()).unwrap_or_default()
+}
+
+/// Najnowszy pomiar limitów i jego czas.
+pub fn codex_newest(dir: &Path) -> Option<(String, Value)> {
     static CACHE: std::sync::OnceLock<Mutex<SessionCache>> = std::sync::OnceLock::new();
     let mut cache = CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
     let mut current = SessionCache::new();
@@ -1689,8 +1706,7 @@ fn codex_usage(dir: &Path) -> String {
     // Codex zapisuje znaczniki czasu w UTC z milisekundami.
     cache.values().filter_map(|entry| entry.sample.as_ref())
         .max_by_key(|sample| &sample.timestamp)
-        .map(|sample| json!({"payload": {"rate_limits": sample.limits}}).to_string())
-        .unwrap_or_default()
+        .map(|sample| (sample.timestamp.clone(), sample.limits.clone()))
 }
 
 fn collect_sessions(dir: &Path, previous: &mut SessionCache, current: &mut SessionCache) {
@@ -2966,7 +2982,7 @@ mod tests {
                 "limit_id": id, "primary": {"used_percent": pct, "resets_at": 1800000000}
             }}
         }).to_string();
-        let used = || serde_json::from_str::<Value>(&codex_usage(&dir)).unwrap()
+        let used = || serde_json::from_str::<Value>(&codex_usage(&dir, "")).unwrap()
             ["payload"]["rate_limits"]["primary"]["used_percent"].as_u64().unwrap();
         std::fs::write(&older, event("01:00", 10, "codex")).unwrap();
         std::fs::write(&newer, event("01:18", 20, "codex")).unwrap();
@@ -2976,6 +2992,8 @@ mod tests {
         writeln!(file, "{}", event("01:55", 99, "other")).unwrap();
         write!(file, r#"{{"payload":{{"rate_limits":{{"#).unwrap();
         assert_eq!(used(), 63);
+        // po zmianie konta liczy się dopiero nowy pomiar
+        assert_eq!(codex_usage(&dir, "01:54"), "");
         drop(file);
         std::fs::remove_file(older).unwrap();
         std::fs::remove_file(newer).unwrap();

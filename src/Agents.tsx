@@ -5,14 +5,18 @@ import { useEffect, useRef, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Download } from './Install.tsx';
+import { Logins, type LoginList } from './Logins.tsx';
 import { formAnswer, shownFields, signedOut, TITLES, type Accounts, type Cli, type Field, type FormValues, type Program, type Tool } from './state.ts';
 
 type Agent = Exclude<Tool, 'ollama' | 'llamacpp'>;
 const AGENTS: Agent[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'cursor'];
 
-export function Agents({ accounts, clis, recheck, open }: { accounts: Accounts; clis?: Cli[]; recheck: (tool: Tool) => Promise<unknown>; open?: Tool }) {
+type Work = 'install' | 'login' | 'add' | 'account';
+
+export function Agents({ busy, accounts, clis, recheck, open }: { busy: boolean; accounts: Accounts; clis?: Cli[]; recheck: (tool: Tool) => Promise<unknown>; open?: Tool }) {
   const [plans, setPlans] = useState<Partial<Record<Program, string | null>>>({});
-  const [work, setWork] = useState<Partial<Record<Agent, 'install' | 'login'>>>({});
+  const [work, setWork] = useState<Partial<Record<Agent, Work>>>({});
+  const [logins, setLogins] = useState<Partial<Record<Agent, LoginList>>>({});
   const [errors, setErrors] = useState<Partial<Record<Agent, string>>>({});
   const [providers, setProviders] = useState(open === 'opencode');
   // ponowne kliknięcie zaczyna logowanie od nowa; wynik poprzedniego już się nie liczy
@@ -21,7 +25,13 @@ export function Agents({ accounts, clis, recheck, open }: { accounts: Accounts; 
     for (const program of AGENTS) void invoke<string | null>('install_plan', { program }).then((plan) => setPlans((all) => ({ ...all, [program]: plan })), () => {});
   }, []);
 
-  const go = (tool: Agent, kind: 'install' | 'login', action: () => Promise<unknown>) => {
+  // e-maile zostają w tym oknie: `accounts` trafia też do podglądu na telefonie
+  const readLogins = (tool: Agent) => invoke<LoginList>('agent_accounts', { tool }).then((list) => setLogins((all) => ({ ...all, [tool]: list })));
+  useEffect(() => {
+    for (const tool of AGENTS) if (accounts[tool]) void readLogins(tool).catch((error) => console.error(error));
+  }, [accounts]);
+
+  const go = (tool: Agent, kind: Work, action: () => Promise<unknown>) => {
     const mine = (turn.current[tool] = (turn.current[tool] ?? 0) + 1);
     setWork((w) => ({ ...w, [tool]: kind }));
     setErrors((e) => ({ ...e, [tool]: undefined }));
@@ -41,6 +51,8 @@ export function Agents({ accounts, clis, recheck, open }: { accounts: Accounts; 
         const account = accounts[tool];
         const state = work[tool];
         const missing = !!account?.missing && !account.loggedIn;
+        const list = logins[tool];
+        const several = !!list?.logins.some((l) => l.slot > 1);
         const version = clis?.find((c) => c.tool === tool)?.current;
         const status = !account
           ? t('Checking…', 'Sprawdzam…', 'Comprobando…')
@@ -50,9 +62,13 @@ export function Agents({ accounts, clis, recheck, open }: { accounts: Accounts; 
               ? tool === 'qwen'
                 ? t('Finish signing in in the terminal window, then close it.', 'Dokończ logowanie w oknie terminala, a potem je zamknij.', 'Termina de iniciar sesión en la ventana del terminal y ciérrala.')
                 : t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')
+              : state === 'add'
+                ? t('Choose the other account in your browser…', 'Wybierz inne konto w przeglądarce…', 'Elige la otra cuenta en el navegador…')
+              : state === 'account'
+                ? t('Updating accounts…', 'Zmieniam konto…', 'Actualizando cuentas…')
               : missing
                 ? t('Not installed', 'Niezainstalowany', 'No instalado')
-                : [version, signedOut(tool, account) ? t('not signed in', 'niezalogowany', 'sin sesión') : tool === 'opencode' && account.models.every((m) => m.id.startsWith('opencode/')) ? t('ready', 'gotowy', 'listo') : t('signed in', 'zalogowany', 'sesión iniciada')].filter(Boolean).join(' · ');
+                : [version, signedOut(tool, account) ? t('not signed in', 'niezalogowany', 'sin sesión') : tool === 'opencode' && account.models.every((m) => m.id.startsWith('opencode/')) ? t('ready', 'gotowy', 'listo') : t('signed in', 'zalogowany', 'sesión iniciada'), account.loggedIn && !several && list?.logins.find((l) => l.active)?.email].filter(Boolean).join(' · ');
         return (
           <div className={state ? 'row agent working' : 'row agent'} key={tool}>
             <Avatar name={TITLES[tool]} color="" tool={tool} size={32} />
@@ -77,7 +93,19 @@ export function Agents({ accounts, clis, recheck, open }: { accounts: Accounts; 
                 {state === 'login' ? t('Open again', 'Otwórz ponownie', 'Abrir de nuevo') : t('Sign in', 'Zaloguj się', 'Iniciar sesión')}
               </button>
             ) : (
-              <span className="ok">✓</span>
+              <>
+                {list && list.max > 1 && list.logins.length < list.max && (
+                  <button className="act" disabled={state === 'account'} onClick={() => go(tool, 'add', () => invoke('agent_account_add', { tool }))}>
+                    {state === 'add' ? t('Open again', 'Otwórz ponownie', 'Abrir de nuevo') : t('Add account', 'Dodaj konto', 'Añadir cuenta')}
+                  </button>
+                )}
+                <span className="ok">✓</span>
+              </>
+            )}
+            {list && several && !missing && (
+              <Logins tool={tool} list={list} disabled={!!state} busy={busy}
+                choose={(slot) => go(tool, 'account', () => invoke('agent_account_use', { tool, slot }).then(() => readLogins(tool)))}
+                remove={(slot) => go(tool, 'account', () => invoke('agent_account_remove', { tool, slot }).then(() => readLogins(tool)))} />
             )}
             {tool === 'opencode' && providers && account && !missing && <Providers done={() => void recheck('opencode')} />}
           </div>

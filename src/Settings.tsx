@@ -555,7 +555,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
                 </div>
                 </>
               )}
-              {page === 'agents' && <Agents accounts={accounts} clis={clis} recheck={recheckAgent} open={start === 'opencode' ? 'opencode' : undefined} />}
+              {page === 'agents' && <Agents busy={busy} accounts={accounts} clis={clis} recheck={recheckAgent} open={start === 'opencode' ? 'opencode' : undefined} />}
               {page === 'theme' && <Appearance />}
               {page === 'alerts' && <Alerts />}
               {page === 'spending' && <Spending />}

@@ -1181,6 +1181,16 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .prefs .limit-switch { order: 2; width: 100%; justify-content: space-between; padding: 12px 0 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 .prefs .row.agent > .limits { order: 1; flex: none; width: 100%; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
 .prefs .row.agent > .providers { order: 1; flex: none; width: 100%; padding-top: 14px; border-top: 1px solid var(--line); }
+.prefs .logins { order: 1; flex: none; width: 100%; min-width: 0; margin: 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--line); }
+.prefs .logins legend { float: left; width: 100%; padding: 0 0 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.prefs .logins > div { clear: both; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.prefs .logins label { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 0; color: var(--strong); font-size: 14px; cursor: pointer; }
+.prefs .logins label:has(:disabled) { cursor: default; }
+.prefs .logins label span { min-width: 0; overflow-wrap: anywhere; }
+.prefs .logins input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); cursor: inherit; }
+.prefs .logins input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.prefs .logins .act:disabled { opacity: .6; }
+.prefs .logins > small { display: block; padding-top: 6px; }
 .prefs .providers select { width: 100%; padding: 12px; font: inherit; font-weight: 400; color: var(--text); background: var(--rail); border: 1px solid var(--line); border-radius: 8px; }
 .prefs .providers option { color: var(--text); background: var(--rail); }
 .prefs .note:has(+ .row.agent) { margin: 12px 0 16px; }
