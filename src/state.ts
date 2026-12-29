@@ -49,6 +49,7 @@ export const SERVICES = {
   stripe: { category: ['Payments', 'Płatności', 'Pagos'], color: '#7a73ff' },
   magic: { category: ['UI components', 'Komponenty UI', 'Componentes UI'], color: '#0040ff' },
   neon: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#00e599' },
+  mintlify: { category: ['Documentation', 'Dokumentacja', 'Documentación'], color: '#18e299' },
 };
 export type Service = keyof typeof SERVICES;
 
@@ -64,7 +65,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   context7: 'Context7',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', mintlify: 'Mintlify',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */
@@ -610,6 +611,8 @@ export const wantsResend = (text: string) => wants('resend', text);
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
 export const wantsNeon = (text: string) => wants('neon', text);
+/** Bez poprawiania literówek, bo „minify” to zwykłe słowo w rozmowie o kodzie. */
+export const wantsMintlify = (text: string) => /\bmintlify/i.test(text) && wants('mintlify', text);
 export const wantsMagic = (text: string) => /\b21st\b/i.test(text) && wants('twentyfirst', text.replace(/\b21st(\.dev)?\b/gi, 'twentyfirst'));
 export const wantsStripe = (text: string) => /\bstripe(m|em)?\b/i.test(text) && wants('stripe', text);
 
@@ -779,6 +782,14 @@ export function forAgent(text: string): string {
       'NO pidas una clave API de Neon ni la cadena de conexión y no inicies sesión tú. El usuario inicia sesión en la tarjeta de Neon de la app. Una vez conectado tienes las herramientas neon (proyectos, ramas de base de datos, SQL, migraciones): úsalas en lugar de pedir que pegue SQL. La cadena de conexión va solo en .env, nunca en el código.',
     );
     return `${text}\n\n[koordo: ${neon} ${onCard('Neon', '')}]`;
+  }
+  if (wantsMintlify(text)) {
+    const docs = t(
+      'do NOT ask for a Mintlify API key and do not create an account or sign in yourself. The user creates the account and signs in with the buttons in the Mintlify card of the app. Once connected you have the mintlify tools. Work on a branch (create_branch), and call publish only when the user asks for it; never pass merge: true without their explicit consent.',
+      'NIE proś o klucz API Mintlify, nie zakładaj konta i nie loguj się sam. Użytkownik zakłada konto i loguje się przyciskami na karcie Mintlify w programie. Po połączeniu masz narzędzia mintlify. Pracuj na gałęzi (create_branch), a publish wywołuj tylko, gdy użytkownik o to poprosi; bez jego wyraźnej zgody nigdy nie podawaj merge: true.',
+      'NO pidas una clave API de Mintlify, no crees una cuenta ni inicies sesión tú. El usuario crea la cuenta e inicia sesión con los botones de la tarjeta de Mintlify de la app. Una vez conectado tienes las herramientas mintlify. Trabaja en una rama (create_branch) y llama a publish solo cuando el usuario lo pida; nunca pases merge: true sin su consentimiento explícito.',
+    );
+    return `${text}\n\n[koordo: ${docs} ${onCard('Mintlify', '')}]`;
   }
   if (wantsMagic(text)) {
     const magic = t(

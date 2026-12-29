@@ -1,4 +1,4 @@
-//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe, 21st.dev, Vercel, GitLab i Neon. Agenci dostają krótki token dopiero przy starcie,
+//! Logowanie do usług przez przeglądarkę (OAuth z PKCE, bez sekretu): Resend, Stripe, 21st.dev, Vercel, GitLab, Neon i Mintlify. Agenci dostają krótki token dopiero przy starcie,
 //! tylko dla serwera MCP tej usługi.
 
 use crate::engine::{hidden, tr};
@@ -39,7 +39,7 @@ pub struct Service {
     /// Paczki npm, po których poznajemy, że projekt używa usługi.
     packages: &'static [&'static str],
     /// Logowanie i projekty, które z niego korzystają; obok koordo.json (poza projektem, więc nie trafi na GitHuba).
-    file: &'static str,
+    pub file: &'static str,
     /// wpis w Menedżerze poświadczeń Windows
     target: &'static str,
     // token odświeżania działa raz, więc dwóch agentów nie może go użyć naraz
@@ -178,7 +178,31 @@ pub static NEON: Service = Service {
     attempt: AtomicU32::new(0),
 };
 
-pub static ALL: [&Service; 6] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON];
+/// Dokumentacja w Mintlify: strony, nawigacja, gałęzie i publikowanie. Zmiany ustawień działają tam od razu na żywej stronie,
+/// więc nie prosimy o ustawienia, domeny, członków, płatności ani integracje.
+pub static MINTLIFY: Service = Service {
+    id: "mintlify",
+    title: "Mintlify",
+    url: "https://mcp.mintlify.com",
+    authorize: "https://mcp.mintlify.com/oauth/authorize",
+    token_url: "https://mcp.mintlify.com/oauth/token",
+    register: "https://mcp.mintlify.com/oauth/register",
+    client: None,
+    // bez offline_access nie ma tokenu odświeżania
+    scope: "docs:read docs:write nav:write session:write deployment:read analytics:read offline_access",
+    resource: Some("https://mcp.mintlify.com"),
+    any_port: false,
+    one_login: false,
+    // projekt poznajemy po docs.json (stack::mintlify)
+    packages: &["mintlify", "mint"],
+    file: "mintlify-login.json",
+    target: "Koordo/Mintlify",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 7] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON, &MINTLIFY];
 
 pub fn find(id: &str) -> Result<&'static Service, String> {
     ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))
@@ -563,6 +587,9 @@ mod tests {
         assert_eq!(find("stripe").unwrap().url, STRIPE.url);
         assert!(find("inny").is_err());
         assert_eq!(find("magic").unwrap().file, "magic-login.json");
+        for wide in ["config:write", "deployment:write", "members:", "billing:", "integrations:"] {
+            assert!(!MINTLIFY.scope.contains(wide), "{wide}");
+        }
         assert_eq!(STRIPE.form(&[("a", "b")]), "a=b&resource=https%3A%2F%2Fmcp.stripe.com");
         assert_eq!(RESEND.form(&[("a", "b")]), "a=b");
     }

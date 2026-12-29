@@ -11,13 +11,14 @@ import neon from './logos/neon.svg';
 import neonColor from './logos/neon-color.svg';
 import sentry from './logos/sentry.svg';
 import shopify from './logos/tech/shopify.svg';
+import mintlify from './logos/tech/mintlify.svg';
 import stripe from './logos/tech/stripe.svg';
 import magic from './logos/21st.svg';
 import supabase from './logos/supabase.svg';
 import vercel from './logos/vercel.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, gitlab, netlify, railway, resend, sentry, shopify, stripe, supabase, vercel, magic, neon };
+const ICONS: Record<Service, string> = { cloudflare, context7, figma, github, gitlab, netlify, railway, resend, sentry, shopify, stripe, supabase, vercel, magic, neon, mintlify };
 
 // oryginalne kolorowe logo; na kolorowym kaflu (white) zostaje biały kształt
 const COLOR: Partial<Record<Service, string>> = { figma: figmaColor, neon: neonColor };

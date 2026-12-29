@@ -1,4 +1,4 @@
-// Karta Resend, Stripe, 21st.dev i Neon w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
+// Karta Resend, Stripe, 21st.dev, Neon i Mintlify w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { IntegrationCard } from './IntegrationCard.tsx';
@@ -8,9 +8,11 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 
-export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon';
-const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon' };
-const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech' };
+export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon' | 'mintlify';
+const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', mintlify: 'Mintlify' };
+const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech', mintlify: 'https://app.mintlify.com' };
+// rejestracja w przeglądarce; bez wpisu karta ma samo „Zaloguj”
+const SIGNUP: Partial<Record<OAuthService, string>> = { mintlify: 'https://app.mintlify.com/signup' };
 
 type Status = { connected: boolean; loggedIn: boolean; sender?: string | null; accountKey?: string | null };
 
@@ -30,6 +32,8 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
   const [status, setStatus] = useState<Status>();
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const signup = SIGNUP[service];
 
   const read = async () => {
     try {
@@ -115,7 +119,14 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
               )}
             </>
           ) : (
-            <Row state={error ? 'failed' : 'wait'} text={t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+            <Row state={error ? 'failed' : 'wait'} text={creating
+              ? t('Finish creating the account and its first project in your browser, then sign in here', 'Dokończ zakładanie konta i pierwszego projektu w przeglądarce, potem zaloguj się tutaj', 'Termina de crear la cuenta y su primer proyecto en el navegador y luego inicia sesión aquí')
+              : t('Sign in to your account', 'Zaloguj się na swoje konto', 'Inicia sesión en tu cuenta')}>
+              {signup && (
+                <button className="action" onClick={() => run(() => invoke('open_url', { url: signup }), () => setCreating(true))}>
+                  {t('Create account', 'Załóż konto', 'Crear cuenta')}
+                </button>
+              )}
               <button className="action" onClick={login}>
                 {t('Sign in', 'Zaloguj', 'Iniciar sesión')}
               </button>
@@ -124,6 +135,12 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
 
           {service === 'stripe' && status && (
             <Row state="wait" text={t('Agents can do whatever you allow on the Stripe page. Choose a sandbox there, not live mode. Signing in again disconnects your other projects.', 'Agenci mogą zrobić wszystko, na co pozwolisz na stronie Stripe. Wybierz tam piaskownicę (sandbox), nie tryb live. Ponowne logowanie odłącza Twoje inne projekty.', 'Los agentes pueden hacer todo lo que permitas en la página de Stripe. Elige allí un entorno de prueba (sandbox), no el modo live. Volver a iniciar sesión desconecta tus otros proyectos.')} />
+          )}
+
+          {service === 'mintlify' && status?.connected && (
+            <Row state="wait" text={t('Agents can publish your docs. To always require a pull request, turn off “Push directly to your deploy branch” in Mintlify (not available when Mintlify hosts the repository).', 'Agenci mogą publikować dokumentację. Żeby zawsze wymagać pull requesta, wyłącz w Mintlify „Push directly to your deploy branch” (niedostępne, gdy repozytorium trzyma Mintlify).', 'Los agentes pueden publicar tu documentación. Para exigir siempre un pull request, desactiva «Push directly to your deploy branch» en Mintlify (no disponible si Mintlify aloja el repositorio).')}>
+              <Web url="https://app.mintlify.com/products/mcp" />
+            </Row>
           )}
 
           {error && <pre>{error}</pre>}

@@ -65,6 +65,7 @@ fn category(name: &str) -> &'static str {
         "npm" | "pnpm" | "Yarn" | "Bun" => tr("Package manager", "Menedżer paczek", "Gestor de paquetes"),
         "Vitest" | "Jest" | "Playwright" => tr("Testing", "Testy", "Pruebas"),
         "ESLint" | "Vite" | "Prisma" => tr("Tooling", "Narzędzia", "Herramientas"),
+        "Mintlify" => tr("Documentation", "Dokumentacja", "Documentación"),
         "Shopify" | "Stripe" => tr("Commerce", "Sprzedaż", "Comercio"),
         "Docker" | "GitHub Actions" => tr("Infrastructure", "Infrastruktura", "Infraestructura"),
         _ => tr("Framework", "Framework", "Framework"),
@@ -103,6 +104,15 @@ pub fn shopify(folder: &Path) -> bool {
         || SHOPIFY.iter().any(|dep| ["dependencies", "devDependencies"].iter().any(|key| package[*key].get(*dep).is_some()))
 }
 
+/// Dokumentacja Mintlify w projekcie albo w `docs/`. Samo `docs.json` to za mało, bo tak może nazywać się każdy plik.
+pub fn mintlify(folder: &Path) -> bool {
+    [folder.to_path_buf(), folder.join("docs")].iter().any(|dir| {
+        let docs: serde_json::Value = std::fs::read_to_string(dir.join("docs.json")).ok().and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()).unwrap_or_default();
+        // mint.json to starsza nazwa tego samego pliku
+        dir.join("mint.json").is_file() || docs["$schema"].as_str().is_some_and(|s| s.contains("mintlify.com")) || (docs["theme"].is_string() && docs["navigation"].is_object())
+    })
+}
+
 pub fn detect(folder: &Path) -> Vec<Tech> {
     let package = crate::check::package(folder);
     let has_dep = |dep: &str| ["dependencies", "devDependencies"].iter().any(|key| package[*key].get(dep).is_some());
@@ -123,6 +133,9 @@ pub fn detect(folder: &Path) -> Vec<Tech> {
     }
     if shopify(folder) {
         add("Shopify", None, None);
+    }
+    if mintlify(folder) {
+        add("Mintlify", None, None);
     }
     // Tauri bywa tylko po stronie Rusta
     if std::fs::read_to_string(folder.join("src-tauri/Cargo.toml")).is_ok_and(|text| text.contains("tauri")) {
@@ -257,6 +270,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(packages, ["react", "typescript", "react-dom", "@types/react"]);
         assert_eq!(alone, ["typescript"]);
+    }
+
+    #[test]
+    fn recognizes_mintlify_docs() {
+        let dir = std::env::temp_dir().join(format!("koordo-mintlify-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        assert!(!mintlify(&dir));
+        write("docs.json", r#"{"pages":["a"]}"#);
+        assert!(!mintlify(&dir));
+        write("docs.json", r#"{"$schema":"https://mintlify.com/docs.json"}"#);
+        assert!(mintlify(&dir) && detect(&dir).iter().any(|t| t.name == "Mintlify"));
+        std::fs::remove_file(dir.join("docs.json")).unwrap();
+        write("docs/docs.json", r#"{"theme":"mint","name":"A","navigation":{"pages":["a"]}}"#);
+        assert!(mintlify(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1166,6 +1166,15 @@ test('a service hint points at the card in the chat, not at MCP tiles', () => {
   }
 });
 
+test('asking to connect Mintlify or create its account opens the card, minify does not', () => {
+  for (const text of ['podłącz mintlify', 'załóż konto na Mintlify', 'create a Mintlify account', 'connect mintlify']) {
+    assert.ok(s.wantsMintlify(text), text);
+    assert.match(s.forAgent(text), /\[koordo:.*Mintlify/);
+  }
+  for (const text of ['what is mintlify?', 'czy warto dodać mintlify?', 'dodaj minify do builda', 'dodaj logo Mintlify do stopki']) assert.ok(!s.wantsMintlify(text), text);
+  assert.equal(s.stepService('mcp__mintlify__edit_page'), 'mintlify');
+});
+
 test('asking to connect Neon opens its card', () => {
   for (const text of ['podłącz neon', 'connect neon to this project', 'zrób bazę na neonie']) assert.ok(s.wantsNeon(text), text);
   assert.ok(!s.wantsNeon('what is neon?'));

@@ -256,6 +256,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
   const [pay, setPay] = useState({ prepared: false, connected: false });
   const [ui, setUi] = useState({ prepared: false, connected: false });
   const [db, setDb] = useState({ prepared: false, connected: false });
+  const [docs, setDocs] = useState({ prepared: false, connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
     let stale = false;
@@ -276,9 +277,10 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         get('stripe_status', { prepared: false, connected: false }),
         get('magic_status', { prepared: false, connected: false }),
         get('neon_status', { prepared: false, connected: false }),
+        get('mintlify_status', { prepared: false, connected: false }),
         get<string | null>('gitlab', null),
         get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
-      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, lab, base]) => {
+      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, docs, lab, base]) => {
         if (stale) return;
         setServers(servers);
         setRepo(repo ?? lab);
@@ -293,6 +295,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         setPay(pay);
         setUi(ui);
         setDb(db);
+        setDocs(docs);
         setBase(base);
       });
     setServers([]);
@@ -308,6 +311,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
     setPay({ prepared: false, connected: false });
     setUi({ prepared: false, connected: false });
     setDb({ prepared: false, connected: false });
+    setDocs({ prepared: false, connected: false });
     read();
     // pliki projektu mogły się zmienić, gdy okno było w tle
     window.addEventListener('focus', read);
@@ -496,6 +500,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openWorkflow, dot
         ['stripe', 'Stripe', pay, 'https://dashboard.stripe.com', t('payments', 'płatności', 'pagos')],
         ['magic', '21st.dev', ui, 'https://21st.dev', t('UI components', 'komponenty UI', 'componentes UI')],
         ['neon', 'Neon', db, 'https://console.neon.tech', t('database', 'baza danych', 'base de datos')],
+        ['mintlify', 'Mintlify', docs, 'https://app.mintlify.com', t('documentation', 'dokumentacja', 'documentación')],
       ] as const).map(([kind, name, state, url, what]) => (state.prepared || state.connected) && (
         <div className="mcp repo" key={kind}>
           <span className="open">
@@ -599,10 +604,10 @@ function Skills({ folder }: { folder: string }) {
   );
 }
 
-type Card = 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon';
+type Card = 'cloud' | 'github' | 'gitlab' | 'supabase' | 'vercel' | 'netlify' | 'update' | 'railway' | 'sentry' | 'resend' | 'stripe' | 'magic' | 'neon' | 'mintlify';
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie; usługi bez karty zostają samym kafelkiem
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', mintlify: 'mintlify' };
 
 /** Gałąź pod napisem w menu: skok do sekcji strony. */
 function Branch({ items, open }: { items: { id: string; name: string }[]; open: () => void }) {
@@ -661,7 +666,7 @@ function McpPage({ config, change, openCard }: McpProps & { openCard?: (kind: Ca
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', mintlify: '#0c8c5e', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff' };
 
 /** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
