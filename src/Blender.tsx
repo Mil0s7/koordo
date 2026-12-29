@@ -1,5 +1,5 @@
 // Karta Blendera w oknie MCP: instalacja, dodatek z serwerem od Blender Lab i otwarcie programu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { EditorConnection, editorAccess, editorNote, useConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';

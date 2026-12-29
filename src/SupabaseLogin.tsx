@@ -1,5 +1,5 @@
 // Logowanie przez GitHub, Google, GitLab i Discord na karcie Supabase: aplikacja u dostawcy, klucze i zapis po Twoim kliknięciu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';

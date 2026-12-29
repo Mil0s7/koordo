@@ -1,3 +1,4 @@
+import { TesterSettings } from './TesterSettings.tsx';
 // Ustawienia programu: język i aktualizacja z GitHuba.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
@@ -192,6 +193,7 @@ function Account() {
               {shown ? t('Hide', 'Ukryj', 'Ocultar') : t('Show', 'Pokaż', 'Mostrar')}
             </button>
           </div>
+          <TesterSettings />
           <label className="row mcp">
             <div>
               <b>{t('Let my browser work on this computer', 'Moja przeglądarka może pracować na tym komputerze', 'Permitir que mi navegador trabaje en este equipo')}</b>

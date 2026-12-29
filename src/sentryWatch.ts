@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useRef } from 'react';
 import * as s from './state.ts';
 import type { SetCard } from './useWork.ts';

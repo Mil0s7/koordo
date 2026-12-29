@@ -1,5 +1,5 @@
 // Karta Sentry w czacie: logowanie tokenem i sprawdzanie błędów projektu; wynik ląduje na czacie.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { CliAccount } from './Account.tsx';

@@ -1,5 +1,6 @@
+import { rendered } from './diagnostics.ts';
 // Karta Supabase w czacie: logowanie przez przeglądarkę z kodem, wybór istniejącego projektu albo założenie nowego, po Twoim kliknięciu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useState, useEffect } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
@@ -170,7 +171,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           {status?.projects && !form && chosen && linked && <SupabaseMail key={linked.id} folder={folder} id={linked.id} />}
           {status?.projects && !form && chosen && linked && <SupabaseLogin key={`login-${linked.id}`} folder={folder} id={linked.id} />}
 
-          {error && <pre>{error}</pre>}
+          {error && <pre ref={el => rendered(el)}>{error}</pre>}
         </IntegrationCard>
         {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
       </div>

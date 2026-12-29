@@ -1,5 +1,5 @@
 // Wiersz na karcie usługi: agenci tego projektu dostają jej serwer MCP po logowaniu przez Koordo (Vercel, GitLab).
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';

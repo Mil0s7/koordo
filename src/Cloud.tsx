@@ -1,5 +1,6 @@
+import { rendered } from './diagnostics.ts';
 // Karta Cloudflare w czacie, jak kroki agenta: logowanie, konfiguracja i wdrożenie po Twoim kliknięciu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { useAccount } from './Account.tsx';
@@ -272,8 +273,8 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
           )}
           </>}
 
-          {statusError && <pre>{statusError}</pre>}
-          {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
+          {statusError && <pre ref={el => rendered(el)}>{statusError}</pre>}
+          {failed && <pre ref={(el) => { rendered(el); if (el) el.scrollTop = el.scrollHeight; }}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
         </IntegrationCard>
       </div>

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useRef } from 'react';
 import { t } from './i18n.ts';
 import { contextFor, readMemory } from './memory.ts';

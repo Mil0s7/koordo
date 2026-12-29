@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useRef, useState } from 'react';
 import { Board, BOARDS, channelName } from './Board.tsx';
 import { ChannelIcon } from './ChannelIcon.tsx';

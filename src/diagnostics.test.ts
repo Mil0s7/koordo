@@ -1,0 +1,65 @@
+﻿import test from 'node:test';
+import assert from 'node:assert/strict';
+import { begin, enable, flush, identify, outcome, refreshTester, rendered, snapshot } from './diagnostics.ts';
+
+test('classifies structured failures and empty lists without forwarding text', () => {
+  assert.equal(outcome({ ok: false, log: 'HTTP 403 private' }), 'permission');
+  assert.equal(outcome('timeout', true), 'timeout');
+  assert.equal(outcome([]), 'empty');
+  assert.equal(outcome(false), 'ok');
+});
+
+test('requires tester and consent, retries safe events, forgets pending work on account change', async () => {
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: k => values.get(k), setItem: (k,v) => values.set(k,v), removeItem: k => values.delete(k),
+  } });
+  let tester = false;
+  const calls = [];
+  const db = {
+    from() { return this; }, select() { return this; }, eq() { return this; },
+    maybeSingle: async () => ({ data: tester ? {} : null }),
+    rpc: async (_, payload) => {
+      calls.push(structuredClone(payload));
+      return calls.length === 1 ? { error: 'offline' } : { data: tester };
+    },
+  };
+  try {
+    identify(db, 'one', '1.2.3');
+    await refreshTester();
+    enable(true);
+    assert.equal(begin('vercel'), undefined);
+    tester = true;
+    await refreshTester();
+    assert.equal(begin('vercel'), undefined);
+    enable(true);
+    assert.equal(begin('private'), undefined);
+    begin('vercel_deploy')({ ok: false, log: '401 private' });
+    rendered({ textContent: '401 private' });
+    await flush();
+    assert.equal(snapshot().retry, true);
+    await flush();
+    assert.deepEqual(calls[0], calls[1]);
+    assert.ok(!JSON.stringify(calls).includes('private'));
+    assert.equal(calls[0].events[0].rendered, true);
+    assert.equal(calls[0].events[0].result, 'auth');
+    const end = begin('github');
+    enable(false);
+    end('secret');
+    assert.equal(snapshot().pending, 0);
+    enable(true);
+    begin('github')('secret');
+    identify(db, 'two', '1.2.3');
+    await refreshTester();
+    assert.equal(snapshot().pending, 0);
+    assert.equal(snapshot().enabled, false);
+    enable(true);
+    tester = false;
+    begin('railway')('ok');
+    await flush();
+    assert.equal(snapshot().tester, false);
+  } finally {
+    identify(db, '', '');
+    delete globalThis.localStorage;
+  }
+});

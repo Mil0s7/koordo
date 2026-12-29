@@ -1,8 +1,10 @@
+import { identify } from './diagnostics.ts';
+import { getVersion } from '@tauri-apps/api/app';
 // Praca zdalna online: ten komputer łączy się z Supabase i przez prywatny kanał pokazuje przeglądarce czat oraz przyjmuje
 // z niej polecenia. Agenci dalej chodzą tutaj. Druga strona kanału jest w `relay.ts`.
 import { allowed, channelSpec, protectedStorage } from './remotePolicy.ts';
 import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from '@supabase/supabase-js';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { accountLogin, type Provider } from './accountLogin.ts';
@@ -136,7 +138,9 @@ export async function init(onAct: (name: string, args: unknown[]) => void, open:
   server = config;
   client = createClient(config.url, config.anonKey, { auth: { storage } });
   set({ config: true });
+  const version = await getVersion().catch(() => '0.0.0');
   client.auth.onAuthStateChange((_event, session) => {
+    identify(client!, session?.user.id ?? '', version);
     set({ email: session?.user.email ?? null });
     void sync(session);
   });

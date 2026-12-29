@@ -1,5 +1,6 @@
+import { rendered } from './diagnostics.ts';
 // Karta Railway w czacie, jak Vercel: logowanie i wdrożenie po Twoim kliknięciu. Wymaga zainstalowanego CLI Railway.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { CliAccount, useAccount } from './Account.tsx';
@@ -102,7 +103,7 @@ export function Railway({ folder, busy, close }: { folder: string; busy: boolean
             </SupabaseStep>
           ))}
 
-          {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
+          {failed && <pre ref={(el) => { rendered(el); if (el) el.scrollTop = el.scrollHeight; }}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
         </IntegrationCard>
       </div>

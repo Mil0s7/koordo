@@ -1,5 +1,5 @@
 // Wysyłanie maili logowania na karcie Supabase: Resend, domena, DNS i zapis w Supabase po Twoim kliknięciu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { SupabaseStep } from './SupabaseStep.tsx';

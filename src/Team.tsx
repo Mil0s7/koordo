@@ -1,5 +1,5 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
@@ -379,6 +379,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
 
   const techs = useTech(config.folder);
   const cloudflare = site.config || !!site.turnstile;
+  const googleProject = all.find(server => server.name === 'gcloud' && server.cloud_project)?.cloud_project;
   // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
   const project = (
     <section className="services">
@@ -525,6 +526,19 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
             label={t('Open Cloudflare in chat', 'Otwórz Cloudflare w czacie', 'Abrir Cloudflare en el chat')}
             onClick={() => openCard('cloud')}
           />
+        </div>
+      )}
+      {googleProject && (
+        <div className="mcp repo">
+          <span className="open" title={googleProject}>
+            <span className="service"><Mark service="gcloud" /></span>
+            <span className="who">
+              <b>Google Cloud</b>
+              <small>{googleProject}</small>
+            </span>
+          </span>
+          <Web url={`https://console.cloud.google.com/home/dashboard?project=${encodeURIComponent(googleProject)}`} />
+          <Act label={t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')} onClick={() => openCard('gcloud')} />
         </div>
       )}
       {(base.prepared || base.linked) && (

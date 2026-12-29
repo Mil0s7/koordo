@@ -1,5 +1,6 @@
+import { rendered } from './diagnostics.ts';
 // Karta Vercel w czacie, jak Cloudflare: logowanie, wdrożenie i wdrażanie po pushu po Twoim kliknięciu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
@@ -176,8 +177,8 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
             </SupabaseStep>
           ))}
 
-          {loadError && <pre>{loadError}</pre>}
-          {failed && <pre ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{failed.log}</pre>}
+          {loadError && <pre ref={el => rendered(el)}>{loadError}</pre>}
+          {failed && <pre ref={(el) => { rendered(el); if (el) el.scrollTop = el.scrollHeight; }}>{failed.log}</pre>}
           {failed?.step === 'deploy' && <NpmFix folder={folder} log={failed.log} retry={deploy} />}
         </IntegrationCard>
       </div>

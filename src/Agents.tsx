@@ -1,6 +1,6 @@
 // Strona „Agenci” w ustawieniach: pobieranie każdego agenta i logowanie do niego.
 // Loguje się sam agent i on trzyma swoje klucze i tokeny tam, gdzie zawsze; Koordo ich nie zapisuje.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';

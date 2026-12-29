@@ -1,5 +1,5 @@
 // Zanim karta cokolwiek zrobi, pytamy: konto już zalogowane czy inne.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';

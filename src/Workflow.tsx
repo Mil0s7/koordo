@@ -1,5 +1,5 @@
 // Zakładka „Przepływ pracy”: płótno (kropki, przesuwanie, powiększanie) z drogą zadania w tym zespole.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useRef, useState } from 'react';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';

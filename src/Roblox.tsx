@@ -1,6 +1,6 @@
 // Karta Roblox Studio w oknie MCP: instalacja, otwarcie i włączenie serwera, który jest wbudowany w Studio.
 // Nie ma tu logowania w Koordo: użytkownik loguje się w samym Studio, a serwer włącza Koordo, gdy samo otwiera Studio.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { EditorConnection, useConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';

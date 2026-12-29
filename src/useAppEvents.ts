@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect } from 'react';
 import type { Site } from './GitHub.tsx';
 import { t } from './i18n.ts';

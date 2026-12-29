@@ -1,5 +1,5 @@
 // Karta GitHub albo GitLab w czacie: konto, repozytorium, lista plików i wysyłka po Twoim kliknięciu.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { useAccount } from './Account.tsx';

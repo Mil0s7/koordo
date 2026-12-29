@@ -1,5 +1,5 @@
 // Karta Resend, Stripe, 21st.dev i Neon w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { Fragment, useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Avatar, Web } from './Chat.tsx';

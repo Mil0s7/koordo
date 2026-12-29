@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { t } from './i18n.ts';
 import * as s from './state.ts';
 import type { Launch, SetCard, Update } from './useWork.ts';

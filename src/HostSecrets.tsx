@@ -1,5 +1,5 @@
 // Wiersz na karcie Vercela i Netlify: prywatne zmienne z .env, których strona nie ma. Publiczne Koordo dopisuje samo.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { t } from './i18n.ts';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';

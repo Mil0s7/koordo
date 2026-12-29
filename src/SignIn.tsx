@@ -1,5 +1,5 @@
 // Karta w czacie: usługi wykryte w projekcie, do których trzeba się jeszcze zalogować.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
