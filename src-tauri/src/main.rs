@@ -557,6 +557,21 @@ fn remote_session(text: String, seal: bool) -> Result<String, String> {
     if seal { vault::seal(REMOTE, &text) } else { vault::open(REMOTE, &text) }
 }
 
+#[tauri::command(async)]
+fn account_start(account: State<oauth::Account>) -> Result<String, String> {
+    account.start()
+}
+
+#[tauri::command(async)]
+fn account_wait(account: State<oauth::Account>) -> Result<String, String> {
+    account.wait()
+}
+
+#[tauri::command]
+fn account_cancel(account: State<oauth::Account>) {
+    account.cancel()
+}
+
 /// Polecenia z przeglądarki, które czekają na odpowiedź okna.
 #[derive(Default)]
 struct Asked(Mutex<HashMap<u64, std::sync::mpsc::Sender<String>>>, AtomicU64);
@@ -1625,8 +1640,8 @@ fn main() {
         .manage(Held::default())
         .manage(Servers::default())
         .manage(lan::Lan::default())
-        .manage(Asked::default())
-        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, opencode_providers, opencode_key, opencode_oauth, opencode_oauth_code, opencode_oauth_wait, opencode_oauth_cancel, opencode_close, cli_update, usage, spending, mcp_servers, roblox_status, roblox_open, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
+        .manage(Asked::default()).manage(oauth::Account::default())
+        .invoke_handler(tauri::generate_handler![#[cfg(feature = "ui-test")] ui_report, commits, chat_open, chat_remove, drop::dropped, memory::project_memory, gitlab, load, first_team, default_roles, save, load_history, save_history, account, cli_versions, missing_programs, install_plan, install_program, outdated_programs, agent_login, opencode_providers, opencode_key, opencode_oauth, opencode_oauth_code, opencode_oauth_wait, opencode_oauth_cancel, opencode_close, cli_update, usage, spending, mcp_servers, roblox_status, roblox_open, github, vercel, cloudflare, project_icon, project_skills, shared_folders, send, trace, stop, pick_files, pick_folder, project_create, server_status, server_start, server_stop, open_url, open_folder, save_image, read_image, verify, stop_verification, update_check, update_apply, release_notes, cloud_status, cloud_mcp, cloud_login, cloud_deploy, vercel_site, vercel_refresh, npm_allow, sentry, sentry_status, sentry_projects, sentry_domains, sentry_allow, sentry_choose, sentry_login, sentry_create, sentry_wired, cloud_env_names, cloud_secret_names, cloud_send_secrets, host_secret_names, host_send_secrets, cloud_wait_build, sentry_issues, sentry_trace, vercel_login, vercel_deploy, vercel_connect, vercel_logged_in, git_prepare, task_start, task_branch, task_finish, account_name, account_switch, railway, railway_status, railway_install, railway_login, railway_deploy, netlify, netlify_status, netlify_login, netlify_deploy, project_stack, project_updates, project_update, project_checks, remote_config, remote_session, account_start, account_wait, account_cancel, list_dirs, lan_start, lan_reply, lan_current, lan_open, lan_publish, lan_stop, supabase_status, supabase_linked, supabase_login_cancel, supabase_login_start, supabase_login_code, supabase_connect, supabase_create, resend_status, stripe_status, magic_status, neon_status, oauth_migrate, oauth_connect, oauth_disconnect, oauth_login_start, oauth_login_wait, oauth_login_cancel, oauth_status, repo_status, repo_login, repo_publish, github_ci, github_issues, github_runs, card_show, card_open, card_close, set_theme])
         // karta w rogu nie może sama trzymać programu przy życiu po zamknięciu okna
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

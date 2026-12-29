@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Agents } from './Agents.tsx';
 import { Avatar } from './Chat.tsx';
+import { Mark } from './Mark.tsx';
 import { AgentLimits, LimitSwitch, useUsage } from './Usage.tsx';
 import { Pick, Spending } from './Spending.tsx';
 import { Report } from './Report.tsx';
@@ -46,6 +47,57 @@ function LangFlag({ id }: { id: Lang }) {
   );
 }
 
+/** Logowanie GitHubem albo dołączenie go do konta; zgoda jest w przeglądarce, więc w tym czasie można tylko anulować. */
+function GithubButton({ link, fail }: { link?: boolean; fail: (message: string) => void }) {
+  const [waiting, setWaiting] = useState(false);
+  // zamknięte okno ustawień nie zostawia otwartego logowania
+  useEffect(() => (waiting ? remote.cancelGithub : undefined), [waiting]);
+  const go = () => {
+    setWaiting(true);
+    fail('');
+    remote.github(!!link).catch((error) => fail(String(error.message ?? error))).finally(() => setWaiting(false));
+  };
+  return (
+    <button type="button" className={link ? 'act' : 'github'} onClick={waiting ? remote.cancelGithub : go}>
+      {!link && <Mark service="github" />}
+      {waiting ? t('Waiting for the browser… Cancel', 'Czekam na przeglądarkę… Anuluj', 'Esperando al navegador… Cancelar') : link ? t('Connect', 'Połącz', 'Conectar') : t('Sign in with GitHub', 'Zaloguj przez GitHub', 'Iniciar sesión con GitHub')}
+    </button>
+  );
+}
+
+/** GitHub na stronie „Konto”. */
+function GithubRow() {
+  const { github, linked } = remote.useRemote();
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!github && !linked) return null;
+  const unlink = () => {
+    setBusy(true);
+    setMessage('');
+    remote.unlinkGithub().catch((error) => setMessage(String(error.message ?? error))).finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <div className="row">
+        <div>
+          <b>GitHub</b>
+          <small>
+            {!linked
+              ? t('Connect it to sign in with one click. The e-mail there can be different.', 'Połącz go, żeby logować się jednym kliknięciem. Mail może tam być inny.', 'Conéctalo para iniciar sesión con un clic. El correo puede ser distinto.')
+              : linked.alone
+                ? t(`Connected: ${linked.login}. This is your only way to sign in.`, `Połączono: ${linked.login}. To Twój jedyny sposób logowania.`, `Conectado: ${linked.login}. Es tu única forma de iniciar sesión.`)
+                : t(`Connected: ${linked.login}`, `Połączono: ${linked.login}`, `Conectado: ${linked.login}`)}
+          </small>
+        </div>
+        {!linked ? <GithubButton link fail={setMessage} /> : !linked.alone && (
+          <button className="act" disabled={busy} onClick={unlink}>{t('Disconnect', 'Odłącz', 'Desconectar')}</button>
+        )}
+      </div>
+      {message && <p className="note" role="alert">{message}</p>}
+    </>
+  );
+}
+
 /** Formularz logowania na konto Supabase, na stronie „Konto” w ustawieniach. */
 function RemoteWork() {
   const [email, setEmail] = useState('');
@@ -54,6 +106,7 @@ function RemoteWork() {
   const [busy, setBusy] = useState(false);
   const [up, setUp] = useState(false);
   const [show, setShow] = useState(false);
+  const { github } = remote.useRemote();
   const go = (action: () => Promise<string | void>) => {
     setBusy(true);
     setMessage('');
@@ -98,6 +151,12 @@ function RemoteWork() {
       </label>
       {message && <p className="message">{message}</p>}
       <button className="submit" disabled={busy || !email || !password}>{up ? t('Create account', 'Załóż konto', 'Crear cuenta') : t('Sign in', 'Zaloguj się', 'Iniciar sesión')}</button>
+      {github && (
+        <>
+          <GithubButton fail={setMessage} />
+          <p className="switch">{t('Already have an account with an e-mail? Sign in to it first, then connect GitHub here.', 'Masz już konto na e-mail? Najpierw się na nie zaloguj, a potem połącz tu GitHuba.', '¿Ya tienes una cuenta con correo? Inicia sesión en ella primero y luego conecta GitHub aquí.')}</p>
+        </>
+      )}
       <p className="switch">
         {up ? t('Already have an account?', 'Masz już konto?', '¿Ya tienes cuenta?') : t('Need an account?', 'Potrzebujesz konta?', '¿Necesitas una cuenta?')}{' '}
         <button type="button" onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się', 'Iniciar sesión') : t('Register', 'Zarejestruj się', 'Registrarse')}</button>
@@ -143,6 +202,7 @@ function Account() {
               {shown ? t('Hide', 'Ukryj', 'Ocultar') : t('Show', 'Pokaż', 'Mostrar')}
             </button>
           </div>
+          <GithubRow />
           <label className="row mcp">
             <div>
               <b>{t('Let my browser work on this computer', 'Moja przeglądarka może pracować na tym komputerze', 'Permitir que mi navegador trabaje en este equipo')}</b>

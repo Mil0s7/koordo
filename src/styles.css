@@ -804,6 +804,8 @@ img.face { width: 100%; height: 100%; object-fit: contain; border-radius: inheri
 .login .message { margin: 0; color: var(--yellow); font-size: 13px; }
 .login .submit { width: 100%; padding: 12px; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 600; text-align: center; transition: filter 0.15s; }
 .login .submit:hover:not(:disabled) { filter: brightness(1.12); }
+.login .github { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 12px; border-radius: 8px; background: var(--active); font-weight: 600; }
+.login .github:hover { filter: brightness(1.12); }
 .login .switch { margin: 0; color: var(--muted); font-size: 14px; }
 .login .switch button { display: inline; color: color-mix(in srgb, var(--blue) 65%, var(--strong)); }
 .login .switch button:hover { text-decoration: underline; }

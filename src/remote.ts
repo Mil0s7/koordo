@@ -5,12 +5,14 @@ import { createClient, type RealtimeChannel, type Session, type SupabaseClient }
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
+import { explain, linkedGithub, withGithub, type Linked } from './githubLogin.ts';
 import { t } from './i18n.ts';
 import { collector, split, type Part } from './wire.ts';
 
-export type Remote = { config: boolean; email: string | null; share: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error: string };
+/** `github`: czy serwer kont ma włączone logowanie przez GitHub; `linked`: GitHub połączony z tym kontem. */
+export type Remote = { github: boolean; linked: Linked; config: boolean; email: string | null; share: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error: string };
 
-let status: Remote = { config: false, email: null, share: localStorage.getItem('remote') === '1', state: 'off', error: '' };
+let status: Remote = { github: false, linked: null, config: false, email: null, share: localStorage.getItem('remote') === '1', state: 'off', error: '' };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<Remote>) => {
   status = { ...status, ...patch };
@@ -19,6 +21,7 @@ const set = (patch: Partial<Remote>) => {
 export const useRemote = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => status);
 
 let client: SupabaseClient | undefined;
+let server: { url: string; anonKey: string } | undefined;
 let channel: RealtimeChannel | undefined;
 let source: (() => string) | undefined;
 /** Kliknięcia z przeglądarki, które zmieniają stan okna. */
@@ -132,9 +135,15 @@ export async function init(onAct: (name: string, args: unknown[]) => void, open:
     }
   }) : undefined;
   client = createClient(config.url, config.anonKey, { auth: { storage } });
+  server = config;
   set({ config: true });
+  // bez sieci albo bez tej opcji przycisku po prostu nie ma
+  void fetch(`${config.url}/auth/v1/settings`, { headers: { apikey: config.anonKey } })
+    .then((r) => r.json())
+    .then((settings) => set({ github: settings?.external?.github === true }))
+    .catch(() => {});
   client.auth.onAuthStateChange((_event, session) => {
-    set({ email: session?.user.email ?? null });
+    set({ email: session?.user.email ?? null, linked: linkedGithub(session?.user) });
     void sync(session);
   });
 }
@@ -149,6 +158,33 @@ export async function signUp(email: string, password: string) {
   const { data, error } = await client!.auth.signUp({ email, password });
   if (error) throw new Error(error.message);
   return !!data.session;
+}
+
+/** Logowanie przez GitHub albo (`link`) dołączenie go do zalogowanego konta. `false` po anulowaniu. */
+export async function github(link: boolean): Promise<boolean> {
+  const own = link ? (await client!.auth.getSession()).data.session : undefined;
+  if (own === null) throw new Error(t('Sign in first.', 'Najpierw się zaloguj.', 'Primero inicia sesión.'));
+  const { auth } = createClient(server!.url, server!.anonKey, { auth: { flowType: 'pkce', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'koordo-github' } });
+  const session = await withGithub(auth, { start: () => invoke('account_start'), open: (url) => invoke('open_url', { url }), wait: () => invoke('account_wait') }, own);
+  if (!session) return false;
+  // w trakcie czekania można się było wylogować albo zmienić konto
+  if (own && (await client!.auth.getSession()).data.session?.user.id !== own.user.id) return false;
+  const { error } = await client!.auth.setSession(session);
+  if (error) throw new Error(error.message);
+  return true;
+}
+export const cancelGithub = () => void invoke('account_cancel');
+
+export async function unlinkGithub() {
+  const { data, error } = await client!.auth.getUserIdentities();
+  if (error) throw new Error(error.message);
+  const found = data.identities.find((i) => i.provider === 'github');
+  if (found) {
+    const { error } = await client!.auth.unlinkIdentity(found);
+    if (error) throw new Error(explain(error.code, error.message));
+  }
+  const fresh = await client!.auth.getUser();
+  set({ linked: fresh.error ? null : linkedGithub(fresh.data.user) });
 }
 
 export const signOut = () => client?.auth.signOut();
