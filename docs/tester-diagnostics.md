@@ -1,8 +1,10 @@
 ﻿# Diagnostyka integracji
 
-Administrator dodaje identyfikator konta z Auth do public.testers (user_id).
-Tester otwiera Ustawienia → Konto i włącza wysyłkę na tym urządzeniu.
-Usunięcie rangi kasuje także dane testera. Zgoda na Sentry jest osobna.
+Administrator ma dostęp do diagnostyki z racji swojej roli. Pozostałym testerom
+administrator dodaje identyfikator konta z Auth do public.tester_grants (user_id).
+Widok public.testers sprawdza dostęp aktualnego użytkownika z obu źródeł.
+Każdy sam włącza wysyłkę na swoim urządzeniu w Ustawienia → Konto.
+Utrata ostatniej uprawnionej roli kasuje dane diagnostyczne. Zgoda na Sentry jest osobna.
 
 W edytorze SQL Supabase można sprawdzić ostatnią dobę.
 
