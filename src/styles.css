@@ -864,6 +864,19 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .supabase-step.pending .supabase-status { color: var(--yellow); }
 .supabase-info { display: grid; gap: 2px; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .supabase-info b { font-size: 14px; font-weight: 600; color: var(--strong); }
+/* kroki Koordo na czacie: znak stoi przy nazwie, także gdy opis ma dwie linie */
+.step-card .supabase-step { align-items: start; }
+.step-card .supabase-step:first-child { padding-top: 0; }
+.step-card .supabase-step :is(.supabase-status, .dots) { margin-top: -2px; }
+.step-card .dots { height: 24px; align-items: center; }
+/* opis kroku sam się rozwija: strzałka za tekstem, nazwy kluczy równo z nim */
+.env-keys summary { display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; }
+.env-keys summary::-webkit-details-marker { display: none; }
+.env-keys summary::after { content: ''; flex: none; width: 5px; height: 5px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .15s; }
+.env-keys[open] summary::after { margin-top: 3px; transform: rotate(225deg); }
+.env-keys summary:hover { color: var(--text); }
+.env-keys ul { display: grid; gap: 4px; margin: 8px 0 2px; padding: 0; list-style: none; font: 12px/1.5 ui-monospace, Consolas, monospace; user-select: text; }
+.supabase-status.failed { color: var(--red); }
 .supabase-controls { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .supabase-step > input { width: 18px; height: 18px; margin: 0; justify-self: center; accent-color: var(--blue); cursor: pointer; }
 .supabase-controls .action { min-width: 100px; padding: 7px 12px; text-align: center; font-weight: 600; border-radius: 8px; }

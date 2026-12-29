@@ -25,7 +25,7 @@ import { type Site } from './GitHub.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import type { MenuState } from './Menu.tsx';
-import { milestones, stepCards } from './milestones.ts';
+import { type CardStep, cardSteps, milestones, stepCards } from './milestones.ts';
 import { mentions, type Known } from './mentions.ts';
 import { dropPaths, hasFiles } from './drop.ts';
 import { Commits } from './Commits.tsx';
@@ -213,9 +213,26 @@ function WorktreeBadge({ tree }: { tree?: Worktree }) {
 }
 
 /** Kroki Koordo z sąsiednich wpisów w jednej karcie; `live` to krok, który jeszcze trwa. */
-const StepCard = memo(function StepCard({ posts, known, live }: { posts: Post[]; known: Known; live?: React.ReactNode }) {
+const StepCard = memo(function StepCard({ posts, later, live }: { posts: Post[]; later: Post[]; live?: React.ReactNode }) {
   const [first] = posts;
-  const rows = posts.flatMap(milestones);
+  const steps = cardSteps(posts, later);
+  const row = (step: CardStep, i: number) => (
+    <SupabaseStep
+      key={i}
+      pending={step.state === 'wait'}
+      icon={icons.clock}
+      check={step.keys && live ? <span className="dots"><i /><i /><i /></span> : step.state === 'failed' ? <span className="supabase-status failed"><svg viewBox="0 0 20 20"><path d="m5.5 5.5 9 9m0-9-9 9" /></svg></span> : undefined}
+      title={<>{step.service && <Mark service={step.service} />}{step.title}</>}
+      detail={step.keys ? (
+        <details className="env-keys">
+          <summary title={t('GitHub does not have these keys, so Koordo deploys the site a second time from this computer.', 'GitHub nie ma tych kluczy, więc Koordo wdraża stronę drugi raz z tego komputera.', 'GitHub no tiene estas claves, así que Koordo despliega el sitio por segunda vez desde este equipo.')}>
+            <span className={live ? 'shimmer' : undefined}>{live ? t('Building from GitHub, then deploys with your .env keys', 'Buduje z GitHuba, potem wdroży z kluczami z .env', 'Compila desde GitHub y luego despliega con tus claves de .env') : step.detail} · {step.keys.length}</span>
+          </summary>
+          <ul>{step.keys.map((name) => <li key={name}>{name}</li>)}</ul>
+        </details>
+      ) : step.detail}
+    />
+  );
   return (
     <article className="message">
       <Avatar name="koordo" color="" />
@@ -227,32 +244,15 @@ const StepCard = memo(function StepCard({ posts, known, live }: { posts: Post[];
         </header>
         <div className={first.review ? 'card work' : 'contents'}>
           {first.review && <ReviewSteps report={first.review} />}
-          <div className="card cloud github">
-            {rows.map((row, i) => (
-              <Row key={i} state={row.state} text={
-                <Markdown
-                  remarkPlugins={[mentions(known)]}
-                  components={{
-                    p: ({ children }) => <>{children}</>,
-                    a: ({ href, children }) => <span title={href}>{children}</span>,
-                    img: ({ alt }) => <span>{alt}</span>,
-                    span: ({ node: _, children, ...props }) => {
-                      const data = props as { 'data-kind'?: string; 'data-key'?: string };
-                      return data['data-kind'] ? <Mention kind={data['data-kind']} name={data['data-key']!} known={known}>{children}</Mention> : <span>{children}</span>;
-                    },
-                  }}
-                >
-                  {row.text}
-                </Markdown>
-              } />
-            ))}
-            {live}
+          <div className="card cloud supabase-card step-card">
+            {steps.map(row)}
+            {!steps.some((step) => step.keys) && live}
           </div>
         </div>
       </div>
     </article>
   );
-}, (a, b) => a.known === b.known && a.live === b.live && a.posts.length === b.posts.length && a.posts.every((post, i) => post === b.posts[i]));
+}, (a, b) => a.later.length === b.later.length && a.live === b.live && a.posts.length === b.posts.length && a.posts.every((post, i) => post === b.posts[i]));
 
 type OpenMenu = (e: React.MouseEvent, items: MenuState['items']) => void;
 
@@ -703,14 +703,10 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
   const actions = useActions(project.config.folder, project.ci?.sha);
   // trwające wdrożenie dopisuje się do karty z wysyłką, dopóki nikt nie napisał nic pod nią
   const building = project.ci && (project.auto || !actions.runs.some((run) => live(run) || run.sha === project.ci?.sha)) ? (
-    <Row
-      state="now"
-      text={
-        <>
-          <Mark service={project.auto ? (project.auto.toLowerCase() as Lowercase<Host>) : 'github'} />
-          {project.auto ? t(`${project.auto} is building and deploying…`, `${project.auto} buduje i wdraża…`, `${project.auto} está compilando y desplegando…`) : t('GitHub is running its checks…', 'GitHub sprawdza kod…', 'GitHub está ejecutando sus comprobaciones…')}
-        </>
-      }
+    <SupabaseStep
+      check={<span className="dots"><i /><i /><i /></span>}
+      title={<><Mark service={project.auto ? (project.auto.toLowerCase() as Lowercase<Host>) : 'github'} />{project.auto ?? 'GitHub'}</>}
+      detail={<span className="shimmer">{project.auto ? t('Building and deploying…', 'Buduje i wdraża…', 'Compilando y desplegando…') : t('Running its checks…', 'Sprawdza kod…', 'Ejecutando sus comprobaciones…')}</span>}
     />
   ) : undefined;
   const tail = project.posts.slice(hidden).map((post) => milestones(post).length > 0).lastIndexOf(false);
@@ -864,7 +860,7 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
           return shown.map((post, i) => {
             const end = groups.get(i);
             if (end) grouped = end;
-            if (end) return <StepCard key={hidden + i} posts={shown.slice(i, end)} known={known} live={sentLast && end === shown.length ? building : undefined} />;
+            if (end) return <StepCard key={hidden + i} posts={shown.slice(i, end)} later={shown.slice(end)} live={sentLast && end === shown.length ? building : undefined} />;
             if (i < grouped) return null;
             return (
               // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
@@ -889,12 +885,8 @@ export function Chat({ title, openMenu, active, accounts, countLogins, openCard,
                 <strong>koordo</strong>
                 <time>{clock(project.ci!.since)}</time>
               </header>
-              <div className="card cloud">
-                <div className="title">
-                  <Mark service="github" />
-                  GitHub
-                </div>
-                <Row state="done" text={<><Mark service="github" />{t('Code sent', 'Kod wysłany', 'Código enviado')}</>} />
+              <div className="card cloud supabase-card step-card">
+                <SupabaseStep title={<><Mark service="github" />GitHub</>} detail={t('Code sent', 'Kod wysłany', 'Código enviado')} />
                 {building}
               </div>
             </div>

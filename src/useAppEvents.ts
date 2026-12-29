@@ -139,7 +139,7 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
         ), Date.now()));
         await invoke('cloud_wait_build', { folder });
         const result = await invoke<{ ok: boolean; log: string }>('cloud_deploy', { folder });
-        if (result.ok) window.dispatchEvent(new CustomEvent('deployed', { detail: { folder } }));
+        if (result.ok) window.dispatchEvent(new CustomEvent('deployed', { detail: { folder, keys: true } }));
         else update(folder, (p) => s.say(p, 'koordo', s.RED, `${t('Cloudflare: the deployment with your keys failed', 'Cloudflare: wdrożenie z Twoimi kluczami nie wyszło', 'Cloudflare: el despliegue con tus claves falló')}\n${result.log.slice(-400)}`, Date.now()));
       }, () => {});
     };
@@ -153,8 +153,9 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
     window.addEventListener('connected', connected);
     // ręczne wdrożenie też zostawia ślad na czacie, jak wysyłka
     const deployed = (event: Event) => {
-      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
-      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${t('deployed', 'wdrożone', 'desplegado')}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
+      const { folder, keys } = (event as CustomEvent<{ folder: string; keys?: boolean }>).detail;
+      const done = keys ? t('deployed with your keys from .env', 'wdrożone z kluczami z .env', 'desplegado con tus claves de .env') : t('deployed', 'wdrożone', 'desplegado');
+      update(folder, (p) => ({ ...s.say(p, 'koordo', s.YELLOW, `✓ Cloudflare: ${done}`, Date.now()), ready: p.ready?.filter((kind) => kind !== 'cloud') }));
     };
     window.addEventListener('deployed', deployed);
     // wynik aktualizacji technologii zostaje w historii, jak wdrożenie
