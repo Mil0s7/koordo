@@ -20,6 +20,7 @@ import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
+import { useSentryWatch } from './sentryWatch.ts';
 import { useAppEvents } from './useAppEvents.ts';
 import { useClis } from './useClis.ts';
 import { useLayout } from './useLayout.ts';
@@ -318,6 +319,8 @@ export function App() {
 
   const launch = useWork({ state, setState, update, accounts, card, latest, installing, pendingStarts });
   useDnsWait(update, card);
+  // kolejne rozmowy projektu mają to samo Sentry, więc karta otwiera się tylko w głównej
+  useSentryWatch(state?.projects.map((p) => p.config.folder).filter(s.isMain) ?? [], card);
   useAppEvents({ setState, update, setAccounts, setSettings, card, loginDone, latest });
 
   // flow log: new messages (not the agents' own, the backend logs those raw) and every order entering the queue

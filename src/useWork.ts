@@ -138,18 +138,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
           .catch((): s.Ci => ({ state: 'running', name: '', url: '', log: '' }))
           .then((result) => {
             asking.current.delete(sha);
-            const since = latest.current?.projects.find((p) => p.config.folder === folder && p.ci?.sha === sha)?.ci?.since;
             update(folder, (p) => s.ciResult(p, sha, result, Date.now()));
-            // wdrożone: po chwili ruchu na stronie pytamy Sentry, czy pojawiło się coś nowego
-            // ponytail: czeka w pamięci (restart programu gubi) i tylko po wysyłce, nie po ręcznym wdrożeniu
-            if (result.state === 'passed' && result.host && since) {
-              setTimeout(() => {
-                invoke<s.SentryIssue[]>('sentry_issues', { folder }).then((list) => {
-                  const fresh = s.newIssues(list, since);
-                  if (fresh.length) update(folder, (p) => s.sentryPost(p, fresh, Date.now(), true));
-                }, () => {});
-              }, 5 * 60_000);
-            }
             // karta z przyciskiem „Wyślij” czeka na poprawkę
             if (result.state === 'failed') card(folder, 'github', true);
           });

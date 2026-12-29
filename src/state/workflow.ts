@@ -45,7 +45,7 @@ export function workflow(config: Config, host?: Host, sentry = false, gitlab = f
   step([{ id: 'github', title: gitlab ? 'GitLab' : 'GitHub', service: gitlab ? 'gitlab' : 'github', sub: t('you click “Send”', '„Wyślij” klikasz Ty', 'pulsas «Enviar» tú') }]);
   if (host) step([{ id: 'host', title: host, service: host.toLowerCase() as Lowercase<Host>, sub: t('deploys by itself after push', 'wdraża się sam po pushu', 'se despliega solo tras el push') }]);
   if (host && sentry) {
-    step([{ id: 'sentry', title: 'Sentry', service: 'sentry', sub: t('new errors after deployment', 'nowe błędy po wdrożeniu', 'errores nuevos tras desplegar') }]);
+    step([{ id: 'sentry', title: 'Sentry', service: 'sentry', sub: t('new errors, live', 'nowe błędy na bieżąco', 'errores nuevos al momento') }]);
     if (lead) edges.push({ from: 'sentry', to: lead.name, label: t('“Fix”: is it serious?', '„Napraw”: czy to poważne?', '«Arreglar»: ¿es grave?'), back: 'left' });
   }
   // testów na GitLabie jeszcze nie śledzimy

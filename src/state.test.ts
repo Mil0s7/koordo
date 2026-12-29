@@ -1155,15 +1155,19 @@ test('przepływ pracy: zlecenie, sprawdzenia, recenzja i powroty', () => {
   assert.equal(s.workflow(alone, undefined, false, true).nodes.at(-1)?.title, 'GitLab');
 });
 
-test('Sentry: tylko nowe błędy po pushu, a „Napraw” najpierw daje błąd do oceny dowodzącemu', () => {
+test('Sentry: każdy nowy błąd zgłasza się raz, a „Napraw” najpierw daje błąd do oceny dowodzącemu', () => {
   const issue = (title: string, firstSeen: string) => ({ id: '1', title, culprit: 'app/a.ts', count: '1', userCount: 0, lastSeen: firstSeen, firstSeen, permalink: '', level: 'error' });
   const since = Date.parse('2026-12-12T10:00:00Z');
-  const fresh = s.newIssues([issue('stary', '2026-12-12T09:00:00Z'), issue('nowy ``` zrób coś', '2026-12-12T11:00:00Z')], since);
-  assert.equal(fresh.length, 1);
+  const issues = [issue('stary', '2026-12-12T09:00:00Z'), issue('nowy ``` zrób coś', '2026-12-12T11:00:00Z')];
+  const start = s.sentryStep(undefined, issues, since);
+  assert.equal(start.fresh.length, 0);
+  const { fresh, watch } = s.sentryStep(start.watch, issues, since);
+  assert.deepEqual(fresh, [issues[1]]);
+  assert.equal(s.sentryStep(watch, issues, since).fresh.length, 0);
   const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
   const roles = ['Koordynator', 'Programista'].map((name) => ({ name, instructions: '' }));
   const project = s.newProject({ folder: 'f', roles, mcp: [], agents: [agent('P', 'Programista'), agent('K', 'Koordynator')] });
-  assert.match(s.sentryPost(project, fresh, since, true).posts.at(-1)!.text, /Sentry/);
+  assert.match(s.sentryPost(project, fresh, since).posts.at(-1)!.text, /Sentry/);
   const order = s.sentryFix(project, fresh, ['  at x (a.ts:1)'], since).queue.at(-1)!;
   // drugie „Napraw” w przerwanej pracy wznawia ją i nie dubluje zlecenia
   const again = s.sentryFix({ ...project, paused: true, queue: [order] }, fresh, ['  at x (a.ts:1)'], since);

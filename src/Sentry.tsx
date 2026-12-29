@@ -8,6 +8,7 @@ import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState } from './Menu.tsx';
+import { fixingIn, lookAsked, sentrySeen } from './sentryWatch.ts';
 import type { SentryIssue, Server } from './state.ts';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
@@ -147,12 +148,22 @@ export function Sentry({ folder, busy, close }: { folder: string; busy: boolean;
       .then((issues) => {
         setFound(issues);
         setRepaired(false);
+        sentrySeen(folder, issues);
         // brak błędów widać już na karcie
         if (issues.length) window.dispatchEvent(new CustomEvent('sentry', { detail: { folder, issues } }));
       })
       .catch((e) => setError(String(e)))
       .finally(() => setDoing(''));
   };
+  // nowy błąd sam otworzył kartę: sprawdzamy od razu, jakby ktoś kliknął „Sprawdź”
+  useEffect(() => {
+    if (status && lookAsked.delete(folder) && status.loggedIn) look();
+  }, [status, folder]);
+  useEffect(() => {
+    if (!fixing) return;
+    fixingIn.add(folder);
+    return () => void fixingIn.delete(folder);
+  }, [fixing, folder]);
 
   const fix = () => (setFixing('sent'), window.dispatchEvent(new CustomEvent('sentry-fix', { detail: { folder, issues: found } })));
   useEffect(() => {

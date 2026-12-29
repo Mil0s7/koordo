@@ -9,7 +9,7 @@ import { type Ci, HANDOFFS, MUTED, type Order, type Project, RED, type SentryIss
 const seen = (i: SentryIssue) => `${t('times seen', 'wystąpienia', 'veces')}: ${i.count} · ${t('users affected', 'dotknięci użytkownicy', 'usuarios afectados')}: ${i.userCount}`;
 
 /** Wiadomość na czat z nierozwiązanymi błędami z Sentry (ostatnie 14 dni), najświeższe na górze. */
-export function sentryReport(issues: SentryIssue[], now: number, fresh = false): string {
+export function sentryReport(issues: SentryIssue[], now: number): string {
   if (!issues.length) return `✓ Sentry: ${t('no unresolved errors in the last 14 days', 'brak nierozwiązanych błędów z ostatnich 14 dni', 'sin errores pendientes en los últimos 14 días')}`;
   const ago = (iso: string) => {
     const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
@@ -18,15 +18,22 @@ export function sentryReport(issues: SentryIssue[], now: number, fresh = false):
   };
   const line = (i: SentryIssue) =>
     `- ${i.project ? `[${i.project}] ` : ''}\`${i.title.replace(/`/g, "'")}\`${i.culprit ? ` · ${i.culprit}` : ''} · ${seen(i)}${i.lastSeen ? ` · ${ago(i.lastSeen)}` : ''}`;
-  return `✗ Sentry: ${issues.length} ${fresh ? t('new errors after the deployment', 'nowych błędów po wdrożeniu', 'errores nuevos tras el despliegue') : t('unresolved errors (last 14 days)', 'nierozwiązanych błędów (ostatnie 14 dni)', 'errores sin resolver (últimos 14 días)')}\n\n${issues.map(line).join('\n')}`;
+  return `✗ Sentry: ${issues.length} ${t('unresolved errors (last 14 days)', 'nierozwiązanych błędów (ostatnie 14 dni)', 'errores sin resolver (últimos 14 días)')}\n\n${issues.map(line).join('\n')}`;
 }
 
-/** Błędy, których przed tym pushem nie było. */
-export const newIssues = (issues: SentryIssue[], since: number) => issues.filter((i) => Date.parse(i.firstSeen ?? '') > since);
+/** Od kiedy pilnujemy projektu i które nowe błędy już pokazaliśmy. */
+export type SentryWatch = { since: number; seen: string[] };
+
+/** Jedna odpowiedź Sentry. Za pierwszym razem tylko zapamiętujemy chwilę, żeby stare błędy nie zasypały czatu. */
+export function sentryStep(watch: SentryWatch | undefined, issues: SentryIssue[], now: number): { watch: SentryWatch; fresh: SentryIssue[] } {
+  if (!watch) return { watch: { since: now, seen: [] }, fresh: [] };
+  const fresh = issues.filter((i) => !!i.id && Date.parse(i.firstSeen ?? '') > watch.since && !watch.seen.includes(i.id));
+  return { watch: { ...watch, seen: [...watch.seen, ...fresh.map((i) => i.id!)].slice(-500) }, fresh };
+}
 
 /** Wiadomość z błędami; przyciski „Napraw” biorą je z `issues`. */
-export function sentryPost(project: Project, issues: SentryIssue[], now: number, fresh = false): Project {
-  return say(project, 'koordo', issues.length ? RED : YELLOW, sentryReport(issues, now, fresh), now);
+export function sentryPost(project: Project, issues: SentryIssue[], now: number): Project {
+  return say(project, 'koordo', issues.length ? RED : YELLOW, sentryReport(issues, now), now);
 }
 
 /** „Napraw”: dowodzący najpierw ocenia błąd, a naprawę zleca tylko, gdy jest czym się zająć. Treść błędu może pochodzić od każdego, kto wejdzie na stronę, więc to dane. */
