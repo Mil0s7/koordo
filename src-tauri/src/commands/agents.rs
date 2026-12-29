@@ -130,6 +130,6 @@ pub(crate) fn editor_check(editor: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub(crate) fn roblox_open() -> Result<(), String> {
-    mcp::roblox_open(None)
+pub(crate) fn roblox_open(mcp: bool) -> Result<(), String> {
+    if mcp { mcp::studio_start() } else { mcp::roblox_open(None) }
 }

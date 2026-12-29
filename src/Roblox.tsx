@@ -1,5 +1,5 @@
 // Karta Roblox Studio w oknie MCP: instalacja, otwarcie i włączenie serwera, który jest wbudowany w Studio.
-// Nie ma tu logowania w Koordo: użytkownik loguje się w samym Studio, a włączyć serwer też może tylko tam.
+// Nie ma tu logowania w Koordo: użytkownik loguje się w samym Studio, a serwer włącza Koordo, gdy samo otwiera Studio.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { EditorConnection, useConnection } from './EditorConnection.tsx';
@@ -9,8 +9,6 @@ import { Get } from './Install.tsx';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
-
-const GUIDE = 'https://create.roblox.com/docs/studio/mcp#enable-the-mcp-server-in-studio';
 
 type Status = { supported: boolean; installed: boolean; ready: boolean; running: boolean; account?: string | null };
 
@@ -35,10 +33,6 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
     const timer = setInterval(read, 3000);
     return () => clearInterval(timer);
   }, []);
-  const run = (command: string, args?: Record<string, string>) => {
-    setError('');
-    void invoke(command, args).catch((e) => setError(String(e)));
-  };
   return (
     <article className="message" data-card="roblox">
       <Avatar name="koordo" color="" />
@@ -64,22 +58,16 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
                   {!open && <button className={opening ? 'action spinning' : 'action'} aria-busy={opening} disabled={opening} onClick={() => {
                     setError('');
                     setOpening(true);
-                    void invoke('roblox_open').catch((e) => (setOpening(false), setError(String(e))));
+                    void invoke('roblox_open', { mcp: enabled }).catch((e) => (setOpening(false), setError(String(e))));
                   }}>
                     {t('Open Studio', 'Otwórz Studio', 'Abrir Studio')}
                   </button>}
                 </SupabaseStep>
                 <SupabaseStep pending={!online} icon={icons.bolt} title={t('MCP server in Studio', 'Serwer MCP w Studio', 'Servidor MCP en Studio')}
-                  detail={online ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : status.ready ? !open ? t('Open Studio to turn it on', 'Otwórz Studio, żeby go włączyć', 'Abre Studio para activarlo') : <>
-                    {t('Studio is open but has not connected to Koordo. Turn the server on:', 'Studio jest otwarte, ale nie połączyło się z Koordo. Włącz serwer:', 'Studio está abierto, pero no se ha conectado a Koordo. Activa el servidor:')}
-                    <br />1. {t('Open a place, such as Baseplate.', 'Otwórz miejsce, np. Baseplate.', 'Abre un lugar, como Baseplate.')}
-                    <br />2. {t('In the Assistant panel choose', 'W panelu Assistant wybierz', 'En el panel Assistant elige')} … → Manage MCP Servers.
-                    <br />3. {t('Turn on', 'Włącz', 'Activa')} Enable Studio as MCP server.
-                  </> : t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')}>
-                  {!online && open && status.ready && <button className="action quiet" onClick={() => run('open_url', { url: GUIDE })}>
-                    {t('Instructions', 'Instrukcja', 'Instrucciones')}
-                  </button>}
-                </SupabaseStep>
+                  detail={online ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : !status.ready ? t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')
+                    : !enabled ? t('Turn on MCP below', 'Włącz MCP poniżej', 'Activa MCP abajo')
+                    : !open ? t('Koordo turns it on when it opens Studio', 'Koordo włączy go, otwierając Studio', 'Koordo lo activa al abrir Studio')
+                    : t('Connecting… If it takes long, click “MCP off” in the bottom-right corner of Studio.', 'Łączę… Jeśli to trwa długo, kliknij „MCP off” w prawym dolnym rogu Studio.', 'Conectando… Si tarda, haz clic en «MCP off» en la esquina inferior derecha de Studio.')} />
               </>}
               {status.ready && <EditorConnection folder={folder} editor="roblox" enabled={enabled} />}
             </>

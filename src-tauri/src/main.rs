@@ -48,8 +48,8 @@ use server::Servers;
 use tauri::Manager;
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(mcp::ROBLOX_PREVIEW) {
-        std::process::exit(mcp::roblox_preview());
+    if std::env::args().nth(1).as_deref() == Some(mcp::ROBLOX_BRIDGE) {
+        std::process::exit(mcp::roblox_bridge());
     }
     if std::env::args().nth(1).as_deref() == Some("--blender-mcp") {
         std::process::exit(mcp::blender_bridge());

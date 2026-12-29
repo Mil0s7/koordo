@@ -79,7 +79,7 @@ export function editorAccess(folder: string, editor: Editor, enabled: boolean) {
 
 /** Co dostają agenci po włączeniu MCP; widać to, zanim je włączysz. */
 export const editorNote = (editor: Editor) => editor === 'roblox'
-  ? t('Coordinator and Reviewer only read. Programmer can change any game open in Studio.', 'Koordynator i Recenzent tylko czytają. Programista może zmieniać każdą grę otwartą w Studio.', 'Coordinador y Revisor solo leen. Programador puede cambiar cualquier juego abierto en Studio.')
+  ? t('Coordinator and Reviewer only read. Programmer can change any game open in Studio. Studio may also share prompts with Roblox (“Data access” in its MCP settings).', 'Koordynator i Recenzent tylko czytają. Programista może zmieniać każdą grę otwartą w Studio. Studio może też udostępniać polecenia Robloxowi („Data access” w jego ustawieniach MCP).', 'Coordinador y Revisor solo leen. Programador puede cambiar cualquier juego abierto en Studio. Studio también puede compartir las instrucciones con Roblox («Data access» en sus ajustes de MCP).')
   : t('Coordinator and Reviewer only read. Programmer runs Python scripts in Blender with access to your files. Save your scene first.', 'Koordynator i Recenzent tylko czytają. Programista uruchamia w Blenderze skrypty Pythona z dostępem do Twoich plików. Najpierw zapisz scenę.', 'Coordinador y Revisor solo leen. Programador ejecuta scripts de Python en Blender con acceso a tus archivos. Guarda antes tu escena.');
 
 /** Stan pod krokami karty. Wyłącza się na liście MCP, a tu można tylko włączyć. */

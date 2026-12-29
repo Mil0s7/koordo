@@ -2442,9 +2442,9 @@ pub fn start(
     }
     if on.iter().any(|s| s.name == "roblox") {
         system += tr(
-            " Check Roblox Studio access with list_roblox_studios without arguments. An empty list means no connected Studio session. In read-only mode delegate edits to the programmer.",
-            " Sprawdź dostęp do Roblox Studio przez list_roblox_studios bez argumentów. Pusta lista oznacza brak połączonej sesji Studio. W trybie tylko do odczytu zlecaj edycję Programiście.",
-            " Comprueba el acceso a Roblox Studio con list_roblox_studios sin argumentos. Una lista vacía indica que no hay sesiones conectadas. En modo de solo lectura delega los cambios al programador.",
+            " Roblox Studio opens by itself on the first use of its tools, so use them only when the task needs Studio. Start with list_roblox_studios without arguments. In read-only mode delegate edits to the programmer.",
+            " Roblox Studio otwiera się samo przy pierwszym użyciu jego narzędzi, więc używaj ich tylko, gdy zadanie wymaga Studio. Zacznij od list_roblox_studios bez argumentów. W trybie tylko do odczytu zlecaj edycję Programiście.",
+            " Roblox Studio se abre solo al usar sus herramientas por primera vez, así que úsalas solo si la tarea necesita Studio. Empieza con list_roblox_studios sin argumentos. En modo de solo lectura delega los cambios al programador.",
         );
     }
     if preview && on.iter().any(|s| s.name == "blender" && s.command.get(2).is_some_and(|arg| arg == mcp::PREVIEW)) {
@@ -2571,7 +2571,7 @@ pub fn start(
         let broken = watcher.as_ref().filter(|_| !names.is_empty()).map(|w| w.broken_mcp(&names)).unwrap_or_default();
         for (name, why) in &broken {
             on_event(Event::Activity(format!("MCP {name}: {} ({why})", tr("not connected", "brak połączenia", "sin conexión"))));
-            let studio = if name == "roblox" { tr(" The user must open Roblox Studio and turn on Assistant → … → Manage MCP Servers → Enable Studio as MCP server.", " Użytkownik musi otworzyć Roblox Studio i włączyć Assistant → … → Manage MCP Servers → Enable Studio as MCP server.", " El usuario debe abrir Roblox Studio y activar Assistant → … → Manage MCP Servers → Enable Studio as MCP server.") } else { "" };
+            let studio = if name == "roblox" { format!(" {}", mcp::studio_help()) } else { String::new() };
             prompt += &format!("\n\n[Koordo: MCP {name} {}: {why}.{studio}]", tr("is enabled but did not connect", "jest włączony, ale się nie połączył", "está activado pero no se conectó"));
         }
         process.env("OPENCODE_CONFIG_CONTENT", config);

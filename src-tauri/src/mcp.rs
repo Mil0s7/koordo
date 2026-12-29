@@ -158,7 +158,7 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         }
     }
     // Roblox Studio: serwer wbudowany w Studio, na jego logowaniu; włączasz go sam, bo agent dosięga każdej gry, którą możesz otworzyć
-    if let Some(server) = roblox().filter(|s| !cfg!(test) && Path::new(&s.command[s.command.len() - 1]).is_file() && found.iter().all(|f| f.name != s.name)) {
+    if let Some(server) = roblox().filter(|_| !cfg!(test) && studio_ready()).filter(|s| found.iter().all(|f| f.name != s.name)) {
         found.push(server);
     }
     // strona w projekcie i pusty projekt, który dopiero powstaje, dostają przełącznik „Przeglądarka”; własny serwer projektu o tej nazwie ma pierwszeństwo
@@ -391,7 +391,7 @@ fn needs_scene(request: &Value) -> bool {
 
 pub const PREVIEW: &str = "--preview";
 
-pub const ROBLOX_PREVIEW: &str = "--roblox-preview";
+pub const ROBLOX_BRIDGE: &str = "--roblox-mcp";
 #[derive(Clone, Copy)]
 enum Preview { Blender, Roblox }
 
@@ -437,17 +437,18 @@ pub fn blender_bridge() -> i32 {
     let preview = std::env::args().nth(2).as_deref() == Some(PREVIEW);
     let mut command = crate::engine::hidden(&blender_server().to_string_lossy());
     command.env("BLENDER_MCP_HOST", "127.0.0.1").env("BLENDER_MCP_PORT", "9876");
-    editor_bridge(command, preview.then_some(Preview::Blender))
+    editor_bridge(command, Preview::Blender, preview)
 }
 
-pub fn roblox_preview() -> i32 {
-    let Some(server) = roblox() else { return 1 };
+pub fn roblox_bridge() -> i32 {
+    let preview = std::env::args().nth(2).as_deref() == Some(PREVIEW);
+    let Some(server) = studio_server() else { return 1 };
     let mut command = crate::engine::hidden(&server.command[0]);
     command.args(&server.command[1..]).stdout(std::process::Stdio::piped());
-    editor_bridge(command, Some(Preview::Roblox))
+    editor_bridge(command, Preview::Roblox, preview)
 }
 
-fn editor_bridge(mut command: std::process::Command, preview: Option<Preview>) -> i32 {
+fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: bool) -> i32 {
     use std::io::{BufRead, Write};
     command.stdin(std::process::Stdio::piped());
     let mut child = match command.spawn() {
@@ -461,29 +462,34 @@ fn editor_bridge(mut command: std::process::Command, preview: Option<Preview>) -
     let output = child.stdout.take().map(|stdout| std::thread::spawn(move || {
         for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(mut reply) = serde_json::from_str::<Value>(&line) {
-                filter_studio_tools(&mut reply);
+                keep_studio_tools(&mut reply, &studio_tools_file());
+                if preview { filter_studio_tools(&mut reply); }
                 println!("{reply}");
             }
         }
     }));
     let mut input = child.stdin.take().unwrap();
+    let mut connected = false;
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(mut request) = serde_json::from_str::<Value>(&line) else { continue };
-        if let Some(mode) = preview {
-            if let Some(reply) = preview_request(&mut request, mode) {
+        if preview {
+            if let Some(reply) = preview_request(&mut request, editor) {
                 if request.get("id").is_some() {
                     println!("{reply}");
                 }
                 continue;
             }
         }
-        if !matches!(preview, Some(Preview::Roblox)) && needs_scene(&request) {
-            if let Err(message) = blender_open() {
-                println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
-                continue;
-            }
+        let opened = match editor {
+            Preview::Blender if needs_scene(&request) => blender_open(),
+            Preview::Roblox if request["method"] == "tools/call" && !(connected && studio_running()) => studio_connect().map(|()| connected = true),
+            _ => Ok(()),
+        };
+        if let Err(message) = opened {
+            println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
+            continue;
         }
-        let line = if preview.is_some() { request.to_string() } else { line };
+        let line = if preview { request.to_string() } else { line };
         if writeln!(input, "{line}").is_err() {
             break;
         }
@@ -504,8 +510,19 @@ fn studio_mcp(local: &Path, editor: Option<PathBuf>) -> Option<PathBuf> {
     editor.map(|exe| exe.with_file_name("StudioMCP.exe")).filter(|exe| exe.is_file())
 }
 
-/// Studio jest tylko na Windowsa i macOS.
+/// Most dla agentów: otwiera Studio, gdy pierwszy raz go potrzebują.
 fn roblox() -> Option<Server> {
+    let mut server = studio_server()?;
+    server.command = vec![std::env::current_exe().ok()?.to_string_lossy().into_owned(), ROBLOX_BRIDGE.into()];
+    Some(server)
+}
+
+fn studio_ready() -> bool {
+    studio_server().is_some_and(|s| Path::new(&s.command[s.command.len() - 1]).is_file())
+}
+
+/// Serwer wbudowany w Studio, które jest tylko na Windowsa i macOS.
+fn studio_server() -> Option<Server> {
     let mut env = own_env();
     let command = if cfg!(windows) {
         let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
@@ -597,7 +614,7 @@ struct StudioMonitor {
 
 fn studio_monitor() -> Result<StudioMonitor, String> {
     use std::process::Stdio;
-    let server = roblox().ok_or("StudioMCP")?;
+    let server = studio_server().ok_or("StudioMCP")?;
     let mut child = crate::engine::hidden(&server.command[0]).args(&server.command[1..])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("StudioMCP: {e}"))?;
     let mut input = child.stdin.take().unwrap();
@@ -669,13 +686,16 @@ pub fn editor_snapshot(editor: &str) -> Option<Value> {
 
 /// Gotowość plików sprawdzamy cyklicznie, połączenie wyłącznie na żądanie.
 pub fn roblox_status() -> Value {
-    let ready = roblox().is_some_and(|s| Path::new(&s.command[s.command.len() - 1]).is_file());
-    json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": ready, "running": if cfg!(windows) { running("RobloxStudioBeta.exe") } else { running("RobloxStudio") }, "account": studio_account() })
+    json!({ "supported": cfg!(any(windows, target_os = "macos")), "installed": studio().is_some(), "ready": studio_ready(), "running": studio_running(), "account": studio_users().as_ref().and_then(account_names) })
 }
 
-/// Studio trzyma tu nazwę i zdjęcie zalogowanego konta, bez klucza logowania. Na macOS nie wiemy, gdzie szukać.
+fn studio_running() -> bool {
+    running(if cfg!(windows) { "RobloxStudioBeta.exe" } else { "RobloxStudio" })
+}
+
+/// Studio trzyma tu numer, nazwę i zdjęcie zalogowanego konta, bez klucza logowania. Na macOS nie wiemy, gdzie szukać.
 #[cfg(windows)]
-fn studio_account() -> Option<String> {
+fn studio_users() -> Option<Value> {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (key, value) = (wide(r"Software\Roblox\RobloxStudio\LoggedInUsersStore\https:\www.roblox.com"), wide("users"));
@@ -683,15 +703,19 @@ fn studio_account() -> Option<String> {
     let mut bytes = (text.len() * 2) as u32;
     let code = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes) };
     if code != 0 { return None; }
-    account_names(&String::from_utf16_lossy(text.split(|c| *c == 0).next()?))
+    let text = String::from_utf16_lossy(text.split(|c| *c == 0).next()?);
+    parse_users(&text)
 }
 
 #[cfg(not(windows))]
-fn studio_account() -> Option<String> { None }
+fn studio_users() -> Option<Value> { None }
 
 #[cfg(any(windows, test))]
-fn account_names(users: &str) -> Option<String> {
-    let users: Value = serde_json::from_str(users.trim().trim_end_matches(';')).ok()?;
+fn parse_users(text: &str) -> Option<Value> {
+    serde_json::from_str(text.trim().trim_end_matches(';')).ok()
+}
+
+fn account_names(users: &Value) -> Option<String> {
     let names: Vec<_> = users.as_object()?.values().filter_map(|user| user["username"].as_str()).filter(|name| !name.is_empty()).collect();
     (!names.is_empty()).then(|| names.join(", "))
 }
@@ -722,15 +746,94 @@ fn running(program: &str) -> bool {
     cfg!(target_os = "macos") && std::process::Command::new("pgrep").args(["-x", program]).output().is_ok_and(|o| o.status.success())
 }
 
-/// Otwiera Studio, a z `game` od razu tę grę.
+/// Włącza w ustawieniach zamkniętego Studio to samo co przełącznik „MCP off” w jego rogu. Reszty pliku nie rusza,
+/// a nieznanego układu nie zmienia wcale: wtedy zostaje przełącznik w Studio.
+fn studio_serve(file: &Path) -> Option<()> {
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let server = settings.as_object_mut()?.entry("mcp-server").or_insert_with(|| json!({})).as_object_mut()?;
+    if server.get("enabled") == Some(&json!(true)) { return Some(()); }
+    server.insert("enabled".into(), json!(true));
+    let new = file.with_extension("koordo");
+    std::fs::write(&new, serde_json::to_vec_pretty(&settings).ok()?).ok()?;
+    std::fs::rename(&new, file).ok()
+}
+
+/// Otwiera Studio z włączonym serwerem MCP. Otwarte Studio nadpisałoby ustawienia, więc wtedy ich nie zmieniamy.
+pub fn studio_start() -> Result<(), String> {
+    if studio_running() { return Ok(()); }
+    if let (Some(local), Some(users)) = (std::env::var_os("LOCALAPPDATA"), studio_users()) {
+        for id in users.as_object().into_iter().flatten().map(|(id, _)| id).filter(|id| id.chars().all(|c| c.is_ascii_digit())) {
+            studio_serve(&PathBuf::from(&local).join("Roblox/AssistantSettings").join(format!("{id}.json")));
+        }
+    }
+    roblox_open(None)
+}
+
+pub fn studio_help() -> &'static str {
+    crate::engine::tr(
+        "Roblox Studio is not connected. Ask the user to click \"MCP off\" in the bottom-right corner of Studio and turn the server on.",
+        "Roblox Studio nie jest połączone. Poproś użytkownika, żeby kliknął „MCP off” w prawym dolnym rogu Studio i włączył serwer.",
+        "Roblox Studio no está conectado. Pide al usuario que haga clic en \"MCP off\" en la esquina inferior derecha de Studio y active el servidor.")
+}
+
+/// Czeka, aż Studio połączy się z serwerem MCP, a zamknięte najpierw otwiera. Kilku agentów naraz otwiera jedno okno.
+fn studio_connect() -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    let file = studio_tools_file();
+    let lock = file.parent().ok_or("StudioMCP").and_then(|dir| std::fs::create_dir_all(dir).and_then(|()| std::fs::File::create(dir.join("startup.lock"))).map_err(|_| "startup.lock"))?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let connected = || roblox_check().is_ok_and(|sessions| !sessions.is_empty());
+    if connected() { return Ok(()); }
+    studio_start()?;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+        if connected() { return Ok(()); }
+    }
+    Err(studio_help().into())
+}
+
+fn studio_tools_file() -> PathBuf {
+    crate::engine::home(".local/share/koordo/roblox/tools.json")
+}
+
+/// Bez otwartego Studio serwer oddaje pustą listę narzędzi. Agent dostaje wtedy ostatnią znaną, a za pierwszym razem
+/// samo sprawdzenie sesji; użycie dowolnego z nich otwiera Studio.
+fn keep_studio_tools(reply: &mut Value, file: &Path) {
+    let Some(tools) = reply.pointer_mut("/result/tools") else { return };
+    if tools.as_array().is_some_and(|list| !list.is_empty()) {
+        if let Some(dir) = file.parent() { let _ = std::fs::create_dir_all(dir); }
+        let new = file.with_extension(std::process::id().to_string());
+        let _ = std::fs::write(&new, tools.to_string()).and_then(|()| std::fs::rename(&new, file));
+        return;
+    }
+    *tools = std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).filter(Value::is_array).unwrap_or_else(|| json!([{
+        "name": "list_roblox_studios", "description": "Open Roblox Studio if needed and list its connected sessions.",
+        "inputSchema": {"type": "object", "properties": {}}
+    }]));
+}
+
+/// Otwiera Studio, a z `game` od razu tę grę. Na Windowsie przez `start`, żeby Studio nie było procesem Koordo ani agenta:
+/// inaczej zamknęłoby się razem z nimi, z niezapisaną pracą.
 pub fn roblox_open(game: Option<&Path>) -> Result<(), String> {
     let app = studio().ok_or_else(|| crate::engine::tr("Roblox Studio is not on this computer.", "Na tym komputerze nie ma Roblox Studio.", "Roblox Studio no está en este equipo."))?;
-    let mut command = if cfg!(target_os = "macos") { std::process::Command::new("open") } else { std::process::Command::new(&app) };
-    if cfg!(target_os = "macos") {
-        command.arg("-a").arg(&app);
-    }
-    command.args(game);
-    command.spawn().map(drop).map_err(|e| e.to_string())
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = crate::engine::hidden("cmd");
+        // ścieżki przez zmienne, bo w wierszu cmd znaczą coś znaki, które mogą być w nazwie folderu
+        command.env("KOORDO_STUDIO", &app).raw_arg("/d /v:off /c start \"\" \"%KOORDO_STUDIO%\"");
+        if let Some(game) = game { command.env("KOORDO_GAME", game).raw_arg("\"%KOORDO_GAME%\""); }
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg("-a").arg(&app).args(game);
+        command
+    };
+    use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 pub const FIREBASE: &str = "firebase";
@@ -751,7 +854,7 @@ pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
     let mut blocked = Vec::new();
     all.retain_mut(|s| {
         if studio.as_ref() == Some(&*s) && on.contains(&s.name) {
-            s.command = vec![bridge.command[0].clone(), ROBLOX_PREVIEW.into()];
+            s.command.push(PREVIEW.into());
             return true;
         }
         if *s == bridge {
@@ -1178,9 +1281,9 @@ mod integrations {
 
     #[test]
     fn reads_the_studio_account() {
-        assert_eq!(super::account_names(r#"{"1":{"username":"demo","profilePicUrl":"x"}};"#).as_deref(), Some("demo"));
-        assert_eq!(super::account_names("{};"), None);
-        assert_eq!(super::account_names("zepsute"), None);
+        assert_eq!(super::parse_users(r#"{"1":{"username":"demo","profilePicUrl":"x"}};"#).as_ref().and_then(super::account_names).as_deref(), Some("demo"));
+        assert_eq!(super::parse_users("{};").as_ref().and_then(super::account_names), None);
+        assert_eq!(super::parse_users("zepsute"), None);
     }
 
     /// Wymaga zainstalowanego Roblox Studio; bez otwartego miejsca lista sesji jest pusta, a nie błędna.
@@ -1265,6 +1368,52 @@ mod integrations {
     }
 
     #[test]
+    fn studio_switch_changes_one_value_and_leaves_unknown_files() {
+        let file = std::env::temp_dir().join(format!("koordo-studio-{}.json", std::process::id()));
+        let serve = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            let done = studio_serve(&file).is_some();
+            (done, std::fs::read_to_string(&file).unwrap())
+        };
+        for text in [r#"{"mcp-prompt-sharing":{"enabled":false}}"#, r#"{"mcp-prompt-sharing":{"enabled":false},"mcp-server":{"enabled":false}}"#] {
+            let (done, new) = serve(text);
+            assert!(done);
+            assert_eq!(serde_json::from_str::<Value>(&new).unwrap(), json!({"mcp-prompt-sharing":{"enabled":false},"mcp-server":{"enabled":true}}));
+        }
+        for text in ["[]", "{", r#"{"mcp-server":true}"#, r#"{ "mcp-server": {"enabled": true} }"#] {
+            assert_eq!(serve(text).1, text);
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert!(studio_serve(&file).is_none() && !file.exists());
+    }
+
+    #[test]
+    fn closed_studio_offers_the_last_known_tools() {
+        let file = std::env::temp_dir().join(format!("koordo-tools-{}/tools.json", std::process::id()));
+        let list = |tools: Value| {
+            let mut reply = json!({"id":2,"result":{"tools":tools}});
+            keep_studio_tools(&mut reply, &file);
+            reply["result"]["tools"].clone()
+        };
+        assert_eq!(list(json!([]))[0]["name"], "list_roblox_studios");
+        let known = json!([{"name":"script_read"},{"name":"execute_luau"}]);
+        assert_eq!(list(known.clone()), known);
+        assert_eq!(list(json!([])), known);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    /// `cargo test opens_real_studio -- --ignored --nocapture`: zamknij Studio; test je otworzy.
+    #[test]
+    #[ignore]
+    fn opens_real_studio() {
+        assert!(!studio_running(), "zamknij Studio");
+        let start = std::time::Instant::now();
+        let result = studio_connect();
+        println!("{:?} {result:?} {:?}", start.elapsed(), roblox_check());
+        result.unwrap();
+    }
+
+    #[test]
     fn roblox_preview_allows_reads_and_blocks_mutations() {
         let mut call_reply = json!({"result":{"content":[]}});
         filter_studio_tools(&mut call_reply);
@@ -1295,7 +1444,7 @@ mod integrations {
         let picked = ["roblox".to_string()];
         let mut all = vec![server.clone()];
         assert!(read_only(&mut all, &picked).is_empty());
-        assert_eq!(all[0].command[1], "--roblox-preview");
+        assert_eq!(all[0].command[1..], ["--roblox-mcp", "--preview"]);
         let config: Value = serde_json::from_str(&opencode_config(&all, &picked, true, Path::new("."), &[])).unwrap();
         assert_eq!(config["mcp"]["servers"]["roblox"]["codemode"], false);
         server.command = vec!["custom".into()];
