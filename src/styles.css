@@ -806,14 +806,10 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .editor-dot[data-state='waiting'] { background: var(--yellow); }
 .editor-dot[data-state='error'] { background: var(--red); }
 .editor-row .editor-dot { position: absolute; right: -4px; bottom: -4px; box-sizing: content-box; border: 2px solid var(--bar); }
-.editor-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 8px 34px; font-size: 13px; }
+.editor-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 33px; padding: 8px 0 0 34px; font-size: 13px; }
 .editor-status > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .supabase-card .editor-status .action { min-width: 100px; padding: 7px 12px; text-align: center; font-weight: 600; border-radius: 8px; }
-.editor-connection pre { margin-left: 34px; }
-.cloud .editor-connection input { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: var(--off); cursor: pointer; transition: background 0.15s; }
-.cloud .editor-connection input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 2px; background: #fff; transition: left 0.15s; }
-.cloud .editor-connection input:checked { background: var(--blue); }
-.cloud .editor-connection input:checked::after { left: 17px; }
+.editor-connection pre { margin: 8px 0 0 34px; }
 .info-tip { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1; cursor: help; }
 .info-tip:is(:hover, :focus-visible) { color: var(--strong); }
 .info-tip:is(:hover, :focus-visible)::after { content: attr(data-tip) / ''; position: absolute; z-index: 10; top: calc(100% + 8px); left: 50%; translate: -50%; width: 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgb(0 0 0 / .35); }

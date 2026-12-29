@@ -22,8 +22,8 @@ function service({ key, title, card, server, tile = title, base = {}, after = {}
   const page = (name, servers, on, mcp = []) => ({ name, see: tile, page: true, tile, on, mcp, replies: { ...base, mcp_servers: servers } });
   const pages = [
     ...(server.builtin || server.own ? [] : [page('Okno MCP: do podłączenia', [])]),
-    page('Okno MCP: włączony', [server], server.editor ? undefined : true, always ? [] : [server.name]),
-    page('Okno MCP: wyłączony', [server], server.editor ? undefined : false, always ? [`!${server.name}`] : []),
+    page('Okno MCP: włączony', [server], true, always ? [] : [server.name]),
+    page('Okno MCP: wyłączony', [server], false, always ? [`!${server.name}`] : []),
     ...(found ? [page('Okno MCP: znaleziony w Cursorze', [{ ...server, auto: false, editor: false, found: 'Cursor' }], false)] : []),
   ];
   return { key, title, items: [...list, ...extra, ...pages].map((s, i) => ({ id: `${key}:${i}`, ...s })) };
@@ -64,8 +64,8 @@ const deploying = (key, ready, live, steps = []) => [
 
 /** Access switch and live connection shared by the local editors. */
 const editing = (editor, ready, open, closed) => [
-  state('Dostęp wyłączony', 'Dostęp agentów', { linked: true, replies: ready }),
-  state('Włączanie dostępu', `Połączono · ${open}`, { linked: true, replies: { ...ready, editor_check: [open] }, steps: [{ press: '.editor-connection input' }] }),
+  state('MCP wyłączone', 'MCP jest wyłączone w tym projekcie', { linked: true, replies: ready }),
+  state('Włączanie MCP', `Połączono · ${open}`, { linked: true, replies: { ...ready, editor_check: [open] }, steps: ['Włącz MCP'] }),
   state('Edytor zamknięty', closed, { linked: true, mcp: [editor], replies: ready }),
   state('Połączono', `Połączono · ${open}`, { linked: true, mcp: [editor], replies: { ...ready, editor_check: [open] } }),
   state('Błąd połączenia', 'Brak odpowiedzi MCP', { linked: true, mcp: [editor], replies: { ...ready, editor_check: fail('Brak odpowiedzi MCP po 30 s') } }),
@@ -314,6 +314,7 @@ export const mcp = [
       state('Do połączenia', 'Zainstaluj i połącz'),
       state('Łączenie', 'Łączę', { replies: { blender_connect: wait }, steps: ['Zainstaluj i połącz'] }),
       state('Błąd łączenia', 'Zamknij Blendera i spróbuj', { replies: { blender_connect: fail('Zamknij Blendera i spróbuj ponownie.') }, steps: ['Zainstaluj i połącz'] }),
+      state('Otwieranie Blendera', 'Otwórz Blendera', { linked: true, mcp: ['blender'], replies: { blender_status: { installed: true, ready: true }, blender_open: wait }, steps: ['Otwórz Blendera'] }),
       ...editing('blender', { blender_status: { installed: true, ready: true } }, 'modele.blend', 'Blender nie odpowiada'),
     ],
   }),
@@ -330,7 +331,7 @@ export const mcp = [
       state('Otwieranie Studio', 'Otwórz Studio', { replies: { roblox_status: { supported: true, installed: true, ready: true } }, steps: ['Otwórz Studio'] }),
       state('Studio otwarte', 'Studio jest otwarte', { linked: true, replies: { roblox_status: { supported: true, installed: true, ready: true, running: true } } }),
       state('Zalogowano, brak sesji', 'Zalogowano jako studio', { linked: true, mcp: ['roblox'], replies: { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } } }),
-      ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } }, 'Farma.rbxl', 'Brak sesji Studio'),
+      ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } }, 'Farma.rbxl', 'nie połączyło się z Koordo'),
     ],
   }),
   // These have no card in the app: only a tile with a switch, or a link to instructions.

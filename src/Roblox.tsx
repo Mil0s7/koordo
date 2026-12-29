@@ -18,7 +18,7 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState('');
   // połączona sesja znaczy, że Studio jest otwarte i ma włączony serwer MCP
-  const { online } = useConnection('roblox', enabled && !!status?.ready);
+  const { online } = useConnection('roblox', !!status?.ready);
   // okno pojawia się po kilku sekundach; do tego czasu przycisk nie otwiera drugiego
   const [opening, setOpening] = useState(false);
   const open = online || !!status?.running;
@@ -70,16 +70,18 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
                   </button>}
                 </SupabaseStep>
                 <SupabaseStep pending={!online} icon={icons.bolt} title={t('MCP server in Studio', 'Serwer MCP w Studio', 'Servidor MCP en Studio')}
-                  detail={online ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : status.ready ? <>
-                    {t('Open a place, such as Baseplate, then choose', 'Otwórz miejsce, np. Baseplate, i wybierz', 'Abre un lugar, como Baseplate, y elige')} Assistant → … → Manage MCP Servers → Enable Studio as MCP server
+                  detail={online ? t('Server is on', 'Serwer jest włączony', 'El servidor está activado') : status.ready ? !open ? t('Open Studio to turn it on', 'Otwórz Studio, żeby go włączyć', 'Abre Studio para activarlo') : <>
+                    {t('Studio is open but has not connected to Koordo. Turn the server on:', 'Studio jest otwarte, ale nie połączyło się z Koordo. Włącz serwer:', 'Studio está abierto, pero no se ha conectado a Koordo. Activa el servidor:')}
+                    <br />1. {t('Open a place, such as Baseplate.', 'Otwórz miejsce, np. Baseplate.', 'Abre un lugar, como Baseplate.')}
+                    <br />2. {t('In the Assistant panel choose', 'W panelu Assistant wybierz', 'En el panel Assistant elige')} … → Manage MCP Servers.
+                    <br />3. {t('Turn on', 'Włącz', 'Activa')} Enable Studio as MCP server.
                   </> : t('Waiting for the Studio files…', 'Czekam na pliki Studio…', 'Esperando los archivos de Studio…')}>
-                  {!online && status.ready && <button className="action quiet" onClick={() => run('open_url', { url: GUIDE })}>
+                  {!online && open && status.ready && <button className="action quiet" onClick={() => run('open_url', { url: GUIDE })}>
                     {t('Instructions', 'Instrukcja', 'Instrucciones')}
                   </button>}
                 </SupabaseStep>
               </>}
-              <EditorConnection folder={folder} editor="roblox" enabled={enabled} ready={status.ready}
-                detail={t('Coordinator and Reviewer only read. Programmer can change any game open in Studio.', 'Koordynator i Recenzent tylko czytają. Programista może zmieniać każdą grę otwartą w Studio.', 'Coordinador y Revisor solo leen. Programador puede cambiar cualquier juego abierto en Studio.')} />
+              {status.ready && <EditorConnection folder={folder} editor="roblox" enabled={enabled} />}
             </>
           )}
           {error && <pre>{error}</pre>}

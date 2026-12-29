@@ -1,7 +1,7 @@
 // Karta Blendera w oknie MCP: instalacja, dodatek z serwerem od Blender Lab i otwarcie programu.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { EditorConnection, editorAccess, useConnection } from './EditorConnection.tsx';
+import { EditorConnection, editorAccess, editorNote, useConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
@@ -15,7 +15,14 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
   const [status, setStatus] = useState<Status>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
-  const { online } = useConnection('blender', enabled && !!status?.ready);
+  const { online, check } = useConnection('blender', !!status?.ready);
+  const [opening, setOpening] = useState(false);
+  // wraca dopiero, gdy Blender odpowie albo minie 30 s
+  const open = () => {
+    setError('');
+    setOpening(true);
+    void invoke('blender_open').then(check, (e) => setError(String(e))).finally(() => setOpening(false));
+  };
   const read = () => void invoke<Status>('blender_status').then(setStatus, (e) => setError(String(e)));
   useEffect(() => {
     read();
@@ -23,7 +30,7 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
     const timer = setInterval(read, 3000);
     return () => clearInterval(timer);
   }, []);
-  /** `access`: po samej instalacji programu dodatek dochodzi od razu, ale dostęp włączasz osobno. */
+  /** `access`: po samej instalacji programu dodatek dochodzi od razu, ale MCP włączasz osobno. */
   const connect = async (access: boolean) => {
     setError('');
     setWorking(true);
@@ -54,7 +61,7 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
             <>
               <SupabaseStep pending={!status.installed} icon={icons.download} title={t('Program', 'Program', 'Programa')} detail={online ? t('Blender is open', 'Blender jest otwarty', 'Blender está abierto') : status.installed ? t('Blender installed', 'Blender zainstalowany', 'Blender instalado') : t('Install Blender 5.1 or newer', 'Zainstaluj Blendera 5.1 lub nowszego', 'Instala Blender 5.1 o posterior')}>
                 {!status.installed && <Get program="blender" done={() => void connect(false)} />}
-                {status.ready && !online && <button className="action" onClick={() => { setError(''); void invoke('blender_open').catch((e) => setError(String(e))); }}>
+                {status.ready && !online && <button className={opening ? 'action spinning' : 'action'} aria-busy={opening} disabled={opening} onClick={open}>
                   {t('Open Blender', 'Otwórz Blendera', 'Abrir Blender')}
                 </button>}
               </SupabaseStep>
@@ -64,9 +71,8 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
                   <button className={working ? 'action spinning' : 'action'} aria-busy={working} disabled={working} onClick={() => connect(true)}>{t('Install and connect', 'Zainstaluj i połącz', 'Instalar y conectar')}</button>
                 </SupabaseStep>
               )}
-              <EditorConnection folder={folder} editor="blender" enabled={enabled} ready={status.ready}
-                detail={t('Coordinator and Reviewer only read. Programmer can edit and delete.', 'Koordynator i Recenzent tylko czytają. Programista może edytować i usuwać.', 'Coordinador y Revisor solo leen. Programador puede editar y eliminar.')} />
-              {status.installed && <p className="gcloud-warning">{t('With access on, agents run Python scripts in Blender with access to your files. Save your scene first.', 'Po włączeniu dostępu agenci uruchamiają w Blenderze skrypty Pythona z dostępem do Twoich plików. Najpierw zapisz scenę.', 'Con el acceso activado, los agentes ejecutan scripts de Python en Blender con acceso a tus archivos. Guarda antes tu escena.')}</p>}
+              {status.ready && <EditorConnection folder={folder} editor="blender" enabled={enabled} />}
+              {status.installed && !status.ready && <p className="gcloud-warning">{editorNote('blender')}</p>}
             </>
           )}
           {error && <pre>{error}</pre>}

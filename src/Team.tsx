@@ -11,8 +11,8 @@ import * as s from './state.ts';
 import type { Card } from './ServiceCard.tsx';
 import { Workflow } from './Workflow.tsx';
 import { web } from './web.ts';
-import { EditorRow, useConnection } from './EditorConnection.tsx';
-import { enabledEditor, editorTitle, projectEditors, type Editor } from './editors.ts';
+import { editorNote, EditorRow, useConnection } from './EditorConnection.tsx';
+import { enabledEditor, editorTitle, projectEditors, setEditor, type Editor } from './editors.ts';
 
 
 /** `original` pusty = nowa rola */
@@ -700,10 +700,13 @@ function Branch({ items, open }: { items: { id: string; name: string }[]; open: 
   );
 }
 
-function EditorTile({ editor, enabled, open }: { editor: Editor; enabled: boolean; open: () => void }) {
+function EditorTile({ editor, enabled, flip }: { editor: Editor; enabled: boolean; flip: (on: boolean) => void }) {
   const { online, label } = useConnection(editor, enabled);
-  return <Tile service={editor} title={editorTitle[editor]} off={!enabled} onClick={open}
-    hint={!enabled ? t('Connect', 'Połącz', 'Conectar') : online ? t('Connected', 'Połączono', 'Conectado') : label} />;
+  return <label title={editorNote(editor)}>
+    <Tile service={editor} title={editorTitle[editor]} off={!enabled} hint={online && enabled ? t('Connected', 'Połączono', 'Conectado') : label}>
+      <input type="checkbox" role="switch" checked={enabled} onChange={(e) => flip(e.target.checked)} />
+    </Tile>
+  </label>;
 }
 
 const MCP_SECTIONS = () => [
@@ -774,7 +777,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
       {apps.length > 0 && <section id="project-editors">
         <h3>{t('Project applications', 'Aplikacje projektu', 'Aplicaciones del proyecto')}</h3>
         <div className="mcp-grid">{apps.map((editor) => (
-          <EditorTile key={editor} editor={editor} enabled={enabledEditor(config.mcp, editor)} open={() => openCard(editor)} />
+          <EditorTile key={editor} editor={editor} enabled={enabledEditor(config.mcp, editor)} flip={(on) => change({ ...config, mcp: setEditor(config.mcp, editor, on) })} />
         ))}</div>
       </section>}
       {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !apps.some((a) => a === m.name) && !waiting.includes(m)))}

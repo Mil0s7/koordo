@@ -1,9 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { editorTitle, type Editor } from './editors.ts';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
-import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { web } from './web.ts';
 
 type State = { checking: boolean; names?: string[]; error?: string };
@@ -59,7 +58,7 @@ export function useConnection(editor: Editor, enabled: boolean) {
     : state.error ? t('Connection error', 'Błąd połączenia', 'Error de conexión')
     : !state.names ? t('Checking…', 'Sprawdzam…', 'Comprobando…')
     : online ? state.names.join(', ')
-    : editor === 'roblox' ? t('No Studio sessions', 'Brak sesji Studio', 'Sin sesiones de Studio')
+    : editor === 'roblox' ? t('Waiting for Studio', 'Czekam na Studio', 'Esperando a Studio')
     : t('Blender offline', 'Blender nie odpowiada', 'Blender sin conexión');
   return { ...state, label, check: source.check, online, status: !enabled ? 'off' : state.error ? 'error' : online ? 'online' : 'waiting' };
 }
@@ -78,23 +77,23 @@ export function editorAccess(folder: string, editor: Editor, enabled: boolean) {
   window.dispatchEvent(new Event('project-changed'));
 }
 
-export function EditorConnection({ folder, editor, enabled, ready, detail }: { folder: string; editor: Editor; enabled: boolean; ready: boolean; detail: ReactNode }) {
-  const { status, label, error, checking, check, online } = useConnection(editor, enabled && ready);
-  // włączony dostęp da się odebrać także wtedy, gdy edytor zniknął z komputera
-  if (!ready && !enabled) return null;
-  const title = t('Agent access', 'Dostęp agentów', 'Acceso de agentes');
+/** Co dostają agenci po włączeniu MCP; widać to, zanim je włączysz. */
+export const editorNote = (editor: Editor) => editor === 'roblox'
+  ? t('Coordinator and Reviewer only read. Programmer can change any game open in Studio.', 'Koordynator i Recenzent tylko czytają. Programista może zmieniać każdą grę otwartą w Studio.', 'Coordinador y Revisor solo leen. Programador puede cambiar cualquier juego abierto en Studio.')
+  : t('Coordinator and Reviewer only read. Programmer runs Python scripts in Blender with access to your files. Save your scene first.', 'Koordynator i Recenzent tylko czytają. Programista uruchamia w Blenderze skrypty Pythona z dostępem do Twoich plików. Najpierw zapisz scenę.', 'Coordinador y Revisor solo leen. Programador ejecuta scripts de Python en Blender con acceso a tus archivos. Guarda antes tu escena.');
+
+/** Stan pod krokami karty. Wyłącza się na liście MCP, a tu można tylko włączyć. */
+export function EditorConnection({ folder, editor, enabled }: { folder: string; editor: Editor; enabled: boolean }) {
+  const { status, label, error, checking, check, online } = useConnection(editor, enabled);
   return <div className="editor-connection">
-    <SupabaseStep pending={!enabled} icon={icons.shield} title={title} detail={detail}>
-      <input type="checkbox" role="switch" aria-label={title} checked={enabled} onChange={(e) => editorAccess(folder, editor, e.target.checked)} />
-    </SupabaseStep>
-    {enabled && ready && <>
-      <div className="editor-status">
-        <span role="status"><i className="editor-dot" data-state={status} />{online && t('Connected · ', 'Połączono · ', 'Conectado · ')}{label}</span>
-        {!online && <button className="action quiet" disabled={checking} onClick={check}>
-          {checking ? t('Checking…', 'Sprawdzam…', 'Comprobando…') : t('Check connection', 'Sprawdź połączenie', 'Comprobar conexión')}
-        </button>}
-      </div>
-      {error && <pre>{error}</pre>}
-    </>}
+    <div className="editor-status">
+      <span role="status"><i className="editor-dot" data-state={status} />{!enabled
+        ? t('MCP is off in this project', 'MCP jest wyłączone w tym projekcie', 'MCP está desactivado en este proyecto')
+        : <>{online && t('Connected · ', 'Połączono · ', 'Conectado · ')}{label}</>}</span>
+      {!enabled ? <button className="action" onClick={() => editorAccess(folder, editor, true)}>{t('Turn on MCP', 'Włącz MCP', 'Activar MCP')}</button>
+        : error && <button className="action quiet" disabled={checking} onClick={check}>{t('Try again', 'Ponów', 'Reintentar')}</button>}
+    </div>
+    {!enabled && <p className="gcloud-warning">{editorNote(editor)}</p>}
+    {error && <pre>{error}</pre>}
   </div>;
 }
