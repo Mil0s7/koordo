@@ -226,10 +226,8 @@ export function Install({ folder, tools, working }: { folder: string; tools: Too
               </SupabaseStep>
             );
           })}
-          {rows.length > 0 && <small>
-            {rows.some((p) => !plans[p])
-              ? t('I did not find them on this computer. After installing from the page, restart Koordo.', 'Nie znalazłem ich na tym komputerze. Po instalacji ze strony uruchom Koordo ponownie.', 'No los encontré en este equipo. Tras instalar desde la página, reinicia Koordo.')
-              : t('I did not find them on this computer.', 'Nie znalazłem ich na tym komputerze.', 'No los encontré en este equipo.')}
+          {rows.some((p) => plans[p] === null) && <small>
+            {t('After installing from the page, restart Koordo.', 'Po instalacji ze strony uruchom Koordo ponownie.', 'Tras instalar desde la página, reinicia Koordo.')}
           </small>}
         </div>
       </div>
