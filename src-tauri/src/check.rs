@@ -91,9 +91,9 @@ pub fn scripts(folder: &Path) -> serde_json::Value {
 
 /// Zwykłe polecenia frameworków. Dokładne dopasowanie: każdy dopisek może wskazać inny plik do uruchomienia.
 /// ponytail: krótka lista; inne skrypty czekają, aż sam uruchomisz projekt
-const ORDINARY: [&str; 31] = [
+const ORDINARY: [&str; 32] = [
     "next dev", "next dev --turbopack", "next build", "next build --turbopack", "next start", "next lint",
-    "vite", "vite dev", "vite build", "vite preview", "astro", "astro dev", "astro build", "astro preview",
+    "vite", "vite dev", "vite build", "vite preview", "astro", "astro dev", "astro build", "astro preview", "astro check",
     "tsc", "tsc -b", "tsc --noEmit", "tsc --noEmit --incremental false", "eslint", "eslint .", "vitest", "vitest run", "biome check", "biome check .",
     "tauri", "tauri dev", "tauri build", "tauri icon app-icon.svg", "tauri icon app-icon.png",
     "cargo test --manifest-path src-tauri/Cargo.toml", "cargo check --manifest-path src-tauri/Cargo.toml",
@@ -915,6 +915,8 @@ mod tests {
         assert!(ok(&none, serde_json::json!({ "dev": "next dev", "build": "tsc && next build" })));
         // szablon Astro
         assert!(ok(&none, serde_json::json!({ "dev": "astro dev", "build": "astro build", "preview": "astro preview", "astro": "astro" })));
+        assert!(ok(&none, serde_json::json!({ "check": "astro check && tsc --noEmit" })));
+        assert!(!ok(&none, serde_json::json!({ "check": "astro check --root zle" })));
         assert!(!ok(&none, serde_json::json!({ "astro": "astro --config zle.mjs" })));
         assert!(!ok(&none, serde_json::json!({ "build": "next build", "prebuild": "node zle.js" })));
         for script in ["next build & calc", "next build; calc", "next build || calc", "vite build --config zle.js", "next build && calc", "$(calc)", ""] {

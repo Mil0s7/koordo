@@ -11,7 +11,7 @@ import { mailAsked, SupabaseMail } from './SupabaseMail.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
-import { Menu, type MenuState } from './Menu.tsx';
+import { Menu, type MenuState, under } from './Menu.tsx';
 import { mainOf } from './state.ts';
 
 type Project = { id: string; name: string };
@@ -142,10 +142,9 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
                       <button
                         className="pick"
                         aria-label={t('Project', 'Projekt', 'Proyecto')}
-                        aria-haspopup="menu"
+                        aria-haspopup="listbox"
                         onClick={(e) => {
-                          const box = e.currentTarget.getBoundingClientRect();
-                          setMenu({ x: box.left, y: box.bottom + 4, anchor: box, items: () => projects.map((p) => ({ label: p.name, checked: p.id === choice, onClick: () => setPick(p.id) })) });
+                          setMenu({ ...under(e.currentTarget), list: true, items: () => projects.map((p) => ({ label: p.name, checked: p.id === choice, onClick: () => setPick(p.id) })) });
                         }}
                       >
                         <span>{projects.find((p) => p.id === choice)?.name}</span>

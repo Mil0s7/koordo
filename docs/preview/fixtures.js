@@ -216,7 +216,7 @@ async function answer(cmd, args) {
     case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'lan_current': case 'remote_config': case 'magic_email': return null;
     // nothing leaves the preview: these only confirm that the app asked
     case 'set_theme': case 'card_close': case 'oauth_migrate': case 'save': case 'save_history': case 'trace': case 'open_url': case 'oauth_login_cancel':
-    case 'sign_in_reopen': case 'social_cancel': case 'supabase_login_cancel': case 'vercel_connect': case 'roblox_open': return null;
+    case 'sign_in_reopen': case 'social_cancel': case 'supabase_login_cancel': case 'vercel_connect': case 'netlify_connect': case 'roblox_open': case 'opencode_close': return null;
     default:
       window.preview.unanswered.push(cmd);
       throw 'Podgląd nie zna polecenia ' + cmd;

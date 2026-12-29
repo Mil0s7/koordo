@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
+import { Confirm, Modal } from './Modal.tsx';
 import { Mark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import { TechPage, TechRows, techGroups, updateAllLabel, useTech } from './Tech.tsx';
@@ -182,15 +183,15 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
   ];
 
   /** Trzy kropki: menu otwiera się lewym kliknięciem, pod nimi, żeby niczego nie zasłaniało. */
-  const dots = (name: string, items: () => Item[]) => (
+  const dots = (name: string, items: () => Item[], id?: string) => (
     <button
+      type="button"
+      id={id}
       className="dots-menu"
+      aria-haspopup="menu"
       title={t('Options', 'Opcje', 'Opciones')}
       aria-label={`${t('Options', 'Opcje', 'Opciones')}: ${name}`}
-      onClick={(e) => {
-        const { right, bottom } = e.currentTarget.getBoundingClientRect();
-        openMenu({ preventDefault: () => {}, clientX: right, clientY: bottom + 4 } as React.MouseEvent, items);
-      }}
+      onClick={(e) => openMenu(e, items)}
     >
       <svg viewBox="0 0 24 24">
         <circle cx="5" cy="12" r="1.8" />
@@ -239,28 +240,32 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
           : s.modelGone(agent, account)
             ? t('sign in to use this model', 'zaloguj się, by użyć modelu', 'inicia sesión para usarlo')
           : [s.modelLabel(accounts, agent) || t('default model', 'model domyślny', 'modelo predeterminado'), agent.effort].filter(Boolean).join(' · ');
+    // numer zamiast nazwy: zmiana dostawcy zmienia nazwę, a fokus ma wrócić do tego samego wiersza
+    const at = config.agents.indexOf(agent);
     return (
-      <button
-        key={agent.name}
-        className={['member', project.selected === agent.name && 'active', dragged === agent.name && 'dragged', dragged !== agent.name && spot?.at?.name === agent.name && (spot.at.after ? 'drop-after' : 'drop-before')].filter(Boolean).join(' ')}
-        // z klawiatury to samo robi „Rola” w menu agenta
-        draggable={!web}
-        onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDragged(agent.name); }}
-        onDragEnd={() => { setDragged(undefined); setSpot(undefined); }}
-        {...drop(agent.role, agent)}
-        // na telefonie nie ma prawego przycisku: drugie dotknięcie wybranego otwiera jego menu
-        onClick={(e) => (web && project.selected === agent.name ? openMenu(e, agentMenu(agent)) : select(agent.name))}
-        onContextMenu={(e) => openMenu(e, agentMenu(agent))}
-      >
-        <span className="badge">
-          <Avatar name={agent.name} color={color} tool={agent.tool} size={26} />
-          <i className={working ? 'dot busy' : account?.loggedIn && !s.modelGone(agent, account) ? 'dot on' : 'dot'} />
-        </span>
-        <span className="who">
-          <b style={{ color }}>{agent.name}</b>
-          <small>{about}</small>
-        </span>
-      </button>
+      <div className="member-row" key={at} {...drop(agent.role, agent)}>
+        <button
+          id={`agent-${at}`}
+          className={['member', project.selected === agent.name && 'active', dragged === agent.name && 'dragged', dragged !== agent.name && spot?.at?.name === agent.name && (spot.at.after ? 'drop-after' : 'drop-before')].filter(Boolean).join(' ')}
+          // z klawiatury to samo robi „Rola” w menu agenta
+          draggable={!web}
+          onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDragged(agent.name); }}
+          onDragEnd={() => { setDragged(undefined); setSpot(undefined); }}
+          // na telefonie nie ma prawego przycisku: drugie dotknięcie wybranego otwiera jego menu
+          onClick={(e) => (web && project.selected === agent.name ? openMenu(e, agentMenu(agent)) : select(agent.name))}
+          onContextMenu={(e) => openMenu(e, agentMenu(agent))}
+        >
+          <span className="badge">
+            <Avatar name={agent.name} color={color} tool={agent.tool} size={26} />
+            <i className={working ? 'dot busy' : account?.loggedIn && !s.modelGone(agent, account) ? 'dot on' : 'dot'} />
+          </span>
+          <span className="who">
+            <b style={{ color }}>{agent.name}</b>
+            <small>{about}</small>
+          </span>
+        </button>
+        {dots(agent.name, agentMenu(agent), `agent-${at}-options`)}
+      </div>
     );
   };
 
@@ -274,13 +279,13 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         <span>{t('Team', 'Zespół', 'Equipo')}</span>
         {chat && <small>{chat}</small>}
       </div>
-      {config.roles.map((role) => {
+      {config.roles.map((role, i) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
           <section key={role.name} className={roleClass(role.name)} {...drop(role.name)}>
             <h3 onContextMenu={(e) => e.preventDefault()}>
               {s.roleLabel(role.name)} — {members.length}
-              {dots(s.roleLabel(role.name), roleMenu(role))}
+              {dots(s.roleLabel(role.name), roleMenu(role), `role-${i}-options`)}
             </h3>
             {members.map(member)}
           </section>
@@ -916,7 +921,7 @@ export function StartWindow({ project, change, close, openCard }: { openCard: (k
   const [picked, setPicked] = useState<Card[]>([]);
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
   return (
-    <div className="overlay">
+    <Modal>
       <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title}>
         <div className="page">
           <header><span>{title}</span></header>
@@ -927,12 +932,12 @@ export function StartWindow({ project, change, close, openCard }: { openCard: (k
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ open, config, host, change, close, project, openCard }: { openCard: (kind: Card) => void; open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
+export function RoleWindow({ open, config, host, change, save, close, project, openCard }: { /** odrzucone, gdy zapis się nie udał */ save: (c: s.Config) => Promise<void>; openCard: (kind: Card) => void; open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
   const draft = typeof open === 'string' ? undefined : open;
   const tech = useTech(config.folder);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -951,20 +956,31 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
     setAt(roles.length);
   };
   const title = (r: RoleDraft) => (r.name.trim() ? s.roleLabel(r.name) : t('New role', 'Nowa rola', 'Nuevo rol'));
-  useLayer(close);
-  const save = (e: React.FormEvent) => {
+  // dodana i niewypełniona rola po prostu znika
+  const drafts = roles.filter((r) => r.original || r.name.trim() || r.instructions.trim());
+  const [before] = useState(() => JSON.stringify(drafts));
+  const ask = useRef<HTMLDialogElement>(null);
+  const after = useRef(close);
+  /** Każde wyjście z okna: niezapisane zmiany przepadają tylko za zgodą. */
+  const leave = (then = close) => {
+    if (JSON.stringify(drafts) === before) return then();
+    after.current = then;
+    ask.current!.showModal();
+  };
+  useLayer(leave);
+  const [saving, setSaving] = useState(false);
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (page !== 'role') return;
-    // dodana i niewypełniona rola po prostu znika
-    const next = s.editRoles(config, roles.filter((r) => r.original || r.name.trim() || r.instructions.trim()));
+    if (page !== 'role' || saving) return;
+    const next = s.editRoles(config, drafts);
     const problem = s.checkConfig(next);
     if (problem) return setError(problem);
-    change(next);
-    close();
+    setSaving(true);
+    save(next).then(close, (e) => (setError(String(e)), setSaving(false)));
   };
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="window prefs roles" role="dialog" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={save}>
+    <Modal close={leave}>
+      <form className="window prefs roles" role="dialog" aria-modal="true" aria-label={t('Roles', 'Role', 'Roles')} onSubmit={submit}>
         <nav>
           <h3>{t('Roles', 'Role', 'Roles')}</h3>
           {roles.map((r, i) => (
@@ -994,13 +1010,13 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
         <div className="page">
           <header>
             <span>{page === 'mcp' ? 'MCP' : page === 'tech' ? t('Technologies', 'Technologie', 'Tecnologías') : page === 'workflow' ? t('Workflow', 'Przepływ pracy', 'Flujo de trabajo') : title(role)}</span>
-            <button type="button" className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={close}>
+            <button type="button" className="x" aria-label={t('Close', 'Zamknij', 'Cerrar')} onClick={() => leave()}>
               <svg viewBox="0 0 24 24">
                 <path d="M6 6l12 12M18 6L6 18" />
               </svg>
             </button>
           </header>
-          {page === 'mcp' ? <McpPage config={config} change={change} project={project} openCard={(kind) => (close(), openCard(kind))} /> : page === 'tech' ? <TechPage folder={config.folder} close={close} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
+          {page === 'mcp' ? <McpPage config={config} change={change} project={project} openCard={(kind) => leave(() => (close(), openCard(kind)))} /> : page === 'tech' ? <TechPage folder={config.folder} close={leave} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />
@@ -1009,9 +1025,9 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
               {t('System prompt', 'Prompt systemowy', 'Instrucciones del sistema')}
               <textarea placeholder={t('What should this role do?', 'Co ta rola ma robić?', '¿Qué debe hacer este rol?')} value={role.instructions} onChange={(e) => edit({ instructions: e.target.value })} />
             </label>
-            {error && <p className="error">{error}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
             <div className="buttons">
-              <button type="button" onClick={close}>
+              <button type="button" onClick={() => leave()}>
                 {t('Cancel', 'Anuluj', 'Cancelar')}
               </button>
               <button type="submit" className="primary">
@@ -1021,6 +1037,15 @@ export function RoleWindow({ open, config, host, change, close, project, openCar
           </div>}
         </div>
       </form>
-    </div>
+      <Confirm
+        box={ask}
+        title={t('Discard unsaved changes?', 'Odrzucić niezapisane zmiany?', '¿Descartar los cambios sin guardar?')}
+        stay={t('Keep editing', 'Kontynuuj edycję', 'Seguir editando')}
+        go={t('Discard changes', 'Odrzuć zmiany', 'Descartar los cambios')}
+        onGo={() => after.current()}
+      >
+        <p>{t('Your changes to the roles have not been saved. If you close the editor, they will be lost.', 'Zmiany wprowadzone w rolach nie zostały zapisane. Jeśli zamkniesz edycję, zostaną utracone.', 'Los cambios en los roles no se han guardado. Si cierras el editor, se perderán.')}</p>
+      </Confirm>
+    </Modal>
   );
 }

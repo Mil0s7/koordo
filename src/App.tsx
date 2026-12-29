@@ -21,7 +21,7 @@ import { Settings } from './Settings.tsx';
 import { loginAsked } from './SupabaseLogin.tsx';
 import { mailAsked } from './SupabaseMail.tsx';
 import { awaitDns, useDnsWait } from './dnsWait.ts';
-import { Menu, type Item, type MenuState } from './Menu.tsx';
+import { Menu, type Item, type MenuState, under } from './Menu.tsx';
 import { learnTask, memoryBusy } from './memory.ts';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
@@ -377,7 +377,8 @@ export function App() {
   // stałe, bo trafia do każdej wiadomości na czacie; przed wczesnym wyjściem, jak każdy hook
   const openMenu = useCallback((e: React.MouseEvent, items: MenuState['items']) => {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY, items });
+    // przycisk otwiera menu pod sobą (także z klawiatury), prawy przycisk myszy przy kursorze
+    setMenu({ ...(e.type === 'click' ? under(e.currentTarget) : { x: e.clientX, y: e.clientY }), items });
   }, []);
 
   if (!state) return web ? <p className="offline">{offline || t('Connecting…', 'Łączę…', 'Conectando…')}</p> : null;
@@ -392,6 +393,13 @@ export function App() {
       const problem = s.checkConfig(config);
       return problem ? s.say(p, 'koordo', s.RED, problem, Date.now()) : s.changeConfig(p, config);
     });
+  };
+
+  // okno ról zamyka się dopiero po udanym zapisie, więc zapisuje samo; stan zmienia się potem jak przy każdej innej zmianie
+  const saveRoles = async (config: s.Config) => {
+    if (web) throw t('This works only on the computer.', 'To działa tylko na komputerze.', 'Esto solo funciona en el equipo.');
+    await invoke('save', { projects: state.projects.map((p) => (p.config.folder === folder ? s.changeConfig(p, config) : p).config) });
+    change(folder!)(config);
   };
 
   const { sendTo, answerIn, runNote, handover } = sender({ update, card, servers, readServers, notStarted, openSteps, launch });
@@ -570,7 +578,7 @@ export function App() {
         <Settings project={project} start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
       {role === 'start' && <StartWindow openCard={openCard} key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
-      {role && role !== 'start' && <RoleWindow openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
+      {role && role !== 'start' && <RoleWindow openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} save={saveRoles} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
     </div>
   );
 }

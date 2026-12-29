@@ -38,6 +38,86 @@ const contrast = (page, selector) => page.evaluate(selector => {
   return { back, ratio: (high + 0.05) / (low + 0.05) };
 }, selector);
 
+const press = async (page, ...keys) => { for (const key of keys) await page.keyboard.press(key); await settle(page); };
+/** What has the focus, as text for messages and checks. */
+const focused = page => page.evaluate(() => {
+  const on = document.activeElement;
+  return on === document.body ? 'body' : (on.getAttribute('aria-label') || on.querySelector('.label')?.textContent || on.innerText || on.className || on.tagName).trim().replace(/\s+/g, ' ');
+});
+const inside = (page, selector) => page.evaluate(selector => !!document.activeElement.closest(selector), selector);
+const inWindow = (page, selector) => page.evaluate(selector => [...document.querySelectorAll(selector)].every(element => {
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+}), selector);
+const called = (page, cmd) => page.evaluate(cmd => window.preview.calls.filter(x => x === cmd).length, cmd);
+
+/** Opened with Enter: beside its button, focus inside, arrows move, Escape gives the focus back. */
+const byKeys = (name, id, selector, options) => [`Menu z klawiatury: ${name}${options?.size ? ' ' + options.size.join('x') : ''}`, async open => {
+  const page = await open(id, options);
+  await page.waitForSelector(selector);
+  await settle(page);
+  const opener = page.locator(selector).first();
+  await opener.focus();
+  await press(page, 'Enter');
+  ok(await has(page, '.menu'), 'menu się nie otworzyło');
+  ok(await inside(page, '.menu'), 'fokus nie wszedł do menu: ' + await focused(page));
+  ok(await inWindow(page, '.menu'), 'menu wychodzi poza okno');
+  const a = await opener.boundingBox(), b = await page.locator('.menu').first().boundingBox();
+  const gap = Math.max(b.y - a.y - a.height, a.y - b.y - b.height, b.x - a.x - a.width, a.x - b.x - b.width);
+  ok(gap < 16, `menu jest ${Math.round(gap)} px od przycisku`);
+  const first = await focused(page);
+  await press(page, 'ArrowDown');
+  ok(await inside(page, '.menu') && (await focused(page) !== first || await page.locator('.menu button:not(:disabled)').count() === 1), 'strzałka w dół nie działa');
+  await press(page, 'Escape');
+  ok(!(await has(page, '.menu')), 'Escape nie zamknął menu');
+  ok(await opener.evaluate(element => element === document.activeElement), 'fokus nie wrócił na przycisk: ' + await focused(page));
+}];
+
+/** The window keeps the focus, blocks what is behind it and gives the focus back. */
+const modal = (name, id, show, selector, { size, back } = {}) => [`Okno: ${name}${size ? ' ' + size.join('x') : ''}`, async open => {
+  const page = await ready(open, id, { size });
+  for (let round = 0; round < 3; round++) {
+    await show(page);
+    await page.waitForSelector(selector);
+    await settle(page);
+    ok(await inside(page, selector), 'fokus początkowy jest poza oknem: ' + await focused(page));
+    const named = await page.evaluate(selector => { const box = document.querySelector(selector).closest('[role=dialog]'); return box?.ariaModal === 'true' && !!box.getAttribute('aria-label'); }, selector);
+    ok(named, 'okno nie ma nazwy albo aria-modal');
+    ok(await page.evaluate(() => !!document.querySelector('main').closest('[inert]')), 'tło nie jest zablokowane');
+    for (const key of ['Tab', 'Shift+Tab']) {
+      const seen = new Set(), at = () => page.evaluate(selector => [...document.querySelectorAll(selector + ' *')].indexOf(document.activeElement), selector);
+      for (let i = 0; i < (round ? 3 : 70); i++) {
+        await page.keyboard.press(key);
+        ok(await inside(page, selector), `${key} wyszedł z okna: ${await focused(page)}`);
+        seen.add(await at());
+      }
+      ok(seen.size > 1, key + ' stoi w miejscu');
+    }
+    await press(page, 'Escape');
+    ok(!(await has(page, selector)), 'Escape nie zamknął okna');
+    ok(!(await has(page, '[inert]')), 'tło zostało zablokowane');
+    if (back) ok(await focused(page) === back, 'fokus nie wrócił: ' + await focused(page));
+  }
+}];
+const start = act => async page => { await page.focus(draft); await page.evaluate(act); };
+
+const role = async (open, options) => {
+  const page = await ready(open, 'busy', options);
+  await page.locator('.team .dots-menu').first().focus();
+  await press(page, 'Enter');
+  await page.click('.menu button:has-text("Edytuj rolę")');
+  await page.waitForSelector('.prefs.roles textarea');
+  await settle(page);
+  return page;
+};
+const TEXT = '.prefs.roles textarea', ASK = 'dialog[open]';
+const leave = {
+  Escape: page => press(page, 'Escape'),
+  'klik obok okna': page => page.mouse.click(4, 4),
+  'przycisk zamknięcia': page => page.click('.prefs.roles .x'),
+  Anuluj: page => page.click('.prefs.roles .buttons button[type=button]'),
+};
+
 export const tests = [
   layer('menu adresata', click('.composer .to'), '.menu'),
   layer('menu plus', click('.composer .add'), '.menu'),
@@ -211,4 +291,342 @@ export const tests = [
     });
     ok(!cut, 'karta jest ucięta');
   }]),
+  byKeys('projekt', 'chat', '.channels .project'),
+  byKeys('dodawanie plików', 'chat', '.composer .add'),
+  byKeys('adresat', 'chat', '.composer .to'),
+  byKeys('układ rozmów', 'chat', 'button.split:not([class*=side-])'),
+  byKeys('kanał', 'chat', 'main .channel-title'),
+  byKeys('rola', 'chat', '.team h3 .dots-menu'),
+  byKeys('agent', 'chat', '.member-row .dots-menu'),
+  byKeys('agent', 'chat', '.member-row:last-child .dots-menu', { size: [900, 500] }),
+  byKeys('dodawanie plików', 'chat', '.composer .add', { size: [900, 500] }),
+  byKeys('notatka', 'ideas', '.note .more'),
+
+  ['Menu: Home, End, zawijanie, litera i spacja', async open => {
+    const page = await ready(open, 'chat');
+    await page.focus('.composer .to');
+    await press(page, 'Space');
+    const names = await page.locator('.menu button').allInnerTexts();
+    await press(page, 'End');
+    ok(await focused(page) === names.at(-1).trim(), 'End: ' + await focused(page));
+    await press(page, 'ArrowDown');
+    ok(await focused(page) === names[0].trim(), 'zawijanie w dół: ' + await focused(page));
+    await press(page, 'ArrowUp');
+    ok(await focused(page) === names.at(-1).trim(), 'zawijanie w górę: ' + await focused(page));
+    await press(page, 'Home');
+    ok(await focused(page) === names[0].trim(), 'Home: ' + await focused(page));
+    const other = names.find(name => name.trim()[0] !== names[0].trim()[0]).trim();
+    await press(page, other[0].toLowerCase());
+    ok(await focused(page) === other, 'litera: ' + await focused(page));
+    await press(page, 'Space');
+    ok(!(await has(page, '.menu')), 'spacja nie wybrała pozycji');
+    ok((await page.innerText('.composer .to')).includes(other), 'nie zmienił się adresat');
+  }],
+  ['Menu: Tab zamyka i idzie dalej', async open => {
+    const page = await ready(open, 'chat');
+    await page.focus('.composer .add');
+    await press(page, 'Enter', 'Tab');
+    ok(!(await has(page, '.menu')), 'menu zostało otwarte');
+    ok(await inside(page, '.composer') && !(await inside(page, '.add')), 'fokus: ' + await focused(page));
+  }],
+  ['Menu agenta: podmenu, szukanie i zmiana modelu samą klawiaturą', async open => {
+    const page = await ready(open, 'chat');
+    await page.locator('.member-row .dots-menu').first().focus();
+    await press(page, 'Enter', 'm');
+    ok(await focused(page) === 'Model', 'litera m: ' + await focused(page));
+    await press(page, 'ArrowRight');
+    ok(await page.evaluate(() => document.activeElement.matches('.menu-search')), 'podmenu nie dostało fokusu');
+    await press(page, 'ArrowLeft');
+    ok(await focused(page) === 'Model' && await page.locator('.menu').count() === 1, 'strzałka w lewo nie wróciła do menu');
+    await press(page, 'Enter');
+    ok(await inWindow(page, '.menu'), 'podmenu wychodzi poza okno');
+    await page.keyboard.type('mój-model');
+    await press(page, 'Enter');
+    ok(await page.evaluate(() => window.preview.s && [...document.querySelectorAll('.member small')].some(x => x.textContent.includes('mój-model'))), 'model się nie zmienił');
+    await press(page, 'Escape');
+    ok(await inside(page, '.member-row .dots-menu'), 'fokus nie wrócił: ' + await focused(page));
+  }],
+  ['Menu agenta: zmiana dostawcy nie gubi fokusu', async open => {
+    const page = await ready(open, 'chat');
+    // an agent named after its provider takes the name of the new one
+    await page.evaluate(() => window.preview.ui.setState(all => ({ ...all, projects: all.projects.map((p, i) => i ? p : { ...p, config: { ...p.config, agents: p.config.agents.map(a => a.role === p.config.roles[0].name ? { ...a, name: window.preview.s.TITLES[a.tool] } : a) } }) })));
+    await settle(page);
+    const row = page.locator('.member-row .dots-menu').first();
+    const before = await row.getAttribute('aria-label');
+    await row.focus();
+    await press(page, 'Enter', 'd');
+    await press(page, 'ArrowRight');
+    const other = page.locator('.menu').nth(1).locator('button[aria-checked=false]:not(:disabled)').first();
+    await other.focus();
+    await press(page, 'Enter', 'Escape');
+    ok(await page.locator('.member-row .dots-menu').first().getAttribute('aria-label') !== before, 'dostawca się nie zmienił');
+    ok(await inside(page, '.member-row'), 'fokus przepadł: ' + await focused(page));
+  }],
+  ['Menu: drugie kliknięcie w przycisk zamyka', async open => {
+    const page = await ready(open, 'chat');
+    for (const selector of ['.composer .add', '.member-row .dots-menu', '.channels .project']) {
+      const button = page.locator(selector).first();
+      await button.click();
+      await page.waitForSelector('.menu');
+      ok(await button.getAttribute('aria-expanded') === 'true', 'brak aria-expanded: ' + selector);
+      await button.click();
+      await settle(page);
+      ok(!(await has(page, '.menu')), 'menu otworzyło się od nowa: ' + selector);
+      ok(await button.getAttribute('aria-expanded') === 'false', 'aria-expanded zostało: ' + selector);
+    }
+  }],
+  ['Menu: mysz podświetla jedną pozycję i otwiera podmenu', async open => {
+    const page = await ready(open, 'chat');
+    await page.locator('.member-row .dots-menu').first().click();
+    await page.hover('.menu button:has-text("Rola")');
+    await page.waitForFunction(() => document.querySelectorAll('.menu').length === 2);
+    const sub = page.locator('.menu').nth(1);
+    await sub.locator('button').nth(1).hover();
+    await settle(page);
+    ok(await page.locator('.menu').count() === 2, 'podmenu zniknęło pod kursorem');
+    await page.hover('.menu button:has-text("Usuń z zespołu")');
+    await settle(page);
+    ok(await page.locator('.menu').count() === 1, 'podmenu zostało');
+  }],
+  ['Menu: długa lista mieści się w małym oknie i się przewija', async open => {
+    const page = await ready(open, 'chat', { size: [900, 500] });
+    await page.evaluate(() => window.preview.ui.setState(all => ({ ...all, projects: all.projects.map((p, i) => i ? p : { ...p, config: { ...p.config, agents: Array.from({ length: 30 }, (_, n) => ({ ...p.config.agents[0], name: 'Agent ' + n })) } }) })));
+    await settle(page);
+    await page.focus('.composer .to');
+    await press(page, 'Enter', 'End');
+    ok(await inWindow(page, '.menu'), 'menu wychodzi poza okno');
+    const seen = await page.evaluate(() => { const a = document.activeElement.getBoundingClientRect(), b = document.activeElement.closest('.menu').getBoundingClientRect(); return document.activeElement.innerText.includes('29') && a.top >= b.top && a.bottom <= b.bottom; });
+    ok(seen, 'ostatniej pozycji nie widać: ' + await focused(page));
+  }],
+  ['Menu agenta dotykiem', async open => {
+    const page = await open('mobile', { size: [390, 844] });
+    await page.click('.channel');
+    await page.click('.members');
+    const box = await page.locator('.member-row .dots-menu').first().boundingBox();
+    ok(box.width >= 44 && box.height >= 44, `cel ma ${box.width}x${box.height}`);
+    await page.locator('.member-row .dots-menu').first().click();
+    await page.click('.menu button:has-text("Model")');
+    await settle(page);
+    ok(await has(page, '.menu .menu-search') && await inWindow(page, '.menu'), 'podmenu się nie mieści');
+  }],
+  ['Przycisk opcji agenta: nazwa, rozmiar, bez przesuwania listy', async open => {
+    const page = await ready(open, 'chat', { size: [900, 500] });
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.member-row')].map(row => {
+      const button = row.querySelector('.dots-menu'), box = button.getBoundingClientRect(), text = row.querySelector('.who').getBoundingClientRect();
+      return { name: row.querySelector('b').textContent, label: button.getAttribute('aria-label'), w: box.width, h: box.height, seen: getComputedStyle(button).opacity === '1', free: text.right <= box.left };
+    }));
+    ok(rows.length > 1, 'brak agentów');
+    for (const row of rows) ok(row.label.includes(row.name) && row.w >= 24 && row.h >= 24 && row.seen && row.free, JSON.stringify(row));
+    const boxes = () => page.evaluate(() => JSON.stringify([...document.querySelectorAll('.member-row, .who, .member-row .dots-menu')].map(x => x.getBoundingClientRect())));
+    const before = await boxes();
+    await page.hover('.member-row');
+    await settle(page);
+    ok(await boxes() === before, 'lista przesuwa się po najechaniu');
+  }],
+  ['Agent: przycisk i prawy przycisk myszy dają te same opcje', async open => {
+    const page = await ready(open, 'chat');
+    await page.locator('.member-row .dots-menu').first().click();
+    const one = await page.locator('.menu button').allInnerTexts();
+    await page.keyboard.press('Escape');
+    await page.locator('.member').first().click({ button: 'right' });
+    ok(JSON.stringify(await page.locator('.menu button').allInnerTexts()) === JSON.stringify(one), 'opcje się różnią');
+  }],
+  layer('menu agenta', click('.member-row .dots-menu'), '.menu'),
+  layer('podmenu agenta', async page => { await page.click('.member-row .dots-menu'); await page.hover('.menu button:has-text("Rola")'); await page.waitForFunction(() => document.querySelectorAll('.menu').length === 2); }, '.menu'),
+
+  ...[undefined, [900, 500]].flatMap(size => [
+    modal('ustawienia', 'busy', async page => { await page.focus('.gear:not(.phone)'); await page.keyboard.press('Enter'); }, '.prefs', { size, back: 'Ustawienia' }),
+    modal('role', 'busy', start(() => window.preview.ui.setRole({ name: '', instructions: '' })), '.prefs.roles', { size }),
+    modal('MCP', 'busy', start(() => window.preview.ui.setRole('mcp')), '.prefs.roles', { size }),
+    modal('konfiguracja', 'busy', start(() => window.preview.ui.setRole('start')), '.start', { size }),
+    modal('nowy projekt', 'busy', async page => { await page.focus('.server.add'); await page.keyboard.press('Enter'); }, '.add-project', { size }),
+  ]),
+  modal('konta agentów', 'busy', start(() => window.preview.ui.setSettings('opencode')), '.prefs'),
+  ['Okno: przytrzymany Escape zamyka jedną warstwę i nie zatrzymuje agenta', async open => {
+    const page = await ready(open, 'busy');
+    await page.evaluate(() => window.preview.ui.setAdding(true));
+    await page.click('.option');
+    await page.click('.pick-field');
+    await page.waitForSelector('.menu');
+    for (let i = 0; i < 5; i++) await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await settle(page);
+    ok(!(await has(page, '.menu')) && await has(page, '.add-project'), 'przytrzymany Escape zamknął też okno');
+    ok(await works(page), 'Escape zatrzymał agenta');
+  }],
+  ['Okno: lista w oknie działa z klawiatury', async open => {
+    const page = await open('add');
+    await page.click('.option');
+    await page.waitForSelector('.pick-field');
+    const field = page.locator('.pick-field').first();
+    await field.focus();
+    await press(page, 'Enter');
+    ok(await page.evaluate(() => document.activeElement.matches('.menu [role=option][aria-selected=true]')), 'fokus nie jest na wybranej pozycji: ' + await focused(page));
+    ok(await field.getAttribute('aria-haspopup') === 'listbox', 'pole nie zapowiada listy');
+    await press(page, 'ArrowDown', 'Escape');
+    ok(!(await has(page, '.menu')) && await field.evaluate(element => element === document.activeElement), 'fokus nie wrócił do pola');
+    ok(await has(page, '.add-project'), 'okno się zamknęło');
+  }],
+  ['Okno: lista stoi przy swoim polu', async open => {
+    const page = await open('add', { size: [900, 500] });
+    await page.click('.option');
+    await page.waitForSelector('.pick-field');
+    await settle(page);
+    for (const field of await page.locator('.pick-field:not(:disabled)').all()) {
+      await field.click();
+      await settle(page);
+      const a = await field.boundingBox(), b = await page.locator('.menu').boundingBox();
+      ok(Math.max(b.y - a.y - a.height, a.y - b.y - b.height) < 16 && await inWindow(page, '.menu'), 'lista odjechała od pola: ' + await field.getAttribute('aria-label'));
+      await press(page, 'Escape');
+    }
+  }],
+  ['Okno: powiadomienie o aktualizacji działa przy otwartym oknie', async open => {
+    const page = await ready(open, 'chat', { state: { replies: { update_check: { current: '0.1.0', latest: '0.2.0', news: ['Nowość'] } } } });
+    await page.waitForSelector('.toasts');
+    await page.evaluate(() => window.preview.ui.setSettings('general'));
+    await settle(page);
+    ok(await page.evaluate(() => !document.querySelector('.toasts').closest('[inert]') && !!document.querySelector('.server').closest('[inert]')), 'powiadomienie jest zablokowane albo pasek projektów nie');
+    await page.click('.toasts .x');
+    await settle(page);
+    ok(!(await has(page, '.toasts')) && await has(page, '.prefs'), 'powiadomienie się nie zamknęło albo zamknęło okno');
+  }],
+  ['Menu agenta: Shift+F10 i przytrzymany Enter', async open => {
+    const page = await ready(open, 'chat');
+    await page.locator('.member').first().focus();
+    await press(page, 'Shift+F10');
+    ok(await inside(page, '.menu'), 'Shift+F10 nie otworzył menu');
+    await press(page, 'Escape');
+    ok(await inside(page, '.member'), 'fokus nie wrócił: ' + await focused(page));
+    await page.locator('.member-row .dots-menu').first().focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await settle(page);
+    ok(await has(page, '.menu'), 'przytrzymany Enter wybrał pozycję');
+  }],
+  ['Okno: klik i kółko nie działają na tło', async open => {
+    const page = await ready(open, 'busy');
+    await page.evaluate(() => window.preview.ui.setSettings('general'));
+    await settle(page);
+    const before = await page.evaluate(() => document.querySelector('.messages').scrollTop);
+    await page.mouse.move(10, 400);
+    await page.mouse.wheel(0, -600);
+    await settle(page);
+    ok(await page.evaluate(() => document.querySelector('.messages').scrollTop) === before, 'tło się przewinęło');
+    ok(await page.evaluate(() => { document.querySelector('.composer textarea').focus(); return !document.activeElement.matches('.composer textarea'); }), 'pole w tle przyjęło fokus');
+  }],
+  ['Okno: powiększenie 200% w najmniejszym oknie, wszystkie przyciski osiągalne', async open => {
+    for (const [what, value, buttons] of [['setAdding', true, '.add-project button'], ['setRole', { name: '', instructions: '' }, '.prefs.roles .buttons button'], ['setRole', 'start', '.start .buttons button']]) {
+      const page = await open('chat', { size: [450, 250] });
+      await page.evaluate(([what, value]) => window.preview.ui[what](value), [what, value]);
+      await settle(page);
+      for (const button of await page.locator(buttons).all()) {
+        await button.focus();
+        ok(await button.evaluate(element => { const box = element.getBoundingClientRect(); return element === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button'); }), 'nie da się dojść do: ' + await button.innerText());
+      }
+    }
+  }],
+  ['Ustawienia: Escape zamyka najpierw listę języków', async open => {
+    const page = await ready(open, 'busy');
+    await page.evaluate(() => window.preview.ui.setSettings('general'));
+    await page.click('.lang-select summary');
+    await press(page, 'Escape');
+    ok(!(await has(page, '.lang-select[open]')) && await has(page, '.prefs'), 'Escape zamknął ustawienia');
+    ok(await inside(page, '.lang-select'), 'fokus przepadł');
+    await press(page, 'Escape');
+    ok(!(await has(page, '.prefs')) && await works(page), 'drugi Escape ma zamknąć ustawienia, a agent pracować');
+  }],
+  ['Konta agentów: przełączanie i wylogowanie z klawiatury', async open => {
+    const page = await open('opencode', { state: { replies: { agent_account_use: null, agent_account_remove: null } } });
+    const radio = page.locator('.logins input[type=radio]');
+    await radio.first().waitFor();
+    ok(await radio.count() === 2, 'mają być dwa konta');
+    await radio.first().focus();
+    await press(page, 'ArrowDown');
+    ok(await called(page, 'agent_account_use') === 1, 'konto się nie przełączyło');
+    ok(await inside(page, '.prefs') || await focused(page) === 'body', 'fokus uciekł z okna: ' + await focused(page));
+    await press(page, 'Tab');
+    ok(await inside(page, '.prefs'), 'Tab wyszedł z okna: ' + await focused(page));
+    await page.locator('.logins button.act').first().focus();
+    await press(page, 'Enter');
+    ok(await called(page, 'agent_account_remove') === 1, 'wylogowanie nie poszło');
+  }],
+
+  ['Rola: bez zmian zamyka się bez pytania', async open => {
+    for (const [name, go] of Object.entries(leave)) {
+      const page = await role(open);
+      const text = await page.inputValue(TEXT);
+      await page.fill(TEXT, text + ' x');
+      await page.fill(TEXT, text);
+      await go(page);
+      await settle(page);
+      ok(!(await has(page, ASK)) && !(await has(page, TEXT)), name + ': okno zostało albo zapytało');
+      ok(await inside(page, '.team .dots-menu'), name + ': fokus nie wrócił: ' + await focused(page));
+    }
+  }],
+  ...Object.entries(leave).map(([name, go]) => ['Rola: niezapisane zmiany, ' + name, async open => {
+    const page = await role(open);
+    await page.fill(TEXT, 'Nowa instrukcja');
+    for (let round = 0; round < 3; round++) {
+      await page.focus(TEXT);
+      await go(page);
+      await settle(page);
+      ok(await has(page, ASK) && await has(page, TEXT), 'nie zapytało');
+      ok(await focused(page) === 'Kontynuuj edycję', 'fokus nie jest na bezpiecznej akcji: ' + await focused(page));
+      await press(page, 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab');
+      ok(await inside(page, ASK), 'Tab wyszedł z pytania');
+      await press(page, round === 1 ? 'Enter' : 'Escape');
+      ok(!(await has(page, ASK)) && await page.inputValue(TEXT) === 'Nowa instrukcja', 'treść przepadła');
+      ok(await inside(page, '.prefs.roles'), 'fokus nie wrócił do edycji: ' + await focused(page));
+    }
+    await go(page);
+    await settle(page);
+    await page.click('dialog[open] .destroy');
+    await settle(page);
+    ok(!(await has(page, TEXT)) && !(await has(page, ASK)), 'okno zostało');
+    ok(await called(page, 'save') === 0 && await works(page), 'odrzucenie coś zapisało albo zatrzymało agenta');
+  }]),
+  ['Rola: przejście do innej roli i strony zachowuje tekst', async open => {
+    const page = await role(open);
+    await page.fill(TEXT, 'Nowa instrukcja');
+    await page.locator('.prefs.roles nav button').nth(1).click();
+    ok(await page.inputValue(TEXT) !== 'Nowa instrukcja', 'rola się nie zmieniła');
+    await page.click('.prefs.roles nav button:text-is("MCP▾")').catch(() => page.locator('.prefs.roles nav button', { hasText: 'MCP' }).first().click());
+    await page.locator('.prefs.roles nav button').first().click();
+    ok(await page.inputValue(TEXT) === 'Nowa instrukcja', 'tekst przepadł');
+  }],
+  ['Rola: przytrzymany Escape nie gubi zmian', async open => {
+    const page = await role(open);
+    await page.fill(TEXT, 'Nowa instrukcja');
+    for (let i = 0; i < 6; i++) await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await settle(page);
+    ok(await has(page, ASK) && await page.inputValue(TEXT) === 'Nowa instrukcja', 'pytanie mignęło albo treść przepadła');
+    ok(await works(page), 'Escape zatrzymał agenta');
+  }],
+  ['Rola: podłączanie usługi pyta o niezapisane zmiany', async open => {
+    const page = await role(open);
+    await page.fill(TEXT, 'Nowa instrukcja');
+    await page.locator('.prefs.roles nav button', { hasText: 'MCP' }).first().click();
+    await page.click('#mcp-more .mcp-tile[role=button]');
+    await settle(page);
+    ok(await has(page, ASK), 'karta usługi zamknęła okno bez pytania');
+  }],
+  ['Rola: nieudany zapis zostawia formularz', async open => {
+    const page = await role(open, { state: { replies: { save: { $fail: 'Dysk jest pełny' } } } });
+    await page.fill(TEXT, 'Nowa instrukcja');
+    await page.click('.prefs.roles .primary');
+    await settle(page);
+    ok(await has(page, TEXT) && await page.inputValue(TEXT) === 'Nowa instrukcja', 'formularz się zamknął');
+    ok((await page.innerText('.prefs.roles .error')).includes('Dysk jest pełny'), 'brak opisu błędu');
+  }],
+  ['Rola: zapis zamyka okno i zostaje', async open => {
+    const page = await role(open);
+    await page.fill(TEXT, 'Nowa instrukcja');
+    await page.click('.prefs.roles .primary');
+    await settle(page);
+    ok(!(await has(page, TEXT)) && await called(page, 'save') > 0, 'nie zapisało albo okno zostało');
+    await press(page, 'Enter');
+    await page.click('.menu button:has-text("Edytuj rolę")');
+    ok(await page.inputValue(TEXT) === 'Nowa instrukcja', 'zmiana przepadła');
+  }],
 ];

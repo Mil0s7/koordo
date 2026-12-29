@@ -114,6 +114,22 @@ export function sentryWire(project: Project, dsn: string, now: number): Project 
   return unpause({ ...said, queue: [...said.queue, { from: 'koordo', to: lead.name, text, left: HANDOFFS }] });
 }
 
+/** Netlify nie rozpozna, jak zbudować tę stronę: dowodzący przygotowuje plik, a wysyłka i włączenie zostają Twoje. */
+export function netlifySetup(project: Project, now: number): Project {
+  const { agents, roles } = project.config;
+  const lead = agents.find((a) => a.role === roles[0]?.name) ?? agents[0];
+  if (!lead) return project;
+  const text = t(
+    'Add netlify.toml so that Netlify can build this site from GitHub. Read the build script and the framework config, then set the real build command and the folder that the build creates. If the site renders on a server, use the Netlify adapter of its framework. Run the build and check that the folder contains the finished site. Do not push or deploy; the user does that.',
+    'Dodaj netlify.toml, żeby Netlify mogło budować tę stronę z GitHuba. Przeczytaj skrypt build i konfigurację frameworka, a potem wpisz prawdziwe polecenie budowania i folder, który ono tworzy. Jeśli strona renderuje się na serwerze, użyj adaptera Netlify dla jej frameworka. Uruchom budowanie i sprawdź, że w folderze jest gotowa strona. Nie wypychaj i nie wdrażaj; robi to użytkownik.',
+    'Añade netlify.toml para que Netlify pueda compilar este sitio desde GitHub. Lee el script build y la configuración del framework, y pon el comando de compilación real y la carpeta que crea. Si el sitio se renderiza en un servidor, usa el adaptador de Netlify de su framework. Ejecuta la compilación y comprueba que la carpeta contiene el sitio terminado. No hagas push ni despliegues; lo hace el usuario.',
+  );
+  // drugie kliknięcie nie zleca tego samego jeszcze raz
+  if (project.queue.some((o) => o.text === text)) return project;
+  const said = say(project, 'koordo', YELLOW, `${lead.name}: ${t('adds netlify.toml', 'dodaje netlify.toml', 'añade netlify.toml')}`, now);
+  return unpause({ ...said, queue: [...said.queue, { from: 'koordo', to: lead.name, text, left: HANDOFFS }] });
+}
+
 /** Agent czeka na rekordy DNS; `pending`: domeny, które widzieliśmy jako niepotwierdzone. */
 export type DnsWait = { agent: string; since: number; pending: string[]; show?: boolean };
 

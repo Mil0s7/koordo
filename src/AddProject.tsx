@@ -1,42 +1,32 @@
 // Okno po kliknięciu „+”: nowy pusty projekt albo folder, który już jest na dysku.
 import { invoke } from '@tauri-apps/api/core';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
 import * as s from './state.ts';
 import { Avatar } from './Chat.tsx';
-import { Menu, type Item, type MenuState } from './Menu.tsx';
+import { Menu, under, type Item, type MenuState } from './Menu.tsx';
+import { Modal } from './Modal.tsx';
 import { effortItems, modelItems, toolItems } from './Team.tsx';
-
-/** `key`: które pole otworzyło listę, `from`: dokąd wraca fokus po jej zamknięciu. */
-type Picking = MenuState & { key: string; from: HTMLElement };
 
 const KINDS = ['coordinator', 'programmer', 'reviewer', 'data'] as const;
 
 /** Dostawca, model i wysiłek każdego agenta w standardowych rolach. Własne role przechodzą dalej bez zmian. */
-function TeamPick({ team, standard, accounts, change, menu, openMenu }: { team: s.Config; standard: s.Role[]; accounts: s.Accounts; change: (team: s.Config) => void; menu?: Picking; openMenu: (menu?: Picking) => void }) {
+function TeamPick({ team, standard, accounts, change, openMenu }: { team: s.Config; standard: s.Role[]; accounts: s.Accounts; change: (team: s.Config) => void; openMenu: (menu: MenuState) => void }) {
   const byDefault = t('default', 'domyślny', 'predeterminado');
   const row = (agent: s.Agent, i: number, alone: boolean) => {
     const set = (next: s.Agent) => change({ ...team, agents: team.agents.map((a) => (a === agent ? next : a)) });
     const model = (id: string) => set(s.switchModel(accounts, agent, id));
     const field = (kind: string, value: string, items: () => Item[], more: { tool?: s.Tool; title?: string; disabled?: boolean; custom?: (typed: string) => void } = {}) => {
-      const key = `${agent.role} ${i} ${kind}`;
       return (
         <button
           type="button"
           className="pick-field"
           title={more.title}
           disabled={more.disabled}
-          aria-haspopup="menu"
-          aria-expanded={menu?.key === key}
+          aria-haspopup="listbox"
           aria-label={`${kind}, ${agent.name}: ${value}`}
-          // drugie kliknięcie zamyka listę, zamiast otworzyć ją od nowa
-          onMouseDown={(e) => menu?.key === key && e.stopPropagation()}
-          onClick={(e) => {
-            if (menu?.key === key) return openMenu(undefined);
-            const { left, top, bottom, width } = e.currentTarget.getBoundingClientRect();
-            openMenu({ key, from: e.currentTarget, x: left, y: bottom + 4, anchor: { top, width }, items, custom: more.custom });
-          }}
+          onClick={(e) => openMenu({ ...under(e.currentTarget), list: true, items, custom: more.custom })}
         >
           {more.tool && <Avatar name="" color="" tool={more.tool} size={28} />}
           <span>{value}</span>
@@ -87,10 +77,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   useLayer(close);
   const [team, setTeam] = useState(current);
   const [standard, setStandard] = useState<s.Role[]>([]);
-  const [menu, setMenu] = useState<Picking>();
-  const closeMenu = useCallback(() => (menu?.from.focus(), setMenu(undefined)), [menu]);
-  // klawiaturą: lista dostaje fokus od razu (pole szukania bierze go samo)
-  useEffect(() => void (menu && !menu.custom && document.querySelector<HTMLElement>('.menu button:not(:disabled)')?.focus()), [menu]);
+  const [menu, setMenu] = useState<MenuState>();
   const [fresh, setFresh] = useState(false);
   const [name, setName] = useState('');
   const [parent, setParent] = useState(near ? s.parentOf(near) : '');
@@ -120,7 +107,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
 
   const title = fresh ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !menu && close()}>
+    <Modal close={() => !menu && close()}>
       <form className={fresh ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
         <h2>{title}</h2>
         {fresh ? (
@@ -134,7 +121,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
               <small title={parent} aria-label={`${t('Location', 'Miejsce', 'Ubicación')}: ${parent}`}>{parent}</small>
               <button type="button" onClick={place}>{t('Change', 'Zmień', 'Cambiar')}</button>
             </div>
-            {team && <TeamPick team={team} standard={standard} accounts={accounts} change={setTeam} menu={menu} openMenu={setMenu} />}
+            {team && <TeamPick team={team} standard={standard} accounts={accounts} change={setTeam} openMenu={setMenu} />}
             {error && <p className="error" role="alert">{error}</p>}
             <div className="buttons">
               <button type="button" onClick={() => (setFresh(false), setError(''))}>{t('Back', 'Wstecz', 'Atrás')}</button>
@@ -164,7 +151,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
         )}
       </form>
       {/* poza formularzem: przyciski listy nie mogą go wysłać */}
-      {menu && <Menu menu={menu} close={closeMenu} />}
-    </div>
+      {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
+    </Modal>
   );
 }

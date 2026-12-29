@@ -34,7 +34,7 @@ export function Channels({ server, state, project, update, width, setWidth, chan
   };
   return (
     <div className="channels" style={{ width }}>
-      <button className="project" onClick={(e) => openMenu(e, projectMenu(state.current))} onContextMenu={(e) => openMenu(e, projectMenu(state.current))}>
+      <button className="project" aria-haspopup="menu" onClick={(e) => openMenu(e, projectMenu(state.current))} onContextMenu={(e) => openMenu(e, projectMenu(state.current))}>
         <i className="tile" style={{ '--color': s.ROLE_COLORS[state.current % s.ROLE_COLORS.length] } as React.CSSProperties}>
           <Face folder={folder} />
         </i>
