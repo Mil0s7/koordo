@@ -230,6 +230,13 @@ fn npx_package<'a>(program: &str, args: &[&'a str]) -> Option<&'a str> {
     }
 }
 
+/// Strona zgody ostatniego logowania każdej usługi (klucz: początek adresu), żeby dało się ją otworzyć ponownie.
+static PAGES: Mutex<std::collections::BTreeMap<String, String>> = Mutex::new(std::collections::BTreeMap::new());
+
+pub fn sign_in_page(site: &str) -> Option<String> {
+    PAGES.lock().ok()?.get(site).cloned()
+}
+
 /// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają (a Wranglerowi wyłączamy to sami),
 /// więc pierwszy adres zaczynający się od `site` otwiera `open`. Po 5 minutach bez zgody kończymy i pokazujemy, co wypisało CLI.
 pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str, open: impl Fn(String)) -> Result<(), String> {
@@ -237,6 +244,10 @@ pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str
     use std::sync::mpsc::RecvTimeoutError;
     if let Some(package) = npx_package(program, args) {
         fetched(folder, package)?;
+    }
+    // kod z poprzedniej próby już nie działa
+    if let Ok(mut pages) = PAGES.lock() {
+        pages.remove(site);
     }
     let mut command = Command::new(program);
     if ci {
@@ -260,6 +271,9 @@ pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str
             Ok(line) => {
                 if !opened {
                     if let Some(url) = url_in(&line, site) {
+                        if let Ok(mut pages) = PAGES.lock() {
+                            pages.insert(site.to_string(), url.clone());
+                        }
                         open(url);
                         opened = true;
                     }
@@ -716,7 +730,9 @@ mod tests {
         let result = sign_in(Path::new("."), "node", &["-e", script], false, "https://vercel.com/", |url| opened.lock().unwrap().push(url));
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(*opened.lock().unwrap(), ["https://vercel.com/oauth/device?user_code=AB-CD"]);
+        assert_eq!(sign_in_page("https://vercel.com/").as_deref(), Some("https://vercel.com/oauth/device?user_code=AB-CD"));
         assert!(sign_in(Path::new("."), "node", &["-e", "process.exit(3)"], false, "https://vercel.com/", |_| {}).is_err());
+        assert_eq!(sign_in_page("https://vercel.com/"), None, "nowa próba zapomina stary kod");
     }
 
     #[test]

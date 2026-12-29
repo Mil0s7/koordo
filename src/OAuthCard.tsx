@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
+import { SignInWait } from './Account.tsx';
 import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
@@ -119,7 +120,8 @@ function Domains({ folder }: { folder: string }) {
 export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAuthService; folder: string; mcpEnabled: boolean; close: () => void }) {
   const title = TITLES[service];
   const [status, setStatus] = useState<Status>();
-  const [waiting, setWaiting] = useState(false);
+  // strona zgody, na którą czekamy
+  const [waiting, setWaiting] = useState('');
   const [error, setError] = useState('');
 
   const read = async () => {
@@ -147,13 +149,13 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
       .catch((e) => setError(String(e)))
       .finally(async () => {
         await read();
-        setWaiting(false);
+        setWaiting('');
       });
   };
   const login = () =>
     run(async () => {
       const url = await invoke<string>('oauth_login_start', { service });
-      setWaiting(true);
+      setWaiting(url);
       await invoke('open_url', { url });
       await invoke('oauth_login_wait', { service, folder });
     }, linked);
@@ -185,7 +187,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
           ) : !status ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : waiting ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+            <SignInWait service={service} url={waiting} />
           ) : status.loggedIn ? (
             <>
               <Account key={status.accountKey} service={service} folder={folder} status={status} connect={() => run(() => invoke('oauth_connect', { service, folder }), linked)} login={login} />

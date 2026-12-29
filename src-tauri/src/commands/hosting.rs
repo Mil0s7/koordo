@@ -276,6 +276,18 @@ pub(crate) fn account_switch(folder: PathBuf, service: String) -> Result<(), Str
     }
 }
 
+/// Jeszcze raz otwiera stronę zgody trwającego logowania; zanim CLI poda adres, nie robi nic.
+#[tauri::command(async)]
+pub(crate) fn sign_in_reopen(service: String) -> Result<(), String> {
+    let site = match service.as_str() {
+        "vercel" => "https://vercel.com/",
+        "cloudflare" => "https://dash.cloudflare.com/",
+        "railway" => "https://railway.com/",
+        other => return Err(other.to_string()),
+    };
+    check::sign_in_page(site).map_or(Ok(()), browse)
+}
+
 #[tauri::command(async)]
 pub(crate) fn vercel_logged_in(folder: PathBuf) -> bool {
     vercel::logged_in(&folder)

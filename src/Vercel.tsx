@@ -3,7 +3,7 @@ import { rendered } from './diagnostics.ts';
 import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
-import { AccountRow, useAccount } from './Account.tsx';
+import { AccountRow, SignInWait, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { NpmFix } from './NpmFix.tsx';
@@ -35,6 +35,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
   const url = status?.url ?? null;
   const [doing, setDoing] = useState<Step | ''>('');
   const [failed, setFailed] = useState<{ step: Step; log: string }>();
+  const noGithub = failed?.step === 'connect' && /login\s+connection/i.test(failed.log);
   const [connected, setConnected] = useState(false);
   // projekt bez repozytorium: najpierw karta GitHub, po wysyłce łączymy dalej
   const [waiting, setWaiting] = useState(false);
@@ -113,7 +114,7 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
           </div>
 
           {doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+            <SignInWait service="vercel" />
           ) : loadError ? (
             <SupabaseStep pending icon={icons.alert} title={t('Account', 'Konto', 'Cuenta')} detail={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
               <button className="action" onClick={() => setRefresh((n) => n + 1)}>
@@ -151,8 +152,16 @@ export function Vercel({ folder, busy, openGithub, close }: { folder: string; bu
                 )}
               </SupabaseStep>
             ))}
+          {/* konto Vercel założone przez Google albo e-mail nie ma GitHuba wśród metod logowania; bez tego dostęp do repozytoriów nic nie da */}
+          {noGithub && (
+            <SupabaseStep pending icon={icons.key} title={t('GitHub on your Vercel account', 'GitHub na koncie Vercel', 'GitHub en tu cuenta de Vercel')} detail={t('Add GitHub on the Vercel page that opens, then try again', 'Dodaj GitHuba na stronie Vercela, która się otworzy, i spróbuj ponownie', 'Añade GitHub en la página de Vercel que se abre y vuelve a intentarlo')}>
+              <button className="action" onClick={() => invoke('open_url', { url: 'https://vercel.com/account/settings/authentication' })}>
+                {t('Add GitHub', 'Dodaj GitHuba', 'Añadir GitHub')}
+              </button>
+            </SupabaseStep>
+          )}
           {/* najczęstsza przyczyna: aplikacja Vercela na GitHubie nie widzi tego (zwykle prywatnego) repozytorium */}
-          {failed?.step === 'connect' && (
+          {failed?.step === 'connect' && !noGithub && (
             <SupabaseStep pending icon={icons.key} title={t('Access to GitHub', 'Dostęp do GitHuba', 'Acceso a GitHub')} detail={t('Let Vercel see your repositories, then try again', 'Daj Vercelowi dostęp do repozytoriów i spróbuj ponownie', 'Da a Vercel acceso a tus repositorios y vuelve a intentarlo')}>
               <button className="action" onClick={() => invoke('open_url', { url: 'https://github.com/apps/vercel/installations/new' })}>
                 {t('Give access', 'Daj dostęp', 'Dar acceso')}

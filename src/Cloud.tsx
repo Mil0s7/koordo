@@ -3,7 +3,7 @@ import { rendered } from './diagnostics.ts';
 import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
-import { useAccount } from './Account.tsx';
+import { SignInWait, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
@@ -157,7 +157,7 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
           {waiting && fetching ? (
             <Row state="now" text={t('Downloading the Cloudflare tool, only the first time…', 'Pobieram narzędzie Cloudflare, tylko za pierwszym razem…', 'Descargando la herramienta de Cloudflare, solo la primera vez…')} />
           ) : doing === 'login' ? (
-            <Row state="now" text={t('Finish signing in in your browser…', 'Dokończ logowanie w przeglądarce…', 'Termina de iniciar sesión en el navegador…')} />
+            <SignInWait service="cloudflare" />
           ) : !status && !statusError ? (
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : !status ? (

@@ -47,7 +47,7 @@ function oauth(key, title, address, more = []) {
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { [status]: wait } }),
       signIn(),
-      state('Czekanie na przeglądarkę', browserLogin, { replies: { oauth_login_wait: wait }, steps: ['Zaloguj'] }),
+      state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { oauth_login_wait: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { oauth_login_wait: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: { [status]: off } }),
       state('Połączono, MCP włączone', `Dostęp agentów${title} MCP`, { not: 'MCP: wyłączone', linked: true, replies: { [status]: on } }),
@@ -79,7 +79,7 @@ const editing = (editor, ready, open, closed) => [
 
 const mcpLogin = (off, on, server) => [
   state('MCP: do połączenia', off),
-  state('MCP: czekanie na przeglądarkę', browserLogin, { replies: { oauth_login_wait: wait }, steps: ['Połącz'] }),
+  state('MCP: czekanie na przeglądarkę', 'Zatwierdź dostęp agentów w przeglądarce', { can: ['Otwórz ponownie'], replies: { oauth_login_wait: wait }, steps: ['Połącz'] }),
   state('MCP: błąd logowania', denied, { replies: { oauth_login_wait: fail(denied) }, steps: ['Połącz'] }),
   state('MCP: połączone', on, { replies: { oauth_status: { connected: true, loggedIn: true }, mcp_servers: [server] } }),
 ];
@@ -208,7 +208,7 @@ export const mcp = [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { account_name: wait } }),
       broken('Błąd wczytywania', { replies: { account_name: fail(offline) } }),
       signIn({ replies: { account_name: null, vercel_logged_in: false } }),
-      state('Czekanie na przeglądarkę', browserLogin, { replies: { account_name: null, vercel_logged_in: false, vercel_login: wait }, steps: ['Zaloguj'] }),
+      state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { account_name: null, vercel_logged_in: false, vercel_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { account_name: null, vercel_logged_in: false, vercel_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego'),
       ...deploying('vercel', vercelReady, { vercel_site: url }),
@@ -216,6 +216,7 @@ export const mcp = [
       state('Czekanie na repozytorium', 'Czekam na repozytorium na GitHubie', { linked: true, replies: { ...vercelReady, vercel_site: url, github: null }, steps: ['Włącz'] }),
       state('Łączenie repozytorium', 'Łączę repozytorium', { linked: true, replies: { ...vercelReady, vercel_site: url, vercel_connect: wait }, steps: ['Włącz'] }),
       state('Brak dostępu do GitHuba', 'Daj dostęp', { linked: true, replies: { ...vercelReady, vercel_site: url, vercel_connect: fail('Vercel nie widzi repozytorium studio/portfolio.') }, steps: ['Włącz'] }),
+      state('Konto bez GitHuba', 'GitHub na koncie Vercel', { can: ['Dodaj GitHuba'], not: 'Daj dostęp', linked: true, replies: { ...vercelReady, vercel_site: url, vercel_connect: fail('Vercel: Failed to link studio/portfolio. You need to add a Login\nConnection to your GitHub account first.') }, steps: ['Włącz'] }),
       state('Repozytorium połączone', 'Wdrażanie po pushuWłączone, z GitHuba', { linked: true, replies: { ...vercelReady, vercel_site: url }, steps: ['Włącz'] }),
       secrets('Vercel', { replies: { ...vercelReady, vercel_site: url, host_secret_names: ['STRIPE_SECRET_KEY'] } }),
       ...mcpLogin('Pozwól agentom widzieć wdrożenia', 'Agenci widzą wdrożenia', servers.vercel).map(s => ({ ...s, replies: { ...vercelReady, ...s.replies } })),
@@ -244,7 +245,7 @@ export const mcp = [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { cloud_status: wait } }),
       broken('Błąd sprawdzania konta', { replies: { cloud_status: fail(offline) } }),
       signIn({ replies: { cloud_status: { ...cloud, loggedIn: false } } }),
-      state('Czekanie na przeglądarkę', browserLogin, { replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: wait }, steps: ['Zaloguj'] }),
+      state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: { cloud_status: { ...cloud, config: false }, cloudflare: { config: false, url: null } } }),
       state('MCP: sprawdzanie', 'Sprawdzam dostęp agentów', { linked: true, replies: { cloud_mcp: wait } }),
@@ -269,7 +270,7 @@ export const mcp = [
       state('Instalowanie CLI', 'Instaluję CLI Railway', { replies: { railway_status: { installed: false, loggedIn: false }, railway_install: wait }, steps: ['Zainstaluj'] }),
       state('Błąd instalacji', 'npm nie odpowiada', { replies: { railway_status: { installed: false, loggedIn: false }, railway_install: fail('npm nie odpowiada.') }, steps: ['Zainstaluj'] }),
       signIn({ replies: railwayOut }),
-      state('Czekanie na przeglądarkę', browserLogin, { replies: { ...railwayOut, railway_login: wait }, steps: ['Zaloguj'] }),
+      state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { ...railwayOut, railway_login: wait }, steps: ['Zaloguj'] }),
       state('Błąd logowania', denied, { replies: { ...railwayOut, railway_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego'),
       ...deploying('railway', {}, { railway: url }, ['Użyj tego']),
