@@ -125,6 +125,10 @@ const cloud = { config: true, turnstile: false, loggedIn: true, email: 'studio@e
 const supa = { id: 'demo', name: 'Pracownia' };
 const supabase = { projects: [supa, { id: 'atlas', name: 'Atlas' }], account: 'studio', linked: null };
 const supaLinked = { supabase_status: { ...supabase, linked: supa }, supabase_linked: { prepared: true, linked: supa } };
+const gitlabOn = { gitlab: { enabled: true, clientId: 'a1b2' } };
+const googleLogin = (extra = {}, enabled = false) => ({ ...supaLinked, smtp_status: null, social_status: { project: 'Pracownia', callback: 'https://demo.supabase.co/auth/v1/callback', site: 'https://pracownia.example', googleProject: null, github: { enabled: true, clientId: 'Iv23demo' }, google: { enabled, clientId: enabled ? '12-demo.apps.googleusercontent.com' : null }, gitlab: { enabled: false, clientId: null }, discord: { enabled: false, clientId: null } }, ...extra });
+const discordLogin = googleLogin({}, true);
+discordLogin.social_status = { ...discordLogin.social_status, ...gitlabOn };
 const sentry = { loggedIn: true, project: 'studio-web', error: null, readOnly: false, loginMethods: ['password', 'GitHub'] };
 const sentryNew = { sentry_status: { ...sentry, project: null }, sentry: null };
 const issue = { id: '1', title: 'TypeError: filter is undefined', culprit: 'Portfolio.tsx', count: '12', userCount: 4, firstSeen: '2026-12-27T10:00:00Z', lastSeen: '2026-12-28T10:00:00Z', permalink: 'https://sentry.io/demo', level: 'error', project: 'studio-web' };
@@ -161,6 +165,20 @@ export const mcp = [
       state('Zmiana projektu', 'Użyj istniejącego projektu', { linked: true, replies: supaLinked, steps: ['Zmień'] }),
       state('E-mail: zgoda w Resend', 'Dokończ w przeglądarce', { linked: true, replies: { ...supaLinked, resend_status: { connected: false, loggedIn: false }, oauth_login_wait: wait }, steps: ['Włącz wysyłanie', 'Połącz Resend'] }),
       state('E-mail: linki na localhost', 'prowadzą na localhost', { linked: true, replies: { ...supaLinked, smtp_status: { project: 'Pracownia', host: 'smtp.resend.com', sender: 'no-reply@pracownia.example', localSite: true } } }),
+      state('Logowanie: GitHub', 'Połącz z GitHubem', { linked: true, replies: { ...supaLinked, smtp_status: null }, steps: ['Włącz'] }),
+      state('Logowanie: czekanie na GitHub', 'Dokończ w przeglądarce', { linked: true, replies: { ...supaLinked, smtp_status: null, social_github: wait }, steps: ['Włącz', 'Połącz z GitHubem'] }),
+      state('Logowanie: GitHub bez odpowiedzi', 'GitHub nie odpowiedział', { linked: true, replies: { ...supaLinked, smtp_status: null, social_github: fail('GitHub nie odpowiedział. Spróbuj ponownie.') }, steps: ['Włącz', 'Połącz z GitHubem'] }),
+      state('Logowanie: GitHub ręcznie', 'Utwórz aplikację w GitHub', { linked: true, replies: { ...supaLinked, smtp_status: null }, steps: ['Włącz', 'Mam już aplikację', 'Utwórz ją ręcznie'] }),
+      state('Logowanie: GitHub automatycznie włączony', 'Wypróbuj', { linked: true, replies: { ...supaLinked, smtp_status: null }, steps: ['Włącz', 'Połącz z GitHubem'] }),
+      state('Logowanie: klucze z GitHub', 'Wklej klucze z GitHub', { linked: true, replies: { ...supaLinked, smtp_status: null }, steps: ['Włącz', 'Mam już aplikację'] }),
+      state('Logowanie: GitHub włączony', 'Wypróbuj', { linked: true, replies: { ...supaLinked, smtp_status: null }, steps: ['Włącz', 'Mam już aplikację', { fill: 'Client ID', value: 'Ov23demo' }, { fill: 'Client Secret', value: 'demo' }, 'Włącz GitHub'] }),
+      state('Logowanie: GitLab', 'read_user', { linked: true, replies: googleLogin({}, true), steps: ['Włącz'] }),
+      state('Logowanie: Discord', 'Add Redirect', { linked: true, replies: discordLogin, steps: ['Włącz'] }),
+      state('Logowanie: Google', 'Połącz z Google', { linked: true, replies: googleLogin(), steps: ['Włącz'] }),
+      state('Logowanie: czekanie na Google', 'studio@example.com', { linked: true, replies: googleLogin({ social_google: wait, gcloud_status: google }), steps: ['Włącz', 'Połącz z Google'] }),
+      state('Logowanie: brak pliku z Google', 'nie ma nowego klucza', { linked: true, replies: googleLogin({ social_google: fail('W Pobranych nie ma nowego klucza z Google. Spróbuj ponownie albo wklej klucze.') }), steps: ['Włącz', 'Połącz z Google'] }),
+      state('Logowanie: klucze z Google', 'Wklej klucze z Google', { linked: true, replies: googleLogin(), steps: ['Włącz', 'Mam już aplikację'] }),
+      state('Logowanie: Google włączony', 'Usuń z Pobranych plik', { linked: true, replies: googleLogin(), after: { social_google: googleLogin({}, true) }, steps: ['Włącz', 'Połącz z Google'] }),
     ],
     extra: [
       ['mail', 'E-mail 1: połącz Resend'], ['domain', 'E-mail 2: domena'], ['dns', 'E-mail 3: rekordy DNS', 'Po potwierdzeniu odczekaj do 10 sekund.'],

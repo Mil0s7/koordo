@@ -5,6 +5,7 @@ import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { AccountRow, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
+import { loginAsked, SupabaseLogin } from './SupabaseLogin.tsx';
 import { mailAsked, SupabaseMail } from './SupabaseMail.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { t } from './i18n.ts';
@@ -55,7 +56,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
           // ślad na czacie, jak przy wdrożeniu na Cloudflare
           window.dispatchEvent(new CustomEvent('supabase-linked', { detail: { folder, name: (result as Project).name, created: step === 'create' } }));
           // przy krokach maili połączenie projektu to dopiero początek
-          if (!mailAsked.has(mainOf(folder))) setTimeout(close, 4000);
+          if (!mailAsked.has(mainOf(folder)) && !loginAsked.has(mainOf(folder))) setTimeout(close, 4000);
         }
       })
       // np. projekt założył się, ale połączenie nie wyszło: odświeżona lista pokazuje go do wybrania
@@ -167,6 +168,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
             ))}
 
           {status?.projects && !form && chosen && linked && <SupabaseMail key={linked.id} folder={folder} id={linked.id} />}
+          {status?.projects && !form && chosen && linked && <SupabaseLogin key={`login-${linked.id}`} folder={folder} id={linked.id} />}
 
           {error && <pre>{error}</pre>}
         </IntegrationCard>

@@ -273,7 +273,7 @@ struct Pending {
     client: String,
 }
 
-fn random() -> Result<String, String> {
+pub(crate) fn random() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -294,7 +294,7 @@ fn answer(line: &str, state: &str) -> Option<Result<String, String>> {
 }
 
 /// Czeka do 5 minut na odpowiedź z przeglądarki, którą rozpozna `find`; obce zapytania odrzuca. `None` po czasie albo anulowaniu.
-fn receive<T>(listener: &TcpListener, cancelled: impl Fn() -> bool, find: impl Fn(&str) -> Option<T>) -> Option<(TcpStream, T)> {
+pub(crate) fn receive<T>(listener: &TcpListener, cancelled: impl Fn() -> bool, find: impl Fn(&str) -> Option<T>) -> Option<(TcpStream, T)> {
     let until = Instant::now() + Duration::from_secs(300);
     while Instant::now() < until && !cancelled() {
         let Ok((mut stream, _)) = listener.accept() else {
@@ -313,7 +313,7 @@ fn receive<T>(listener: &TcpListener, cancelled: impl Fn() -> bool, find: impl F
     None
 }
 
-fn reply(mut stream: TcpStream, text: &str) {
+pub(crate) fn reply(mut stream: TcpStream, text: &str) {
     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{text}");
 }
 
@@ -353,7 +353,7 @@ impl Account {
     }
 }
 
-fn account_query(line: &str, path: &str) -> Option<String> {
+pub(crate) fn account_query(line: &str, path: &str) -> Option<String> {
     line.strip_prefix("GET ")?.split_whitespace().next()?.strip_prefix(path)?.strip_prefix('?').filter(|q| !q.is_empty()).map(String::from)
 }
 

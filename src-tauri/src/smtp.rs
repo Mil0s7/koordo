@@ -12,7 +12,7 @@ const HOST: &str = "smtp.resend.com";
 const HOURLY: u64 = 30;
 
 #[derive(Debug)]
-enum Failure {
+pub(crate) enum Failure {
     /// usługa jasno odmówiła, więc nic się nie zmieniło
     Refused(String),
     /// brak odpowiedzi albo błąd serwera: zmiana mogła wejść
@@ -20,12 +20,12 @@ enum Failure {
 }
 
 impl Failure {
-    fn text(self) -> String {
+    pub(crate) fn text(self) -> String {
         match self { Self::Refused(m) | Self::Unknown(m) => m }
     }
 }
 
-type Call<'a> = &'a dyn Fn(&str, &str, Option<&Value>) -> Result<Value, Failure>;
+pub(crate) type Call<'a> = &'a dyn Fn(&str, &str, Option<&Value>) -> Result<Value, Failure>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +79,7 @@ struct Order<'a> {
     seen: Option<&'a str>,
 }
 
-fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
@@ -103,12 +103,12 @@ fn reply(output: &str) -> Result<Value, Failure> {
     }
 }
 
-/// Token i treść idą przez stdin, żeby nie było ich widać na liście procesów.
-fn curl(token: &str, method: &str, url: &str, body: Option<&Value>) -> Result<Value, Failure> {
+/// Pusty token: zapytanie bez logowania. Token i treść idą przez stdin, żeby nie było ich widać na liście procesów.
+pub(crate) fn curl(token: &str, method: &str, url: &str, body: Option<&Value>) -> Result<Value, Failure> {
     if !token.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\') {
         return Err(Failure::Refused("token".into()));
     }
-    let mut config = format!("header = \"Authorization: Bearer {token}\"\n");
+    let mut config = if token.is_empty() { String::new() } else { format!("header = \"Authorization: Bearer {token}\"\n") };
     if let Some(body) = body {
         config += &format!("header = \"Content-Type: application/json\"\ndata-binary = \"{}\"\n", quoted(&body.to_string()));
     }
@@ -131,15 +131,15 @@ fn resend<T>(folder: &Path, work: impl FnOnce(Call) -> Result<T, String>) -> Res
     work(&|method, path, body| curl(&token, method, &format!("https://api.resend.com{path}"), body))
 }
 
-fn supabase(token: &str) -> impl Fn(&str, &str, Option<&Value>) -> Result<Value, Failure> + '_ {
+pub(crate) fn supabase(token: &str) -> impl Fn(&str, &str, Option<&Value>) -> Result<Value, Failure> + '_ {
     move |method, path, body| curl(token, method, &format!("https://api.supabase.com{path}"), body)
 }
 
-fn config_path(project: &str) -> String {
+pub(crate) fn config_path(project: &str) -> String {
     format!("/v1/projects/{project}/config/auth")
 }
 
-fn filled(value: &Value) -> Option<String> {
+pub(crate) fn filled(value: &Value) -> Option<String> {
     value.as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 

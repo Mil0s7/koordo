@@ -1718,3 +1718,18 @@ test('sign-in e-mails open the steps on the Supabase card', () => {
   // drugi dopisek o karcie Resend by temu przeczył
   assert.equal(s.forAgent(s.withMail('ustaw smtp w resend')), s.withMail('ustaw smtp w resend'));
 });
+
+test('sign-in with GitHub or Google opens the steps on the Supabase card', () => {
+  for (const [text, social] of [
+    ['ziomek nie moze sie zalogowac przez githuba', ['github']], ['dodaj logowanie przez GitHub i Google', ['github', 'google']], ['włącz logowanie google', ['google']],
+    ['add sign in with Google', ['google']], ['fix the github login', ['github']], ['añade inicio de sesión con Google', ['google']],
+    ['wrzuć na githuba i dodaj logowanie przez google', ['google']],
+    ['dodaj logowanie przez github, gitlab i discord', ['github', 'gitlab', 'discord']], ['add discord login', ['discord']], ['wrzuć projekt na gitlaba', []], ['dodaj link do discorda', []],
+    ['wrzuć projekt na githuba', []], ['zaloguj mnie do githuba', []], ['log in to github', []], ['zaloguj do google cloud', []], ['jak działa logowanie przez google?', []],
+    ['Decyzja w sprawie „Czy logowanie przez GitHub jest włączone?”: Gotowe', []],
+  ] as [string, string[]][]) assert.deepEqual(s.wantsSocial(text), social, text);
+  // wysłanie kodu na GitHuba dalej otwiera swoją kartę
+  assert.ok(s.wantsGithub(s.withoutSocial('wypchnij logowanie przez github na githuba')));
+  assert.ok(!s.wantsGithub(s.withoutSocial('dodaj logowanie przez github')));
+  assert.equal(s.forAgent(s.withSocial('dodaj logowanie przez github', ['github'])), s.withSocial('dodaj logowanie przez github', ['github']));
+});

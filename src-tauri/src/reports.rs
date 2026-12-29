@@ -42,7 +42,11 @@ fn target(dsn: &str) -> Option<(String, String)> {
 fn reason(error: &str) -> Option<&'static str> {
     let text = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    if has(&["usage limit", "hit your", "rate limit", "rate_limit", "quota", "credit", "429"]) {
+    if has(&[
+        "usage limit", "hit your", "rate limit", "rate_limit", "quota", "credit", "429",
+        "limit reached", "too many requests", "out of credits", "try again at", "resets at",
+        "ollama pull", "-c 32768",
+    ]) {
         None
     } else if has(&["not logged in", "log in", "login", "unauthorized", "authentication", "401"]) {
         Some("signin")
@@ -52,6 +56,14 @@ fn reason(error: &str) -> Option<&'static str> {
         Some("network")
     } else if has(&["enoent", "no such file", "not recognized", "command not found"]) {
         Some("missing")
+    } else if has(&["could not start", "nie udało się uruchomić", "no se pudo iniciar"]) {
+        Some("spawn")
+    } else if has(&["overloaded", "internal server error"]) {
+        Some("service")
+    } else if has(&["ended with an error", "zakończył się błędem", "terminó con un error"]) {
+        Some("exit")
+    } else if has(&["finished without an answer", "skończył bez odpowiedzi", "terminó sin respuesta"]) {
+        Some("silent")
     } else {
         Some("other")
     }
@@ -158,6 +170,58 @@ mod tests {
         assert_eq!(reason("Not logged in. Please run /login"), Some("signin"));
         assert_eq!(reason("connect ECONNREFUSED 1.2.3.4"), Some("network"));
         assert_eq!(reason(r"boom in C:\Users\Jan"), Some("other"));
+    }
+
+    #[test]
+    fn non_failures_are_skipped_in_every_language() {
+        for text in [
+            "Ollama is not running or has no model. Start it and download one, e.g. ollama pull qwen3-coder",
+            "Ollama nie działa albo nie ma modelu. Uruchom ją i pobierz jakiś, np. ollama pull qwen3-coder",
+            "Ollama no está en marcha o no tiene ningún modelo. Arráncala y descarga uno, p. ej. ollama pull qwen3-coder",
+            "No running llama.cpp model was found on this computer. Start one, e.g. llama-server -m model.gguf -c 32768, or load a model in the Strata app",
+            "Nie znaleziono na tym komputerze działającego modelu llama.cpp. Uruchom go, np. llama-server -m model.gguf -c 32768, albo wczytaj model w aplikacji Strata",
+            "No se encontró en este ordenador ningún modelo de llama.cpp en marcha. Arranca uno, p. ej. llama-server -m model.gguf -c 32768, o carga un modelo en la aplicación Strata",
+            "The llama-server context window is too small (4096). Restart it with -c 32768",
+            "Okno kontekstu llama-server jest za małe (4096). Uruchom go z -c 32768",
+            "La ventana de contexto de llama-server es demasiado pequeña (4096). Reinícialo con -c 32768",
+            "limit reached",
+            "too many requests",
+            "out of credits",
+            "try again at 10:00",
+            "resets at 10:00",
+        ] {
+            assert_eq!(reason(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn agent_failures_are_named_in_every_language() {
+        for (text, want) in [
+            ("upstream overloaded", Some("service")),
+            ("Internal Server Error", Some("service")),
+            ("Could not start Claude: access denied", Some("spawn")),
+            ("Nie udało się uruchomić Claude: brak dostępu", Some("spawn")),
+            ("No se pudo iniciar Claude: acceso denegado", Some("spawn")),
+            ("claude ended with an error. boom", Some("exit")),
+            ("claude zakończył się błędem. wybuch", Some("exit")),
+            ("claude terminó con un error. fallo", Some("exit")),
+            ("claude finished without an answer. tail", Some("silent")),
+            ("claude skończył bez odpowiedzi. koniec", Some("silent")),
+            ("claude terminó sin respuesta. cola", Some("silent")),
+        ] {
+            assert_eq!(reason(text), want, "{text}");
+        }
+        for (text, want) in [
+            ("claude ended with an error. overloaded", Some("service")),
+            ("claude zakończył się błędem. internal server error", Some("service")),
+            ("claude terminó con un error. overloaded", Some("service")),
+            ("claude finished without an answer. Internal Server Error", Some("service")),
+            ("claude skończył bez odpowiedzi. overloaded", Some("service")),
+            ("claude terminó sin respuesta. internal server error", Some("service")),
+        ] {
+            assert_eq!(reason(text), want, "{text}");
+        }
+        assert_eq!(reason("something else"), Some("other"));
     }
 
     /// Wysyła jeden prawdziwy raport: `KOORDO_SENTRY_DSN=… cargo test -- --ignored live_report`

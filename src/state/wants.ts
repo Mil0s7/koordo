@@ -122,6 +122,39 @@ export const withMail = (text: string) =>
     'La app acaba de mostrar en este chat la tarjeta de Supabase con pasos numerados para los correos de acceso: cuenta de Resend, dominio, registros DNS y activar SMTP en Supabase. Lo hace el usuario allí. NO añadas un dominio, NO crees ni pidas una clave API de Resend y no repitas los pasos; señala la tarjeta y haz el resto de la tarea.',
   )}]`;
 
+/** Logowanie użytkowników strony przez konto w innej usłudze. */
+export type Social = 'github' | 'google' | 'gitlab' | 'discord';
+export const SOCIALS: Record<Social, string> = { github: 'GitHub', google: 'Google', gitlab: 'GitLab', discord: 'Discord' };
+const SITE = '(github|google|gitlab|discord)\\w*';
+const VIA = '(?:przez|via|with|using|con|z|kontem|za pomoca)';
+const SOCIAL = new RegExp([
+  // „zalogować się przez githuba”, „sign in with Google and GitHub”
+  `\\b(?:logowa\\w*|loguj\\w*|zalog\\w*|rejestr\\w*|log(?:ging)? ?in|sign(?:ing)?[ -]?(?:in|up)|oauth|registr\\w*|acceso|inici\\w* (?:de )?sesion)(?: [a-z]+){0,3}? ${VIA} (?:konto )?${SITE}(?:(?:,| i| oraz| lub| and| or| y| o)+ (?:${VIA} )?${SITE})*`,
+  // „logowanie google”, „github login”
+  `\\b(?:logowani\\w*|rejestracj\\w*|oauth|sign[ -]?in) ${SITE}(?:(?:,| i| oraz| and| y)+ ${SITE})*`,
+  `\\b${SITE} (?:login|logowani\\w*|oauth|sign[ -]?in)\\b`,
+].join('|'), 'g');
+
+/** Prośba o logowanie przez GitHub albo Google na stronie. O tym, czy projekt ma Supabase, decyduje dopiero program (send.ts). */
+export const wantsSocial = (text: string): Social[] => {
+  const all = plain(text);
+  const m = all.match(DECISION)?.[2] ?? all;
+  if (OPINION.test(m) || EXPLAIN.test(m)) return [];
+  const found = (m.match(SOCIAL) ?? []).join(' ');
+  return (Object.keys(SOCIALS) as Social[]).filter((site) => found.includes(site));
+};
+export const withoutSocial = (text: string) => plain(text).replace(SOCIAL, ' ');
+
+/** Dopisek dla agenta, gdy na czacie stoi karta z krokami logowania. */
+export const withSocial = (text: string, social: Social[]) => {
+  const names = social.map((site) => SOCIALS[site]).join(', ');
+  return `${text}\n\n[koordo: ${t(
+    `The app has just shown the Supabase card in this chat. It says whether sign-in with ${names} is on in Supabase and has steps to turn it on: create the app at the provider, paste Client ID and Client Secret. The user does it there. Do NOT ask for these keys and do not repeat the steps; point to the card and do the rest: the code of the site, or the cause if sign-in is already on and still fails.`,
+    `Program właśnie pokazał w tym czacie kartę Supabase. Widać na niej, czy logowanie przez ${names} jest włączone w Supabase, i są kroki włączenia: aplikacja u dostawcy, wklejenie Client ID i Client Secret. Robi to na niej użytkownik. NIE proś o te klucze i nie powtarzaj kroków; wskaż kartę i zrób resztę: kod strony albo przyczynę, jeśli logowanie jest już włączone i dalej nie działa.`,
+    `La app acaba de mostrar la tarjeta de Supabase en este chat. Indica si el acceso con ${names} está activado en Supabase y tiene los pasos para activarlo: crear la aplicación en el proveedor y pegar Client ID y Client Secret. Lo hace el usuario allí. NO pidas esas claves y no repitas los pasos; señala la tarjeta y haz el resto: el código del sitio, o la causa si el acceso ya está activado y sigue fallando.`,
+  )}]`;
+};
+
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
 export const wantsNeon = (text: string) => wants('neon', text);

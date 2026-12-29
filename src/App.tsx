@@ -15,6 +15,7 @@ import { Rail } from './Rail.tsx';
 import * as remote from './remote.ts';
 import { sender } from './send.ts';
 import { Settings } from './Settings.tsx';
+import { loginAsked } from './SupabaseLogin.tsx';
 import { mailAsked } from './SupabaseMail.tsx';
 import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState } from './Menu.tsx';
@@ -79,13 +80,14 @@ export function App() {
     } else set(open);
     if (open) setTimeout(() => document.querySelector(`[data-card="${kind}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
   };
-  /** Karta Supabase od razu z krokami wysyłania maili; `false`, gdy projekt nie używa Supabase albo system tego nie obsługuje (smtp.rs). */
-  const openMail = (folder: string) =>
+  /** Karta Supabase od razu z krokami wysyłania maili albo logowania przez GitHub i Google; `false`, gdy projekt nie używa Supabase albo system tego nie obsługuje (smtp.rs). */
+  const openSteps = (folder: string, mail: boolean, social: s.Social[]) =>
     web || !navigator.userAgent.includes('Windows')
       ? Promise.resolve(false)
       : invoke<{ prepared: boolean; linked: unknown }>('supabase_linked', { folder }).then((base) => {
           if (!base.prepared && !base.linked) return false;
-          mailAsked.add(s.mainOf(folder));
+          if (mail) mailAsked.add(s.mainOf(folder));
+          if (social.length) loginAsked.set(s.mainOf(folder), social);
           card(folder, 'supabase', true);
           return true;
         }, () => false);
@@ -216,7 +218,7 @@ export function App() {
           const { folder } = project.config;
           // Supabase już wysyła maile, więc agentowi chodzi o coś innego (np. odbieranie poczty): rekordy zatwierdza się na karcie Resend
           void invoke<{ host: string | null } | null>('smtp_status', { folder })
-            .then((mail) => !mail?.host && openMail(folder), () => openMail(folder))
+            .then((mail) => !mail?.host && openSteps(folder, true, []), () => openSteps(folder, true, []))
             .then((steps) => awaitDns(folder, Object.entries(project.chats).find(([, c]) => c.run === run)![0], !steps));
         }
       }
@@ -374,7 +376,7 @@ export function App() {
     });
   };
 
-  const { sendTo, answerIn, runNote } = sender({ update, card, servers, readServers, notStarted, openMail, launch });
+  const { sendTo, answerIn, runNote } = sender({ update, card, servers, readServers, notStarted, openSteps, launch });
 
   const stopAll = (target: string) => (web ? void act('stop', target) : update(target, (p) => s.stopAll(p, Date.now())));
   const applyNotes = (target: string, change: s.NoteChange) => {

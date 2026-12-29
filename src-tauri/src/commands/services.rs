@@ -1,6 +1,6 @@
 //! Usługi: Supabase, poczta, Sentry i logowania OAuth.
 
-use crate::{mcp, oauth, resend, sentry, smtp, supabase};
+use crate::{mcp, oauth, resend, sentry, smtp, social, supabase};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -84,6 +84,32 @@ pub(crate) fn smtp_domain_verify(folder: PathBuf, id: String) -> Result<(), Stri
 #[tauri::command(async)]
 pub(crate) fn smtp_enable(folder: PathBuf, domain: String, sender: String, name: String, seen: Option<String>) -> Result<(), String> {
     smtp::enable(&folder, &domain, &sender, &name, seen.as_deref())
+}
+
+#[tauri::command(async)]
+pub(crate) fn social_status(folder: PathBuf) -> Result<Option<social::Status>, String> {
+    social::status(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn social_enable(folder: PathBuf, provider: String, client: String, secret: String, seen: Option<String>) -> Result<(), String> {
+    social::enable(&folder, &provider, &client, &secret, seen.as_deref())
+}
+
+#[tauri::command(async)]
+pub(crate) fn social_github(folder: PathBuf, seen: Option<String>) -> Result<(), String> {
+    social::github(&folder, seen.as_deref())
+}
+
+#[tauri::command(async)]
+pub(crate) fn social_google(app: tauri::AppHandle, folder: PathBuf, seen: Option<String>) -> Result<String, String> {
+    let downloads = tauri::Manager::path(&app).download_dir().map_err(|e| e.to_string())?;
+    social::google(&folder, &downloads, seen.as_deref())
+}
+
+#[tauri::command]
+pub(crate) fn social_cancel() {
+    social::cancel();
 }
 
 #[derive(serde::Serialize)]

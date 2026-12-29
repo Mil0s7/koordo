@@ -88,6 +88,7 @@ const domain = { name:'pracownia.example', id:'demo', verified:mailStep >= 3,
   cloudflare:id === 'cloudflare', link:id === 'cloudflare' ? 'https://example.com/demo' : null,
   records:[{ kind:'TXT', name:'send', value:'demo', priority:null }] };
 let connected = mailStep >= 1, sender = null, serial = 0;
+const social = { github:{ enabled:false, clientId:null }, google:{ enabled:false, clientId:null }, gitlab:{ enabled:false, clientId:null }, discord:{ enabled:false, clientId:null } };
 const callbacks = new Map(), events = new Map();
 const google = { node:true, installed:id !== 'gcloud', projects:['studio-demo','portfolio-demo'] };
 const account = { loggedIn:true, models:agents.map(a => ({ id:a.model, label:a.model, efforts:['medium'] })) };
@@ -146,6 +147,10 @@ async function answer(cmd, args) {
       if (id === 'sent') setTimeout(() => document.querySelector('.mail-go[title]')?.click(), 950);
       return { ...domain };
     case 'smtp_enable': sender = args.sender; return;
+    case 'social_status': return { project:'Pracownia', callback:'https://demo.supabase.co/auth/v1/callback', site:'https://pracownia.example', googleProject:null, ...social };
+    case 'social_github': social.github = { enabled:true, clientId:'Iv23demo' }; return;
+    case 'social_google': social.google = { enabled:true, clientId:'12-demo.apps.googleusercontent.com' }; return 'client_secret_12-demo.json';
+    case 'social_enable': social[args.provider] = { enabled:true, clientId:args.client }; return;
     case 'install_plan': return args.program === 'gcloud' ? 'winget install --id Google.CloudSDK -e --silent' : null;
     case 'install_program':
       if (args.program === 'gcloud') {

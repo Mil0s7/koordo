@@ -5,13 +5,13 @@ import type { Launch, SetCard, Update } from './useWork.ts';
 import { act, web } from './web.ts';
 
 /** Wiadomości użytkownika: zwykła, odpowiedź na pytanie i „Uruchom” przy pomyśle lub zadaniu. */
-export function sender({ update, card, servers, readServers, notStarted, openMail, launch }: {
+export function sender({ update, card, servers, readServers, notStarted, openSteps, launch }: {
   update: Update;
   card: SetCard;
   servers: s.Server[];
   readServers: () => void;
   notStarted: (folder: string) => (error: unknown) => void;
-  openMail: (folder: string) => Promise<boolean>;
+  openSteps: (folder: string, mail: boolean, social: s.Social[]) => Promise<boolean>;
   launch: Launch;
 }) {
   const sendTo = (project: s.Project, typed: string, images: string[] = [], chosen = project.selected, note?: string, reply?: s.Reply) => {
@@ -24,8 +24,11 @@ export function sender({ update, card, servers, readServers, notStarted, openMai
     if (s.wantsVercel(text)) card(folder, 'vercel', true);
     if (s.wantsNetlify(text)) card(folder, 'netlify', true);
     if (s.wantsRailway(text)) card(folder, 'railway', true);
-    if (s.wantsGithub(text)) card(folder, 'github', true);
-    if (s.wantsGitlab(text)) card(folder, 'gitlab', true);
+    const social = s.wantsSocial(text);
+    // „logowanie przez GitHub” to kroki w Supabase, a nie wysyłanie kodu
+    const repos = ([['github', s.wantsGithub], ['gitlab', s.wantsGitlab]] as const).filter(([, wants]) => wants(text));
+    const push = repos.filter(([site, wants]) => web || !social.includes(site) || wants(s.withoutSocial(text)));
+    for (const [site] of push) card(folder, site, true);
     // z przeglądarki wiadomość idzie do komputera; karty otwierają się też tutaj
     if (web) {
       if (images.length) {
@@ -65,7 +68,7 @@ export function sender({ update, card, servers, readServers, notStarted, openMai
     };
     const logins = s.logins(text);
     const mail = s.wantsMail(text);
-    if (!logins.length && !mail) {
+    if (!logins.length && !mail && !social.length) {
       deliver(text);
       return true;
     }
@@ -75,14 +78,20 @@ export function sender({ update, card, servers, readServers, notStarted, openMai
         ? project.config.mcp.includes('gcloud') && invoke<s.McpServer[]>('mcp_servers', { folder: s.mainOf(folder) })
           .then((servers) => servers.some((server) => server.name === 'gcloud' && !!server.cloud_project), () => false)
         : invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => true);
-    void (mail ? openMail(folder) : Promise.resolve(false)).then(async (steps) => {
-      // kroki na karcie Supabase obejmują też logowanie do Resend
-      const wanted = steps ? logins.filter((service) => service !== 'resend') : logins;
+    void (mail || social.length ? openSteps(folder, mail, social) : Promise.resolve(false)).then(async (steps) => {
+      if (!steps) for (const repo of repos) if (!push.includes(repo)) card(folder, repo[0], true);
+      // kroki na karcie Supabase obejmują też logowanie do Resend i aplikację w Google
+      const wanted = steps ? logins.filter((service) => !(mail && service === 'resend') && !(social.includes('google') && service === 'gcloud')) : logins;
       const ok = await Promise.all(wanted.map(connected));
       const missing = wanted.filter((_, i) => !ok[i]);
       const linked = wanted.filter((_, i) => ok[i]);
       if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply));
-      else deliver(steps ? s.withMail(s.withLogins(text, linked)) : s.withLogins(text, linked));
+      else {
+        let prompt = s.withLogins(text, linked);
+        if (steps && mail) prompt = s.withMail(prompt);
+        if (steps && social.length) prompt = s.withSocial(prompt, social);
+        deliver(prompt);
+      }
       for (const service of wanted) if (steps && service === 'supabase') continue;
       else if (s.opensCard(service, missing, text)) card(folder, service, true);
     });
