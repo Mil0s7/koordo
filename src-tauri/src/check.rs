@@ -468,7 +468,7 @@ fn python_checks(folder: &Path, cancelled: &AtomicBool) -> Vec<Check> {
 }
 
 /// Pliki `.py` projektu, do trzech folderów w głąb. `None`, gdy to nie jest projekt w Pythonie.
-fn python_files(folder: &Path) -> Option<Vec<String>> {
+pub(crate) fn python_files(folder: &Path) -> Option<Vec<String>> {
     fn walk(root: &Path, dir: &Path, depth: usize, found: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();

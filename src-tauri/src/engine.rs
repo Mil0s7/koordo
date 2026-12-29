@@ -1074,7 +1074,9 @@ pub fn absent() -> String {
 fn runs_on(folder: &Path) -> Vec<&'static str> {
     let has = |name: &str| folder.join(name).is_file();
     let ext = |names: &[&str]| std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| names.iter().any(|n| x.eq_ignore_ascii_case(n))));
-    let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f)) || ext(&["py"]);
+    let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f)) || ext(&["py"])
+        // te same pliki, o które upomina się `check::unable`: bez tego kazałoby kliknąć kartę, której nie ma
+        || !has("package.json") && crate::check::python_files(folder).is_some();
     let roblox = has("default.project.json") || ext(&["rbxl", "rbxlx"]);
     let rust = has("Cargo.toml") || has("src-tauri/Cargo.toml");
     [("node", has("package.json")), ("python", py), ("rust", rust), ("roblox", roblox)].into_iter().filter(|(_, yes)| *yes).map(|(name, _)| name).collect()
@@ -3371,6 +3373,11 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             std::fs::create_dir_all(dir).unwrap();
         }
         assert!(runs_on(&project).is_empty());
+        // skrypt tylko w podfolderze, np. generator modelu do Blendera
+        std::fs::create_dir_all(project.join("assets/wheat")).unwrap();
+        std::fs::write(project.join("assets/wheat/gen.py"), "").unwrap();
+        assert_eq!(runs_on(&project), ["python"]);
+        std::fs::remove_dir_all(project.join("assets")).unwrap();
         std::fs::write(project.join("package.json"), "{}").unwrap();
         std::fs::write(project.join("main.py"), "").unwrap();
         assert_eq!(runs_on(&project), ["node", "python"]);
