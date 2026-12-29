@@ -2131,7 +2131,15 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
                 add(&["-m", model]);
             }
             if !effort.is_empty() {
-                add(&["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
+                static EFFORT_FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *EFFORT_FLAG.get_or_init(|| {
+                    output_within(command(Tool::Codex).args(["exec", "--help"]), 3)
+                        .is_some_and(|help| help.split_whitespace().any(|word| word == "--effort"))
+                }) {
+                    add(&["--effort", effort]);
+                } else {
+                    add(&["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
+                }
             }
             if let Some(id) = session {
                 add(&["resume", id]);
@@ -2652,10 +2660,17 @@ pub fn start(
     }
     std::thread::spawn(move || {
         let (mut failed, mut session_sent, mut said, mut last) = (false, false, false, String::new());
+        let mut codex_error = None;
         let mut known = std::collections::HashSet::new();
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut logs = Vec::new();
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            // Codex can recover from an error event. Only use it if the process fails.
+            if tool == Tool::Codex && line.contains("\"error\"") {
+                if let Some(message) = codex_problem(&line) {
+                    codex_error = Some(message);
+                }
+            }
             for event in parse(tool, &line) {
                 // OpenCode powtarza identyfikator sesji w każdym kroku
                 if matches!(event, Event::Session(_)) && std::mem::replace(&mut session_sent, true) {
@@ -2711,6 +2726,11 @@ pub fn start(
         if tool == Tool::OpenCode && !watched && success {
             known.iter().for_each(|id| emit(&on_event, subagents::state(id, State::Done)));
         }
+        let text = if !failed && tool == Tool::Codex && (!success || !said) {
+            codex_detail(&text, codex_error.as_deref(), status.and_then(|s| s.code()))
+        } else {
+            text
+        };
         if let Some(problem) = (!failed).then(|| ending(tool, success, said, &text, &last)).flatten() {
             emit(&on_event, Event::Error(problem));
         }
@@ -2731,6 +2751,40 @@ fn ending(tool: Tool, success: bool, said: bool, stderr: &str, last: &str) -> Op
     let detail = if stderr.trim().is_empty() { last } else { stderr };
     let tail: String = detail.trim().chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
     Some(format!("{} {} {tail}", tool.name(), tr("finished without an answer.", "skończył bez odpowiedzi.", "terminó sin respuesta.")))
+}
+
+fn codex_problem(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v["type"] != "error" {
+        return None;
+    }
+    let message = v["message"].as_str().or_else(|| v["error"]["message"].as_str())?.trim();
+    (!message.is_empty() && !message.starts_with("Reconnecting")).then(|| message.to_owned())
+}
+
+fn codex_detail(stderr: &str, event: Option<&str>, code: Option<i32>) -> String {
+    let clean = without_colors(stderr);
+    let lines = clean.lines().map(str::trim).filter(|s| !s.is_empty());
+    let error = lines.clone().rev().find(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.starts_with("error:") || lower.starts_with("fatal:") || lower.starts_with("error[")
+    });
+    let other = lines.rev().find(|line| {
+        !line.starts_with("Warning:") && !line.starts_with("WARNING:") && !line.starts_with("- ")
+            && !line.contains(" WARN ") && !line.contains(" INFO ") && !line.contains("codex_mcp_startup")
+    });
+    let reason = event.or(error).or(other).unwrap_or_else(|| tr(
+        "Codex did not report a cause.", "Codex nie podał przyczyny.", "Codex no indicó la causa."));
+    let mut detail: String = reason.chars().take(500).collect();
+    if let Some(code) = code.filter(|c| *c != 0) {
+        detail.push_str(&format!(" ({} {code})", tr("exit code", "kod wyjścia", "código de salida")));
+    }
+    if clean.contains("configured to ask a human for approval") && error.is_none() && event.is_none() {
+        detail.push_str(tr(" This session cannot accept manual approvals in Koordo.",
+            " W tej sesji Koordo nie może obsłużyć ręcznego zatwierdzania poleceń.",
+            " Esta sesión no admite aprobaciones manuales en Koordo."));
+    }
+    detail
 }
 
 #[cfg(test)]
@@ -2933,6 +2987,23 @@ mod tests {
     fn antigravity_never_waits_for_permission() {
         let agent = Agent { name: "a".into(), tool: Tool::Agy, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
         assert!(args(Path::new("."), &agent, false, "", None, &[], &[]).iter().any(|a| a == "--dangerously-skip-permissions"));
+    }
+
+    #[test]
+    fn codex_exit_separates_startup_warnings_from_errors() {
+        let warnings = "Warning: -c/--config for model_reasoning_effort is deprecated.\n\
+            2026-12-29 WARN codex_mcp_startup: MCP server unavailable server_name=sentry\n\
+            WARNING: This thread is configured to ask a human for approval.\n\
+            - To disable approval prompts, pass an option";
+        let detail = codex_detail(warnings, None, Some(17));
+        assert!(detail.contains("17") && detail.contains("Koordo"));
+        assert!(!detail.contains("sentry") && !detail.contains("disable") && !detail.contains("deprecated"));
+        let stderr = format!("error: invalid session\n{warnings}");
+        assert!(codex_detail(&stderr, None, Some(1)).starts_with("error: invalid session"));
+        let msg = codex_problem(r#"{"type":"error","message":"quota exceeded"}"#);
+        assert!(codex_detail(warnings, msg.as_deref(), Some(1)).starts_with("quota exceeded"));
+        assert!(codex_problem(r#"{"type":"error","message":"Reconnecting... 1/5"}"#).is_none());
+        assert!(codex_problem(r#"{"type":"item.completed","item":{"error":"secret"}}"#).is_none());
     }
 
     #[test]
