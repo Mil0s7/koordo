@@ -236,13 +236,13 @@ export function remember(history: History, projects: Project[]): History {
   for (const p of projects) {
     const sessions = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.session ? [[name, c.session]] : [])));
     const running = Object.fromEntries(Object.entries(p.chats).flatMap(([name, c]) => (c.run !== undefined && c.last && !c.ordered ? [[name, resumeOrder(c)]] : [])));
-    next[p.config.folder] = { ...(p.solo && { solo: p.solo }), posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.fresh && { fresh: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.unproven && { unproven: p.unproven }), ...(p.merge !== undefined && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
+    next[p.config.folder] = { ...(p.solo && { solo: p.solo }), posts: p.posts, notes: p.notes, ...(p.memory && {memory:p.memory}), sessions, selected: p.selected, ...(p.title && { title: p.title }), ...(p.topic && { topic: p.topic }), ...(p.commits?.length && { commits: p.commits }), ...(p.auto && { auto: p.auto }), ...(p.ask && { ask: true }), ...(p.fresh && { fresh: true }), ...(p.asking && { asking: p.asking }), ...(p.queue.length && { queue: p.queue }), ...(p.checking && { checking: p.checking }), ...(p.unproven && { unproven: p.unproven }), ...(p.merge !== undefined && !p.manualBranch && { merge: p.merge }), ...(p.batch && { batch: p.batch }), ...(p.ci && { ci: p.ci }), ...(p.ciFails && { ciFails: p.ciFails }), ...(p.ready?.length && { ready: p.ready }), ...(Object.keys(running).length && { running }) };
   }
   return next;
 }
 
 /** Nic nie pracuje i nic nie czeka, więc gałąź zadania sama się już nie scali. */
-export const idle = (p: Project) => p.merge === undefined && !p.checking && !p.asking && !p.batch && !p.queue.length && !Object.values(p.chats).some((c) => c.run !== undefined);
+export const idle = (p: Project) => !p.mergeChecks && p.merge === undefined && !p.checking && !p.asking && !p.batch && !p.queue.length && !Object.values(p.chats).some((c) => c.run !== undefined);
 
 export const runningIds = (state: State) =>
   state.projects.flatMap((p) => Object.values(p.chats).flatMap((c) => (c.run === undefined ? [] : [c.run])));
@@ -274,7 +274,7 @@ export function stopAll(before: Project, now: number): Project {
   );
   const stopped = Object.values(project.chats).filter((c) => c.run !== undefined).length + (project.checking || project.asking ? 1 : 0) + (project.paused ? project.queue.length : 0);
   const posts = project.paused ? project.posts.map((p) => (p.resume ? { ...p, resume: undefined } : p)) : project.posts;
-  const next = { ...mergedMemory(project, false), posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, unproven: undefined, merge: undefined, batch: undefined, asking: undefined, ci: undefined };
+  const next = { ...mergedMemory(project, false), posts, chats, queue: [], ready: undefined, paused: undefined, checking: undefined, unproven: undefined, merge: undefined, manualBranch: undefined, mergePreview: undefined, batch: undefined, asking: undefined, ci: undefined };
   const dropped = project.queue.filter((o) => o.mine).length;
   const note = dropped ? ` ${t('Cancelled queued messages', 'Anulowane wiadomości z kolejki', 'Mensajes en cola cancelados')}: ${dropped}.` : '';
   return stopped ? say(next, 'koordo', YELLOW, `${t('Stopped', 'Zatrzymano', 'Parado')}: ${stopped}.${note}`, now) : next;

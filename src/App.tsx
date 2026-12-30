@@ -23,6 +23,7 @@ import { mailAsked } from './SupabaseMail.tsx';
 import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState, under } from './Menu.tsx';
 import { learnTask, memoryBusy } from './memory.ts';
+import { MergeBoard } from './ProjectMerge.tsx';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
 import { useSentryWatch } from './sentryWatch.ts';
@@ -75,7 +76,7 @@ export function App() {
   const card = (from: string, kind: Card, open: boolean) => {
     if (web) return;
     // wysyłka i konta należą do projektu, a nie do jego kolejnej rozmowy; tylko paczki aktualizuje się w jej kopii
-    const dir = kind === 'update' ? from : s.mainOf(from);
+    const dir = kind === 'update' || kind === 'merge' ? from : s.mainOf(from);
     const set = (value: boolean) => setCards((c) => ({ ...c, [dir]: { ...c[dir], [kind]: value ? Date.now() : 0 } }));
     // otwarta wcześniej karta zostałaby wyżej w historii, więc zamykamy ją i stawiamy od nowa na dole
     if (open && cardsNow.current[dir]?.[kind]) {
@@ -518,7 +519,7 @@ export function App() {
     if (web) return desktopOnly();
     card(folder, kind, true);
     // karta mieszka w #ogólny; konta i wysyłka zawsze w głównej rozmowie
-    update(s.mainOf(folder), (p) => ({ ...p, channel: 'general' }));
+    update(kind === 'merge' ? folder : s.mainOf(folder), (p) => ({ ...p, channel: 'general' }));
   };
   return (
     <div
@@ -533,6 +534,7 @@ export function App() {
     >
       {rail}
       <Channels server={logged(servers, folder)} state={state} project={project} update={update} width={width} setWidth={view.setWidth} channels={channels} channelOf={channelOf} logins={logins} openMenu={openMenu} projectMenu={projectMenu} showChat={showChat} host={host} offline={offline} />
+      <MergeBoard chats={web ? [] : chats} setState={setState}>
       <Panes state={state} project={project} setState={setState} update={update} view={view} chats={chats} shown={shown} channels={channels} channelOf={channelOf} repo={repo} accounts={accounts} servers={servers} cards={cards} card={card} loginDone={loginDone} setLogins={setLogins} openMenu={openMenu} setMenu={setMenu} handover={handover} sendTo={sendTo} answerIn={answerIn} runNote={runNote} setNotes={setNotes} dismiss={dismiss} stopAll={stopAll} forget={(dir) => delete history.current[dir]} />
       {!web && !hidden.includes('right') && (
         <div className="edge">
@@ -563,6 +565,7 @@ export function App() {
         editRole={setRole}
         openPage={setRole}
       />
+      </MergeBoard>
       {web && (
         <>
           <button className="back" aria-label={t('Back', 'Wstecz', 'Atrás')} onClick={() => setScreen(screen === 'team' ? 'chat' : 'list')}>←</button>

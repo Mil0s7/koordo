@@ -190,8 +190,13 @@ pub(crate) fn task_branch(folder: PathBuf) -> Option<(String, String)> {
 }
 
 #[tauri::command(async)]
-pub(crate) fn task_finish(folder: PathBuf, message: String) -> Result<Option<String>, String> {
-    worktree::task_finish(&folder, &message)
+pub(crate) fn merge_preview(folder: PathBuf) -> Result<Option<worktree::MergePreview>, String> {
+    worktree::merge_preview(&folder)
+}
+
+#[tauri::command(async)]
+pub(crate) fn task_finish(folder: PathBuf, message: String, manual_branch: Option<String>, preview: Option<worktree::MergePreview>) -> Result<Option<String>, String> {
+    worktree::finish_request(&folder, &message, manual_branch.as_deref(), preview.as_ref())
 }
 
 /// Otwiera folder projektu w Eksploratorze; tylko istniejący folder, nic innego.

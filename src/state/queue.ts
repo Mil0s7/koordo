@@ -135,7 +135,8 @@ export function transfer(order: Order, agent: Agent): Order {
  * Inaczej recenzent starego zadania cofał to, co właśnie zmieniło nowe.
  */
 export function held(project: Project, order: Order): boolean {
-  if (order.login?.length) return true;
+  if (order.login?.length || project.mergeChecks || project.mergePreview) return true;
+  if (order.awaitingMerge && project.merge !== undefined) return true;
   const running = Object.values(project.chats).filter(c => c.run !== undefined);
   if (order.solo) return !!(running.length || project.checking || project.asking || project.batch || project.merge !== undefined || project.queue.some(o => o !== order && !o.mine));
   if (running.some(c => c.last?.solo)) return true;

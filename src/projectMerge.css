@@ -1,0 +1,15 @@
+.merge-link { width: 100%; text-align: left; color: var(--text); }
+.merge-link .merge-count { font-size: 12px; font-weight: 600; padding: 2px 7px; background: var(--tile); border-radius: 6px; }
+.merge-card .merge-branch, .merge-card .merge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.merge-card .merge-actions { justify-content: space-between; }
+.merge-card .title + .merge-branch { border: 0; padding-top: 2px; }
+.merge-card .merge-branch .action { background: var(--tile); color: var(--text); border: 1px solid var(--line); }
+.merge-card .merge-branch .action:hover:not(:disabled) { background: var(--hover); }
+.merge-card .merge-info { flex: 1 1 155px; display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.merge-info strong { font-weight: 600; }
+.merge-card .merge-info small, .merge-card [role=status] { padding: 0; font-size: 12px; color: var(--muted); }
+.merge-card .merge-info .warn { color: var(--yellow); }
+.merge-info span { font-size: 13px; }
+.merge-card [role=status]:empty { display: none; }
+.merge-card button:not(.action):hover { text-decoration: underline; }
+.merge-card button:focus-visible, .merge-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

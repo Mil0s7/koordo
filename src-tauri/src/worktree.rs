@@ -285,6 +285,9 @@ pub fn task_branch(folder: &Path) -> Option<(String, String)> {
     let branch = folder.join(".git").exists().then(|| git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()).flatten()?;
     let base = |branch: &str| git(folder, &["config", &format!("branch.{branch}.koordo-base")]).ok();
     if branch.starts_with(CHAT) {
+        if home(folder).is_some() && !crate::publish::safe_changes(folder).is_ok_and(|files| files.is_empty()) {
+            return Some((branch.clone(), base(&branch)?));
+        }
         return ahead(folder, &branch).ok().flatten().map(|main| (branch, main));
     }
     let to = base(&branch).filter(|_| branch.starts_with("koordo/"))?;
@@ -292,10 +295,81 @@ pub fn task_branch(folder: &Path) -> Option<(String, String)> {
     Some((branch, main.unwrap_or(to)))
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct MergePreview {
+    branch: String,
+    base: String,
+    revision: String,
+    status: String,
+}
+
+/// Porównujemy z docelową gałęzią projektu, także gdy HEAD jest gałęzią zadania.
+pub fn merge_preview(folder: &Path) -> Result<Option<MergePreview>, String> {
+    let root = home(folder).ok_or("Not a chat worktree")?;
+    let branch = git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+    let chat = format!("{CHAT}{}", folder.file_name().unwrap().to_string_lossy());
+    let base_of = |name: &str| git(folder, &["config", &format!("branch.{name}.koordo-base")]);
+    if branch != chat && !(branch.starts_with("koordo/") && base_of(&branch)? == chat) {
+        return Err(tr("Unexpected branch", "Nieoczekiwana gałąź", "Rama inesperada").into());
+    }
+    let base = base_of(&chat)?;
+    let revision = git(folder, &["rev-parse", "HEAD"])?;
+    let dirty = !crate::publish::safe_changes(folder)?.is_empty();
+    if !dirty && git(folder, &["rev-list", "--count", &format!("{base}..HEAD")])? == "0" {
+        return Ok(None);
+    }
+    let status = if git(root, &["symbolic-ref", "--short", "-q", "HEAD"])? != base {
+        "blocked"
+    } else if dirty {
+        "manual"
+    } else if git(folder, &["merge-tree", "--write-tree", &base, "HEAD"]).is_err() {
+        "conflict"
+    } else if branch != chat {
+        // Pozostawione zadanie mogło nie przejść recenzji.
+        "manual"
+    } else {
+        "ready"
+    };
+    Ok(Some(MergePreview { branch, base, revision, status: status.into() }))
+}
+
 /// Koniec udanego zadania: commit, scalenie do brancha, z którego wyszło, i sprzątnięcie.
 /// `None`, gdy nie ma czego scalać. Przy konflikcie branch zostaje, a baza jest nietknięta.
-pub fn task_finish(folder: &Path, message: &str) -> Result<Option<String>, String> {
+#[cfg(test)]
+fn task_finish(folder: &Path, message: &str) -> Result<Option<String>, String> {
+    finish_request(folder, message, None, None)
+}
+
+pub fn finish_request(folder: &Path, message: &str, manual_branch: Option<&str>, preview: Option<&MergePreview>) -> Result<Option<String>, String> {
     let _one = TASK.lock().map_err(|e| e.to_string())?;
+    if let Some(expected) = preview {
+        if !matches!(expected.status.as_str(), "ready" | "manual") || manual_branch != Some(expected.branch.as_str()) || merge_preview(folder)?.as_ref() != Some(expected) {
+            return Err(tr("Refresh the branch list before merging.", "Odśwież listę gałęzi przed scaleniem.", "Actualiza las ramas antes de fusionar.").into());
+        }
+    }
+    if let Some(expected) = manual_branch {
+        if git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])? != expected {
+            return Err(tr("The branch changed. Check it before merging.", "Gałąź się zmieniła. Sprawdź ją przed scaleniem.", "La rama cambió. Revísala antes de fusionar.").into());
+        }
+    }
+    // Solo i praca bez gałęzi zadania mogą zostawić pliki bezpośrednio w kopii rozmowy.
+    if home(folder).is_some() {
+        let branch = git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+        if branch.starts_with(CHAT) {
+            let files = crate::publish::safe_changes(folder)?;
+            if !files.is_empty() {
+                if manual_branch != Some(branch.as_str()) || message.trim().is_empty() {
+                    return Err(tr("Uncommitted changes in this chat. Review them and click Merge.", "W tej rozmowie są niezatwierdzone zmiany. Sprawdź je i kliknij Scal.", "Hay cambios sin confirmar en este chat. Revísalos y pulsa Fusionar.").into());
+                }
+                let _ = ahead(folder, &branch)?;
+                let staged = git(folder, &["diff", "--cached", "--no-renames", "--name-only", "-z"])?;
+                if staged.split_terminator('\0').any(|path| !files.iter().any(|file| file == path)) {
+                    return Err(tr("Review excluded files staged for commit.", "Sprawdź wykluczone pliki dodane do commita.", "Revisa los archivos excluidos preparados para el commit.").into());
+                }
+                stage_and_commit(folder, &files, message)?;
+            }
+        }
+    }
     let said = finish(folder, message)?;
     // w kolejnej rozmowie praca wraca najpierw na jej gałąź, a stamtąd do głównej
     let Some(main) = land(folder)? else { return Ok(said) };
@@ -446,6 +520,62 @@ mod tests {
     }
 
     #[test]
+    fn main_merges_ready_chats_and_rejects_stale_previews() {
+        let root = std::env::temp_dir().join(format!("koordo-board-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        prepare(&root, false).unwrap();
+        let a = chat_open(&root).unwrap();
+        let b = chat_open(&root).unwrap();
+        for (dir, file) in [(&a, "a.txt"), (&b, "b.txt")] {
+            std::fs::write(dir.join(file), "ok").unwrap();
+            stage_and_commit(dir, &[file.into()], file).unwrap();
+        }
+        let first = merge_preview(&a).unwrap().unwrap();
+        let second = merge_preview(&b).unwrap().unwrap();
+        assert_eq!(first.status, "ready");
+        std::fs::write(a.join("new.txt"), "extra").unwrap();
+        assert!(finish_request(&a, "A", Some(&first.branch), Some(&first)).is_err());
+        stage_and_commit(&a, &["new.txt".into()], "extra").unwrap();
+        assert!(finish_request(&a, "A", Some(&first.branch), Some(&first)).is_err());
+        let refreshed = merge_preview(&a).unwrap().unwrap();
+        for (dir, item) in [(&a, refreshed), (&b, second)] {
+            finish_request(dir, "Merge", Some(&item.branch), Some(&item)).unwrap();
+            assert!(merge_preview(dir).unwrap().is_none());
+        }
+        assert!(root.join("a.txt").exists() && root.join("b.txt").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn solo_chat_can_merge_uncommitted_files_alongside_main_work() {
+        let root = std::env::temp_dir().join(format!("koordo-solo-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        prepare(&root, false).unwrap();
+        let chat = chat_open(&root).unwrap();
+        task_start(&root, "First").unwrap();
+        std::fs::write(root.join("first.txt"), "one").unwrap();
+        std::fs::write(chat.join("second.txt"), "two").unwrap();
+        let branch = "koordo-chat/2";
+        assert_eq!(task_branch(&chat), Some((branch.into(), "main".into())));
+        task_finish(&root, "First").unwrap();
+        assert!(task_finish(&chat, "Second").is_err());
+        let preview = merge_preview(&chat).unwrap().unwrap();
+        assert_eq!(preview.status, "manual");
+        assert!(finish_request(&chat, "Second", Some("koordo-chat/3"), Some(&preview)).is_err());
+        std::fs::write(chat.join(".env"), "LOCAL=1").unwrap();
+        git(&chat, &["add", "-f", ".env"]).unwrap();
+        assert!(finish_request(&chat, "Second", Some(branch), Some(&preview)).is_err());
+        git(&chat, &["restore", "--staged", ".env"]).unwrap();
+        assert!(!root.join("second.txt").exists());
+        finish_request(&chat, "Second", Some(branch), Some(&preview)).unwrap();
+        assert!(merge_preview(&chat).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(root.join("first.txt")).unwrap(), "one");
+        assert_eq!(std::fs::read_to_string(root.join("second.txt")).unwrap(), "two");
+        assert_eq!(task_branch(&chat), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn another_chat_works_in_its_own_copy_and_lands_on_main() {
         let dir = std::env::temp_dir().join(format!("koordo-chats-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -502,6 +632,7 @@ mod tests {
         assert_eq!(show("a.txt").unwrap(), "z projektu");
         assert_eq!(std::fs::read_to_string(two.join("a.txt")).unwrap(), "z rozmowy");
         assert_eq!(task_branch(&two), Some(("koordo-chat/2".into(), "main".into())));
+        assert_eq!(merge_preview(&two).unwrap().unwrap().status, "conflict");
         assert!(chat_remove(&two).is_err());
         // pusta rozmowa znika razem z gałęzią, a jej numer wraca do użycia
         chat_remove(&three).unwrap();

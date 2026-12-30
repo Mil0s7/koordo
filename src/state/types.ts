@@ -137,6 +137,7 @@ export type Verified = { files: string[]; checks: { name: string; ok: boolean; o
 export type Solo = { choice?: Pick<Agent, 'name' | 'tool' | 'model' | 'effort'> };
 /** Zlecenie czekające, aż adresat będzie wolny. */
 export type Order = { solo?: Solo; from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string; title?: string;
+  awaitingMerge?: boolean;
   withoutBrowser?: boolean;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[]; reply?: Reply;
@@ -157,6 +158,9 @@ export type Project = { solo?: Solo; memory?: Memory;
   paused?: boolean;
   /** zadanie się skończyło i jego branch czeka na scalenie; wartość to opis commita */
   merge?: string;
+  manualBranch?: string;
+  mergePreview?: import('../projectMerge.ts').MergePreview;
+  mergeChecks?: 'merging' | 'checking';
   /** koordo właśnie sprawdza pracę programisty */
   checking?: { run: number; since: number; job: Job;
     /** sprawdzenie włączyłeś Ty, więc skrypty projektu wolno uruchomić */

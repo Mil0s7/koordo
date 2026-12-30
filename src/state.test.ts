@@ -665,6 +665,12 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   const good = finish(s.newProject(config), 'Rec', review.job!, 'OK, bez uwag.');
   assert.deepEqual([good.queue[0].to, good.queue[0].report], ['Szef', true]);
   assert.equal(good.posts.at(-1)!.text, '✓ build ✓ recenzja');
+  assert.ok(s.held(good, good.queue[0]), 'koordynator czeka na wynik Git');
+  const conflict = s.merged(good, good.merge!, { error: 'Konflikt a.ts' }, 0);
+  assert.equal(s.held(conflict, conflict.queue[0]), false);
+  assert.match(conflict.queue[0].text, /Konflikt a.ts/);
+  assert.match(s.merged(good, good.merge!, { said: '✓ main' }, 0).queue[0].text, /✓ main/);
+  assert.match(s.merged(good, good.merge!, { said: null }, 0).queue[0].text, /nie potwierdził/);
   // uwagi po OK nie blokują, ale trafiają do koordynatora, który decyduje
   const noted = finish(s.newProject(config), 'Rec', review.job!, 'OK\n- a.ts:3 powielony kod');
   assert.match(noted.queue[0].text, /powielony kod[\s\S]*Zdecyduj/);

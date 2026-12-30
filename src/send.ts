@@ -3,6 +3,7 @@ import { t } from './i18n.ts';
 import * as s from './state.ts';
 import type { Launch, SetCard, Update } from './useWork.ts';
 import { act, web } from './web.ts';
+import { wantsProjectMerge } from './projectMerge.ts';
 
 /** Wiadomości użytkownika: zwykła, odpowiedź na pytanie i „Uruchom” przy pomyśle lub zadaniu. */
 export function sender({ update, card, servers, readServers, notStarted, openSteps, launch }: {
@@ -20,6 +21,11 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
     const { to = chosen, text } = s.addressee(project.config.agents, typed);
     const agent = project.config.agents.find((a) => a.name === to);
     if (!text && !images.length) return false;
+    if (!web && !note && !reply && !images.length && wantsProjectMerge(typed)) {
+      update(folder, p => ({ ...s.say(p, s.ME, '#fff', typed, Date.now()), channel: 'general' }));
+      card(folder, 'merge', true);
+      return true;
+    }
     if (s.wantsCloud(text)) card(folder, 'cloud', true);
     if (s.wantsVercel(text)) card(folder, 'vercel', true);
     if (s.wantsNetlify(text)) card(folder, 'netlify', true);

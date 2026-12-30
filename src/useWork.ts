@@ -65,6 +65,14 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
       return { ...next, ready: work ? undefined : next.ready, chats: { ...next.chats, [agent.name]: { session, run, orderPost, steps: [], started: Date.now(), ...extra, ...(solo && { left: 0 }), job: work, last: { ...(order ?? { from: s.ME, to: agent.name, text, left: extra.left ?? 0, mine: true, solo, images, reply }), role: agent.role } } } };
     });
     const args = s.sendArgs(p, agent, text, { run, session, job, order, images, reply });
+    const windows = s.chatsOf(state?.projects ?? [], folder);
+    if (windows.length > 1) {
+      args.prompt += '\n\n' + t(
+        'Each Koordo chat has a separate working copy. A merge result covers only this chat. For a project-wide merge, check each chat’s result. If unknown, say so and direct the user to Merge in each pending chat. Never copy files between chats.',
+        'Każda rozmowa Koordo ma osobną kopię plików. Wynik scalenia dotyczy tylko tej rozmowy. Przy scalaniu całego projektu sprawdź wynik każdej rozmowy. Jeśli brakuje potwierdzenia, powiedz o tym i wskaż przycisk „Scal” w rozmowach z oczekującymi zmianami. Nie kopiuj plików między rozmowami.',
+        'Cada chat de Koordo tiene su propia copia de trabajo. El resultado de la fusión solo cubre este chat. Para fusionar todo el proyecto, comprueba el resultado de cada chat. Si falta confirmación, indícalo y señala el botón Fusionar en cada chat pendiente. No copies archivos entre chats.',
+      );
+    }
     if (installing.current[agent.tool]) pendingStarts.current.add(run);
     // zadanie programisty dostaje własny branch, zanim agent dotknie plików; poprawki i recenzja zostają na nim
     const branch = async () => {
@@ -93,16 +101,39 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
 
   // zadanie przeszło: commit i scalenie jego brancha
   const merging = useRef(new Set<string>());
+  const checkAfterMerge = useRef(new Set<string>());
   useEffect(() => {
     for (const p of web ? [] : (state?.projects ?? [])) {
       const folder = p.config.folder;
+      const root = s.mainOf(folder);
+      if (p.mergeChecks === 'merging' && !state?.projects.some(x => s.mainOf(x.config.folder) === root && x.mergePreview)) {
+        if (!checkAfterMerge.current.delete(root)) {
+          update(root, now => ({ ...now, mergeChecks: undefined }));
+          continue;
+        }
+        update(root, now => ({ ...now, mergeChecks: 'checking' }));
+        invoke<number>('project_checks', { folder: root }).then(
+          count => update(root, now => s.say({ ...now, mergeChecks: undefined }, 'koordo', s.MUTED, count
+            ? t(`Checks passed after merge (${count})`, `Sprawdzenia po scaleniu zakończone pomyślnie (${count})`, `Comprobaciones superadas tras la fusión (${count})`)
+            : t('No project checks available.', 'Brak dostępnych sprawdzeń projektu.', 'No hay comprobaciones disponibles.'), Date.now())),
+          error => update(root, now => s.say({ ...now, mergeChecks: undefined, ready: undefined }, 'koordo', s.RED, t('Checks failed after merge', 'Sprawdzenia po scaleniu nie powiodły się', 'Fallaron las comprobaciones tras la fusión') + '\n' + String(error), Date.now())),
+        );
+      }
       if (p.merge === undefined || p.paused || merging.current.has(folder)) continue;
+      if (!p.mergePreview && state?.projects.some(x => x.config.folder === root && x.mergeChecks)) continue;
+      if (p.mergePreview && [...merging.current].some(dir => s.mainOf(dir) === root)) continue;
       if (Object.values(p.chats).some((c) => c.run !== undefined && c.job && !c.job.review)) continue;
       merging.current.add(folder);
-      invoke<string | null>('task_finish', { folder, message: p.merge })
+      invoke<string | null>('task_finish', { folder, message: p.merge, manualBranch: p.manualBranch, preview: p.mergePreview })
         .then((said) => ({ said }), (error) => ({ error: String(error) }))
         .then((result) => {
           merging.current.delete(folder);
+          if (p.mergePreview) {
+            const ok = 'said' in result && !!result.said;
+            if (ok) checkAfterMerge.current.add(root);
+            const message = 'error' in result ? result.error : result.said || t('No merge confirmed', 'Brak potwierdzenia scalenia', 'Fusión sin confirmar');
+            update(root, now => s.say(now, 'koordo', ok ? s.MUTED : s.RED, `#${s.chatNumber(folder)} · ${message}`, Date.now()));
+          }
           update(folder, (now) => s.merged(now, p.merge!, result, Date.now()));
           if ('said' in result && result.said) setState((st) => st && s.handUp(st, folder));
         });

@@ -2,6 +2,7 @@
 import { invoke } from './invoke.ts';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Avatar, Web } from './Chat.tsx';
+import { MergeButton } from './ProjectMerge.tsx';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
 import { Confirm, Modal } from './Modal.tsx';
@@ -467,6 +468,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
           </button>
         </div>
       )}
+      <MergeButton open={() => openCard('merge')} />
       {/* bez repozytorium wiersz i tak jest: „Wyślij” otwiera kartę, która prowadzi przez instalację, logowanie i wysyłkę */}
       {repo ? (
         <div className="mcp repo">

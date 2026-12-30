@@ -13,10 +13,11 @@ import { Roblox } from './Roblox.tsx';
 import { Sentry } from './Sentry.tsx';
 import type { Project } from './state.ts';
 import { Supabase } from './Supabase.tsx';
+import { MergeCard } from './ProjectMerge.tsx';
 import { Update } from './Update.tsx';
 import { Vercel } from './Vercel.tsx';
 
-export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'firebase'] as const;
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'firebase', 'merge'] as const;
 export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
@@ -24,6 +25,7 @@ export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; 
   useObservedCard(folder, kind);
   const busy = project.config.agents.some((a) => project.chats[a.name]?.run !== undefined) || !!project.checking;
   switch (kind) {
+    case 'merge': return <MergeCard close={close} />;
     case 'gcloud': return <GoogleCloud folder={folder} enabled={mcp.includes('gcloud')} close={close} />;
     case 'firebase': return <Firebase folder={folder} enabled={!mcp.includes('!firebase')} close={close} />;
     case 'cloud': return <Cloud folder={folder} auto={project.auto === 'Cloudflare'} mcpEnabled={mcp.includes('cloudflare')} busy={busy} close={close} />;

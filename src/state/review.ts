@@ -8,7 +8,7 @@ import { isRole } from './team.ts';
 import { type Job, MUTED, type Order, type Project, RED, type ReviewChoice, type Verified, type Worktree, YELLOW } from './types.ts';
 
 /** „Scal” po Twoim kliknięciu, gdy zadanie nie przeszło całej drogi. Resztę robi to samo co po udanej recenzji. */
-export const mergeNow = (p: Project, branch: string): Project => (idle(p) ? { ...p, paused: undefined, unproven: undefined, ready: ['github', 'cloud'], merge: p.commits?.at(-1)?.text || branch.replace('koordo/', '').replaceAll('-', ' ') } : p);
+export const mergeNow = (p: Project, branch: string): Project => (idle(p) ? { ...p, paused: undefined, unproven: undefined, ready: ['github', 'cloud'], manualBranch: branch, merge: p.commits?.at(-1)?.text || branch.replace('koordo/', '').replaceAll('-', ' ') } : p);
 
 /** „Sprawdź teraz” po Twoim kliknięciu: te same sprawdzenia, ale skryptom projektu już ufasz. */
 export const proveNow = (p: Project, run: number): Project => {
@@ -23,7 +23,14 @@ export function merged(project: Project, merge: string, { said, error }: { said?
   const failed = error !== undefined;
   const text = failed ? error : said;
   const next = text ? say(project, 'koordo', failed ? RED : MUTED, text, now) : project;
-  return mergedMemory({ ...next, merge: undefined, ready: failed ? undefined : next.ready }, !failed);
+  const result = failed ? t('Merge failed. Do not report completion.', 'Scalenie nie powiodło się. Nie zgłaszaj zakończenia pracy.', 'Falló la fusión. No des el trabajo por terminado.') + '\n' + error
+    : said || t('Koordo did not confirm a merge.', 'Koordo nie potwierdził scalenia.', 'Koordo no confirmó una fusión.');
+  const queue = next.queue.map(order => {
+    if (!order.awaitingMerge) return order;
+    const { awaitingMerge, ...report } = order;
+    return { ...report, text: report.text + '\n\nKoordo (Git)\n' + result };
+  });
+  return mergedMemory({ ...next, queue, merge: undefined, manualBranch: undefined, mergePreview: undefined, ready: failed ? undefined : next.ready }, !failed);
 }
 
 /** Gdy z paczki nikt już nie pracuje ani nie czeka, jej zmiany idą razem do sprawdzeń. */
@@ -121,7 +128,7 @@ const passed = (project: Project, job: Job, marks: string, now: number, remarks 
   if (!job.boss) return next;
   const advice = remarks ? `\n\n${t('Decide: order the Programmer to apply the notes that are worth it, or accept the work as it is.', 'Zdecyduj: zleć Programiście te uwagi, które warto wprowadzić, albo przyjmij pracę taką, jaka jest.', 'Decide: encarga al Programador aplicar las notas que merezcan la pena o acepta el trabajo tal como está.')}` : '';
   const text = `${report(job.author, job.said || t('Finished without a description.', 'Koniec pracy bez opisu.', 'Terminó sin descripción.'))}\n\n${t('Checked', 'Sprawdzone', 'Comprobado')}: ${head}${advice}`;
-  return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text, left: job.left, report: true }] };
+  return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text, left: job.left, report: true, awaitingMerge: true }] };
 };
 
 function attachReport(project: Project, review: ReviewReport, worktree?: Worktree): Project {
@@ -159,7 +166,7 @@ export function checked(project: Project, run: number, result: Verified, now: nu
     // samo sprawdzenie projektu też czegoś uczy, a nie ma czego scalać
     next.memory = learned(next, job.learned).memory;
     if (!job.boss) return next;
-    return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text: report(job.author, job.said || t('Finished without changing any files.', 'Koniec pracy bez zmian w plikach.', 'Terminó sin cambiar ningún archivo.')), left: job.left, report: true }] };
+    return { ...next, queue: [...next.queue, { from: job.author, to: job.boss, text: report(job.author, job.said || t('Finished without changing any files.', 'Koniec pracy bez zmian w plikach.', 'Terminó sin cambiar ningún archivo.')), left: job.left, report: true, awaitingMerge: true }] };
   }
   const marks = result.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.name}`).join(' ');
   const changed = { ...next, ready: undefined };
