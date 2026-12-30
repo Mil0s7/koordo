@@ -1324,20 +1324,8 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
   .prefs:not(.roles) { max-width: 92vw; max-height: 92vh; width: min(max(960px, 52vw), 1160px); height: min(max(640px, 70vh), 820px); }
 }
 .prefs.roles nav { overflow-y: auto; }
-/* wyczerpany limit: przyciski i pełny komunikat równo z tekstem, za ikoną */
-.limit-notice > :is(.limit-actions, details) { margin: 10px 0 0 34px; }
-.limit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.limit-actions .retry { margin: 0; padding: 5px 12px; }
-.limit-actions .retry:hover { background: var(--active); filter: brightness(1.15); }
-.limit-notice .supabase-step { padding-bottom: 0; gap: 2px 10px; }
-.limit-notice .supabase-controls { display: none; }
-.limit-notice .supabase-info .avatar { vertical-align: 1px; }
-/* kolory ról są za słabe na tle przycisku, a kto to, mówi już znak */
-.limit-notice .nick { color: var(--strong) !important; }
-.limit-notice details { color: var(--muted); font-size: 13px; }
-.limit-notice summary { cursor: pointer; }
-.limit-notice summary:focus-visible, .limit-actions .retry:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.limit-notice .text { margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.message .swap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.message .swap small { color: var(--muted); }
 .team .restore { display: block; width: 100%; padding: 6px 12px; border-radius: 8px; font-size: 13px; text-align: left; color: var(--muted); }
 .team .restore:hover { background: var(--hover); color: var(--text); }
 .prefs.roles .mcp-page h3 { margin: 0 12px 8px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
