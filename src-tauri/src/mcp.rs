@@ -177,8 +177,11 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         let command = if cfg!(windows) { ["cmd", "/c"].map(String::from).into_iter().chain(run).collect() } else { run.to_vec() };
         found.push(Server { name: BROWSER.into(), url: None, command, headers: Map::new(), env: own_env(), auto: false });
     }
-    // aktualna dokumentacja bibliotek, bez logowania; tam, gdzie projekt ma zależności albo dopiero je wybierze
-    if (["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod"].iter().any(|f| folder.join(f).is_file()) || crate::stack::fresh(folder)) && found.iter().all(|s| s.name != DOCS) {
+    // aktualna dokumentacja bibliotek, bez logowania; tam, gdzie projekt ma zależności albo dopiero je wybierze.
+    // Sam `fresh` nie wystarcza: CI albo Dockerfile kończy „świeży folder”, choć projekt (np. Rojo) nadal nie ma pliku z tej listy
+    let dependencies = ["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod", "wally.toml"].iter().any(|f| folder.join(f).is_file())
+        || !crate::engine::runs_on(folder).is_empty() || crate::rojo::has_project(folder);
+    if (dependencies || crate::stack::fresh(folder)) && found.iter().all(|s| s.name != DOCS) {
         found.push(Server { name: DOCS.into(), url: Some(DOCS_URL.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: false });
     }
     found
@@ -1294,6 +1297,31 @@ pub fn opencode_config(all: &[Server], on: &[String], read_only: bool, folder: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docs_server_stays_in_projects_with_ci_or_docker() {
+        let cases: [&[&str]; 7] = [
+            &["default.project.json"],
+            &["default.project.json", ".github/workflows/ci.yml"],
+            &["game.project.json", "Dockerfile"],
+            &["gra.rbxl", ".github/workflows/ci.yml"],
+            &["wally.toml", "Dockerfile"],
+            &["setup.py", ".github/workflows/ci.yml"],
+            &["Pipfile", "Dockerfile"],
+        ];
+        let missing: Vec<_> = cases.iter().enumerate().filter(|(i, files)| {
+            let dir = std::env::temp_dir().join(format!("koordo-docs-{}-{i}", std::process::id()));
+            for file in files.iter() {
+                let path = dir.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "{}").unwrap();
+            }
+            let found = servers(&dir).iter().any(|s| s.name == DOCS);
+            let _ = std::fs::remove_dir_all(&dir);
+            !found
+        }).map(|(_, files)| files).collect();
+        assert!(missing.is_empty(), "bez context7: {missing:?}");
+    }
 
     #[test]
     fn browser_is_chrome_for_claude_and_playwright_for_the_rest() {
