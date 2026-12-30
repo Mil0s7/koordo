@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const { output } = await build({
   configFile: false,
   publicDir: false,
-  define: { __REMOTE__: 'null' },
+  define: { __REMOTE__: 'null', __REVISION__: '""' },
   plugins: [{
     name: 'preview-scenes',
     enforce: 'pre',

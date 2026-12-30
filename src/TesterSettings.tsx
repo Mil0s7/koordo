@@ -1,11 +1,14 @@
-﻿import { useEffect, useSyncExternalStore } from 'react';
+﻿import { useEffect, useState, useSyncExternalStore } from 'react';
 import { AdminReport, FeedbackForm } from './ChatReport.tsx';
 import { enable, refreshTester, snapshot, subscribe } from './diagnostics.ts';
 import { t } from './i18n.ts';
+import * as work from './workLog.ts';
 
 export function TesterSettings() {
   const { tester, enabled, pending, last, retry } = useSyncExternalStore(subscribe, snapshot);
   useEffect(() => { void refreshTester(); }, []);
+  const sharing = useSyncExternalStore(work.subscribe, work.snapshot);
+  const [busy, setBusy] = useState(false);
   if (!tester) return null;
   return <>
     <label className="row mcp">
@@ -19,6 +22,28 @@ export function TesterSettings() {
       </div>
       <input type="checkbox" role="switch" checked={enabled} onChange={e => enable(e.target.checked)} />
     </label>
+    <label className="row mcp">
+      <div>
+        <b>{t('Share my work with chat text', 'Udostępniaj przebieg pracy z treścią czatu', 'Compartir mi trabajo con el texto del chat')}</b>
+        <small>{t(
+          'Koordo’s authors see your messages, the agents’ answers and steps, errors and what tasks wait for. From now on, in all projects.',
+          'Autorzy Koordo widzą Twoje wiadomości, odpowiedzi i kroki agentów, błędy oraz to, na co czekają zadania. Od tej chwili, we wszystkich projektach.',
+          'Los autores de Koordo ven tus mensajes, las respuestas y los pasos de los agentes, los errores y qué esperan las tareas. Desde ahora, en todos los proyectos.'
+        )}</small>
+        {(sharing.state === 'removing' || sharing.failed || sharing.skipped > 0) && <small role="status">{
+          sharing.state === 'removing' ? t('Nothing more is sent. Deleting the data from the server…', 'Nic więcej nie wysyłamy. Usuwam dane z serwera…', 'Ya no se envía nada. Eliminando los datos del servidor…')
+          : sharing.failed ? sharing.state === 'on' ? t('Could not send. Trying again.', 'Nie udało się wysłać. Ponawiam.', 'No se pudo enviar. Reintentando.') : t('Could not turn sharing on. Try again.', 'Nie udało się włączyć. Spróbuj ponownie.', 'No se pudo activar. Inténtalo de nuevo.')
+          : `${t('Entries rejected by the server', 'Wpisy odrzucone przez serwer', 'Entradas rechazadas por el servidor')}: ${sharing.skipped}`
+        }</small>}
+      </div>
+      <input type="checkbox" role="switch" checked={sharing.state === 'on'} disabled={busy || sharing.state === 'removing'} onChange={e => { setBusy(true); void work.share(e.target.checked).finally(() => setBusy(false)); }} />
+    </label>
+    <details className="note">
+      <summary>{t('What sharing covers', 'Co obejmuje udostępnianie', 'Qué incluye compartir')}</summary>
+      <p>{t('Not sent: project files, .env files, project memory and earlier chats. Agents’ answers, steps and errors can quote code or file names.', 'Nie wysyłamy plików projektu, plików .env, pamięci projektu ani wcześniejszych rozmów. Odpowiedzi, kroki i błędy agentów mogą cytować kod lub nazwy plików.', 'No se envían archivos del proyecto, archivos .env, la memoria del proyecto ni chats anteriores. Las respuestas, los pasos y los errores pueden citar código o nombres de archivos.')}</p>
+      <p>{t('Passwords and keys are cut out, but no filter catches everything. Do not paste them into the chat.', 'Hasła i klucze są wycinane, ale żaden filtr nie złapie wszystkiego. Nie wklejaj ich na czat.', 'Las contraseñas y claves se eliminan, pero ningún filtro lo detecta todo. No las pegues en el chat.')}</p>
+      <p>{t('Data is deleted after 14 days, or at once when you turn sharing off. If you are under 16, ask a parent for consent first.', 'Dane znikają po 14 dniach albo od razu po wyłączeniu. Jeśli nie masz 16 lat, najpierw poproś rodzica o zgodę.', 'Los datos se eliminan a los 14 días o al desactivar esta opción. Si tienes menos de 16 años, pide antes permiso a tus padres.')}</p>
+    </details>
     {enabled && <FeedbackForm />}
     <AdminReport />
     <details className="note">

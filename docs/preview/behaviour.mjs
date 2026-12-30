@@ -193,6 +193,37 @@ export const tests = [
     await page.waitForSelector('.sentry-channel .message :text("Test failure")');
     ok(await page.locator('.header .filter button').count() === 1, 'widoczny raport bez uprawnień');
   }],
+  ['Udostępnianie pracy: zgoda, znacznik i wyłączenie klawiaturą', async open => {
+    const page = await open('account', { state: { replies: { remote_config: { url: 'https://demo.supabase.co', anonKey: 'demo', vault: false } },
+      supabase: { testers: [{ user_id: 'x' }], share_work: true } } });
+    const box = page.getByRole('switch', { name: 'Udostępniaj przebieg pracy', exact: false });
+    const marker = page.locator('.rail [aria-label="Udostępniasz przebieg pracy autorom Koordo"]');
+    await box.waitFor();
+    ok(!await box.isChecked() && await marker.count() === 0, 'udostępnianie włączone bez zgody');
+    await box.focus();
+    await page.keyboard.press('Space');
+    await marker.waitFor();
+    ok(await box.isChecked(), 'przełącznik nie pokazuje zgody');
+    await box.focus();
+    await page.keyboard.press('Space');
+    await marker.waitFor({ state: 'detached' });
+    ok(await called(page, 'supabase:share_work') === 2, 'serwer nie dostał prośby o usunięcie danych');
+  }],
+  ['Zadania testerów: lista, powód czekania i oś czasu', async open => {
+    const run = { id: 'r', project_id: 'p', user_id: 'u', users: { handle: 'jan' }, agent: 'codex', model: 'gpt-5', status: 'failed', started_at: '2026-12-30T12:00:00Z', ended_at: '2026-12-30T12:01:05Z', version: '0.1.1', revision: 'abc1234', os: 'windows' };
+    const entry = (kind, data) => ({ at: '2026-12-30T12:00:10Z', kind, run_id: 'r', project_id: 'p', data, users: { handle: 'jan' } });
+    const page = await ready(open, 'chat', { state: { replies: { github: 'mil0s7/koordo', sentry_issues: null, remote_config: { url: 'https://demo.supabase.co', anonKey: 'demo', vault: false } },
+      supabase: { testers: [{ user_id: 'x' }], tester_failures: [], runs: [run], run_events: [entry('flow', { queue: [{ from: 'Ty', to: 'Leon', waits: 'checks_running' }] }), entry('tool_failed', { why: 'Permission denied' }), entry('brand_new', { x: 1 })] } } });
+    await page.locator('.channel-row button', { hasText: 'Sentry' }).press('Enter');
+    await page.getByRole('button', { name: 'Zadania', exact: true }).press('Enter');
+    await page.getByText('Ty → Leon: checks_running').first().waitFor();
+    const task = page.locator('.tester-run summary');
+    ok((await task.textContent()).includes('1 min 5 s'), 'brak czasu zadania');
+    await task.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.tester-run .bad', { hasText: 'Permission denied' }).waitFor();
+    await page.locator('.tester-run li', { hasText: 'brand_new' }).waitFor();
+  }],
   ['Gra w czacie otwiera Studio klawiaturą i pokazuje błąd', async open => {
     const page = await ready(open, 'game', { state: { replies: {
       server_status: [{ folder: 'C:/Demo/Pracownia', kind: 'game', script: 'gra.rbxlx', running: false, log: '' }],
@@ -583,6 +614,18 @@ export const tests = [
     await press(page, 'ArrowDown', 'Escape');
     ok(!(await has(page, '.menu')) && await field.evaluate(element => element === document.activeElement), 'fokus nie wrócił do pola');
     ok(await has(page, '.add-project'), 'okno się zamknęło');
+  }],
+  ['Okno: otwarcie listy nie przesuwa okna', async open => {
+    const page = await open('add', { size: [1920, 1080] });
+    await page.click('.option');
+    await page.waitForSelector('.pick-field');
+    await settle(page);
+    const top = () => page.locator('.add-project').evaluate(element => element.getBoundingClientRect().top);
+    const before = await top();
+    await page.click('.pick-field');
+    await page.waitForSelector('.menu');
+    await settle(page);
+    ok(await top() === before, `okno przeskoczyło z ${before} na ${await top()} px`);
   }],
   ['Okno: lista stoi przy swoim polu', async open => {
     const page = await open('add', { size: [900, 500] });

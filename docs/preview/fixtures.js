@@ -9,6 +9,16 @@ Object.defineProperty(window, 'localStorage', { value: {
   removeItem: key => { store.delete(key); },
 }});
 Object.defineProperty(window, 'sessionStorage', { value: localStorage });
+// A signed-in account: `supabase` maps the end of an address to its answer. Nothing leaves the preview.
+if (scene.state?.supabase) {
+  const user = { id:'11111111-1111-4111-8111-111111111111', aud:'authenticated', email:'studio@example.com', app_metadata:{}, user_metadata:{}, created_at:'2026-01-01T00:00:00Z' };
+  store.set('sb-demo-auth-token', JSON.stringify({ access_token:'demo', refresh_token:'demo', token_type:'bearer', expires_in:360000, expires_at:Math.floor(Date.now()/1000)+360000, user }));
+  window.fetch = async address => {
+    const name = new URL(address.url ?? address).pathname.split('/').pop();
+    window.preview.calls.push('supabase:' + name);
+    return new Response(JSON.stringify(scene.state.supabase[name] ?? null), { headers:{ 'content-type':'application/json' } });
+  };
+}
 const id = scene.id;
 const state = scene.state || {};
 const replies = { ...state.replies };
@@ -219,6 +229,7 @@ async function answer(cmd, args) {
     case 'vercel_logged_in': case 'reports_ready': case 'netlify_auto': case 'cloud_fetching': return false;
     case 'plugin:window|is_focused': return true;
     case 'sentry_trace': return '';
+    case 'work_log': return { lines:[], next:args.from };
     case 'github': case 'gitlab': case 'vercel': case 'netlify': case 'railway': case 'sentry': case 'vercel_site': case 'vercel_refresh':
     case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'merge_preview': case 'lan_current': case 'remote_config': case 'magic_email': return null;
     // nothing leaves the preview: these only confirm that the app asked

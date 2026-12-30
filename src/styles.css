@@ -437,6 +437,13 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .issue summary { cursor: pointer; color: var(--strong); overflow-wrap: anywhere; }
 .issue pre { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text); }
 .issue small { color: var(--muted); }
+.from-top > :first-child { margin-top: 0; }
+.tester-run .failed, .tester-run .bad b { color: var(--red); }
+.tester-run .running { color: var(--green); }
+.tester-run ol { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.tester-run li { display: grid; grid-template-columns: 64px 140px minmax(0, 1fr); gap: 8px; padding: 4px 0; }
+.tester-run li time { color: var(--muted); }
+.tester-run li span { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .avatar.brand { width: 32px; height: 32px; background: var(--active); }
 .avatar.brand .mark { width: 18px; height: 18px; }
 .sentry-channel .text { white-space: pre-wrap; }
@@ -565,6 +572,8 @@ img.mark { object-fit: contain; }
 .mcp input:checked::after, .mcp-tile input:checked::after { left: 17px; }
 
 /* menu i okienko */
+/* poza układem: w .overlay (siatka) byłoby drugim wierszem i podnosiło okno */
+.menus { position: absolute; }
 .menu { position: fixed; z-index: 10; min-width: 200px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; outline: 0; padding: 6px 8px; background: var(--input); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px #0006; font-size: 14px; animation: appear 0.1s ease-out; }
 .menu.sub { max-width: min(360px, 100vw - 16px); width: max-content; }
 .menu button { width: 100%; display: flex; align-items: center; gap: 16px; padding: 6px 8px; border-radius: 4px; }

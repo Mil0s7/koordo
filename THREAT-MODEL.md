@@ -67,7 +67,7 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - invariants:
   - I5 Zdalne polecenia cmd i akcje act wymagają jawnego dopuszczenia i walidacji argumentów przed obsługą. Enforced: `src/remote.ts` `serve` i `src/remotePolicy.ts` `allowed`.
   - I6 Źródło przenoszonego pliku po kanonizacji należy do projektu i nie jest katalogiem głównym ani częścią .git lub .koordo. Enforced: `src-tauri/src/remove.rs` `remove`.
-  - I7 Dziennik `.koordo/log.jsonl` zawiera przebieg pracy razem z treścią i zostaje na komputerze. Przed zapisem wycinane są hasła i klucze o znanych kształtach. Enforced: `src-tauri/src/trace.rs` `clean` i `src-tauri/src/publish.rs` `forbidden`.
+  - I7 Dziennik `.koordo/log.jsonl` zawiera przebieg pracy razem z treścią. Opuszcza komputer tylko u testera, który włączył udostępnianie, i tylko wpisy od chwili zgody. Bez zgody zostaje na komputerze. Przed wysyłką znikają też wartości z plików `.env`, ścieżka katalogu domowego, treść promptów i zmienionych wierszy. Serwer przyjmuje wpisy tylko przy zapisanej zgodzie, a wyłączenie kasuje dane. Przed zapisem wycinane są hasła i klucze o znanych kształtach. Enforced: `src-tauri/src/trace.rs` `clean` i `page`, `src/workLog.ts` `sent` i `pump`, funkcje `submit_work` i `share_work` w bazie oraz `src-tauri/src/publish.rs` `forbidden`.
 - sinks: lokalne pliki, historia, logi i operacje procesu Rust
 
 ### S4 Agenci i weryfikacja

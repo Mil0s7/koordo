@@ -45,7 +45,8 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
     }
     // lekka recenzja: niski wysiłek, o ile model go zna
     if (job?.review && job.light && s.effortsFor(accounts, agent.tool, agent.model).includes('low')) agent = { ...agent, effort: 'low' };
-    trace(folder, 'launch', { run, to: agent.name, from: order?.from ?? s.ME, report: !!order?.report, solo: !!solo, review: !!job?.review, resumed: !!session, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
+    const { tool, model, effort } = s.soloAgent(agent, solo);
+    trace(folder, 'launch', { run, to: agent.name, tool, model, effort, from: order?.from ?? s.ME, report: !!order?.report, solo: !!solo, review: !!job?.review, resumed: !!session, round: job?.round, task: job?.task, boss: job?.boss ?? extra.boss, left: extra.left });
     update(folder, (now) => {
       let next = { ...now, queue: now.queue.filter((o) => o !== order) };
       let work = job;
@@ -107,6 +108,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
       if (pendingStarts.current.delete(run)) stage('agent'), await invoke<void>('send', args);
     }).catch((error) => {
       pendingStarts.current.delete(run);
+      trace(folder, 'start_failed', { run, why: String(error) });
       observeEvent({ run, kind: 'error', data: String(error) });
       observeEvent({ run, kind: 'done' });
       const now = Date.now();

@@ -42,6 +42,9 @@ let state = initial;
 const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
 export const snapshot = () => state;
+/** The signed-in account, for the other things a tester can send. */
+export const account = () => ({ client, owner, version, tester: state.tester });
+export const osName = (agent = navigator.userAgent) => /Windows/.test(agent) ? 'windows' : /Macintosh/.test(agent) ? 'mac' : /Linux/.test(agent) ? 'linux' : 'other';
 function update(next: State) {
   state = next;
   listeners.forEach(fn => fn());
@@ -190,10 +193,9 @@ export function begin(operation: string) {
     if (operation === 'sentry_issues' && !rejected && value === null) return;
     const duration_ms = Math.min(86400000, Math.max(0, Date.now() - start));
     const result = outcome(value, rejected, operation, duration_ms);
-    const os = navigator.userAgent;
     const entry: Entry = {
       id: crypto.randomUUID(), version, operation, result,
-      os: /Windows/.test(os) ? 'windows' : /Macintosh/.test(os) ? 'mac' : /Linux/.test(os) ? 'linux' : 'other',
+      os: osName(),
       duration_ms, rendered: null,
     };
     if (!['ok', 'empty'].includes(result) && /^(vercel|netlify|railway|cloud|supabase)(_|$)/.test(operation)) {

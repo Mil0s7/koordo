@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { Avatar } from './Chat.tsx';
 import { dropPaths, hasFiles } from './drop.ts';
 import { Face } from './Face.tsx';
@@ -8,6 +8,7 @@ import type { Item, MenuState } from './Menu.tsx';
 import { Notices } from './Notices.tsx';
 import { Phone, type Lan } from './Phone.tsx';
 import type { useRemote } from './remote.ts';
+import * as work from './workLog.ts';
 import { UpdateToasts } from './Settings.tsx';
 import * as s from './state.ts';
 import { Usage } from './Usage.tsx';
@@ -43,6 +44,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
   // podpowiedź nad ikoną projektu w pasku po lewej
   const [tip, setTip] = useState<{ i: number; x: number; y: number }>();
   const [lanError, setLanError] = useState('');
+  const sharing = useSyncExternalStore(work.subscribe, work.snapshot).state === 'on';
   const toggleLan = () => {
     setLanError('');
     if (lan) return void invoke('lan_stop').then(() => setLan(undefined));
@@ -159,6 +161,15 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
         }}
       />
       <UpdateToasts busy={agentsBusy} clis={clis} updating={updating} waiting={waiting} updateCli={updateCli} />
+      {sharing && <button
+        className="gear"
+        title={t('You are sharing your work with Koordo’s authors', 'Udostępniasz przebieg pracy autorom Koordo', 'Compartes tu trabajo con los autores de Koordo')}
+        aria-label={t('You are sharing your work with Koordo’s authors', 'Udostępniasz przebieg pracy autorom Koordo', 'Compartes tu trabajo con los autores de Koordo')}
+        onClick={() => setSettings('account')}
+      >
+        <i className="dot on" />
+        <svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></svg>
+      </button>}
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}

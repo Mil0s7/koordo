@@ -1,8 +1,9 @@
 //! Flow log: one JSON line per event in `<project>/.koordo/log.jsonl`, English keys.
-//! It holds the whole course of the work, so it never leaves the computer. Passwords and keys are cut out before writing.
+//! It holds the whole course of the work. Passwords and keys are cut out before writing. It leaves the computer only
+//! when a tester shares it: `src/workLog.ts` reads it through `page`, which cuts out more.
 
 use serde_json::{json, Value};
-use std::io::Write;
+use std::io::{BufRead, Seek, Write};
 use std::path::Path;
 
 /// Longer texts keep their beginning and end.
@@ -31,6 +32,63 @@ fn write_up_to(folder: &Path, kind: &str, data: Value, full: u64) {
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// Entries per page; one page is one request to the server.
+const PAGE: usize = 100;
+
+#[derive(serde::Serialize)]
+pub struct Page {
+    lines: Vec<Value>,
+    next: u64,
+}
+
+/// Entries after the byte `from` that are not older than `since` (ms). The end is reached when `next` equals `from`.
+/// Values from the project's `.env` files and the path of the home folder are cut out.
+/// ponytail: a log that rotates twice, or outgrows `from` again, between two reads loses the entries in between.
+pub fn page(folder: &Path, from: u64, since: u64) -> Page {
+    let mut hidden: Vec<(String, &str)> = crate::cloud::local_env(folder).into_values().filter(|value| value.len() >= 8).map(|value| (value, HIDDEN)).collect();
+    let home = crate::engine::home("").to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+    if home.len() > 3 {
+        hidden.extend([home.replace('\\', "\\\\"), home.replace('\\', "/"), home].map(|path| (path, "~")));
+    }
+    // a longer value may contain a shorter one
+    hidden.sort_by_key(|(text, _)| std::cmp::Reverse(text.len()));
+
+    let dir = folder.join(".koordo");
+    let size = |name: &str| dir.join(name).metadata().map_or(0, |m| m.len());
+    let rotated = from > size("log.jsonl");
+    let mut result = Page { lines: Vec::new(), next: from };
+    if let Ok(mut file) = std::fs::File::open(dir.join(if rotated { "log.old.jsonl" } else { "log.jsonl" })) {
+        if file.seek(std::io::SeekFrom::Start(from)).is_ok() {
+            let mut reader = std::io::BufReader::new(file);
+            let mut line = Vec::new();
+            // a line without its end is still being written
+            while result.lines.len() < PAGE && reader.read_until(b'\n', &mut line).is_ok() && line.ends_with(b"\n") {
+                result.next += line.len() as u64;
+                if let Ok(entry) = serde_json::from_slice::<Value>(&line) {
+                    if entry["ts"].as_u64().is_some_and(|ts| ts >= since) {
+                        result.lines.push(hide(entry, &hidden));
+                    }
+                }
+                line.clear();
+            }
+        }
+    }
+    if rotated && result.next == from {
+        result.next = 0;
+    }
+    result
+}
+
+fn hide(value: Value, hidden: &[(String, &str)]) -> Value {
+    match value {
+        // Postgres cannot store the zero character
+        Value::String(text) => Value::String(hidden.iter().fold(text.replace('\0', ""), |text, (secret, mark)| text.replace(secret.as_str(), mark))),
+        Value::Array(list) => Value::Array(list.into_iter().map(|item| hide(item, hidden)).collect()),
+        Value::Object(map) => Value::Object(map.into_iter().map(|(key, item)| (key, hide(item, hidden))).collect()),
+        other => other,
     }
 }
 
@@ -74,7 +132,7 @@ fn looks_secret(word: &str) -> bool {
         || (word.len() >= 32 && digit && has(char::is_ascii_uppercase) && has(char::is_ascii_lowercase))
 }
 
-/// ponytail: known shapes, `NAME=value` pairs and passwords in addresses; a real scanner before this log is ever sent anywhere.
+/// ponytail: known shapes, `NAME=value` pairs and passwords in addresses; `page` adds the values from `.env` before sharing; a real scanner if this ever covers more than testers.
 fn redact(text: &str) -> String {
     let (mut out, mut rest) = (String::with_capacity(text.len()), text);
     // the previous word named a secret, so what follows `:` or `=` is its value
@@ -184,6 +242,41 @@ mod tests {
         ] {
             assert_eq!(redact(text), text);
         }
+    }
+
+    #[test]
+    fn a_shared_page_starts_at_the_consent_and_hides_env_values() {
+        let dir = fresh("page");
+        write(&dir, "post", json!({ "text": "before" }));
+        let log = dir.join(".koordo/log.jsonl");
+        std::fs::write(&log, std::fs::read_to_string(&log).unwrap().replace("\"ts\":1", "\"ts\":0")).unwrap();
+        std::fs::write(dir.join(".env"), "PLAIN=correct horse\nPORT=3000\n").unwrap();
+        let home = crate::engine::home("").join("game").to_string_lossy().into_owned();
+        write(&dir, "post", json!({ "text": format!("correct horse on 3000 in {home}\0") }));
+        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(b"{\"unfinished").unwrap();
+        let first = page(&dir, 0, 1_000_000_000_000);
+        assert_eq!(first.lines.len(), 1);
+        assert_eq!(first.lines[0]["data"]["text"], format!("{HIDDEN} on 3000 in ~{}game", std::path::MAIN_SEPARATOR));
+        assert_eq!(page(&dir, first.next, 0).next, first.next);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_shared_page_follows_a_rotated_log() {
+        let dir = fresh("rotated");
+        for step in 0..PAGE + 2 {
+            write(&dir, "step", json!({ "step": step }));
+        }
+        let first = page(&dir, 0, 0);
+        assert_eq!(first.lines.len(), PAGE);
+        // the next write moves the file away before the rest was read
+        write_up_to(&dir, "step", json!({ "step": "new" }), 1);
+        let rest = page(&dir, first.next, 0);
+        assert_eq!(rest.lines.len(), 2);
+        let turn = page(&dir, rest.next, 0);
+        assert_eq!((turn.lines.len(), turn.next), (0, 0));
+        assert_eq!(page(&dir, 0, 0).lines[0]["data"]["step"], "new");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

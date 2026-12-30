@@ -117,6 +117,12 @@ pub(crate) fn trace(folder: PathBuf, kind: String, data: Value) {
     trace::write(&folder, &kind, data);
 }
 
+/// Flow-log entries for a tester who shares the course of their work.
+#[tauri::command(async)]
+pub(crate) fn work_log(folder: PathBuf, from: u64, since: u64) -> trace::Page {
+    trace::page(&folder, from, since)
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct AgentEvent<'a> {
     run: u64,
@@ -252,10 +258,7 @@ pub(crate) fn send(
     };
     held.begin(run, &folder, baseline);
     trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "prompt": prompt }));
-    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event).inspect_err(|error| {
-        reports::agent(tool, error);
-        trace::write(&folder, "start_failed", serde_json::json!({ "run": run, "why": error }));
-    })?;
+    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event).inspect_err(|error| reports::agent(tool, error))?;
     running.insert(run, process);
     Ok(())
 }

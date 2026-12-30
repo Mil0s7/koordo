@@ -6,6 +6,7 @@ import { reportSession, subscribe, testerFailures, type TesterFailure } from './
 import { t } from './i18n.ts';
 import { invoke } from './invoke.ts';
 import { Mark } from './Mark.tsx';
+import { TesterRuns } from './TesterRuns.tsx';
 import { serverTitle, serviceOf, TITLES, type SentryIssue, type Service, type Tool } from './state.ts';
 
 const date = (value: string) => new Date(value).toLocaleString(t('en-GB', 'pl-PL', 'es-ES'), { dateStyle: 'medium', timeStyle: 'short' });
@@ -49,7 +50,7 @@ export function SentryChannel({ title, folder, koordo, configure }: { title: Rea
   const account = useSyncExternalStore(subscribe, reportSession);
   const session = koordo ? account : null;
   const [round, setRound] = useState(0);
-  const [view, setView] = useState<'testers' | 'project'>('testers');
+  const [view, setView] = useState<'testers' | 'tasks' | 'project'>('testers');
   const [report, setReport] = useState<{ session: number; rows: TesterFailure[] | null; failed?: boolean }>();
   const [issues, setIssues] = useState<SentryIssue[] | null>();
   const [error, setError] = useState('');
@@ -71,23 +72,25 @@ export function SentryChannel({ title, folder, koordo, configure }: { title: Rea
   const current = session !== null && report?.session === session ? report : undefined;
   const admin = !!current && (!!current.rows || !!current.failed);
   const testers = admin && view === 'testers';
-  const loading = testers ? false : (session !== null && !current) || (issues === undefined && !error);
+  const tasks = admin && view === 'tasks';
+  const loading = testers || tasks ? false : (session !== null && !current) || (issues === undefined && !error);
 
   // newest at the bottom, like in the chat
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { list.current!.scrollTop = list.current!.scrollHeight; }, [testers, current, issues]);
+  useLayoutEffect(() => { list.current!.scrollTop = tasks ? 0 : list.current!.scrollHeight; }, [testers, tasks, current, issues]);
   const tabs = [
     ['testers', t('Testers', 'Testerzy', 'Testers'), undefined, t('All projects, last 14 days, visible to admins only', 'Wszystkie projekty, ostatnie 14 dni, tylko dla administratora', 'Todos los proyectos, últimos 14 días, solo administradores')],
+    ['tasks', t('Tasks', 'Zadania', 'Tareas'), undefined, t('Tasks of testers who share their work, last 14 days', 'Zadania testerów, którzy udostępniają pracę, ostatnie 14 dni', 'Tareas de los testers que comparten su trabajo, últimos 14 días')],
     ['project', t('Project', 'Projekt', 'Proyecto'), issues?.length, t('Unresolved errors of this project, last 14 days', 'Otwarte błędy tego projektu, ostatnie 14 dni', 'Errores abiertos de este proyecto, últimos 14 días')],
   ] as const;
   const card = <button className="older" onClick={configure}>{t('Open Sentry card', 'Otwórz kartę Sentry', 'Abrir tarjeta de Sentry')}</button>;
   return <main>
     <div className="header sentry-header">{title}<div className="filter">
       {admin && tabs.map(([id, name, count, hint]) => <button key={id} className={view === id ? 'on' : ''} aria-pressed={view === id} title={hint} onClick={() => setView(id)}>{name} {count}</button>)}
-      <button onClick={() => setRound(n => n + 1)} disabled={issues === undefined && !error}>{t('Refresh', 'Odśwież', 'Actualizar')}</button>
+      <button onClick={() => setRound(n => n + 1)} disabled={issues === undefined && !error} title={t('Refresh', 'Odśwież', 'Actualizar')} aria-label={t('Refresh', 'Odśwież', 'Actualizar')}>↻</button>
     </div></div>
-    <div className="messages board sentry-channel" ref={list}>
-      {loading ? <p className="empty" role="status">{t('Loading…', 'Wczytuję…', 'Cargando…')}</p> : testers ? <>
+    <div className={tasks ? 'messages board sentry-channel from-top' : 'messages board sentry-channel'} ref={list}>
+      {loading ? <p className="empty" role="status">{t('Loading…', 'Wczytuję…', 'Cargando…')}</p> : tasks ? <TesterRuns round={round} /> : testers ? <>
         {current!.failed && <div role="alert"><Entry text={t('Could not load diagnostics.', 'Nie udało się pobrać diagnostyki.', 'No se pudo cargar el diagnóstico.')} /></div>}
         {current!.rows?.length === 0 && <Entry text={t('No errors reported by testers in the last 14 days.', 'Brak błędów testerów z ostatnich 14 dni.', 'Sin errores de testers en los últimos 14 días.')} />}
         {[...current!.rows ?? []].reverse().map(row => <TesterEntry key={[row.version, row.operation, row.reason].join('/')} row={row} />)}

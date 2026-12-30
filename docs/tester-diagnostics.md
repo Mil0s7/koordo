@@ -70,3 +70,17 @@ It shows medians and the 90th percentile, so one very long task does not distort
 - `start_ms` is the time until the agent reports its session. OpenCode reports it with its first step.
 - Local models are sent as `local`. Names that look like file paths are sent as `other`.
 - One consent covers integrations and chat statistics. Older, narrower consent does not count.
+
+## Shared work
+
+A separate switch in Settings → Account, off by default, sends the course of the work with chat text.
+Koordo reads `.koordo/log.jsonl` of every open chat every 5 seconds (`src/workLog.ts`) and sends new entries
+to `runs` (one task of one agent) and `run_events` (its timeline). An eye icon in the left bar shows that sharing is on.
+
+- Only entries written after the consent on this computer are sent.
+- Prompts with project memory, session ids, folders and changed lines of code are left out. Answers, steps and
+  errors can still quote code or file names.
+- Known secret shapes, values from `.env` files and the home folder path are cut out. No filter catches everything.
+- Turning sharing off stops sending at once and deletes the data. Without a connection the deletion is retried.
+- An entry the server rejects is counted in Settings; it does not hold back the rest. Data is deleted after 14 days.
+- Admins see the tasks in the Sentry channel of the Koordo repository, under Tasks.

@@ -34,6 +34,7 @@ import { useAppEvents } from './useAppEvents.ts';
 import { useClis } from './useClis.ts';
 import { useLayout } from './useLayout.ts';
 import { trace, useWork } from './useWork.ts';
+import { pump } from './workLog.ts';
 import { act, watch, web } from './web.ts';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
@@ -379,6 +380,14 @@ export function App() {
   }, [state]);
 
   const folders = JSON.stringify(state?.projects.map((p) => p.config.folder) ?? []);
+  // a tester's shared work; does nothing without consent
+  useEffect(() => {
+    if (web) return;
+    const send = () => void pump(JSON.parse(folders));
+    send();
+    const timer = setInterval(send, 5000);
+    return () => clearInterval(timer);
+  }, [folders]);
   const readServers = useCallback(() => void invoke<s.Server[]>('server_status', { folders: JSON.parse(folders) }).then(setServers), [folders]);
   useEffect(() => {
     if (web) return;
