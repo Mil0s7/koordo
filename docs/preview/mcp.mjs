@@ -172,6 +172,7 @@ const firebase = { loggedIn: true, connected: false, account: 'studio@example.co
 const ready = { ...firebase, connected: true, project: 'studio-demo' };
 const made = { app: 'Pracownia', database: 'europe-central2', rules: true };
 const google = { node: true, installed: true, account: 'studio@example.com', projects: ['studio-demo', 'portfolio-demo'] };
+const late = 'Logowanie nie zostało zatwierdzone w ciągu 5 minut.';
 const awsOut = { installed: true, uv: true, loggedIn: false, connected: false, account: null, link: null };
 const awsIn = { ...awsOut, loggedIn: true, account: '123456789012 · studio' };
 const awsLink = { region: 'eu-central-1', app: 'd1demo', name: 'Pracownia', branch: 'main', url: 'https://main.d1demo.amplifyapp.com', repo: true };
@@ -391,7 +392,8 @@ export const mcp = [
       state('Instalacja tylko ręczna', 'Nie zainstalowano', { can: ['Instrukcja ↗'], replies: { amplify_status: { ...awsOut, installed: false }, install_plan: null } }),
       signIn(),
       state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { amplify_login: wait }, steps: ['Zaloguj'] }),
-      state('Błąd logowania', ['Logowanie nie wyszło', denied], { can: ['Zaloguj'], replies: { amplify_login: fail(denied) }, after: { amplify_login: {} }, steps: ['Zaloguj'] }),
+      state('Logowanie niezatwierdzone', `Konto${late}`, { can: ['Zaloguj'], not: 'Logowanie nie wyszło', replies: { amplify_login: fail(late) }, after: { amplify_login: {} }, steps: ['Zaloguj'] }),
+      state('Błąd logowania z wydrukiem', ['Logowanie nie wyszło', 'error TS2322'], { can: ['Zaloguj'], replies: { amplify_login: fail(log) }, after: { amplify_login: {} }, steps: ['Zaloguj'] }),
       state('Wybór regionu', ['123456789012 · studio', 'Wybierz region'], { can: ['Inne konto'], not: 'Aplikacja', steps: ['Zaloguj'] }),
       state('Lista regionów', 'Wybierz region', { can: ['Frankfurt (eu-central-1)'], replies: { amplify_status: awsIn }, steps: [{ press: '.pick' }] }),
       state('Wczytywanie aplikacji', 'Wczytuję aplikacje', { replies: { amplify_status: awsIn, amplify_apps: wait }, steps: inRegion }),

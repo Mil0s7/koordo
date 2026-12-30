@@ -44,6 +44,7 @@ export function Amplify({ folder, enabled, close }: { folder: string; enabled: b
   const [installing, setInstalling] = useState<Program>();
   const [plans, setPlans] = useState<Partial<Record<Program['program'], string | null>>>({});
   const [error, setError] = useState('');
+  const [failed, setFailed] = useState<Doing>();
   const [menu, setMenu] = useState<MenuState>();
   // odpowiedź dla poprzedniego folderu, konta albo regionu już się nie liczy
   const turn = useRef(0);
@@ -59,7 +60,10 @@ export function Amplify({ folder, enabled, close }: { folder: string; enabled: b
     try {
       await action(current);
     } catch (e) {
-      if (current()) setError(String(e));
+      if (current()) {
+        setError(String(e));
+        setFailed(what);
+      }
     } finally {
       if (current()) setDoing(undefined);
     }
@@ -184,6 +188,9 @@ export function Amplify({ folder, enabled, close }: { folder: string; enabled: b
   }, [key, state === 'running']);
 
   const busy = !!doing;
+  // krótki powód stoi od razu przy koncie; dłuższy wydruk zostaje pod spodem
+  const loginError = failed === 'login' && status?.installed && !status.loggedIn ? error : '';
+  const inline = !!loginError && !loginError.includes('\n');
   const action = (working: boolean, off = false) => ({ className: working ? 'action spinning' : 'action', disabled: busy || off, 'aria-busy': working });
   const ready = programs.filter((item) => status?.[item.field]);
   const changed = region !== (link?.region ?? '') || app !== (link?.app ?? '') || branch !== (link?.branch ?? '');
@@ -245,8 +252,8 @@ export function Amplify({ folder, enabled, close }: { folder: string; enabled: b
             {status.installed && (doing === 'login' ? (
               <SignInWait service="amplify" detail={t('Closed the page? Open it again.', 'Strona zamknięta? Otwórz ją ponownie.', '¿Cerraste la página? Ábrela de nuevo.')} />
             ) : !status.loggedIn ? (
-              <SupabaseStep pending icon={error ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')}
-                detail={error ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
+              <SupabaseStep pending icon={loginError ? icons.alert : icons.person} title={t('Account', 'Konto', 'Cuenta')}
+                detail={inline ? <span role="alert">{loginError}</span> : loginError ? t('Sign-in failed', 'Logowanie nie wyszło', 'No se pudo iniciar sesión') : t('Not signed in', 'Nie zalogowano', 'Sin iniciar sesión')}>
                 <button className="action" disabled={busy} onClick={() => void login()}>{t('Sign in', 'Zaloguj', 'Iniciar sesión')}</button>
               </SupabaseStep>
             ) : <>
@@ -305,7 +312,7 @@ export function Amplify({ folder, enabled, close }: { folder: string; enabled: b
               </>}
             </>)}
           </>}
-          {error && <pre role="alert">{error}</pre>}
+          {error && !inline && <pre role="alert">{error}</pre>}
         </IntegrationCard>
         {menu && <Menu menu={menu} close={() => setMenu(undefined)} />}
       </div>

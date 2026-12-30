@@ -141,10 +141,15 @@ pub fn amplify_status(folder: PathBuf) -> Result<Value, String> {
     Ok(status)
 }
 
+/// Przed błędem CLI wypisuje instrukcję z długim adresem strony logowania.
+fn login_error(log: String) -> String {
+    log.rsplit_once("[ERROR]: ").map_or(log.clone(), |(_, why)| why.trim().into())
+}
+
 /// CLI samo otwiera przeglądarkę. Przy zmianie konta pyta jeszcze, czy zastąpić poprzednie; „y” odpowiada na to pytanie, bo właśnie o to poprosił użytkownik.
 #[tauri::command(async)]
 pub fn amplify_login(folder: PathBuf) -> Result<(), String> {
-    check::sign_in_answering(&home(""), "aws", &["login", "--profile", PROFILE, "--region", SIGN_IN_REGION], false, SITE, |_| {}, Some("y\n"))?;
+    check::sign_in_answering(&home(""), "aws", &["login", "--profile", PROFILE, "--region", SIGN_IN_REGION], false, SITE, |_| {}, Some("y\n")).map_err(login_error)?;
     // aplikacja z poprzedniego konta nie zostaje połączona z nowym
     if let Some(link) = linked(&folder) {
         let same = link.profile.as_deref() == Some(PROFILE) && account(Some(PROFILE))?.is_some_and(|(id, _)| id == link.account);
@@ -276,6 +281,8 @@ mod tests {
         assert_eq!(who("arn:aws:iam::123456789012:user/ola"), "123456789012 · ola");
         assert_eq!(who("arn:aws:iam::123456789012:root"), "123456789012 · root");
         assert!(identity(&Value::Null).is_none());
+        assert_eq!(login_error("Attempting to open your default browser.\nhttps://x\n\naws: [ERROR]: Access denied\n".into()), "Access denied");
+        assert_eq!(login_error("aws: nie ma programu".into()), "aws: nie ma programu");
         assert!(offline("Could not connect to the endpoint URL: \"https://sts…\"") && !offline("Unable to locate credentials"));
         let apps = json!({ "apps": [{ "appId": "d1a2", "name": "Sklep" }, { "appId": "--x", "name": "zła" }] });
         assert_eq!(apps_of(&apps), [json!({ "id": "d1a2", "name": "Sklep" })]);

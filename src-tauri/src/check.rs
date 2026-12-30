@@ -295,11 +295,17 @@ pub fn sign_in_answering(folder: &Path, program: &str, args: &[&str], ci: bool, 
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 engine::kill_tree(&mut child);
-                return Err(format!("{}\n{seen}", engine::tr("Sign-in was not confirmed within 5 minutes.", "Logowanie nie zostało zatwierdzone w ciągu 5 minut.", "El inicio de sesión no se confirmó en 5 minutos.")));
+                return Err(unconfirmed(opened, &seen));
             }
         }
     }
     child.wait().is_ok_and(|status| status.success()).then_some(()).ok_or(seen)
+}
+
+/// Gdy strona zgody się otworzyła, wydruk CLI to tylko instrukcja z długim, już nieważnym adresem. Bez niej wydruk mówi, co poszło nie tak.
+fn unconfirmed(opened: bool, seen: &str) -> String {
+    let why = engine::tr("Sign-in was not confirmed within 5 minutes.", "Logowanie nie zostało zatwierdzone w ciągu 5 minut.", "El inicio de sesión no se confirmó en 5 minutos.");
+    if opened { why.into() } else { format!("{why}\n{seen}") }
 }
 
 /// Pierwszy adres zaczynający się od `site`, bez interpunkcji na końcu.
@@ -732,6 +738,12 @@ mod tests {
             let result = run(&dir, npx, &["--yes", "wrangler", "--version"], false, Duration::from_secs(15));
             assert!(result.ok, "{}", result.output);
         }))));
+    }
+
+    #[test]
+    fn an_unconfirmed_sign_in_shows_the_log_only_without_a_page() {
+        assert!(!unconfirmed(true, "open the following URL").contains("URL"));
+        assert!(unconfirmed(false, "proxy error").ends_with("\nproxy error"));
     }
 
     #[test]
