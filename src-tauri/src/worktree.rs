@@ -202,7 +202,9 @@ pub fn chat_remove(folder: &Path) -> Result<(), String> {
     if !branch.starts_with(CHAT) || !git(folder, &["status", "--porcelain"])?.is_empty() || ahead(folder, &branch)?.is_some() {
         return Err(kept());
     }
+    let cleanup = crate::cargo_cache::pending_cleanup(folder);
     git(root, &["worktree", "remove", &folder.to_string_lossy()])?;
+    cleanup();
     git(root, &["branch", "-q", "-D", &branch]).map(drop)
 }
 
@@ -419,7 +421,11 @@ pub fn finish_request(folder: &Path, message: &str, manual_branch: Option<&str>,
     }
     let said = finish(folder, message)?;
     // w kolejnej rozmowie praca wraca najpierw na jej gałąź, a stamtąd do głównej
-    let Some(main) = land(folder)? else { return Ok(said) };
+    let landed = land(folder)?;
+    if said.is_some() || landed.is_some() {
+        crate::cargo_cache::pending_cleanup(folder)();
+    }
+    let Some(main) = landed else { return Ok(said) };
     let what = message.lines().next().unwrap_or_default().trim();
     Ok(Some(format!("✓ {} {main}{}{}", tr("Merged into", "Scalone do", "Fusionado en"), if what.is_empty() { "" } else { ": " }, what.chars().take(120).collect::<String>())))
 }

@@ -2878,6 +2878,12 @@ pub fn start(
     // Cursor ładuje serwery tylko z folderu roboczego, więc ten jest roboczym, a projekt dochodzi przez `--add-dir`
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().filter(|_| tool == Tool::Agy).map(|d| d.0.clone())).collect();
     let mut process = command(tool);
+    let cargo_cache = (tool == Tool::Claude && !read_only)
+        .then(|| crate::cargo_cache::for_agent(folder)).flatten();
+    if let Some(cache) = &cargo_cache {
+        process.env("CARGO_TARGET_DIR", &cache.target);
+        system.push_str("\nReuse the inherited CARGO_TARGET_DIR for Cargo builds and checks. Do not override it or create scratchpad targets. This cache is disposable after merge. Keep requested deliverables outside it.");
+    }
     let mut arguments = args(folder, agent, read_only, &system, session, &on, &dirs);
     if tool == Tool::Claude && session.is_some() && can_refresh_instructions() {
         arguments.extend(["--system-prompt-snapshot", "off"].map(String::from));

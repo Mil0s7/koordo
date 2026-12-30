@@ -10,6 +10,7 @@ mod cloud;
 mod commands;
 mod drop;
 mod engine;
+mod cargo_cache;
 mod firebase;
 mod lan;
 #[cfg(test)]
@@ -135,6 +136,7 @@ fn main() {
             }
         })
         .setup(|app| {
+            std::thread::spawn(cargo_cache::sweep);
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 // ten sam kolor co pasek projektów (--bar w styles.css)
