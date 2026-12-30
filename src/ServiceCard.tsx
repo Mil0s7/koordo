@@ -21,14 +21,15 @@ import { Vercel } from './Vercel.tsx';
 export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'forgegui', 'higgsfield', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'amplify', 'firebase', 'merge'] as const;
 export type Card = (typeof CARDS)[number];
 
-export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
+export function ServiceCard({ kind, project, openCard, close }: { kind: Card; project: Project; openCard: (kind: Card) => void; close: () => void }) {
   const { folder, mcp } = project.config;
   useObservedCard(folder, kind);
+  const openGithub = () => openCard('github');
   const busy = project.config.agents.some((a) => project.chats[a.name]?.run !== undefined) || !!project.checking;
   switch (kind) {
     case 'merge': return <MergeCard close={close} />;
     case 'gcloud': return <GoogleCloud folder={folder} enabled={mcp.includes('gcloud')} close={close} />;
-    case 'amplify': return <Amplify folder={folder} enabled={mcp.includes('amplify')} close={close} />;
+    case 'amplify': return <Amplify folder={folder} enabled={mcp.includes('amplify')} openRepo={openCard} close={close} />;
     case 'firebase': return <Firebase folder={folder} enabled={!mcp.includes('!firebase')} close={close} />;
     case 'cloud': return <Cloud folder={folder} auto={project.auto === 'Cloudflare'} mcpEnabled={mcp.includes('cloudflare')} busy={busy} close={close} />;
     case 'vercel': return <Vercel folder={folder} openGithub={openGithub} busy={busy} close={close} />;

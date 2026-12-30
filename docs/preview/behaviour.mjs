@@ -1,4 +1,6 @@
 // Keyboard and regression tests, run by check.mjs. Each test gets `open(scene, options)` and works on the real components.
+import { mcp } from './mcp.mjs';
+
 const has = (page, selector) => page.evaluate(selector => !!document.querySelector(selector), selector);
 const works = page => has(page, '.pending');
 const settle = page => page.waitForTimeout(250);
@@ -494,6 +496,63 @@ export const tests = [
     await press(page, 'ArrowRight');
     ok(await focused(page) === 'Rola' && (await boxes()).length === 1, 'strzałka w prawo nie wróciła: ' + await focused(page));
   }]),
+  ['AWS Amplify: szukanie regionu po kraju, bez ogonków', async open => {
+    const item = mcp.find(server => server.key === 'amplify').items.find(item => item.name === 'Lista regionów');
+    const page = await open(item.id, { state: item });
+    await page.waitForSelector('.menu-search');
+    await settle(page);
+    const options = () => page.locator('.menu [role=option]').allTextContents();
+    const top = () => page.evaluate(() => document.querySelector('.menu').getBoundingClientRect().bottom - document.querySelector('.pick').getBoundingClientRect().top);
+    ok((await options()).length === 20 && await page.locator('.menu img.flag').evaluateAll(all => all.length === 20 && all.every(x => x.naturalWidth)), 'brak regionów albo flag');
+    ok(await inWindow(page, '.menu'), 'lista wychodzi poza okno');
+    const before = await top();
+    await page.keyboard.type('xyz');
+    await settle(page);
+    ok(!(await options()).length && await page.locator('.menu [role=status]').isVisible(), 'brak informacji o pustym wyniku');
+    ok(before > 0 || await top() === before, 'lista odsunęła się od pola');
+    await page.locator('.menu-search').fill('wlochy');
+    await press(page, 'Enter');
+    ok(await page.locator('.pick').first().textContent().then(text => text.includes('Milan')), 'Enter nie wybrał regionu');
+    ok(await page.locator('.pick img.flag').count() === 1, 'pole nie pokazuje flagi');
+  }],
+  ['AWS Amplify: projekt bez repozytorium otwiera kartę GitHub albo GitLab, a po wysyłce prowadzi dalej', async open => {
+    const item = mcp.find(server => server.key === 'amplify').items.find(item => item.name === 'Projekt bez repozytorium');
+    for (const site of ['github', 'gitlab']) {
+      const page = await open(item.id, { state: { ...item, replies: { ...item.replies, oauth_status: null } } });
+      const card = page.locator('[data-card="amplify"]');
+      await card.getByRole('button', { name: site, exact: false }).click();
+      await page.waitForSelector(`[data-card="${site}"]`);
+      ok(await card.count() === 1, 'karta AWS zniknęła');
+      await page.evaluate(site => {
+        window.preview.replies[site] = 'studio/pracownia';
+        window.preview.ui.setState(all => {
+          setTimeout(() => window.dispatchEvent(new CustomEvent('pushed', { detail: { site, folder: all.projects[all.current].config.folder } })));
+          return all;
+        });
+      }, site);
+      await card.getByRole('button', { name: 'Utwórz' }).waitFor();
+      // GitHub: created here. GitLab: back from the AWS console, where the application has just been created
+      if (site === 'github') continue;
+      await card.getByRole('button', { name: 'Utwórz' }).click();
+      await page.evaluate(() => {
+        window.preview.replies.amplify_apps = [{ id: 'd1demo', name: 'Pracownia' }];
+        window.dispatchEvent(new Event('focus'));
+      });
+      await card.locator('button:enabled', { hasText: 'Połącz' }).waitFor({ timeout: 5000 });
+    }
+  }],
+  ['AWS Amplify: karta pamięta wybrany region', async open => {
+    const item = mcp.find(server => server.key === 'amplify').items.find(item => item.name === 'Wybór aplikacji');
+    const page = await open(item.id, { state: item });
+    const card = page.locator('[data-card="amplify"]');
+    await card.locator('.pick img.flag').waitFor();
+    await card.getByRole('button', { name: 'Zamknij' }).click();
+    await card.waitFor({ state: 'detached' });
+    await page.locator('.composer textarea').fill('połącz AWS Amplify');
+    await press(page, 'Enter');
+    await card.locator('.pick', { hasText: 'Frankfurt' }).waitFor({ timeout: 5000 });
+    await card.locator('.pick', { hasText: 'Wybierz aplikację' }).waitFor({ timeout: 5000 });
+  }],
   ['Menu agenta: zmiana dostawcy nie gubi fokusu', async open => {
     const page = await ready(open, 'chat');
     // an agent named after its provider takes the name of the new one
@@ -789,6 +848,23 @@ export const tests = [
     await page.click('.menu button:has-text("Edytuj rolę")');
     ok(await page.inputValue(TEXT) === 'Nowa instrukcja', 'zmiana przepadła');
   }],
+  ['Przerwana praca: wznowienie u tego samego agenta', async open => {
+    const post = { ...LIMIT_POST, text: 'Leon: Błąd procesu', retry: { from: 'Ty', to: 'Leon', text: 'Sprawdź projekt', mine: true, resumed: true, left: 0 } };
+    const page = await ready(open, 'chat', { state: { posts: [post] } });
+    await page.locator('.limit-actions button:has-text("Wznów")').press('Enter');
+    await settle(page);
+    ok(!(await has(page, '.limit-actions')) && !(await page.innerText('.messages')).includes('Przekazuję zadanie'), 'nie wznowiono zadania u tego samego agenta');
+  }],
+  ['Przerwana praca: kroki, wznowienie i przekazanie z klawiatury', async open => {
+    const post = { ...LIMIT_POST, text: 'Leon: Program nie podał przyczyny. (kod wyjścia 1)', steps: ['Sprawdzenie plików'], retry: { from: 'Ty', to: 'Leon', text: 'Sprawdź projekt', mine: true, resumed: true, left: 0 } };
+    const page = await ready(open, 'chat', { state: { posts: [post] } });
+    await page.locator('.message').filter({ hasText: 'Program nie podał' }).locator('.steps summary').press('Enter');
+    ok((await page.innerText('.messages')).includes('Sprawdzenie plików'), 'brak historii');
+    ok((await page.innerText('.limit-actions')).includes('Wznów'), 'brak wznowienia');
+    await page.locator('.limit-actions button:has-text("Maja")').press('Enter');
+    await settle(page);
+    ok((await page.innerText('.messages')).includes('Przekazuję zadanie') && !(await has(page, '.limit-actions')), 'zadanie nie zostało przekazane');
+  }],
   ['Limit: karta mówi, czyj i do kiedy, a przycisk przekazuje zadanie', async open => {
     const page = await ready(open, 'chat', { state: { posts: [LIMIT_POST] } });
     const card = await page.innerText('.limit-notice');
@@ -891,6 +967,17 @@ export const tests = [
     await end();
     await settle(page);
     ok(!(await has(page, UNDO)), 'powiadomienie zostało');
+  }],
+  ['Kroki: zdania agenta widać bez rozwijania', async open => {
+    const steps = ['Czyta: a.ts', '\nMam zgodę na push. Sprawdzam `main`.', 'github: list_branches', 'Uruchamia: git status'];
+    const page = await ready(open, 'chat', { state: { posts: [{ author: 'Leon', text: 'Gotowe.', time: '10:29', color: '#e59a5b', took: 5, steps }] } });
+    const shown = await page.innerText('.messages');
+    ok(shown.includes('Mam zgodę na push. Sprawdzam main.') && !shown.includes('list_branches'), 'zdanie schowane albo kroki rozwinięte');
+    ok(shown.includes('Kroki: 1') && shown.includes('Kroki: 2'), 'zła liczba kroków');
+    await page.context().close();
+    const busy = await ready(open, 'busy');
+    ok((await busy.innerText('.pending')).includes('Licznik jest osobno, więc połączę go z filtrami.'), 'zdanie schowane w trakcie pracy');
+    ok(!(await busy.innerText('.active-steps')).includes('Licznik'), 'zdanie zostało krokiem');
   }],
   shipCard('niewysłany commit', git([], 1), true),
   shipCard('zmieniony plik', git(['src/App.tsx']), true),

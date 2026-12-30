@@ -139,7 +139,7 @@ pub fn has_repo(folder: &Path) -> bool {
     Site::Github.repo(folder).is_some()
 }
 
-/// Token zalogowanego `gh`, tylko dla oficjalnego serwera MCP GitHuba.
+/// Token zalogowanego `gh`: dla oficjalnego serwera MCP GitHuba i dla AWS przy zakładaniu aplikacji Amplify.
 pub fn token(folder: &Path) -> Option<String> {
     let out = crate::check::output(&mut gh(folder, &["auth", "token"]), 30).ok()?;
     let token = String::from_utf8_lossy(&out.stdout).trim().to_string();

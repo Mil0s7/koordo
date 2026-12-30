@@ -10,6 +10,7 @@ import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { frame, mcp } from '../frontend-map.mjs';
 import { tests } from './behaviour.mjs';
+import { SERVICES } from '../../src/state/services.ts';
 
 export const THEMES = ['plum', 'dark', 'gray', 'light'];
 const SIZES = [[900, 500], [1280, 800], [1920, 1080]]; // smallest allowed, default (tauri.conf.json), large
@@ -70,6 +71,8 @@ async function run(title, jobs) {
 
 console.log('Przeglądarka: ' + browser.version());
 if (wants('states')) {
+  // every integration the app knows must have its states in the map
+  for (const key of Object.keys(SERVICES)) if (!mcp.some(server => server.key === key)) failed.push('states · integracji nie ma w mapie, dopisz ją w docs/preview/mcp.mjs: ' + key);
   await run('states', mcp.flatMap(server => server.items.filter(item => item.see).map(item => [server.title + ' · ' + item.name, async open => {
     const page = await open(item.id, { state: item });
     let problem;

@@ -537,6 +537,8 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .mcp:hover { background: var(--hover); }
 .mcp .who { flex: 1; }
 .mcp b { font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mcp.repo.amplify { gap: 6px; }
+.mcp.repo.amplify b { white-space: normal; }
 .mcp.repo { cursor: default; }
 .service { display: grid; place-items: center; flex: none; width: 26px; height: 26px; margin: 0 3px; border-radius: 8px; background: var(--tile); font-size: 13px; font-weight: 600; }
 .service img.face { padding: 3px; }
@@ -583,6 +585,8 @@ img.mark { object-fit: contain; }
 .menu button:is(:hover, :focus-visible, .first, [aria-expanded='true']):not(:disabled) { background: var(--active); color: var(--strong) !important; }
 .menu button:active:not(:disabled) { background: color-mix(in srgb, var(--active) 88%, var(--strong)); }
 .menu button:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+/* pod kursorem wystarcza tło; ramka jest dla klawiatury */
+.menu button:focus-visible:hover { outline: 0; }
 /* pozycje z kolorem (usuwanie): ciemne czerwone tło i czerwony tekst, jak na Discordzie */
 .menu button.danger:is(:hover, :focus-visible):not(:disabled) { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger) !important; }
 .menu-choices { display: flex; gap: 6px; padding: 4px 2px; }
@@ -594,6 +598,7 @@ img.mark { object-fit: contain; }
 .menu:has(> .menu-scroll) { display: flex; flex-direction: column; }
 .menu:has(> .menu-scroll) > :not(.menu-scroll) { flex: none; }
 .menu-scroll { min-height: 0; max-height: min(420px, 60vh); overflow-y: auto; }
+.menu-none { padding: 6px 8px; color: var(--muted); }
 .menu-search { width: 100%; margin-bottom: 4px; padding: 6px 8px; background: var(--rail); border: 0; border-radius: 4px; outline: 0; }
 .check { box-sizing: border-box; position: relative; width: 16px; height: 16px; flex: none; border-radius: 4px; border: 2px solid #6b6c74; }
 .check.on { border-color: var(--blue); background: var(--blue); }
@@ -612,7 +617,8 @@ img.mark { object-fit: contain; }
 .add-project label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .add-project label input { font-size: 15px; color: var(--text); }
 .add-project .option { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; text-align: left; }
-.add-project .option:hover, .add-project .option:focus-visible { border-color: var(--blue); background: var(--active); outline: 0; }
+.add-project .option:hover { background: var(--active); color: var(--strong); }
+.add-project .option:focus-visible { border-color: var(--blue); background: var(--active); outline: 0; }
 .add-project .option svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .add-project .option span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .add-project .option b { color: var(--strong); }
@@ -682,6 +688,9 @@ img.mark { object-fit: contain; }
 .mention.m-sign { color: var(--color); font-weight: 700; }
 .mention[data-agent]:hover { background: color-mix(in srgb, var(--color) 35%, transparent); }
 .mention > .avatar, .mention > .mark, .mention > .tile { display: inline-grid; vertical-align: 0; margin: 0 4px 0 1px; }
+/* obrazek nie ma linii pisma, więc bez tego stoi nad tekstem */
+.mention > .mark { vertical-align: -2px; }
+.mention.m-program > .avatar, .mention > .tile:has(img) { vertical-align: -3px; }
 .tile { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; overflow: hidden; font-size: 9px; font-weight: 700; line-height: 1; font-style: normal; color: #fff; background: color-mix(in srgb, var(--color) 55%, var(--bar)); }
 .tile:has(img), .server:has(img.face) { background: none; }
 .server span:has(img) { width: 100%; height: 100%; border-radius: inherit; }
@@ -766,6 +775,8 @@ i.light.busy { background: var(--yellow); }
 .message.joined .indent { width: 32px; flex: none; }
 /* recenzja i jej kroki to jedna praca, więc jedna karta */
 .contents { display: contents; }
+.said { margin-bottom: 8px; }
+.card.work > .said { margin: 0; }
 .card.work { gap: 12px; margin-bottom: 8px; }
 .message .card.work > .card.card { width: auto; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; animation: none; }
 .message .card.work > .card.card + .card { padding-top: 12px; border-top: 1px solid var(--line); }
@@ -855,7 +866,7 @@ i.light.busy { background: var(--yellow); }
 .settings ul { max-height: 180px; overflow-y: auto; padding-left: 18px; }
 .choice { display: flex; gap: 8px; }
 .choice button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
-.flag { flex: none; width: 20px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px #ffffff26; }
+.flag { flex: none; width: 20px; height: 14px; object-fit: cover; border-radius: 2px; box-shadow: 0 0 0 1px #ffffff26; }
 /* język i format czasu: opis, a pod nim pełnowymiarowy wybór jak w Discordzie */
 .themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 720px; margin: 0; padding: 14px 0 20px; border: 0; }
 .themes legend { display: flex; flex-direction: column; gap: 2px; padding: 20px 0 0; }
@@ -972,6 +983,11 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .info-tip:is(:hover, :focus-visible)::after { content: attr(data-tip) / ''; position: absolute; z-index: 10; top: calc(100% + 8px); left: 50%; translate: -50%; width: 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgb(0 0 0 / .35); }
 /* krótki tytuł: wyśrodkowana podpowiedź wychodziłaby poza kartę */
 [data-card='firebase'] .info-tip:is(:hover, :focus-visible)::after, [data-card='amplify'] .info-tip:is(:hover, :focus-visible)::after { left: -70px; translate: none; }
+.firebase-summary { margin: 8px 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--text); }
+.amplify-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-top: 8px; }
+.amplify-edit button { min-height: 32px; color: var(--muted); font-size: 13px; }
+.amplify-edit button:last-child { margin-left: auto; color: var(--text); }
+.amplify-edit button:hover:enabled { color: var(--strong); text-decoration: underline; }
 [data-card='gcloud'] .supabase-info .pick, [data-card='firebase'] .supabase-info .pick, [data-card='amplify'] .supabase-info .pick { height: 34px; padding: 0 10px; }
 .cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
 .cloud .fields input { flex: 1; min-width: 0; }
@@ -982,10 +998,13 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .cloud .files pre { margin-top: 6px; max-height: 160px; }
 .cloud small { padding-left: 34px; color: var(--yellow); }
 .cloud .fields .pick { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--bar); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; text-align: left; }
-.cloud .fields .pick:hover { border-color: var(--blue); }
+.cloud .fields .pick { transition: scale 0.1s; }
+.cloud .fields .pick:is(:hover, [aria-expanded='true']):not(:disabled) { background: var(--active); color: var(--strong); }
+.cloud .fields .pick:is(:hover, [aria-expanded='true']):not(:disabled) .arrow { border-color: currentColor; }
+.cloud .fields .pick:active:not(:disabled) { background: color-mix(in srgb, var(--active) 88%, var(--strong)); scale: 0.98; }
 /* strzałka rysowana, bo znak „⌄” siada poniżej środka */
 .cloud .fields .pick .arrow { flex: none; width: 6px; height: 6px; margin-right: 4px; font-size: 0; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
-.cloud .fields .pick span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cloud .fields .pick > span:not(.arrow) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cloud .fields textarea { flex: 1; min-width: 0; resize: vertical; padding: 5px 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--bar); border: 1px solid var(--line); border-radius: 6px; }
 .cloud ol.hint { padding-left: 16px; }
 .cloud .fix { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 4px 0 0; font-size: 13px; color: var(--muted); }
@@ -1043,6 +1062,9 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .supabase-step > input { width: 18px; height: 18px; margin: 0; justify-self: center; accent-color: var(--blue); cursor: pointer; }
 .supabase-controls .action { min-width: 100px; padding: 7px 12px; text-align: center; font-weight: 600; border-radius: 8px; }
 .supabase-step:not(.pending) .action { background: var(--active); color: var(--text); }
+.repo-site { display: flex; align-items: center; gap: 10px; padding: 4px 0 4px 34px; font-size: 13px; }
+.repo-site .mark { width: 18px; height: 18px; }
+.repo-site b { flex: 1; min-width: 0; font-weight: 600; color: var(--strong); }
 .supabase-controls .action:hover:not(:disabled) { filter: brightness(1.15); }
 :is(.supabase-controls, .editor-connection) .action.quiet { background: var(--active); color: var(--text); }
 .supabase-info .fields { padding-left: 0; margin-top: 4px; }
@@ -1360,7 +1382,7 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .limit-notice .supabase-controls { display: none; }
 .limit-notice .supabase-info .avatar { vertical-align: 1px; }
 /* kolory ról są za słabe na tle przycisku, a kto to, mówi już znak */
-.limit-notice .nick { color: var(--strong) !important; }
+.limit-notice .nick, .limit-actions .nick { color: var(--strong) !important; }
 .limit-notice details { color: var(--muted); font-size: 13px; }
 .limit-notice summary { cursor: pointer; }
 .limit-notice summary:focus-visible, .limit-actions .retry:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

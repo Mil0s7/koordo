@@ -174,10 +174,12 @@ const made = { app: 'Pracownia', database: 'europe-central2', rules: true };
 const google = { node: true, installed: true, account: 'studio@example.com', projects: ['studio-demo', 'portfolio-demo'] };
 const late = 'Logowanie nie zostało zatwierdzone w ciągu 5 minut.';
 const awsOut = { installed: true, uv: true, loggedIn: false, connected: false, account: null, link: null };
-const awsIn = { ...awsOut, loggedIn: true, account: '123456789012 · studio' };
+const awsIn = { ...awsOut, loggedIn: true, account: 'Pracownia · 123456789012 · studio' };
 const awsLink = { region: 'eu-central-1', app: 'd1demo', name: 'Pracownia', branch: 'main', url: 'https://main.d1demo.amplifyapp.com', repo: true };
 const awsOn = { linked: true, replies: { amplify_status: { ...awsIn, connected: true, link: awsLink } } };
 const awsWith = (replies, more = {}) => ({ ...awsOn, ...more, replies: { ...awsOn.replies, ...replies } });
+const fromGithub = { amplify_status: awsIn, amplify_apps: [], github: 'studio/pracownia' };
+const noRepo = 'There was an issue setting up your repository. Please try again later.';
 const inRegion = [{ press: '.pick' }, 'Frankfurt (eu-central-1)'];
 const vercelReady = { account_name: 'studio', vercel: 'pracownia' };
 const railwayIn = { railway_status: { installed: true, loggedIn: true } };
@@ -381,7 +383,7 @@ export const mcp = [
     ],
   }),
   service({
-    key: 'amplify', title: 'AWS Amplify', card: 'amplify', server: { name: 'amplify', target: 'uvx mcp-proxy-for-aws-cli@2.0.3', cloud_project: 'Pracownia' },
+    key: 'amplify', title: 'AWS Amplify', card: 'amplify', server: { name: 'amplify', target: 'uvx mcp-proxy-for-aws-cli@2.0.3', cloud_project: 'Pracownia', site: 'https://main.d1demo.amplifyapp.com' },
     base: { amplify_status: awsOut, amplify_login: null, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }, { id: 'd2demo', name: 'Portfolio' }], amplify_branches: ['main', 'dev'], amplify_select: awsLink, amplify_job: null, amplify_deploy: { id: '8', state: 'running' }, install_plan: 'winget install Amazon.AWSCLI' },
     after: { amplify_login: { amplify_status: awsIn }, install_program: { amplify_status: awsOut }, amplify_deploy: { amplify_job: { id: '8', state: 'running' } } },
     states: [
@@ -394,26 +396,37 @@ export const mcp = [
       state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { amplify_login: wait }, steps: ['Zaloguj'] }),
       state('Logowanie niezatwierdzone', `Konto${late}`, { can: ['Zaloguj'], not: 'Logowanie nie wyszło', replies: { amplify_login: fail(late) }, after: { amplify_login: {} }, steps: ['Zaloguj'] }),
       state('Błąd logowania z wydrukiem', ['Logowanie nie wyszło', 'error TS2322'], { can: ['Zaloguj'], replies: { amplify_login: fail(log) }, after: { amplify_login: {} }, steps: ['Zaloguj'] }),
-      state('Wybór regionu', ['123456789012 · studio', 'Wybierz region'], { can: ['Inne konto'], not: 'Aplikacja', steps: ['Zaloguj'] }),
+      state('Wybór regionu', ['Pracownia · 123456789012 · studio', 'Wybierz region'], { can: ['Inne konto'], not: 'Aplikacja', steps: ['Zaloguj'] }),
       state('Lista regionów', 'Wybierz region', { can: ['Frankfurt (eu-central-1)'], replies: { amplify_status: awsIn }, steps: [{ press: '.pick' }] }),
       state('Wczytywanie aplikacji', 'Wczytuję aplikacje', { replies: { amplify_status: awsIn, amplify_apps: wait }, steps: inRegion }),
       state('Wybór aplikacji', 'Wybierz aplikację', { replies: { amplify_status: awsIn }, steps: inRegion }),
       state('Jedyna aplikacja wybrana sama', ['Pracownia', 'main'], { can: ['Połącz'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }] }, steps: inRegion }),
-      state('Brak aplikacji w regionie', 'Brak aplikacji w tym regionie', { can: ['Odśwież'], replies: { amplify_status: awsIn, amplify_apps: [] }, steps: inRegion }),
+      state('Projekt bez repozytorium', ['Projekt nie jest jeszcze wysłany', 'GitHubPołącz', 'GitLabPołącz'], { can: ['Połącz'], not: 'Aplikacja', replies: { amplify_status: awsIn, amplify_apps: [], github: null, gitlab: null }, steps: inRegion }),
+      state('Brak aplikacji w regionie', ['GitHub · studio/pracownia', 'Strona będzie publiczna'], { can: ['Utwórz'], replies: fromGithub, steps: inRegion }),
+      state('Tworzenie aplikacji', 'Tworzę aplikację', { replies: { ...fromGithub, amplify_create: wait }, steps: [...inRegion, 'Utwórz'] }),
+      state('Aplikacja utworzona', ['Pracownia', 'Amplify buduje stronę'], { can: ['Zmień'], not: 'Nowa aplikacja', replies: { ...fromGithub, amplify_create: awsLink }, after: { amplify_create: { amplify_status: { ...awsIn, connected: true, link: awsLink }, amplify_job: { id: '1', state: 'running' } } }, steps: [...inRegion, 'Utwórz'] }),
+      state('Pliki strony niewysłane', 'Nie ma ich jeszcze na GitHubie', { can: ['Wyślij'], not: 'Nowa aplikacja', replies: { ...fromGithub, amplify_create: null }, steps: [...inRegion, 'Utwórz'] }),
+      state('Brak dostępu do GitHuba', ['Zainstaluj Amplify na GitHubie', noRepo], { can: ['Daj dostęp', 'Utwórz'], replies: { ...fromGithub, amplify_create: fail(noRepo) }, steps: [...inRegion, 'Utwórz'] }),
+      state('Błąd tworzenia aplikacji', offline, { can: ['Utwórz'], not: 'Dostęp do GitHuba', replies: { ...fromGithub, amplify_create: fail(offline) }, steps: [...inRegion, 'Utwórz'] }),
+      state('Kolejna aplikacja z repozytorium', 'Strona będzie publiczna', { can: ['Utwórz'], not: 'Połącz', replies: { amplify_status: awsIn, github: 'studio/pracownia' }, steps: [...inRegion, { press: '[aria-label^="Aplikacja"]' }, 'Nowa aplikacja'] }),
+      state('Brak aplikacji, projekt na GitLabie', 'GitLab · studio/pracownia', { can: ['Utwórz'], replies: { amplify_status: awsIn, amplify_apps: [], github: null, gitlab: 'studio/pracownia' }, steps: inRegion }),
       state('Błąd wczytywania aplikacji', offline, { can: ['Ponów'], replies: { amplify_status: awsIn, amplify_apps: fail(offline) }, steps: inRegion }),
       state('Aplikacja bez gałęzi', 'nie ma jeszcze gałęzi', { replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }], amplify_branches: [] }, steps: inRegion }),
       state('Błąd wczytywania gałęzi', offline, { can: ['Ponów'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }], amplify_branches: fail(offline) }, steps: inRegion }),
       state('Błąd łączenia', offline, { can: ['Połącz'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }], amplify_select: fail(offline) }, steps: [...inRegion, 'Połącz'] }),
-      state('Połączono po wyborze', ['Buduje kod z repozytorium', 'Dostęp agentówWyłączony'], { can: ['Wdróż', 'Odłącz'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }] }, steps: [...inRegion, 'Połącz'] }),
+      state('Połączono po wyborze', ['Buduje kod z repozytorium', 'Dostęp agentówWyłączony'], { can: ['Wdróż', 'Zmień'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }] }, steps: [...inRegion, 'Połącz'] }),
       state('MCP: wyłączone', 'Dostęp agentówWyłączony', { can: ['Włącz', 'Wdróż'], ...awsOn }),
       state('MCP: włączone', 'Dostęp agentówWłączony, całe konto AWS', { can: ['Wyłącz'], mcp: ['amplify'], ...awsOn }),
       state('Brak uv', ['Uruchamia serwer MCP', 'Najpierw zainstaluj uv'], { can: ['Zainstaluj', 'Wdróż'], ...awsWith({ amplify_status: { ...awsIn, uv: false, connected: true, link: awsLink } }) }),
       state('Wdrażanie', 'Amplify buduje stronę', { has: working, ...awsOn, steps: ['Wdróż'] }),
-      state('Wdrożone', 'StronaWdrożone', { can: ['Wdróż'], ...awsWith({ amplify_job: { id: '7', state: 'ok' } }) }),
+      state('Edycja połączenia', ['Konsola AWS', 'Frankfurt', 'Pracownia', 'main'], { can: ['Anuluj', 'Odłącz'], has: '.supabase-controls button.action:disabled', ...awsWith({ amplify_branches: ['dev', 'main'] }), steps: ['Zmień'] }),
+      state('Zmiana gałęzi', 'dev', { can: ['Połącz'], ...awsOn, steps: ['Zmień', { press: '[aria-label^="Gałąź"]' }, 'dev'] }),
+      state('Anulowanie zmiany', 'Pracownia · main', { can: ['Zmień'], not: 'Odłącz', ...awsOn, steps: ['Zmień', 'Anuluj'] }),
+      state('Wdrożone', 'StronaWdrożone · main.d1demo.amplifyapp.com', { can: ['Wdróż'], ...awsWith({ amplify_job: { id: '7', state: 'ok' } }) }),
       state('Budowanie nie wyszło', 'Ostatnie budowanie nie wyszło', { can: ['Wdróż'], ...awsWith({ amplify_job: { id: '7', state: 'failed' } }) }),
       state('Błąd wdrożenia', 'AccessDenied', { can: ['Wdróż'], ...awsWith({ amplify_deploy: fail('AccessDeniedException') }, { after: { amplify_deploy: {} } }), steps: ['Wdróż'] }),
       state('Aplikacja bez repozytorium', 'nie ma repozytorium', { not: 'Wdróż', ...awsWith({ amplify_status: { ...awsIn, connected: true, link: { ...awsLink, repo: false } } }) }),
-      state('Odłączono', 'Wybierz region', { not: 'Dostęp agentów', ...awsWith({ amplify_select: null }), steps: ['Odłącz'] }),
+      state('Odłączono', 'Wybierz region', { not: 'Dostęp agentów', ...awsWith({ amplify_select: null }), steps: ['Zmień', 'Odłącz'] }),
       broken('Błąd wczytywania', { replies: { amplify_status: fail(offline) } }),
     ],
   }),
@@ -474,9 +487,9 @@ export const mcp = [
       state('Połączono, MCP wyłączone', 'Dostęp agentówWyłączony', { can: ['Włącz'], linked: true, mcp: ['!firebase'], replies: { firebase_status: { ...firebase, connected: true, project: 'studio-demo' } } }),
       state('Sprawdzanie projektu', 'Sprawdzam projekt', { linked: true, replies: { firebase_status: ready, firebase_setup: wait } }),
       state('Błąd sprawdzania projektu', offline, { can: ['Ponów'], linked: true, replies: { firebase_status: ready, firebase_setup: fail(offline) } }),
-      state('Pusty projekt', ['Daje stronie ustawienia Firebase', 'Wybierz region', 'Najpierw utwórz aplikację', 'Najpierw utwórz bazę'], { can: ['Utwórz'], linked: true, replies: { firebase_status: ready } }),
+      state('Pusty projekt', ['Projekt połączony. Brakuje aplikacji internetowej i bazy Firestore.', 'Daje stronie ustawienia Firebase', 'Wybierz region', 'Najpierw utwórz aplikację', 'Najpierw utwórz bazę'], { can: ['Utwórz'], linked: true, replies: { firebase_status: ready } }),
       state('Tworzenie aplikacji', 'Aplikacja internetowa', { has: working, linked: true, replies: { firebase_status: ready, firebase_prepare: wait }, steps: ['Utwórz'] }),
-      state('Aplikacja i baza gotowe', ['Warszawa (europe-central2)', 'Plik z projektu zastąpi obecne reguły'], { can: ['Włącz', 'Wgraj'], linked: true, replies: { firebase_status: ready, firebase_setup: made } }),
+      state('Aplikacja i baza gotowe', ['Aplikacja zarejestrowana. Baza Firestore istnieje.', 'Warszawa (europe-central2)', 'Plik z projektu zastąpi obecne reguły'], { can: ['Włącz', 'Wgraj'], linked: true, replies: { firebase_status: ready, firebase_setup: made } }),
       state('Reguły wgrane', 'Reguły bazyWgrane', { can: ['Wgraj ponownie'], linked: true, replies: { firebase_status: ready, firebase_setup: made }, steps: ['Wgraj'] }),
       state('Logowanie Google włączone', 'dodaj localhost', { linked: true, replies: { firebase_status: ready, firebase_setup: made }, steps: ['Włącz'] }),
       state('Błąd wgrywania reguł', offline, { can: ['Wgraj'], linked: true, replies: { firebase_status: ready, firebase_setup: made, firebase_prepare: fail(offline) }, steps: ['Wgraj'] }),
@@ -487,6 +500,7 @@ export const mcp = [
   // These have no card in the app: only a tile with a switch, or a link to instructions.
   service({ key: 'figma', title: 'Figma', found: true, server: { name: 'figma', target: 'http://127.0.0.1:3845/mcp', auto: true } }),
   service({ key: 'shopify', title: 'Shopify', found: true, server: { name: 'shopify', target: npx('@shopify/dev-mcp@latest'), auto: true } }),
+  service({ key: 'shadcn', title: 'shadcn/ui', server: { name: 'shadcn', target: npx('shadcn@latest', 'mcp') } }),
   service({ key: 'context7', title: 'Context7', server: { name: 'context7', target: 'https://mcp.context7.com/mcp', builtin: true } }),
   service({ key: 'browser', title: 'Przeglądarka', server: { name: 'browser', target: npx('@playwright/mcp@latest', '--isolated'), builtin: true } }),
   service({ key: 'own', title: 'Własny serwer', tile: 'moje-api', found: true, server: { name: 'moje-api', target: 'node server.js', own: true } }),

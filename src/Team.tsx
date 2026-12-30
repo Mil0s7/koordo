@@ -446,7 +446,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
 
   const techs = useTech(config.folder);
   const cloudflare = site.config || !!site.turnstile;
-  const amplifyApp = all.find(server => server.name === 'amplify' && server.cloud_project)?.cloud_project;
+  const amplifyApp = all.find(server => server.name === 'amplify' && server.cloud_project);
   const googleProject = all.find(server => server.name === 'gcloud' && server.cloud_project)?.cloud_project;
   // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
   const project = (
@@ -611,14 +611,15 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         </div>
       )}
       {amplifyApp && (
-        <div className="mcp repo">
-          <span className="open" title={amplifyApp}>
+        <div className="mcp repo amplify">
+          <span className="open" title={amplifyApp.site || amplifyApp.cloud_project}>
             <span className="service"><Mark service="amplify" /></span>
             <span className="who">
               <b>AWS Amplify</b>
-              <small>{amplifyApp}</small>
+              <small>{amplifyApp.cloud_project}</small>
             </span>
           </span>
+          {amplifyApp.site && <Web url={amplifyApp.site} />}
           <Act label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('amplify')} />
         </div>
       )}

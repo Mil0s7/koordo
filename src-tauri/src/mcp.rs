@@ -22,6 +22,9 @@ pub struct Entry {
     pub editor: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     cloud_project: Option<String>,
+    /// adres działającej strony, jeśli usługa ją hostuje
+    #[serde(skip_serializing_if = "Option::is_none")]
+    site: Option<String>,
     name: String,
     target: String,
     /// wbudowany: włączony sam, wyłącza się go w oknie pod „⋯”
@@ -46,7 +49,8 @@ impl Server {
         let cloud_project = self.env.get("CLOUDSDK_CORE_PROJECT").and_then(Value::as_str)
             .filter(|id| self.name == "gcloud" && *self == gcloud(id)).map(String::from)
             .or_else(|| self.env.get(AMPLIFY_APP).and_then(Value::as_str).filter(|_| self.name == "amplify").map(String::from));
-        Entry { editor: self.editor(), cloud_project, name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
+        let site = self.env.get(AMPLIFY_SITE).and_then(Value::as_str).filter(|_| self.name == "amplify").map(String::from);
+        Entry { editor: self.editor(), cloud_project, site, name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
     }
 
     fn from_value(name: &str, v: &Value) -> Option<Self> {
@@ -1023,6 +1027,7 @@ fn gcloud(project: &str) -> Server {
 
 /// Nazwa aplikacji dla okna MCP; sam serwer jej nie czyta.
 const AMPLIFY_APP: &str = "KOORDO_AMPLIFY_APP";
+const AMPLIFY_SITE: &str = "KOORDO_AMPLIFY_SITE";
 
 /// Oficjalny serwer AWS przez ich pośrednika, który podpisuje zapytania logowaniem z AWS CLI. Wydanie `-cli` ma przypięte wszystkie zależności.
 /// Sięga całego konta, więc włączasz go sam.
@@ -1036,15 +1041,17 @@ fn amplify(link: &crate::amplify::Link) -> Server {
     let mut env = own_env();
     env.extend(["AWS_REGION", "AWS_DEFAULT_REGION"].map(|name| (name.to_string(), json!(link.region))));
     env.insert(AMPLIFY_APP.into(), json!(link.name));
+    env.insert(AMPLIFY_SITE.into(), json!(link.url));
     Server { name: "amplify".into(), url: None, command, headers: Map::new(), env, auto: false }
 }
 
 #[test]
 fn amplify_is_opt_in_and_excluded_from_read_only_runs() {
-    let link = crate::amplify::Link { profile: Some("koordo".into()), account: "1".into(), region: "eu-central-1".into(), app: "d1".into(), name: "Sklep".into(), branch: "main".into(), url: String::new(), repo: true };
+    let link = crate::amplify::Link { profile: Some("koordo".into()), account: "1".into(), region: "eu-central-1".into(), app: "d1".into(), name: "Sklep".into(), branch: "main".into(), url: "https://main.d1.amplifyapp.com".into(), repo: true };
     let mut all = vec![amplify(&link)];
     assert!(enabled(&all, &[]).is_empty());
     assert_eq!(all[0].entry().cloud_project.as_deref(), Some("Sklep"));
+    assert_eq!(all[0].entry().site.as_deref(), Some("https://main.d1.amplifyapp.com"));
     assert!(all[0].command.join(" ").ends_with("--metadata AWS_REGION=eu-central-1 --profile koordo"));
     assert!(!amplify(&crate::amplify::Link { profile: None, ..link }).command.contains(&"--profile".to_string()));
     let picked = vec!["amplify".to_string()];

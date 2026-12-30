@@ -78,6 +78,15 @@ export function FirebaseSetup({ folder, project }: { folder: string; project: st
   ) : <Row state="now" text={t('Checking the project…', 'Sprawdzam projekt…', 'Comprobando el proyecto…')} />;
   return (
     <>
+      <div className="firebase-summary" role="status">
+        {setup.app === null && !setup.database
+          ? t('Project connected. No web app or Firestore database yet.', 'Projekt połączony. Brakuje aplikacji internetowej i bazy Firestore.', 'Proyecto conectado. Faltan la app web y la base de datos Firestore.')
+          : setup.app === null
+            ? t('Project connected. No web app yet.', 'Projekt połączony. Brakuje aplikacji internetowej.', 'Proyecto conectado. Falta la app web.')
+            : !setup.database
+              ? t('Web app registered. No Firestore database yet.', 'Aplikacja zarejestrowana. Brakuje bazy Firestore.', 'App registrada. Falta la base de datos Firestore.')
+              : t('Web app registered. Firestore database found.', 'Aplikacja zarejestrowana. Baza Firestore istnieje.', 'App registrada. Se encontró la base de datos Firestore.')}
+      </div>
       <SupabaseStep pending={setup.app === null} icon={icons.plus} title={t('Web app', 'Aplikacja internetowa', 'App web')}
         detail={setup.app ?? t('Gives your site its Firebase settings', 'Daje stronie ustawienia Firebase', 'Da a tu sitio los ajustes de Firebase')}>
         {setup.app === null && button('app', create)}

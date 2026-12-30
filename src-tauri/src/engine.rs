@@ -2264,6 +2264,18 @@ fn without_subagents(config: String) -> String {
     v.to_string()
 }
 
+/// Claude Code wznawia rozmowę z instrukcjami z jej początku, więc zmiana roli, usług albo zasad nie docierałaby do agenta.
+/// Wyłącznik jest od 2.1.257, a starszy program nie wystartowałby z nieznaną opcją.
+fn can_refresh_instructions() -> bool {
+    static KNOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
+    if !KNOWN.load(Relaxed) {
+        let current = output_within(command(Tool::Claude).arg("--version"), 20).and_then(|text| version(&text));
+        KNOWN.store(current.is_some_and(|current| !newer("2.1.257", &current)), Relaxed);
+    }
+    KNOWN.load(Relaxed)
+}
+
 fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Option<&str>, on: &[mcp::Server], dirs: &[PathBuf]) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut add = |list: &[&str]| args.extend(list.iter().map(|s| s.to_string()));
@@ -2717,8 +2729,8 @@ pub fn start(
         ));
     }
     system += &integration_policy(preview, tool != Tool::OpenCode, enabled);
-    if let Some(link) = crate::amplify::linked(folder).filter(|_| on.iter().any(|s| s.name == "amplify")) {
-        system += &crate::amplify::note(&link);
+    if let Some(link) = crate::amplify::linked(folder) {
+        system += &crate::amplify::note(&link, on.iter().any(|s| s.name == "amplify"));
     }
     if !on.is_empty() {
         let names: Vec<&str> = on.iter().map(|s| s.name.as_str()).collect();
@@ -2766,6 +2778,13 @@ pub fn start(
             " ForgeGUI makes interfaces, icons, thumbnails and models for games. Search its library and the user's earlier generations first; that is free. Generating spends the user's credits: do it only when the user asked for new graphics, say how many you will make, and never repeat a request with an unknown or timed out result. Check the job's status instead. If the key has no permission to generate or credits run out, stop and tell the user. Never publish to Roblox through ForgeGUI without the user's explicit permission.",
             " ForgeGUI tworzy interfejsy, ikony, miniatury i modele do gier. Najpierw przeszukaj jego bibliotekę i wcześniejsze generacje użytkownika; to nic nie kosztuje. Generowanie zużywa kredyty użytkownika: rób to tylko, gdy prosił o nową grafikę, napisz, ile ich zrobisz, i nigdy nie ponawiaj zlecenia, którego wynik jest nieznany albo przekroczył czas. Zamiast tego sprawdź jego stan. Gdy klucz nie pozwala generować albo skończą się kredyty, przerwij i powiedz o tym użytkownikowi. Bez jego wyraźnej zgody niczego nie publikuj na Robloxie przez ForgeGUI.",
             " ForgeGUI crea interfaces, iconos, miniaturas y modelos para juegos. Busca primero en su biblioteca y en las generaciones anteriores del usuario; es gratis. Generar gasta los créditos del usuario: hazlo solo si pidió gráficos nuevos, di cuántos harás y nunca repitas una petición con resultado desconocido o que agotó el tiempo. Comprueba su estado. Si la clave no permite generar o se acaban los créditos, para y díselo al usuario. No publiques nada en Roblox mediante ForgeGUI sin su permiso explícito.",
+        );
+    }
+    if !preview && on.iter().any(|s| matches!(s.name.as_str(), "blender" | "roblox")) {
+        system += tr(
+            " For visual changes to a model or scene, show a local preview before asking for approval or uploading. Use a project-relative Markdown image of the proposed result. For revisions, compare the same camera angle before and after when possible. If a preview is unavailable, explain why. Respect the user's existing approvals.",
+            " Przy zmianie wyglądu modelu lub sceny pokaż lokalny podgląd przed prośbą o akceptację lub wysyłką. Wstaw obraz proponowanego efektu w Markdown ze ścieżką względem projektu. Przy poprawkach w miarę możliwości porównaj ten sam kadr przed zmianą i po niej. Jeśli podgląd jest niedostępny, wyjaśnij dlaczego. Zachowaj wcześniejsze zgody użytkownika.",
+            " Al cambiar el aspecto de un modelo o escena, muestra una vista previa local antes de pedir aprobación o subir archivos. Incluye una imagen Markdown del resultado con ruta relativa al proyecto. Para revisiones, compara el mismo encuadre antes y después cuando sea posible. Si no hay vista previa, explica por qué. Respeta las aprobaciones previas del usuario.",
         );
     }
     if !preview && on.iter().any(|s| s.name == "roblox") {
@@ -2860,6 +2879,9 @@ pub fn start(
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().filter(|_| tool == Tool::Agy).map(|d| d.0.clone())).collect();
     let mut process = command(tool);
     let mut arguments = args(folder, agent, read_only, &system, session, &on, &dirs);
+    if tool == Tool::Claude && session.is_some() && can_refresh_instructions() {
+        arguments.extend(["--system-prompt-snapshot", "off"].map(String::from));
+    }
     if let (Tool::Qwen, Some(local)) = (tool, &local) {
         arguments.extend(local.qwen_args());
         process.env("QWEN_CODE_SYSTEM_DEFAULTS_PATH", local.qwen_defaults()?);
@@ -3061,6 +3083,15 @@ pub fn start(
         }
         let text = if !failed && tool == Tool::Codex && (!success || !said) {
             codex_detail(&text, codex_error.as_deref(), status.and_then(|s| s.code()))
+        } else {
+            text
+        };
+        let text = if !failed && !success && text.trim().is_empty() {
+            let reason = tr("The program did not report a cause.", "Program nie podał przyczyny.", "El programa no indicó la causa.");
+            match status.and_then(|s| s.code()) {
+                Some(code) => format!("{reason} ({} {code})", tr("exit code", "kod wyjścia", "código de salida")),
+                None => reason.to_owned(),
+            }
         } else {
             text
         };

@@ -168,14 +168,15 @@ test('tokeny trafiają do ostatniej odpowiedzi tej pracy', () => {
   assert.ok(end(running()).projects[0].posts.every((p) => !p.tokens));
 });
 
-test('zdanie między krokami jest krokiem, a ostatnie słowo zostaje w czacie', () => {
+test('zdanie między krokami dzieli je na grupy, a ostatnie słowo zostaje w czacie', () => {
   const play = (...events: [string, string?][]) => events.reduce((state, [kind, data], i) => s.applyEvent(state, { run: 1, kind, data } as s.AgentEvent, 2000 + i), running());
   const texts = (state: s.State) => state.projects[0].posts.map((p) => p.text);
   const work = play(['activity', 'Czyta: a'], ['text', 'Sprawdzam `b`.'], ['activity', 'Czyta: b']);
-  assert.deepEqual([texts(work), work.projects[0].chats.Claude.steps], [[], ['Czyta: a', 'Sprawdzam b.', 'Czyta: b']]);
+  assert.deepEqual([texts(work), work.projects[0].chats.Claude.steps], [[], ['Czyta: a', '\nSprawdzam `b`.', 'Czyta: b']]);
+  assert.deepEqual(s.stepGroups(work.projects[0].chats.Claude.steps), [{ steps: ['Czyta: a'] }, { said: 'Sprawdzam `b`.', steps: ['Czyta: b'] }]);
   const answered = s.applyEvent(s.applyEvent(work, { run: 1, kind: 'text', data: 'Gotowe.' }, 3000), { run: 1, kind: 'done' }, 3001);
   assert.deepEqual(texts(answered), ['Gotowe.']);
-  assert.deepEqual(answered.projects[0].posts[0].steps, ['Czyta: a', 'Sprawdzam b.', 'Czyta: b']);
+  assert.deepEqual(answered.projects[0].posts[0].steps, ['Czyta: a', '\nSprawdzam `b`.', 'Czyta: b']);
   // bez dalszych słów zdanie wraca do czatu razem z krokami
   const silent = s.applyEvent(work, { run: 1, kind: 'done' }, 3000);
   assert.deepEqual([texts(silent), silent.projects[0].posts[0].steps], [['Sprawdzam `b`.'], ['Czyta: a', 'Czyta: b']]);
@@ -1058,13 +1059,25 @@ test('pomysł puszczony przyciskiem Uruchom: zlecenie koordynatora niesie ten sa
   assert.equal(next.queue[0].note, 'n1');
 });
 
+test('kopia wpisu zachowuje znacznik, odczyt historii go pomija, powtórzenie tekstu to nowy wpis', () => {
+  const p = s.newProject({ folder: 'p', mcp: [], roles: [], agents: [] });
+  const first = s.say(p, s.ME, '#fff', 'dalej', 1).posts[0];
+  const next = s.say(p, s.ME, '#fff', 'dalej', 1).posts[0];
+  assert.ok(first[s.livePost]);
+  assert.equal({ ...first, filed: 'a' }[s.livePost], first[s.livePost]);
+  assert.equal(JSON.parse(JSON.stringify(first))[s.livePost], undefined);
+  assert.notEqual(first[s.livePost], next[s.livePost]);
+});
+
 test('błąd agenta zostawia zlecenie do ponowienia', () => {
   const agent = (name: string, role: string) => ({ name, tool: 'claude' as const, model: '', effort: '', role });
   const config = { folder: 'p', mcp: [], roles: [{ name: 'Koordynator', instructions: '' }], agents: [agent('Lead', 'Koordynator')] };
   const last = { from: 'Ty', to: 'Lead', text: 'hej', left: 3, mine: true };
   const base = s.newProject(config);
-  const project = { ...base, chats: { ...base.chats, Lead: { run: 5, steps: [], started: 0, last } } };
+  const project = { ...base, chats: { ...base.chats, Lead: { run: 5, steps: ['Read file'], started: 0, last } } };
   const next = s.applyEvent({ projects: [project], current: 0 }, { run: 5, kind: 'error', data: 'boom' }, 1).projects[0];
+  assert.deepEqual(next.posts.at(-1)!.steps, ['Read file']);
+  assert.deepEqual(next.chats.Lead.steps, []);
   const retry = next.posts.at(-1)!.retry!;
   assert.deepEqual([retry.resumed, retry.text.endsWith(last.text), retry.left, retry.mine], [true, true, last.left, last.mine]);
 });
@@ -1100,9 +1113,12 @@ test('po wyczerpanym limicie zadanie może przejąć ktoś w innym programie, ta
   // zlecenie ma już następcę: ani on, ani ten z wyczerpanym limitem nie są propozycją
   const moved = { ...project.posts.at(-1)!, retry: { from: s.ME, to: 'Claude', text: 'x', left: 0 } };
   assert.deepEqual(s.standIns(project, moved).map((a) => a.name), ['OpenCode 3']);
-  // zwykły błąd ponawia się u tego samego
+  // starszy błąd bez zapisanego zlecenia ponawia się u tego samego
   project = s.say(project, 'koordo', s.RED, 'ChatGPT 2: codex ended with an error', 3);
   assert.deepEqual(s.standIns(project, project.posts.at(-1)!), []);
+  const interrupted = { ...project.posts.at(-1)!, retry: { ...moved.retry, to: 'ChatGPT 2', resumed: true } };
+  assert.deepEqual(s.standIns(project, interrupted).map(a => a.name), ['Claude', 'OpenCode 3']);
+  assert.deepEqual(s.standIns(project, { ...interrupted, fix: true }), []);
 });
 
 test('closing the app keeps the queue and checks, and Resume continues the interrupted work', () => {

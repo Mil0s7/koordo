@@ -49,7 +49,7 @@ import qwen from './logos/qwen.svg';
 import rojo from './logos/rojo.svg';
 import cursor from './logos/cursor.svg';
 import { tokensLabel, tokensTitle } from './tokens.ts';
-import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
+import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepGroups, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -330,6 +330,72 @@ const decoded = (path: string) => {
   }
 };
 
+/** Tekst wiadomości: markdown ze znaczkami osób i usług. */
+const Prose = memo(function Prose({ folder, known, children }: { folder?: string; known: Known; children: string }) {
+  return (
+    <div className="text">
+      <Markdown
+        remarkPlugins={[remarkGfm, mentions(known)]}
+        // „C:/…” wygląda jak nieznany protokół; adresu obrazka i tak nikt nie otwiera, patrz `img`
+        urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
+        components={{
+          span: ({ node: _, children, ...props }) => {
+            const data = props as { 'data-kind'?: string; 'data-key'?: string };
+            if (!data['data-kind']) return <span {...props}>{children}</span>;
+            return <Mention kind={data['data-kind']} name={data['data-key']!} known={known}>{children}</Mention>;
+          },
+          // odnośniki nie mogą wyprowadzić okna z aplikacji, a obrazki sięgać do sieci
+          a: ({ href, children }) => (
+            // stronę otwiera przeglądarka; prawdziwy adres widać po najechaniu, a ścieżki plików zostają do przeczytania
+            <a title={href} href={href} onClick={(e) => (e.preventDefault(), /^https?:\/\//i.test(href ?? '') && void invoke('open_url', { url: href }).catch((error) => alert(String(error))))}>
+              {children}
+            </a>
+          ),
+          // obraz z projektu czyta program; adres w sieci zostaje samym opisem
+          img: ({ src, alt }) => (folder && typeof src === 'string' && !/^([a-z][a-z\d+.-]+:|\/\/)/i.test(src) ? <Shot folder={folder} path={decoded(src)} alt={alt} /> : <span>{alt}</span>),
+          pre: ({ node: _, children }) => {
+            const code = <CodeBlock>{children}</CodeBlock>;
+            const { className, children: source } = (children as React.ReactElement<{ className?: string; children?: React.ReactNode }>).props;
+            return className === 'language-mermaid' ? <Diagram source={String(source)}>{code}</Diagram> : code;
+          },
+          // tabela w takiej samej karcie jak kroki, ale bez zwijania, bo to część odpowiedzi
+          table: ({ children }) => (
+            <div className="card sheet">
+              <table>{children}</table>
+            </div>
+          ),
+        }}
+      >
+        {children}
+      </Markdown>
+    </div>
+  );
+});
+
+/** Zdania agenta zwykłym tekstem, a pod każdym zwinięte kroki, które zapowiada: po pracy liczy się odpowiedź. */
+function Steps({ steps, folder, known }: { steps: string[]; folder?: string; known: Known }) {
+  return stepGroups(steps).map((group, i) => (
+    <Fragment key={i}>
+      {group.said && <div className="said"><Prose folder={folder} known={known}>{group.said}</Prose></div>}
+      {!!group.steps.length && (
+        <details className="card steps">
+          <summary>
+            {t('Steps', 'Kroki', 'Pasos')}: {group.steps.length}
+            {services(group.steps).map((service) => (
+              <Mark key={service} service={service} />
+            ))}
+          </summary>
+          <div>
+            {group.steps.map((step, i) => (
+              <Step key={i} step={step} done />
+            ))}
+          </div>
+        </details>
+      )}
+    </Fragment>
+  ));
+}
+
 export const Message = memo(function Message({ game, folder, post, known, hide, again, openMenu, after, swap, login }: { game?: string; /** projekt, z którego można pokazać obrazy agenta */ folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
   const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
@@ -338,51 +404,23 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
   // odpowiedź na pytanie agenta: pytanie jako cytat w jednej linii, pod nim sama odpowiedź (agent dostaje całość)
   const decision = post.author === ME ? /^(?:@(.+?) )?(?:Decision on “|Decyzja w sprawie „|Decisión sobre “)([\s\S]*?)”: ([\s\S]*)$/.exec(post.text) : null;
   const text = (
-      <div className="text">
-        <Markdown
-          remarkPlugins={[remarkGfm, mentions(seen)]}
-          // „C:/…” wygląda jak nieznany protokół; adresu obrazka i tak nikt nie otwiera, patrz `img`
-          urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
-          components={{
-            span: ({ node: _, children, ...props }) => {
-              const data = props as { 'data-kind'?: string; 'data-key'?: string };
-              if (!data['data-kind']) return <span {...props}>{children}</span>;
-              return <Mention kind={data['data-kind']} name={data['data-key']!} known={seen}>{children}</Mention>;
-            },
-            // odnośniki nie mogą wyprowadzić okna z aplikacji, a obrazki sięgać do sieci
-            a: ({ href, children }) => (
-              // stronę otwiera przeglądarka; prawdziwy adres widać po najechaniu, a ścieżki plików zostają do przeczytania
-              <a title={href} href={href} onClick={(e) => (e.preventDefault(), /^https?:\/\//i.test(href ?? '') && void invoke('open_url', { url: href }).catch((error) => alert(String(error))))}>
-                {children}
-              </a>
-            ),
-            // obraz z projektu czyta program; adres w sieci zostaje samym opisem
-            img: ({ src, alt }) => (folder && typeof src === 'string' && !/^([a-z][a-z\d+.-]+:|\/\/)/i.test(src) ? <Shot folder={folder} path={decoded(src)} alt={alt} /> : <span>{alt}</span>),
-            pre: ({ node: _, children }) => {
-              const code = <CodeBlock>{children}</CodeBlock>;
-              const { className, children: source } = (children as React.ReactElement<{ className?: string; children?: React.ReactNode }>).props;
-              return className === 'language-mermaid' ? <Diagram source={String(source)}>{code}</Diagram> : code;
-            },
-            // tabela w takiej samej karcie jak kroki, ale bez zwijania, bo to część odpowiedzi
-            table: ({ children }) => (
-              <div className="card sheet">
-                <table>{children}</table>
-              </div>
-            ),
-          }}
-        >
-          {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : (hide?.split('\0').reduce((all, line) => all.replace(line, ''), post.text) ?? post.text)}
-        </Markdown>
-      </div>
+    <Prose folder={folder} known={seen}>
+      {decision ? decision[3] : to ? post.text.slice(to.name.length + 2) : (hide?.split('\0').reduce((all, line) => all.replace(line, ''), post.text) ?? post.text)}
+    </Prose>
   );
   // zlecenie zaraz pod słowami tego samego agenta to dalszy ciąg tej samej pracy: bez drugiego awatara i nagłówka
   const joined = !!to && after === post.author;
   const send = (event: 'reply' | 'retry') => window.dispatchEvent(new CustomEvent(event, { detail: post }));
   const urgent = post.resume || post.retry || isFailure(post);
   const limit = limitHit(post);
-  const retryLabel = post.fix ? t('Fix', 'Napraw', 'Arreglar') : post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar');
+  const retryLabel = post.fix ? t('Fix', 'Napraw', 'Arreglar') : post.resume || post.retry?.resumed ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar');
   // po zmianie składu zlecenie ma już kogoś innego, więc „Ponów” też jest przekazaniem
   const heir = limit && post.retry && post.retry.to !== limit.name ? post.retry.to : undefined;
+  const handovers = !web && urgent && swap?.split('\n').map((name) => (
+    <button key={name} className="retry" onClick={() => window.dispatchEvent(new CustomEvent('handover', { detail: { post, to: name } }))}>
+      {t('Hand to', 'Przekaż:', 'Pasar a')} <Nick name={name} known={known} />
+    </button>
+  ));
   const menu = (e: React.MouseEvent) => {
     // przy zaznaczonym tekście zostaje systemowe menu; na telefonie przytrzymanie zaznacza tekst
     const selection = window.getSelection();
@@ -415,22 +453,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
         {post.reply && <Quote reply={post.reply} known={seen} />}
         <div className={post.review && (post.steps || post.subagents) ? 'card work' : 'contents'}>
         {post.review && <ReviewSteps report={post.review} />}
-        {post.steps && (
-          // zwinięta, bo po pracy liczy się odpowiedź; kliknięcie w nagłówek pokazuje kroki
-          <details className="card steps">
-            <summary>
-              {t('Steps', 'Kroki', 'Pasos')}: {post.steps.length}
-              {services(post.steps).map((service) => (
-                <Mark key={service} service={service} />
-              ))}
-            </summary>
-            <div>
-              {post.steps.map((step, i) => (
-                <Step key={i} step={step} done />
-              ))}
-            </div>
-          </details>
-        )}
+        {post.steps && <Steps steps={post.steps} folder={folder} known={seen} />}
         {!!post.subagents?.length && (
           <details className="card steps">
             <summary>{t('Subagents', 'Podagenci', 'Subagentes')}: {post.subagents.length}</summary>
@@ -459,11 +482,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
             />
             {!web && urgent && (
               <div className="limit-actions">
-                {swap?.split('\n').map((name) => (
-                  <button key={name} className="retry" onClick={() => window.dispatchEvent(new CustomEvent('handover', { detail: { post, to: name } }))}>
-                    {t('Hand to', 'Przekaż:', 'Pasar a')} <Nick name={name} known={known} />
-                  </button>
-                ))}
+                {handovers}
                 <button className="retry" onClick={() => send('retry')}>
                   {heir ? <>{t('Hand to', 'Przekaż:', 'Pasar a')} <Nick name={heir} known={known} /></> : `↻ ${retryLabel}`}
                 </button>
@@ -480,9 +499,12 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
         {post.images?.map((path) => <Attachment key={path} path={path} />)}
         {game && folder && <OpenGame key={folder} folder={folder} script={game} />}
         {!web && !limit && (urgent || again) && (
-          <button className={urgent ? 'retry' : 'retry soft'} onClick={() => send('retry')}>
-            {post.fix ? retryLabel : `↻ ${retryLabel}`}
-          </button>
+          <div className={handovers ? 'limit-actions' : 'contents'}>
+            <button className={urgent ? 'retry' : 'retry soft'} onClick={() => send('retry')}>
+              {post.fix ? retryLabel : `↻ ${retryLabel}`}
+            </button>
+            {handovers}
+          </div>
         )}
         {!web && login && (
           <button className="retry" onClick={() => window.dispatchEvent(new CustomEvent('agent-login', { detail: login }))}>
@@ -504,14 +526,16 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
 });
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
-function Pending({ name, tool, engine, color, chat, queued }: { name: string; tool: Tool; engine: Tool; color: string; chat: AgentChat; queued: number }) {
+function Pending({ folder, known, name, tool, engine, color, chat, queued }: { folder: string; known: Known; name: string; tool: Tool; engine: Tool; color: string; chat: AgentChat; queued: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
   const live = liveSteps(engine, chat.steps, chat.live);
-  const done = live.done.slice(-8);
+  // wcześniejsze kroki czekają zwinięte pod swoim zdaniem, a otwarta karta pokazuje tylko ostatnie
+  const last = live.done.map((step) => step.startsWith('\n')).lastIndexOf(true) + 1;
+  const done = live.done.slice(last).slice(-8);
   // od kiedy trwa ta myśl; następny krok zaczyna liczenie od nowa
   const mind = thought(live.now);
   const stuck = waitsOn(live.now);
@@ -546,6 +570,7 @@ function Pending({ name, tool, engine, color, chat, queued }: { name: string; to
         </header>
         <div className={chat.job?.review ? 'card work' : 'contents'}>
         {chat.job?.review && <ReviewSteps report={chat.job} />}
+        <Steps steps={live.done.slice(0, last)} folder={folder} known={known} />
         <div className="card active-steps">
           {done.map((step, i) => (
             <Step key={live.done.length - done.length + i} step={step} done />
@@ -846,13 +871,13 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
     // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
     for (const kind of CARDS) {
       const at = cards[kind];
-      if (at) inserts.push([placeOf(project.posts, at), at, <Opened key={`${kind} ${at} ${project.config.folder}`} value={at}><ServiceCard kind={kind} project={project} openGithub={() => openCard('github')} close={() => closeCard(kind)} /></Opened>]);
+      if (at) inserts.push([placeOf(project.posts, at), at, <Opened key={`${kind} ${at} ${project.config.folder}`} value={at}><ServiceCard kind={kind} project={project} openCard={openCard} close={() => closeCard(kind)} /></Opened>]);
     }
     for (const run of actions.runs) inserts.push([placeOf(project.posts, Date.parse(run.started)), Date.parse(run.started), <Actions key={`run ${run.id}`} run={run} close={() => actions.close(run.id)} />]);
     for (const a of working) {
       const chat = project.chats[a.name];
       inserts.push([pendingIndex(project.posts, chat), Infinity,
-        <Pending key={chat.run} name={a.name} tool={a.tool} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
+        <Pending key={chat.run} folder={project.config.folder} known={known} name={a.name} tool={a.tool} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
       ]);
     }
     const out = draw(new Set(inserts.map(([post]) => at(post))));

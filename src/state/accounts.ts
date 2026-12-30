@@ -30,9 +30,9 @@ export function limitHit(post: Post): { name: string; resets?: string } | undefi
   return LIMIT.test(post.text) ? { name: post.text.split(': ')[0], resets: resetTime(post.text) } : undefined;
 }
 
-/** Kto może przejąć zadanie po wyczerpanym limicie: każdy z zespołu w innym programie (ten sam program to to samo konto), także w innej roli. */
+/** Kto może przejąć zadanie po limicie lub przerwaniu z zapisanym zleceniem: każdy z zespołu w innym programie (ten sam program to to samo konto), także w innej roli. */
 export function standIns(project: Project, post: Post): Agent[] {
-  if (!isFailure(post) || !LIMIT.test(post.text)) return [];
+  if (!isFailure(post) || post.fix || (!post.retry?.resumed && !LIMIT.test(post.text))) return [];
   const name = retryOrder(project, post)?.to;
   // po zmianie składu zlecenie ma już kogoś innego, ale limit skończył się temu z komunikatu
   const spent = [name, post.text.split(': ')[0]];

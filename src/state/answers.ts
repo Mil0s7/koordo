@@ -3,7 +3,7 @@ import { readProgress } from '../reviewReport.ts';
 import { cleanFacts, learned } from '../memory.ts';
 import { LOST_SESSION } from './accounts.ts';
 import { folderKey } from './folders.ts';
-import { agentColor, mentionedFolders, say } from './posts.ts';
+import { aside, agentColor, mentionedFolders, say } from './posts.ts';
 import { resumeOrder } from './projects.ts';
 import { leads } from './prompts.ts';
 import { reviewed, settle } from './review.ts';
@@ -126,12 +126,9 @@ function keepSubagents(project: Project, name: string, list: Subagent[]): Projec
 const errorSaid = (error: string) => `${t('Error', 'Błąd', 'Error')}: ${error}`;
 export const report = (from: string, text: string) => `${t('Report from', 'Raport od', 'Informe de')} ${from}:\n${text}`;
 
-/** Zdanie agenta jako krok: bez znaczników, bo wiersz kroku to zwykły tekst. */
-const aside = (text: string) => text.replace(/`|\*\*/g, '');
-
 /**
  * Claude i inni zapowiadają zdaniem, co zaraz zrobią. Gdy po takiej wiadomości rusza kolejny krok, nie była odpowiedzią,
- * więc wraca z całą swoją listą do kroków. Dłuższe wypowiedzi, pytania i odłożone rzeczy zostają w czacie.
+ * więc wraca z całą swoją listą do kroków, a czat pokazuje ją jako tekst nad krokami, które zapowiada. Dłuższe wypowiedzi, pytania i odłożone rzeczy zostają w czacie.
  * ponytail: tylko gdy to ostatni wpis; słowo kogoś innego po drodze zostawia ją w czacie, bo numery wpisów są w użyciu
  */
 function foldAside(project: Project, name: string): Project {
@@ -287,7 +284,8 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       }
       case 'error':
 {
-        const failed = say(update({ failed: true, said: errorSaid(event.data), ...(LOST_SESSION.test(event.data) && { session: undefined }) }), 'koordo', RED, `${name}: ${event.data}`, now);
+        const failed = say(update({ failed: true, steps: [], said: errorSaid(event.data), ...(LOST_SESSION.test(event.data) && { session: undefined }) }), 'koordo', RED, `${name}: ${event.data}`, now);
+        if (chat.steps.length) failed.posts[failed.posts.length - 1].steps = chat.steps;
         if (chat.last) failed.posts[failed.posts.length - 1].retry = resumeOrder(chat);
         return failed;
       }

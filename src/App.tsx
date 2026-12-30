@@ -367,8 +367,9 @@ export function App() {
       }
       const agents = p.config.agents.map((a) => a.name);
       for (const post of p.posts) {
-        if (seen.current.has(post)) continue;
-        seen.current.add(post);
+        const token = post[s.livePost];
+        if (!token || seen.current.has(token)) continue;
+        seen.current.add(token);
         if (log && !agents.includes(post.author)) trace(folder, 'post', { author: post.author, text: post.text, filed: post.filed });
       }
       for (const o of p.queue) {

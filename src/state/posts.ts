@@ -2,7 +2,7 @@ import { t } from '../i18n.ts';
 import { reopened } from './answers.ts';
 import { folderKey } from './folders.ts';
 import { topicOf } from './projects.ts';
-import { type Chat, type Config, ME, MUTED, type Note, type Post, type Project, RED, ROLE_COLORS, type Reply, type Tool } from './types.ts';
+import { type Chat, type Config, livePost, ME, MUTED, type Note, type Post, type Project, RED, ROLE_COLORS, type Reply, type Tool } from './types.ts';
 
 export function agentColor(config: Config, name: string): string {
   const role = config.agents.find((a) => a.name === name)?.role;
@@ -46,7 +46,7 @@ export function say(project: Project, author: string, color: string, text: strin
   const tool = project.config.agents.find((a) => a.name === author)?.tool;
   const chat = project.chats[author];
   const took = chat ? Math.floor((now - chat.started) / 1000) : undefined;
-  return { ...project, topic: project.topic ?? (author === ME ? topicOf(text, project.config.agents) : undefined), config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
+  return { ...project, topic: project.topic ?? (author === ME ? topicOf(text, project.config.agents) : undefined), config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { [livePost]: {}, author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
 }
 
 /** Błąd agenta od programu: „Nazwa: komunikat”. */
@@ -105,6 +105,20 @@ export const waitsOn = (step: string): 'browser' | 'command' | undefined => {
 
 /** Treść myśli z wiersza na żywo; `undefined`, gdy agent robi coś innego. */
 export const thought = (step: string) => /^(?:Thinks|Myśli|Piensa): ([\s\S]+)$/.exec(step)?.[1];
+
+/** Zdanie agenta schowane na liście kroków; pusty wiersz na początku odróżnia je od nazwy narzędzia. */
+export const aside = (text: string) => `\n${text}`;
+
+/** Kroki podzielone zdaniami agenta: co powiedział i co potem zrobił. */
+export function stepGroups(steps: string[]): { said?: string; steps: string[] }[] {
+  const groups: { said?: string; steps: string[] }[] = [];
+  for (const step of steps) {
+    if (step.startsWith('\n')) groups.push({ said: step.slice(1), steps: [] });
+    else if (groups.length) groups.at(-1)!.steps.push(step);
+    else groups.push({ steps: [step] });
+  }
+  return groups;
+}
 
 /** Co agent już zrobił i co robi teraz. OpenCode (a przez niego modele lokalne) zgłasza narzędzie dopiero po jego zakończeniu. */
 export function liveSteps(tool: Tool, steps: string[], live?: string): { done: string[]; now: string } {

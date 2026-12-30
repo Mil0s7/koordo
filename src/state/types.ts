@@ -34,7 +34,7 @@ export type Config = { folder: string; roles: Role[]; agents: Agent[]; mcp: stri
   closed?: string[] };
 
 /** `builtin`: włączony, dopóki w `config.mcp` nie ma „!nazwa”. */
-export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean; editor?: boolean; cloud_project?: string;
+export type McpServer = { name: string; target: string; builtin?: boolean; auto?: boolean; editor?: boolean; cloud_project?: string; site?: string;
   /** z ustawień innego programu na tym komputerze (jego nazwa); wyłączony, dopóki go nie włączysz */
   found?: string };
 export type Skill = { name: string; description: string; project: boolean };
@@ -55,7 +55,10 @@ export type Worktree = { name: string; branch: string | null };
 
 /** Tokeny jednej pracy; `input` to wejście spoza pamięci podręcznej. */
 export type Tokens = { input: number; read: number; write: number; output: number };
+// Kopie wpisu zachowują znacznik, a historia w JSON go pomija.
+export const livePost = Symbol('livePost');
 export type Post = { tokens?: Tokens; solo?: Solo; asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
+  [livePost]?: object;
   created?: number;
   worktree?: Worktree;
   /** wygląd wspomnianych agentów sprzed zmiany zespołu; bez niego obowiązuje obecny zespół */

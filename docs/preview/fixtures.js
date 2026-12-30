@@ -50,7 +50,7 @@ const posts = () => [
   post('Ty','@Leon Dodaj filtry i pokaż liczbę projektów w każdej kategorii.','10:28'),
 ];
 const success = () => post('Leon','Filtry są gotowe. Po wybraniu kategorii licznik i lista projektów aktualizują się razem.\n\nSprawdziłem również obsługę klawiaturą i widok mobilny.','10:30');
-const work = { run: 42, started: Date.now()-12000, steps: ['Czytam Portfolio.tsx', 'Aktualizuję filtry', 'Sprawdzam układ mobilny'] };
+const work = { run: 42, started: Date.now()-12000, steps: ['Czytam Portfolio.tsx', '\nLicznik jest osobno, więc połączę go z `filtrami`.', 'Aktualizuję filtry', 'Sprawdzam układ mobilny'] };
 function sample(p) {
   if (scene.flow) return Object.assign(p, { posts:[], notes:[], selected:'Leon' });
   Object.assign(p, { posts: [...posts(), ...(state.posts || [])], notes: state.notes || notes, selected: 'Leon' });

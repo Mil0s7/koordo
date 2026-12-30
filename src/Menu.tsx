@@ -10,6 +10,8 @@ export type Item =
   | 'sep'
   | {
       label: string;
+      /** dodatkowe słowa, po których znajduje ją szukanie */
+      find?: string;
       onClick?: () => void;
       color?: string;
       checked?: boolean;
@@ -29,8 +31,11 @@ export type Item =
       custom?: (typed: string) => void;
     };
 
-/** `anchor`: pole, pod którym menu się otwiera; gdy się nie mieści, idzie nad nie. `list`: pole wyboru wartości, a nie menu poleceń. `custom`: jak w pozycji menu, dodaje szukanie. */
-export type MenuState = { x: number; y: number; items: () => Item[]; anchor?: { top: number; width: number }; list?: boolean; custom?: (typed: string) => void };
+/** `anchor`: pole, pod którym menu się otwiera; gdy się nie mieści, idzie nad nie. `list`: pole wyboru wartości, a nie menu poleceń. `custom`: jak w pozycji menu, dodaje szukanie. `search`: samo szukanie, bez wpisywania własnej wartości. */
+export type MenuState = { x: number; y: number; items: () => Item[]; anchor?: { top: number; width: number }; list?: boolean; search?: boolean; custom?: (typed: string) => void };
+
+/** „sao” znajduje „São”, a „wlochy” „Włochy”. */
+const plain = (text: string) => text.toLowerCase().replaceAll('ł', 'l').normalize('NFD').replace(/\p{M}/gu, '');
 
 /** Miejsce menu przy elemencie, który je otwiera. */
 export const under = (element: Element) => {
@@ -90,29 +95,29 @@ function enter(box: HTMLElement) {
 }
 
 /** `done`: przed poleceniem, które zamyka menu, oddaje fokus przyciskowi, żeby okno otwarte przez polecenie wiedziało, dokąd ma wrócić. */
-function List({ items, close, done, custom, keep, list, label }: { items: Item[]; close: () => void; done: () => void; custom?: (typed: string) => void; keep?: boolean; list?: boolean; label?: string }) {
+function List({ items, close, done, custom, search = !!custom, keep, list, label }: { items: Item[]; close: () => void; done: () => void; custom?: (typed: string) => void; search?: boolean; keep?: boolean; list?: boolean; label?: string }) {
   // po napisie, nie po numerze: w otwartym menu pozycji może przybyć lub ubyć. `keys`: otwarte z klawiatury, więc fokus wchodzi do środka
   const [open, setOpen] = useState<{ label: string; row: HTMLElement; keys: boolean }>();
   const id = useId();
   const [typed, setTyped] = useState('');
-  const filter = typed.trim().toLowerCase();
+  const filter = plain(typed.trim());
   // ponytail: najwyżej 200 pozycji naraz; reszta wychodzi z szukania
-  const shown = custom
-    ? items.filter((i) => i !== 'sep' && i.label.toLowerCase().includes(filter)).slice(0, 200)
+  const shown = search
+    ? items.filter((i) => i !== 'sep' && plain(`${i.label} ${i.find ?? ''}`).includes(filter)).slice(0, 200)
     : items;
   // lista samych wyborów jednej wartości; przełączniki wśród poleceń zostają przełącznikami
   const one = items.every((i) => i !== 'sep' && i.checked !== undefined);
   const kind = (item: Exclude<Item, 'sep'>) => {
     const on = item.checked ?? item.current;
-    if (list || custom) return { role: 'option', 'aria-selected': !!on };
+    if (list || search) return { role: 'option', 'aria-selected': !!on };
     return on === undefined || item.children ? { role: 'menuitem' } : { role: one || item.current !== undefined ? 'menuitemradio' : 'menuitemcheckbox', 'aria-checked': on };
   };
   // Enter w polu szukania wybiera podświetloną, pierwszą pozycję
   const first = filter ? shown.findIndex((i) => i !== 'sep' && !i.disabled) : -1;
   return (
     <>
-      {custom && <input className="menu-search" autoFocus role="combobox" aria-expanded aria-autocomplete="list" aria-controls={id} aria-activedescendant={first < 0 ? undefined : `${id}-${first}`} aria-label={`${t('Search', 'Szukaj', 'Buscar')}${label ? `: ${label}` : ''}`} placeholder={t('search…', 'szukaj…', 'buscar…')} value={typed} onChange={(e) => setTyped(e.target.value)} />}
-      <div id={id} className={custom ? 'menu-scroll' : undefined} role={list || custom ? 'listbox' : 'menu'} aria-label={label} aria-multiselectable={(list && items.some((i) => i !== 'sep' && i.keep)) || undefined}>
+      {search && <input className="menu-search" autoFocus role="combobox" aria-expanded aria-autocomplete="list" aria-controls={id} aria-activedescendant={first < 0 ? undefined : `${id}-${first}`} aria-label={`${t('Search', 'Szukaj', 'Buscar')}${label ? `: ${label}` : ''}`} placeholder={t('search…', 'szukaj…', 'buscar…')} value={typed} onChange={(e) => setTyped(e.target.value)} />}
+      <div id={id} className={search ? 'menu-scroll' : undefined} role={list || search ? 'listbox' : 'menu'} aria-label={label} aria-multiselectable={(list && items.some((i) => i !== 'sep' && i.keep)) || undefined}>
         {shown.map((item, i) =>
           item === 'sep' ? (
             <hr key={i} />
@@ -131,7 +136,7 @@ function List({ items, close, done, custom, keep, list, label }: { items: Item[]
               role="none"
               // fokus idzie za kursorem, więc podświetlona jest zawsze jedna pozycja; pisania w polu szukania nie przerywa
               onMouseEnter={(e) => {
-                if (!custom) e.currentTarget.querySelector('button')?.focus({ preventScroll: true });
+                if (!search) e.currentTarget.querySelector('button')?.focus({ preventScroll: true });
                 setOpen({ label: item.label, row: e.currentTarget, keys: false });
               }}
               onFocus={() => setOpen((now) => (now?.label === item.label ? now : undefined))}
@@ -167,6 +172,7 @@ function List({ items, close, done, custom, keep, list, label }: { items: Item[]
           ),
         )}
       </div>
+      {search && !custom && !shown.length && <small className="menu-none" role="status">{t('No results', 'Brak wyników', 'Sin resultados')}</small>}
       {custom && typed.trim() && (
         <button type="button" tabIndex={-1} className={first < 0 ? 'first' : undefined} onClick={() => (keep || done(), custom(typed.trim()), keep ? setTyped('') : close())}>{t('use', 'użyj', 'usar')} „{typed.trim()}”</button>
       )}
@@ -196,6 +202,8 @@ function useInside(ref: React.RefObject<HTMLDivElement | null>, above?: number) 
     if (above !== undefined && element.querySelector(':scope > .menu-scroll')) {
       element.style.maxHeight = `${up ? above - 12 : below}px`;
       box = measure();
+      // lista nad polem trzyma wysokość, więc szukanie nie odsuwa jej od pola
+      if (up) element.style.minHeight = `${box.height}px`;
     }
     const dx = Math.min(0, window.innerWidth - 8 - box.right);
     const dy = Math.max(8 - box.top, up ? above - 4 - box.bottom : Math.min(0, window.innerHeight - 8 - box.bottom));
@@ -260,7 +268,7 @@ export function Menu({ menu, close }: { menu: MenuState; close: () => void }) {
   return (
     <div className="menus" ref={all}>
       <div ref={ref} className="menu" tabIndex={-1} style={{ left: menu.x, top: menu.y, minWidth: menu.anchor?.width }} onKeyDown={(e) => keys(e, close)}>
-        <List items={menu.items()} close={close} done={() => giveBack(from)} custom={menu.custom} list={menu.list} label={button ? button.getAttribute('aria-label') ?? button.textContent ?? undefined : t('Options', 'Opcje', 'Opciones')} />
+        <List items={menu.items()} close={close} done={() => giveBack(from)} custom={menu.custom} search={menu.search} list={menu.list} label={button ? button.getAttribute('aria-label') ?? button.textContent ?? undefined : t('Options', 'Opcje', 'Opciones')} />
       </div>
     </div>
   );
