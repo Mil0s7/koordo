@@ -1,5 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import { feedback } from './chatInsights.ts';
 import { begin, enable, flush, identify, outcome, refreshTester, rendered, snapshot } from './diagnostics.ts';
 
@@ -100,4 +101,17 @@ test('requires tester and consent, retries safe events, forgets pending work on 
     identify(db, '', '');
     delete globalThis.localStorage;
   }
+});
+
+test('the database accepts every operation the app sends', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const names = (text: string) => text.match(/'[a-z_]+'/g) ?? [];
+  // The newest migration that defines the list is the one in force.
+  const list = readdirSync(new URL('../supabase/migrations/', import.meta.url)).sort()
+    .flatMap(file => read('../supabase/migrations/' + file).match(/check \(operation in \([^)]*\)/g) ?? []).at(-1);
+  assert.ok(list);
+  const accepted = new Set(names(list));
+  const sent = names(read('./diagnostics.ts').match(/new Set\(\[([\s\S]*?)\]\)/)![1]);
+  assert.ok(sent.length > 50);
+  assert.deepEqual(sent.filter(name => !accepted.has(name)), []);
 });
