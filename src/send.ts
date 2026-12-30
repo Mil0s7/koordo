@@ -86,7 +86,7 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
       service === 'gcloud'
         ? project.config.mcp.includes('gcloud') && invoke<s.McpServer[]>('mcp_servers', { folder: s.mainOf(folder) })
           .then((servers) => servers.some((server) => server.name === 'gcloud' && !!server.cloud_project), () => false)
-        : invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => false);
+        : invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected) && (service !== 'higgsfield' || project.config.mcp.includes(service)), () => false);
     void ((mail || social.length) && !project.config.mcp.includes('!supabase') ? openSteps(folder, mail, social) : Promise.resolve(false)).then(async (steps) => {
       if (!steps) for (const repo of repos) if (!push.includes(repo)) card(folder, repo[0], true);
       // kroki na karcie Supabase obejmują też logowanie do Resend i aplikację w Google

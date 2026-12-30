@@ -17,7 +17,7 @@ import { MergeCard } from './ProjectMerge.tsx';
 import { Update } from './Update.tsx';
 import { Vercel } from './Vercel.tsx';
 
-export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'firebase', 'merge'] as const;
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'forgegui', 'higgsfield', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'firebase', 'merge'] as const;
 export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {
@@ -39,6 +39,6 @@ export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; 
     case 'github': return <GitHub site="github" folder={folder} commits={project.commits} auto={project.auto} busy={busy} close={close} />;
     case 'blender': return <Blender folder={folder} enabled={enabledEditor(mcp, kind)} close={close} />;
     case 'roblox': return <Roblox folder={folder} enabled={enabledEditor(mcp, kind)} close={close} />;
-    default: return <OAuthCard service={kind} folder={folder} mcpEnabled={!mcp.includes(`!${kind}`)} close={close} />;
+    default: return <OAuthCard service={kind} folder={folder} mcpEnabled={!mcp.includes(`!${kind}`) && (kind !== 'higgsfield' || mcp.includes(kind))} close={close} />;
   }
 }

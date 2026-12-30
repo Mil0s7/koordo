@@ -292,6 +292,31 @@ export const tests = [
     ok(await page.evaluate(() => window.preview.calls.filter(cmd => cmd === 'stop').length) === 1, 'polecenie zatrzymania powinno pójść raz');
     ok(await page.inputValue(draft) === 'szkic', 'szkic zniknął');
   }]),
+  ['Obraz agenta: plik z projektu widać i można powiększyć, adres z sieci zostaje opisem', async open => {
+    const text = 'Gotowe: ![Kot](public/kot.png) ![Obcy](https://example.com/a.png) ![Brak](public/brak.png)';
+    const page = await ready(open, 'chat', { state: { posts: [{ author: 'Leon', color: '#9b59b6', time: '10:31', text }] } });
+    await page.waitForSelector('.text .shot img[alt="Kot"]');
+    ok(await page.locator('.text .shot').count() === 1, 'powinien być widoczny tylko obraz z projektu');
+    const shown = await page.locator('.text:has(.shot)').textContent();
+    ok(shown.includes('Obcy') && shown.includes('public/brak.png'), 'zamiast brakujących obrazów powinien być opis, a jest: ' + shown);
+    await page.click('.text .shot');
+    ok(await has(page, 'dialog.full[open]'), 'obraz się nie powiększył');
+    await page.keyboard.press('Escape');
+    await settle(page);
+    ok(!(await has(page, 'dialog.full[open]')), 'Escape nie zamknął obrazu');
+  }],
+  ['Menu „+”: źródło obrazu zaczyna wiadomość, a opis zostaje', async open => {
+    const page = await ready(open, 'chat');
+    await page.fill(draft, 'kot w kapeluszu');
+    for (const [source, start] of [['Codex', 'Wygeneruj obraz: '], ['Higgsfield', 'Wygeneruj obraz (Higgsfield): ']]) {
+      await page.click('.composer .add');
+      await page.hover('.menu button:has-text("Wygeneruj obraz")');
+      await page.click(`.menu.sub button:has-text("${source}")`);
+      await settle(page);
+      ok(await page.inputValue(draft) === start + 'kot w kapeluszu', 'zła treść: ' + await page.inputValue(draft));
+      ok(await page.evaluate(selector => document.activeElement.matches(selector), draft), 'pole wiadomości straciło fokus');
+    }
+  }],
   ['Klawiatura: Tab dochodzi do pola wiadomości, Enter wysyła', async open => {
     const page = await ready(open, 'chat');
     await page.evaluate(() => document.activeElement.blur());

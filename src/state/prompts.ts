@@ -4,7 +4,7 @@ import { folderKey } from './folders.ts';
 import { mentionedFolders, withImages, withReply } from './posts.ts';
 import { guardianOf, isRole } from './team.ts';
 import { type Agent, type Config, type Job, type Order, type Project, type Reply, engineOf } from './types.ts';
-import { plain, wantsCloud, wantsFirebase, wantsGithub, wantsGitlab, wantsMagic, wantsNeon, wantsNetlify, wantsRailway, wantsResend, wantsStripe, wantsSupabase, wantsVercel } from './wants.ts';
+import { imageSource, plain, wantsCloud, wantsFirebase, wantsForgegui, wantsGithub, wantsGitlab, wantsHiggsfield, wantsMagic, wantsNeon, wantsNetlify, wantsRailway, wantsResend, wantsStripe, wantsSupabase, wantsVercel } from './wants.ts';
 
 /**
  * Wiadomość dla agenta. Gdy mowa o włączaniu projektu, przypominamy tuż przy niej, kto włącza serwer:
@@ -21,6 +21,13 @@ const onCard = (site: string, steps = '') =>
 export function forAgent(text: string): string {
   // o połączeniu już napisaliśmy (withLogins), a wskazówka o karcie temu by przeczyła
   if (text.includes('\n\n[koordo: ')) return text;
+  const source = imageSource(text);
+  if (source)
+    return source !== 'codex' ? text : `${text}\n\n[koordo: ${t(
+      'use your built-in image generation tool; do not draw it with code or SVG. Copy the finished file into the project folder, where the project keeps images, and show it in your reply. Change nothing else in the project unless the user asks.',
+      'użyj swojego wbudowanego narzędzia do generowania obrazów; nie rysuj kodem ani SVG. Gotowy plik skopiuj do folderu projektu, tam gdzie projekt trzyma obrazy, i pokaż go w odpowiedzi. Nie zmieniaj w projekcie nic więcej, chyba że użytkownik o to prosi.',
+      'usa tu herramienta integrada de generación de imágenes; no la dibujes con código ni SVG. Copia el archivo terminado a la carpeta del proyecto, donde el proyecto guarda las imágenes, y muéstralo en tu respuesta. No cambies nada más en el proyecto salvo que el usuario lo pida.',
+    )}]`;
   const m = plain(text);
   if ((wantsGithub(text) || wantsGitlab(text)) && !wantsCloud(text)) {
     const site = wantsGithub(text) ? 'GitHub' : 'GitLab';
@@ -53,6 +60,22 @@ export function forAgent(text: string): string {
       'Usa solo el proyecto Firebase vinculado. Revisa el SDK, las reglas y los registros según sea necesario. No pidas claves de cuentas de servicio.',
     );
     return `${text}\n\n[koordo: ${firebase} ${onCard('Firebase', '')}]`;
+  }
+  if (wantsHiggsfield(text)) {
+    const higgsfield = t(
+      'do NOT ask for a Higgsfield API key and do not sign in yourself. The user signs in and turns on agent access in the Higgsfield card of the app. Then you have the higgsfield tools.',
+      'NIE proś o klucz API Higgsfield i nie loguj się sam. Użytkownik loguje się i włącza dostęp agentów na karcie Higgsfield w programie. Potem masz narzędzia higgsfield.',
+      'NO pidas una clave API de Higgsfield ni inicies sesión tú. El usuario inicia sesión y activa el acceso de los agentes en la tarjeta de Higgsfield de la app. Después tienes las herramientas higgsfield.',
+    );
+    return `${text}\n\n[koordo: ${higgsfield} ${onCard('Higgsfield', '')}]`;
+  }
+  if (wantsForgegui(text)) {
+    const forge = t(
+      'do NOT ask for a ForgeGUI key in the chat. The user creates it on the ForgeGUI site and pastes it only into the ForgeGUI card of the app. Once connected you have the forgegui tools. Do not install the ForgeGUI plugin.',
+      'NIE proś o klucz ForgeGUI w czacie. Użytkownik tworzy go na stronie ForgeGUI i wkleja tylko na karcie ForgeGUI w programie. Po połączeniu masz narzędzia forgegui. Nie instaluj wtyczki ForgeGUI.',
+      'NO pidas la clave de ForgeGUI en el chat. El usuario la crea en la web de ForgeGUI y la pega solo en la tarjeta de ForgeGUI de la app. Una vez conectado tienes las herramientas forgegui. No instales el plugin de ForgeGUI.',
+    );
+    return `${text}\n\n[koordo: ${forge} ${onCard('ForgeGUI', '')}]`;
   }
   if (wantsMagic(text)) {
     const magic = t(

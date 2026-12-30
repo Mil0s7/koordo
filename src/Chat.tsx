@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BranchStep } from './BranchStep.tsx';
 import { branchView, subscribeBranch, waitingForBranch } from './branchStart.ts';
-import Markdown from 'react-markdown';
+import Markdown, { defaultUrlTransform } from 'react-markdown';
 import { Actions, useActions } from './Actions.tsx';
 import { WorkMode, type ModeControls } from './WorkMode.tsx';
 import { AgentWave } from './AgentWave.tsx';
@@ -15,7 +15,7 @@ import { Review, Unproven } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
 import { ChannelIcon } from './ChannelIcon.tsx';
-import { askedLine, clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree } from './state.ts';
+import { askedLine, clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree, type ImageSource, imageRequest, readOnly } from './state.ts';
 import { web } from './web.ts';
 import { Diagram } from './Diagram.tsx';
 import { Install } from './Install.tsx';
@@ -36,7 +36,7 @@ import { mentions, type Known } from './mentions.ts';
 import { pastedPaths, withPaths } from './chatPaths.ts';
 import { dropPaths, hasFiles, onCard } from './drop.ts';
 import { Commits } from './Commits.tsx';
-import { Attachment, isImage, saveImage, Attached } from './Shots.tsx';
+import { Attachment, isImage, saveImage, Attached, Shot } from './Shots.tsx';
 import remarkGfm from 'remark-gfm';
 import claude from './logos/claude.svg';
 import logo from './logos/logo.png';
@@ -322,7 +322,15 @@ function OpenGame({ folder, script }: { folder: string; script: string }) {
   </div>;
 }
 
-export const Message = memo(function Message({ game, folder, post, known, hide, again, openMenu, after, swap, login }: { game?: string; folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
+const decoded = (path: string) => {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+};
+
+export const Message = memo(function Message({ game, folder, post, known, hide, again, openMenu, after, swap, login }: { game?: string; /** projekt, z którego można pokazać obrazy agenta */ folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
   const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
@@ -333,6 +341,8 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
       <div className="text">
         <Markdown
           remarkPlugins={[remarkGfm, mentions(seen)]}
+          // „C:/…” wygląda jak nieznany protokół; adresu obrazka i tak nikt nie otwiera, patrz `img`
+          urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
           components={{
             span: ({ node: _, children, ...props }) => {
               const data = props as { 'data-kind'?: string; 'data-key'?: string };
@@ -346,7 +356,8 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
                 {children}
               </a>
             ),
-            img: ({ alt }) => <span>{alt}</span>,
+            // obraz z projektu czyta program; adres w sieci zostaje samym opisem
+            img: ({ src, alt }) => (folder && typeof src === 'string' && !/^([a-z][a-z\d+.-]+:|\/\/)/i.test(src) ? <Shot folder={folder} path={decoded(src)} alt={alt} /> : <span>{alt}</span>),
             pre: ({ node: _, children }) => {
               const code = <CodeBlock>{children}</CodeBlock>;
               const { className, children: source } = (children as React.ReactElement<{ className?: string; children?: React.ReactNode }>).props;
@@ -741,6 +752,14 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   const addItems = () => {
     const folder = project.config.folder;
     const done = () => input.current?.focus();
+    // obraz z Codeksa zapisuje tylko ktoś, kto może pisać w projekcie
+    const painter = project.config.agents.find((a) => engineOf(a) === 'codex' && (project.solo || !readOnly(project.config, a.name)));
+    const paint = (source: ImageSource) => {
+      if (source === 'codex') select(painter!.name);
+      setDraft(imageRequest(source, draft));
+      // menu oddaje fokus dopiero po zamknięciu
+      setTimeout(done);
+    };
     return [
       { label: t('Images, PDFs and other files', 'Obrazy, PDF-y i inne pliki', 'Imágenes, PDF y otros archivos'), onClick: () => {
         setProblem('');
@@ -752,6 +771,12 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
         setProblem('');
         invoke<string | null>('pick_folder', { share: true }).then((path) => path && addPath(folder, path), (error) => setProblem(String(error))).finally(done);
       } },
+      'sep' as const,
+      { label: t('Generate an image', 'Wygeneruj obraz', 'Generar una imagen'), children: [
+        { label: painter ? 'Codex' : t('Codex (add it to the team)', 'Codex (dodaj go do zespołu)', 'Codex (añádelo al equipo)'), tool: 'codex' as const, disabled: !painter, onClick: () => paint('codex') },
+        { label: 'Higgsfield', icon: <Mark service="higgsfield" />, onClick: () => paint('higgsfield') },
+        { label: 'ForgeGUI', icon: <Mark service="forgegui" />, onClick: () => paint('forgegui') },
+      ] },
     ];
   };
   const [limits, setLimits] = useState<Record<string, number>>({});

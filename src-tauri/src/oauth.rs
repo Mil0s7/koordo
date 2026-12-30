@@ -198,7 +198,51 @@ pub static MESHY: Service = Service {
     attempt: AtomicU32::new(0),
 };
 
-pub static ALL: [&Service; 7] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON, &MESHY];
+/// Interfejsy, ikony i modele do gier Roblox. ForgeGUI wpuszcza przez OAuth tylko programy ze swojej listy, a Koordo na niej nie ma,
+/// więc użytkownik wkleja klucz MCP z profilu. Klucz bez `generation:write` nie wyda kredytów i pilnuje tego ich serwer.
+pub static FORGEGUI: Service = Service {
+    id: "forgegui",
+    title: "ForgeGUI",
+    url: "https://forgegui.com/mcp",
+    authorize: "",
+    token_url: "",
+    register: "",
+    client: None,
+    scope: "",
+    resource: None,
+    any_port: false,
+    one_login: false,
+    packages: &[],
+    file: "forgegui-login.json",
+    target: "Koordo/ForgeGUI",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+/// Zdjęcia i wideo. Nie ma uprawnienia bez wydawania kredytów, więc samo połączenie nie daje agentom dostępu: włącza go osobny przycisk (`mcp::servers`).
+pub static HIGGSFIELD: Service = Service {
+    id: "higgsfield",
+    title: "Higgsfield",
+    url: "https://mcp.higgsfield.ai/mcp",
+    authorize: "https://higgsfield.ai/_clerk/oauth/authorize",
+    token_url: "https://higgsfield.ai/_clerk/oauth/token",
+    register: "",
+    client: Some("https://koordo.dev/oauth/client.json"),
+    // bez offline_access nie ma tokenu odświeżania
+    scope: "openid email offline_access",
+    resource: Some("https://mcp.higgsfield.ai/mcp"),
+    any_port: true,
+    one_login: false,
+    packages: &[],
+    file: "higgsfield-login.json",
+    target: "Koordo/Higgsfield",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 9] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON, &MESHY, &FORGEGUI, &HIGGSFIELD];
 
 pub fn find(id: &str) -> Result<&'static Service, String> {
     ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))
@@ -418,6 +462,42 @@ impl Service {
         }
         all.folders.insert(crate::worktree::key(folder));
         self.store(&all)
+    }
+
+    /// Klucz wklejony na karcie zamiast logowania. Zapisujemy go dopiero, gdy serwer MCP go przyjmie; do tego czasu działa poprzedni.
+    pub fn use_key(&self, folder: &Path, key: &str) -> Result<(), String> {
+        let key = key.trim();
+        let rejected = || tr("{} rejected this key. Check that you copied all of it and that it has not expired.", "{} odrzuciło ten klucz. Sprawdź, czy jest skopiowany w całości i czy nie wygasł.", "{} rechazó esta clave. Comprueba que la copiaste entera y que no ha caducado.").replace("{}", self.title);
+        // odświeżania nie ma, więc termin jest odległy (100 lat); o prawdziwym decyduje usługa
+        let reply = serde_json::json!({ "access_token": key, "refresh_token": key, "expires_in": 3_153_600_000u64 });
+        if key.is_empty() || !keep(&mut Store::default(), &reply) {
+            return Err(rejected());
+        }
+        match self.probe(key)?.as_str() {
+            code if code.starts_with('2') => {}
+            "401" | "403" => return Err(rejected()),
+            code => return Err(format!("{} ({code})", tr("{} did not answer. Try again.", "{} nie odpowiada. Spróbuj ponownie.", "{} no responde. Inténtalo de nuevo.").replace("{}", self.title))),
+        }
+        let _held = self.held.lock().map_err(|e| e.to_string())?;
+        let mut all = self.load()?;
+        keep(&mut all, &reply);
+        all.folders.insert(crate::worktree::key(folder));
+        self.store(&all)
+    }
+
+    /// Kod HTTP, którym serwer MCP wita ten klucz. Klucz idzie przez stdin, żeby nie było go widać na liście procesów.
+    fn probe(&self, key: &str) -> Result<String, String> {
+        let hello = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "koordo", "version": env!("CARGO_PKG_VERSION") } } });
+        let mut child = hidden("curl")
+            .args(["-s", "--max-time", "20", "-A", "Koordo", "-w", "\n%{http_code}", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream", "--data", &hello.to_string(), "-K", "-", self.url])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        child.stdin.take().ok_or("curl")?.write_all(format!("header = \"Authorization: Bearer {key}\"\n").as_bytes()).map_err(|e| e.to_string())?;
+        let out = child.wait_with_output().map_err(|e| e.to_string())?.stdout;
+        Ok(String::from_utf8_lossy(&out).lines().last().unwrap_or_default().to_string())
     }
 
     /// Logowanie zostaje dla innych projektów.
@@ -659,6 +739,18 @@ mod tests {
         assert_eq!((all.access.as_deref(), all.refresh.as_deref()), (Some("a"), Some("old")));
         assert!(!keep(&mut Store::default(), &serde_json::json!({ "access_token": "a" })));
         assert!(!keep(&mut all, &serde_json::json!({ "access_token": "a\nb", "refresh_token": "r" })));
+    }
+
+    #[test]
+    fn a_pasted_key_never_needs_refreshing_and_a_broken_one_is_refused() {
+        let mut all = Store::default();
+        assert!(keep(&mut all, &serde_json::json!({ "access_token": "fg_key", "refresh_token": "fg_key", "expires_in": 3_153_600_000u64 })));
+        assert!(all.expires > now() + 600);
+        assert_eq!(FORGEGUI.fresh(all).as_deref(), Some("fg_key"));
+        // odrzucone bez pytania serwera: cudzysłów albo nowa linia zmieniłyby ustawienia curl
+        for key in ["", "  ", "a b", "a\"b", "a\nurl = x"] {
+            assert!(FORGEGUI.use_key(Path::new("."), key).is_err(), "{key:?}");
+        }
     }
 
     #[test]

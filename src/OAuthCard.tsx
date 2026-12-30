@@ -1,4 +1,4 @@
-// Karta Resend, Stripe, 21st.dev i Neon w czacie: logowanie przez przeglądarkę i agenci tego projektu dostają narzędzia usługi.
+// Karta Resend, Stripe, 21st.dev, Neon, Higgsfield i ForgeGUI w czacie: logowanie przez przeglądarkę (ForgeGUI: wklejony klucz) i agenci tego projektu dostają narzędzia usługi.
 import { invoke } from './invoke.ts';
 import { Fragment, useEffect, useState } from 'react';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
@@ -9,9 +9,9 @@ import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
-export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon' | 'meshy';
-const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', meshy: 'Meshy AI' };
-const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech', meshy: 'https://www.meshy.ai' };
+export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon' | 'meshy' | 'forgegui' | 'higgsfield';
+const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', meshy: 'Meshy AI', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield' };
+const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech', meshy: 'https://www.meshy.ai', forgegui: 'https://forgegui.com', higgsfield: 'https://higgsfield.ai' };
 
 type Status = { connected: boolean; loggedIn: boolean; sender?: string | null; accountKey?: string | null };
 
@@ -31,9 +31,9 @@ function Account({ service, folder, status, connect, login }: { service: OAuthSe
     };
   }, [known, service, folder]);
   return (
-    <SupabaseStep pending={!status.connected} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || t('Signed in', 'Zalogowano', 'Sesión iniciada')}>
+    <SupabaseStep pending={!status.connected} icon={icons.person} title={t('Account', 'Konto', 'Cuenta')} detail={name || (service === 'forgegui' ? t('Key saved', 'Klucz zapisany', 'Clave guardada') : t('Signed in', 'Zalogowano', 'Sesión iniciada'))}>
       <button className="action quiet" onClick={login}>
-        {t('Another account', 'Inne konto', 'Otra cuenta')}
+        {service === 'forgegui' ? t('Another key', 'Inny klucz', 'Otra clave') : t('Another account', 'Inne konto', 'Otra cuenta')}
       </button>
       {!status.connected && (
         <button className="action" onClick={connect}>
@@ -117,11 +117,41 @@ function Domains({ folder }: { folder: string }) {
   );
 }
 
+/** ForgeGUI nie wpuszcza Koordo przez OAuth, więc zamiast logowania jest klucz z ich strony. Zakres klucza decyduje, czy agenci mogą wydawać kredyty. */
+function KeyForm({ save, back }: { save: (key: string) => void; back?: () => void }) {
+  const [key, setKey] = useState('');
+  return (
+    <section className="mail"><div className="mail-now">
+      <div className="mail-head">
+        <h4>{t('Paste the key from ForgeGUI', 'Wklej klucz z ForgeGUI', 'Pega la clave de ForgeGUI')}</h4>
+        {back && <div className="supabase-controls"><button className="action quiet" onClick={back}>{t('Back', 'Wstecz', 'Atrás')}</button></div>}
+      </div>
+      <p>
+        {t('On the ForgeGUI site open Profile → MCP API keys. Create a key with ', 'Na stronie ForgeGUI otwórz Profile → MCP API keys. Utwórz klucz z uprawnieniami ', 'En la web de ForgeGUI abre Profile → MCP API keys. Crea una clave con ')}
+        <code>library:read</code> {t('and', 'i', 'y')} <code>generation:read</code>. <button className="mail-link" onClick={() => void invoke('open_url', { url: PANELS.forgegui })}>{t('Open ForgeGUI', 'Otwórz ForgeGUI', 'Abrir ForgeGUI')}</button>
+      </p>
+      <p>
+        {t('Add ', 'Dodaj ', 'Añade ')}<code>generation:write</code>{t(' only if agents may spend your credits. Graphics made with free credits may end up in the public ForgeGUI catalog.', ' tylko wtedy, gdy agenci mogą wydawać Twoje kredyty. Grafiki z darmowych kredytów mogą trafić do publicznego katalogu ForgeGUI.', ' solo si los agentes pueden gastar tus créditos. Los gráficos hechos con créditos gratis pueden acabar en el catálogo público de ForgeGUI.')}
+      </p>
+      <div className="mail-from">
+        <label>
+          {t('Key', 'Klucz', 'Clave')}
+          <input aria-label={t('ForgeGUI key', 'Klucz ForgeGUI', 'Clave de ForgeGUI')} type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && save(key.trim())} />
+        </label>
+      </div>
+      <button className="mail-go" disabled={!key.trim()} onClick={() => save(key.trim())}>{t('Connect', 'Połącz', 'Conectar')}</button>
+    </div></section>
+  );
+}
+
 export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAuthService; folder: string; mcpEnabled: boolean; close: () => void }) {
   const title = TITLES[service];
   const [status, setStatus] = useState<Status>();
   // strona zgody, na którą czekamy
   const [waiting, setWaiting] = useState('');
+  const byKey = service === 'forgegui';
+  const [keying, setKeying] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
 
   const read = async () => {
@@ -142,6 +172,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
     window.dispatchEvent(new Event('project-changed'));
     window.dispatchEvent(new CustomEvent('oauth-linked', { detail: { folder, service, title } }));
   };
+  const access = (enabled: boolean) => window.dispatchEvent(new CustomEvent('editor-access', { detail: { folder, editor: service, enabled } }));
   const run = (action: () => Promise<unknown>, done?: () => void) => {
     setError('');
     action()
@@ -152,7 +183,11 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
         setWaiting('');
       });
   };
-  const login = () =>
+  const saveKey = (key: string) => {
+    setChecking(true);
+    run(() => invoke('forgegui_key', { folder, key }).finally(() => setChecking(false)), () => { setKeying(false); linked(); });
+  };
+  const login = () => byKey ? setKeying(true) :
     run(async () => {
       const url = await invoke<string>('oauth_login_start', { service });
       setWaiting(url);
@@ -179,6 +214,10 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
             <p className="gcloud-warning">{t('Agents can do whatever you allow on the Stripe page. Choose a sandbox there, not live mode. Signing in again disconnects your other projects.', 'Agenci mogą zrobić wszystko, na co pozwolisz na stronie Stripe. Wybierz tam piaskownicę (sandbox), nie tryb live. Ponowne logowanie odłącza Twoje inne projekty.', 'Los agentes pueden hacer todo lo que permitas en la página de Stripe. Elige allí un entorno de prueba (sandbox), no el modo live. Volver a iniciar sesión desconecta tus otros proyectos.')}</p>
           )}
 
+          {service === 'higgsfield' && status && (
+            <p className="gcloud-warning">{t('Every generation spends your Higgsfield credits. Agents are told to give the cost and ask first, but Higgsfield has no permission that would block them, so turn access on only when you need it.', 'Każde generowanie zużywa Twoje kredyty Higgsfield. Agenci mają polecenie podać koszt i najpierw zapytać, ale Higgsfield nie ma uprawnienia, które by ich zablokowało, więc włączaj dostęp tylko wtedy, gdy go potrzebujesz.', 'Cada generación gasta tus créditos de Higgsfield. Los agentes tienen la orden de decir el coste y preguntar antes, pero Higgsfield no tiene un permiso que los bloquee, así que activa el acceso solo cuando lo necesites.')}</p>
+          )}
+
           {!status && error ? (
             <SupabaseStep pending icon={icons.alert} title={t('Account', 'Konto', 'Cuenta')} detail={t('Could not check the account', 'Nie udało się sprawdzić konta', 'No se pudo comprobar la cuenta')}>
               <button className="action" onClick={() => { setError(''); void read(); }}>
@@ -189,18 +228,24 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
             <Row state="now" text={t('Checking sign-in…', 'Sprawdzam logowanie…', 'Comprobando la sesión…')} />
           ) : waiting ? (
             <SignInWait service={service} url={waiting} />
+          ) : checking ? (
+            <Row state="now" text={t('Checking the key…', 'Sprawdzam klucz…', 'Comprobando la clave…')} />
+          ) : byKey && (keying || !status.loggedIn) ? (
+            <KeyForm save={saveKey} back={status.loggedIn ? () => { setError(''); setKeying(false); } : undefined} />
           ) : status.loggedIn ? (
             <>
               <Account key={status.accountKey} service={service} folder={folder} status={status} connect={() => run(() => invoke('oauth_connect', { service, folder }), linked)} login={login} />
               {status.connected && <>
                 <SupabaseStep title={t('Project', 'Projekt', 'Proyecto')} detail={status.sender ? `${t('Sender', 'Nadawca', 'Remitente')}: ${status.sender}` : t('Connected', 'Połączony', 'Conectado')}>
                   <Web url={PANELS[service]} />
-                  <button className="action" onClick={() => run(() => invoke('oauth_disconnect', { service, folder }), () => window.dispatchEvent(new Event('project-changed')))}>
+                  <button className="action" onClick={() => run(() => invoke('oauth_disconnect', { service, folder }), () => { if (service === 'higgsfield') access(false); window.dispatchEvent(new Event('project-changed')); })}>
                     {t('Disconnect', 'Rozłącz', 'Desconectar')}
                   </button>
                 </SupabaseStep>
                 <SupabaseStep pending={!mcpEnabled} icon={icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')}
-                  detail={mcpEnabled ? `${title} MCP` : `${title} MCP: ${t('off', 'wyłączone', 'desactivado')}`} />
+                  detail={mcpEnabled ? `${title} MCP` : `${title} MCP: ${t('off', 'wyłączone', 'desactivado')}`}>
+                  {service === 'higgsfield' && <button className="action" onClick={() => access(!mcpEnabled)}>{mcpEnabled ? t('Disable', 'Wyłącz', 'Desactivar') : t('Enable', 'Włącz', 'Activar')}</button>}
+                </SupabaseStep>
                 {service === 'resend' && <Domains folder={folder} />}
               </>}
             </>

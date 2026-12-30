@@ -1575,6 +1575,40 @@ test('asking to connect Firebase opens its card', () => {
   assert.deepEqual(s.logins('what is firebase?'), []);
 });
 
+test('asking to connect ForgeGUI opens its card and keeps the key out of the chat', () => {
+  for (const text of ['podłącz forgegui', 'connect Forge GUI to this project', 'dodaj ForgeGUI']) {
+    assert.ok(s.wantsForgegui(text), text);
+    assert.deepEqual(s.logins(text), ['forgegui'], text);
+  }
+  for (const text of ['what is forgegui?', 'popraw gui w grze', 'connect gitlab']) assert.ok(!s.wantsForgegui(text), text);
+  assert.match(s.forAgent('podłącz forgegui'), /ForgeGUI[^]*\[koordo: |\[koordo: [^]*ForgeGUI/);
+  assert.equal(s.stepService('mcp__forgegui__library_search'), 'forgegui');
+});
+
+test('generating an image: the source decides what is needed, the description does not', () => {
+  assert.equal(s.imageRequest('higgsfield', s.imageRequest('codex', 'kot')).endsWith(' (Higgsfield): kot'), true);
+  for (const [text, source, needed] of [
+    ['Wygeneruj obraz: połącz logo Stripe i Neon', 'codex', []],
+    ['Generate an image (Higgsfield): a cat', 'higgsfield', ['higgsfield']],
+    ['Genera una imagen (ForgeGUI): botón', 'forgegui', ['forgegui']],
+  ] as const) {
+    assert.equal(s.imageSource(text), source);
+    assert.deepEqual(s.logins(text), needed);
+  }
+  assert.equal(s.imageSource('czy umiesz wygenerować obraz?'), undefined);
+  assert.match(s.forAgent('Wygeneruj obraz: kot'), /\[koordo: /);
+});
+
+test('Higgsfield work waits for agent access, not just for the sign-in', () => {
+  assert.deepEqual(s.logins('podłącz higgsfield'), ['higgsfield']);
+  const config = { folder: 'C:/x', agents: [], roles: [], mcp: [] } as unknown as s.Config;
+  const waiting = s.awaitLogin(s.newProject(config), 'Claude', 'podłącz higgsfield', [], 0, ['higgsfield'], []);
+  const before = { projects: [waiting] } as unknown as s.State;
+  const on = { ...before, projects: [{ ...waiting, config: { ...waiting.config, mcp: ['higgsfield'] } }] };
+  assert.ok(waiting.queue[0].login);
+  assert.equal(s.shared(before, on)!.projects[0].queue[0].login, undefined);
+});
+
 test('asking to connect Neon opens its card', () => {
   for (const text of ['podłącz neon', 'connect neon to this project', 'zrób bazę na neonie']) assert.ok(s.wantsNeon(text), text);
   assert.ok(!s.wantsNeon('what is neon?'));

@@ -104,7 +104,9 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     // projekt połączony na karcie Resend albo Stripe; nagłówek z tokenem dochodzi dopiero przy starcie agenta
     for service in crate::oauth::ALL {
         if service.connected(folder) && found.iter().all(|s| s.name != service.id) {
-            found.push(Server { name: service.id.into(), url: Some(service.url.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
+            // każde użycie Higgsfield kosztuje, więc agenci dostają go dopiero po włączeniu na karcie
+            let auto = service.id != crate::oauth::HIGGSFIELD.id;
+            found.push(Server { name: service.id.into(), url: Some(service.url.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto });
         }
     }
     if found.iter().all(|s| s.name != "polyhaven") {

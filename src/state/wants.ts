@@ -2,8 +2,24 @@ import { t } from '../i18n.ts';
 import { titles_ } from './services.ts';
 import type { Login } from './types.ts';
 
-export const logins = (text: string): Login[] =>
-  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['firebase', wantsFirebase], ['gcloud', wantsGoogleCloud]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
+/** Skąd ma być obraz z menu „+” → „Wygeneruj obraz”. */
+export type ImageSource = 'codex' | 'higgsfield' | 'forgegui';
+const IMAGE = /^\s*(?:Generate an image|Wygeneruj obraz|Genera una imagen)(?: \((Higgsfield|ForgeGUI)\))?:\s*/i;
+export const imageSource = (text: string): ImageSource | undefined => {
+  const found = IMAGE.exec(text);
+  return found ? ((found[1]?.toLowerCase() ?? 'codex') as ImageSource) : undefined;
+};
+/** Początek wiadomości wybrany w menu; to, co już wpisane, zostaje opisem obrazu. */
+export const imageRequest = (source: ImageSource, draft: string) =>
+  `${t('Generate an image', 'Wygeneruj obraz', 'Genera una imagen')}${source === 'codex' ? '' : ` (${titles_([source])})`}: ${draft.replace(IMAGE, '')}`;
+
+export const logins = (text: string): Login[] => {
+  // „Wygeneruj obraz: logo dla Stripe” to opis obrazu, a nie prośba o połączenie
+  const source = imageSource(text);
+  return source ? (source === 'codex' ? [] : [source]) : named_(text);
+};
+const named_ = (text: string): Login[] =>
+  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['firebase', wantsFirebase], ['forgegui', wantsForgegui], ['higgsfield', wantsHiggsfield], ['gcloud', wantsGoogleCloud]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
 
 /** Dopisek dla agenta: co jest połączone, a z czego użytkownik zrezygnował. */
 export function withLogins(text: string, linked: Login[], skipped: Login[] = []): string {
@@ -159,6 +175,11 @@ export const withSocial = (text: string, social: Social[]) => {
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
 export const wantsNeon = (text: string) => wants('neon', text);
 export const wantsFirebase = (text: string) => wants('firebase', text);
+
+export const wantsHiggsfield = (text: string) => wants('higgsfield', text);
+
+/** Prośba o podłączenie ForgeGUI, pisane też „Forge GUI”. */
+export const wantsForgegui = (text: string) => wants('forgegui', text.replace(/\bforge[ -]gui/gi, 'forgegui'));
 
 // „zbuduj stronę z 21st.dev” to też prośba; tylko tutaj, bo „the vercel build failed” nią nie jest
 const BUILD = /\b(zbuduj|zbudowa|buduj|uzyc|uzywaj|uzywajac|wykorzyst|build|using|construye|usando)/;

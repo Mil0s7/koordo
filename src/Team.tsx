@@ -374,6 +374,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
   const [db, setDb] = useState({ prepared: false, connected: false });
   const [models, setModels] = useState({ prepared: false, connected: false });
   const [fire, setFire] = useState<{ connected: boolean; project?: string | null }>({ connected: false });
+  const [forge, setForge] = useState({ prepared: false, connected: false });
+  const [film, setFilm] = useState({ prepared: false, connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
     let stale = false;
@@ -396,9 +398,11 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         get('neon_status', { prepared: false, connected: false }),
         get('meshy_status', { prepared: false, connected: false }),
         get<{ connected: boolean; project?: string | null }>('firebase_status', { connected: false }),
+        get('forgegui_status', { prepared: false, connected: false }),
+        get('higgsfield_status', { prepared: false, connected: false }),
         get<string | null>('gitlab', null),
         get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
-      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, models, fire, lab, base]) => {
+      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, models, fire, forge, film, lab, base]) => {
         if (stale) return;
         setServers(servers);
         setRepo(repo ?? lab);
@@ -415,6 +419,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         setDb(db);
         setModels(models);
         setFire(fire);
+        setForge(forge);
+        setFilm(film);
         setBase(base);
       });
     read();
@@ -639,6 +645,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         ['magic', '21st.dev', ui, 'https://21st.dev', t('UI components', 'komponenty UI', 'componentes UI')],
         ['neon', 'Neon', db, 'https://console.neon.tech', t('database', 'baza danych', 'base de datos')],
         ['meshy', 'Meshy AI', models, 'https://www.meshy.ai', t('3D models', 'modele 3D', 'modelos 3D')],
+        ['forgegui', 'ForgeGUI', forge, 'https://forgegui.com', t('game graphics', 'grafika do gier', 'gráficos para juegos')],
+        ['higgsfield', 'Higgsfield', film, 'https://higgsfield.ai', t('images and video', 'zdjęcia i wideo', 'imágenes y vídeo')],
       ] as const).map(([kind, name, state, url, what]) => (state.prepared || state.connected) && (
         <div className="mcp repo" key={kind}>
           <span className="open">
@@ -765,7 +773,7 @@ function Skills({ folder }: { folder: string }) {
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', roblox: 'roblox', blender: 'blender', firebase: 'firebase' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender', firebase: 'firebase' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
 const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
@@ -898,7 +906,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, a na nim ikona z logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', forgegui: '#24272c', higgsfield: '#5f7d00', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00' };
 const ART: Partial<Record<s.Service, string>> = { firebase: 'linear-gradient(135deg, #ffc400 0%, #ff9100 30%, #dd2c00 100%)' };
 /** Tło ikony, gdy nie jest białe (kolorowe logo) ani w kolorze kafla (białe logo). */
 const ICON: Partial<Record<s.Service, string>> = { context7: '#059669', github: '#0a0a0a', railway: '#13111c', netlify: 'linear-gradient(105deg, #b9a5f5 0%, #1a55ff 34%, #0040f0 72%, #12cfd0 100%)' };

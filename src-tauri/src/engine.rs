@@ -600,6 +600,9 @@ pub(crate) fn step(tool: &str, input: &Value) -> Event {
     if let (true, Some(server), Some(name)) = (tool == "mcp_tool_call", input["server"].as_str(), input["tool"].as_str()) {
         return Event::Activity(format!("{server}: {name}"));
     }
+    if tool == "tool_call" && input["tool"] == "image_generation" {
+        return Event::Activity(tr("Generates an image", "Generuje obraz", "Genera una imagen").into());
+    }
     let verb = match tool.to_lowercase().as_str() {
         "read" | "read_file" | "view_file" => tr("Reads", "Czyta", "Lee"),
         "glob" | "list" | "list_dir" | "find_by_name" => tr("Looks for files", "Szuka plików", "Busca archivos"),
@@ -1155,7 +1158,7 @@ pub fn absent() -> String {
 }
 
 /// Na czym działa projekt: Node.js (package.json), Python, Rust albo Roblox Studio (plik gry lub projekt Rojo).
-fn runs_on(folder: &Path) -> Vec<&'static str> {
+pub(crate) fn runs_on(folder: &Path) -> Vec<&'static str> {
     let has = |name: &str| folder.join(name).is_file();
     let ext = |names: &[&str]| std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| names.iter().any(|n| x.eq_ignore_ascii_case(n))));
     let py = ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"].iter().any(|f| has(f)) || ext(&["py"])
@@ -2706,6 +2709,25 @@ pub fn start(
             " Roblox Studio se abre solo al usar sus herramientas por primera vez, así que úsalas solo si la tarea necesita Studio. Empieza con list_roblox_studios sin argumentos. «Place is not open» no es un fallo: el programador abre el .rbxl o .rbxlx del proyecto con open_place y su file_path absoluto o, si no existe, elige Baseplate en list_place con source templates. Después construye en el lugar abierto con las herramientas de Studio, no en un archivo generado, salvo que el usuario o el proyecto pida archivos. Un lugar nuevo no está guardado: pide al usuario que lo guarde. En modo de solo lectura delega los cambios al programador.",
         );
     }
+    system += tr(
+        " To show the user an image you made or downloaded, save it in the project folder (PNG, JPG, GIF or WebP, up to 10 MB) and put ![short description](path/relative/to/project.png) in your reply. The app displays it in the chat. It does not display images from web addresses.",
+        " Żeby pokazać użytkownikowi obraz, który zrobiłeś lub pobrałeś, zapisz go w folderze projektu (PNG, JPG, GIF albo WebP, do 10 MB) i wstaw w odpowiedzi ![krótki opis](ścieżka/względem/projektu.png). Program wyświetli go w czacie. Obrazów z adresów w sieci nie wyświetla.",
+        " Para mostrar al usuario una imagen que hiciste o descargaste, guárdala en la carpeta del proyecto (PNG, JPG, GIF o WebP, hasta 10 MB) y pon ![descripción breve](ruta/relativa/al/proyecto.png) en tu respuesta. La app la muestra en el chat. No muestra imágenes de direcciones web.",
+    );
+    if on.iter().any(|s| s.name == crate::oauth::HIGGSFIELD.id) {
+        system += tr(
+            " Higgsfield makes images and video, and every generation spends the user's credits. Before each one say which model you will use, how many results you will make and what it costs in credits, ask for permission with a question in the \"decyzje\" list and stop until the user agrees. Never repeat a generation with an unknown result: check its status. Save finished files in the project folder.",
+            " Higgsfield tworzy zdjęcia i wideo, a każde generowanie zużywa kredyty użytkownika. Przed każdym napisz, jakiego modelu użyjesz, ile wyników zrobisz i ile to kosztuje kredytów, poproś o zgodę pytaniem na liście „decyzje” i zatrzymaj się, aż użytkownik się zgodzi. Nigdy nie ponawiaj generowania, którego wynik jest nieznany: sprawdź jego stan. Gotowe pliki zapisz w folderze projektu.",
+            " Higgsfield crea imágenes y vídeo, y cada generación gasta créditos del usuario. Antes de cada una di qué modelo usarás, cuántos resultados harás y cuántos créditos cuesta, pide permiso con una pregunta en la lista \"decyzje\" y detente hasta que el usuario acepte. Nunca repitas una generación con resultado desconocido: comprueba su estado. Guarda los archivos terminados en la carpeta del proyecto.",
+        );
+    }
+    if on.iter().any(|s| s.name == crate::oauth::FORGEGUI.id) {
+        system += tr(
+            " ForgeGUI makes interfaces, icons, thumbnails and models for games. Search its library and the user's earlier generations first; that is free. Generating spends the user's credits: do it only when the user asked for new graphics, say how many you will make, and never repeat a request with an unknown or timed out result. Check the job's status instead. If the key has no permission to generate or credits run out, stop and tell the user. Never publish to Roblox through ForgeGUI without the user's explicit permission.",
+            " ForgeGUI tworzy interfejsy, ikony, miniatury i modele do gier. Najpierw przeszukaj jego bibliotekę i wcześniejsze generacje użytkownika; to nic nie kosztuje. Generowanie zużywa kredyty użytkownika: rób to tylko, gdy prosił o nową grafikę, napisz, ile ich zrobisz, i nigdy nie ponawiaj zlecenia, którego wynik jest nieznany albo przekroczył czas. Zamiast tego sprawdź jego stan. Gdy klucz nie pozwala generować albo skończą się kredyty, przerwij i powiedz o tym użytkownikowi. Bez jego wyraźnej zgody niczego nie publikuj na Robloxie przez ForgeGUI.",
+            " ForgeGUI crea interfaces, iconos, miniaturas y modelos para juegos. Busca primero en su biblioteca y en las generaciones anteriores del usuario; es gratis. Generar gasta los créditos del usuario: hazlo solo si pidió gráficos nuevos, di cuántos harás y nunca repitas una petición con resultado desconocido o que agotó el tiempo. Comprueba su estado. Si la clave no permite generar o se acaban los créditos, para y díselo al usuario. No publiques nada en Roblox mediante ForgeGUI sin su permiso explícito.",
+        );
+    }
     if !preview && on.iter().any(|s| s.name == "roblox") {
         system += tr(
             " In the selected Studio session, batch related edits into small Luau calls. Use loops for repeated objects, update existing objects in place and return a short summary. Verify each batch before continuing.",
@@ -3593,6 +3615,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         assert_eq!(one("edit_file", json!({ "path": "a/b.rs" })), one("Edit", json!({ "file_path": "a/b.rs" })));
         assert_eq!(one("web_search", json!({ "query": "x" })), one("websearch", json!({ "query": "x" })));
         assert_eq!(one("execute", json!({ "code": "x" })), one("tool_call", json!({})));
+        assert_eq!(one("tool_call", json!({ "tool": "image_generation" })), "Generates an image");
     }
 
     #[test]
