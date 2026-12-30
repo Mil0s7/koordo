@@ -57,7 +57,7 @@ The percentage is a count of passed steps, not an estimate of quality. Steps tha
 | Context7 | ✓ | — | ✓ | | | 50% | No sign-in needed; on by default |
 | Browser (Playwright) | ✓ | — | ✓ | | | 50% | Claude uses Claude in Chrome instead, not checked |
 | Mintlify | | ✓ | ✓ | | | 40% | On a branch, see the section above |
-| Firebase | | — | ✓ | | | 25% | No card yet; sign-in with `npx firebase-tools login`. Not tried with a real project |
+| Firebase | | ✓ | ✓ | | | 40% | Card with sign-in, project choice, web app, Firestore, Google sign-in and rules. No hosting deploy yet |
 | Figma | ✓ | — | | | | 25% | Needs the Figma desktop app with Dev Mode |
 
 Sources: the cli-watch run of 2026-12-22 (all checks passed), a local run of the live MCP server check on 2026-12-23 (only Railway failed), and saved project state. No integration has step 5 recorded yet, so none is confirmed end to end. An empty step 4 means no evidence was found, not that it is broken.

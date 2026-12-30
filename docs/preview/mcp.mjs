@@ -139,6 +139,9 @@ discordLogin.social_status = { ...discordLogin.social_status, ...gitlabOn };
 const sentry = { loggedIn: true, project: 'studio-web', error: null, readOnly: false, loginMethods: ['password', 'GitHub'] };
 const sentryNew = { sentry_status: { ...sentry, project: null }, sentry: null };
 const issue = { id: '1', title: 'TypeError: filter is undefined', culprit: 'Portfolio.tsx', count: '12', userCount: 4, firstSeen: '2026-12-27T10:00:00Z', lastSeen: '2026-12-28T10:00:00Z', permalink: 'https://sentry.io/demo', level: 'error', project: 'studio-web' };
+const firebase = { loggedIn: true, connected: false, account: 'studio@example.com', project: null };
+const ready = { ...firebase, connected: true, project: 'studio-demo' };
+const made = { app: 'Pracownia', database: 'europe-central2', rules: true };
 const google = { node: true, installed: true, account: 'studio@example.com', projects: ['studio-demo', 'portfolio-demo'] };
 const vercelReady = { account_name: 'studio', vercel: 'pracownia' };
 const railwayIn = { railway_status: { installed: true, loggedIn: true } };
@@ -376,9 +379,38 @@ export const mcp = [
       ...editing('roblox', { roblox_status: { supported: true, installed: true, ready: true, running: true, account: 'studio' } }, 'Farma.rbxl', 'Łączę…'),
     ],
   }),
+  service({
+    key: 'firebase', title: 'Firebase', card: 'firebase', server: { name: 'firebase', target: npx('firebase-tools@latest', 'mcp'), auto: true },
+    base: { firebase_status: { loggedIn: false, connected: false }, firebase_projects: [{ id: 'studio-demo', name: 'Pracownia' }, { id: 'portfolio-demo', name: 'portfolio-demo' }] },
+    after: { firebase_login: { firebase_status: firebase }, firebase_select: { firebase_status: { ...firebase, connected: true, project: 'studio-demo' } } },
+    states: [
+      state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { firebase_status: wait } }),
+      signIn(),
+      state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { firebase_login: wait }, steps: ['Zaloguj'] }),
+      state('Błąd logowania', ['Logowanie nie wyszło', denied], { can: ['Zaloguj'], replies: { firebase_login: fail(denied) }, steps: ['Zaloguj'] }),
+      state('Wczytywanie projektów', 'Wczytuję projekty', { replies: { firebase_status: firebase, firebase_projects: wait } }),
+      state('Wybór projektu', 'Wybierz projekt', { can: ['Inne konto'], replies: { firebase_status: firebase } }),
+      state('Zakładanie projektu', ['Albo nowy projekt', 'Google zakłada projekt'], { has: working, replies: { firebase_status: firebase, firebase_create: wait }, steps: [{ fill: 'Nazwa projektu', value: 'Sklep' }, 'Utwórz'] }),
+      state('Błąd zakładania', 'Zaakceptuj regulamin', { can: ['Utwórz'], replies: { firebase_status: firebase, firebase_create: fail('Zaakceptuj regulamin w konsoli.') }, steps: [{ fill: 'Nazwa projektu', value: 'Sklep' }, 'Utwórz'] }),
+      state('Założono projekt', ['Sklep (nowy-projekt-1a2b3)', 'Dostęp agentówWłączony'], { can: ['Wyłącz'], not: 'nowy projekt', replies: { firebase_status: firebase }, steps: [{ fill: 'Nazwa projektu', value: 'Sklep' }, 'Utwórz'] }),
+      state('Brak projektów', 'Nowy projekt', { not: 'Wybierz projekt', replies: { firebase_status: firebase, firebase_projects: [] } }),
+      state('Błąd wczytywania projektów', offline, { can: ['Ponów'], replies: { firebase_status: firebase, firebase_projects: fail(offline) } }),
+      state('Połączono, MCP włączone', ['Pracownia (studio-demo)', 'Dostęp agentówWłączony'], { can: ['Wyłącz'], linked: true, replies: { firebase_status: { ...firebase, connected: true, project: 'studio-demo' } } }),
+      state('Połączono, MCP wyłączone', 'Dostęp agentówWyłączony', { can: ['Włącz'], linked: true, mcp: ['!firebase'], replies: { firebase_status: { ...firebase, connected: true, project: 'studio-demo' } } }),
+      state('Sprawdzanie projektu', 'Sprawdzam projekt', { linked: true, replies: { firebase_status: ready, firebase_setup: wait } }),
+      state('Błąd sprawdzania projektu', offline, { can: ['Ponów'], linked: true, replies: { firebase_status: ready, firebase_setup: fail(offline) } }),
+      state('Pusty projekt', ['Daje stronie ustawienia Firebase', 'Wybierz region', 'Najpierw utwórz aplikację', 'Najpierw utwórz bazę'], { can: ['Utwórz'], linked: true, replies: { firebase_status: ready } }),
+      state('Tworzenie aplikacji', 'Aplikacja internetowa', { has: working, linked: true, replies: { firebase_status: ready, firebase_prepare: wait }, steps: ['Utwórz'] }),
+      state('Aplikacja i baza gotowe', ['Warszawa (europe-central2)', 'Plik z projektu zastąpi obecne reguły'], { can: ['Włącz', 'Wgraj'], linked: true, replies: { firebase_status: ready, firebase_setup: made } }),
+      state('Reguły wgrane', 'Reguły bazyWgrane', { can: ['Wgraj ponownie'], linked: true, replies: { firebase_status: ready, firebase_setup: made }, steps: ['Wgraj'] }),
+      state('Logowanie Google włączone', 'dodaj localhost', { linked: true, replies: { firebase_status: ready, firebase_setup: made }, steps: ['Włącz'] }),
+      state('Błąd wgrywania reguł', offline, { can: ['Wgraj'], linked: true, replies: { firebase_status: ready, firebase_setup: made, firebase_prepare: fail(offline) }, steps: ['Wgraj'] }),
+      state('Projekt spoza konta', 'To konto nie widzi tego projektu', { linked: true, replies: { firebase_status: { ...firebase, connected: true, project: 'inny-projekt' } } }),
+      broken('Błąd wczytywania', { replies: { firebase_status: fail(offline) } }),
+    ],
+  }),
   // These have no card in the app: only a tile with a switch, or a link to instructions.
   service({ key: 'figma', title: 'Figma', found: true, server: { name: 'figma', target: 'http://127.0.0.1:3845/mcp', auto: true } }),
-  service({ key: 'firebase', title: 'Firebase', found: true, server: { name: 'firebase', target: npx('firebase-tools@latest', 'mcp'), auto: true } }),
   service({ key: 'shopify', title: 'Shopify', found: true, server: { name: 'shopify', target: npx('@shopify/dev-mcp@latest'), auto: true } }),
   service({ key: 'context7', title: 'Context7', server: { name: 'context7', target: 'https://mcp.context7.com/mcp', builtin: true } }),
   service({ key: 'browser', title: 'Przeglądarka', server: { name: 'browser', target: npx('@playwright/mcp@latest', '--isolated'), builtin: true } }),

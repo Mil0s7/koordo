@@ -4,11 +4,14 @@ import { setLang } from './i18n.ts';
 import { finder } from './mentions.ts';
 import { SERVICES, serverTitle, type Service } from './state.ts';
 
-test('technologia dostaje logo tylko przy zmianie wersji', () => {
+test('technologia dostaje logo w dokładnej pisowni, a dwuznaczna tylko przy zmianie wersji', () => {
   const { split } = finder({ agents: [], projects: [] });
   const tech = (text: string) => split(text).filter((p) => p.hit?.kind === 'tech').map((p) => p.hit!.key);
   assert.deepEqual(tech('✓ Aktualizacja: TypeScript 7.0.2 → 7.1.2, Tailwind CSS ? → 4.2.0, Next.js 16.0.0 → 17.0.0'), ['TypeScript', 'Tailwind CSS', 'Next.js']);
-  assert.deepEqual(tech('Plan: Go i React, potem Vite 8'), []);
+  assert.deepEqual(tech('listę zadań w React, Vite i TypeScript, z Tailwind'), ['React', 'Vite', 'TypeScript', 'Tailwind CSS']);
+  assert.deepEqual(tech('Go 1.25'), []);
+  assert.deepEqual(tech('Runtime: Go 1.25 → 1.26'), ['Go']);
+  assert.deepEqual(tech('Jest gotowe. We react to rust, see React.memo, vite.config.ts i src/React'), []);
   assert.equal(split('Wersja: Claude 4 → 5')[1].hit?.kind, 'program');
 });
 

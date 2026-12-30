@@ -96,6 +96,10 @@ pub(crate) fn stage(folder: &Path, files: &[String]) -> Result<(), String> {
 }
 
 fn stage_and_commit(folder: &Path, files: &[String], message: &str) -> Result<(), String> {
+    let staged = git(folder, &["diff", "--cached", "--no-renames", "--name-only", "-z"])?;
+    if staged.split_terminator('\0').any(|path| !files.iter().any(|file| file == path)) {
+        return Err(tr("Review excluded files staged for commit.", "Sprawdź wykluczone pliki dodane do commita.", "Revisa los archivos excluidos preparados para el commit.").into());
+    }
     stage(folder, files)?;
     commit(folder, &["commit", "-q", "--no-verify", "-m", message]).map(drop)
 }
@@ -239,9 +243,50 @@ fn land(folder: &Path) -> Result<Option<String>, String> {
     Ok(Some(main))
 }
 
-/// Początek zadania: nowy branch `koordo/…`. Gdy jakiś już trwa, praca idzie dalej na nim.
-/// Zwraca słowo do pokazania, gdy brancha celowo nie ma.
-pub fn task_start(folder: &Path, task: &str) -> Result<Option<String>, String> {
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Draft {
+    branch: String,
+    files: Vec<String>,
+    revision: String,
+}
+
+// Użytkownik potwierdza konkretne zmiany. Po edycji nawet jednego pliku pytamy ponownie.
+fn draft(folder: &Path, branch: String, files: Vec<String>) -> Result<Draft, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut hash = Sha256::new();
+    hash.update(branch.as_bytes());
+    hash.update(git(folder, &["rev-parse", "HEAD"])?.as_bytes());
+    let mut buf = vec![0; 65536];
+    for path in &files {
+        hash.update(path.as_bytes());
+        hash.update([0]);
+        let file = folder.join(path);
+        match std::fs::symlink_metadata(&file) {
+            Ok(meta) if meta.is_file() => {
+                hash.update(meta.len().to_le_bytes());
+                let mut input = std::fs::File::open(&file).map_err(|e| e.to_string())?;
+                loop {
+                    let n = input.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 { break; }
+                    hash.update(&buf[..n]);
+                }
+            }
+            Ok(_) => hash.update(git(folder, &["status", "--porcelain", "--", path])?.as_bytes()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => hash.update(b"deleted"),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(Draft { branch, files, revision: hash.finalize().iter().map(|b| format!("{b:02x}")).collect() })
+}
+
+#[cfg(test)]
+fn task_start(folder: &Path, task: &str) -> Result<Option<Draft>, String> {
+    start_request(folder, task, None, false)
+}
+
+/// Bez decyzji zwraca podgląd zmian i nie dotyka indeksu.
+pub fn start_request(folder: &Path, task: &str, revision: Option<&str>, keep: bool) -> Result<Option<Draft>, String> {
     let _one = TASK.lock().map_err(|e| e.to_string())?;
     // tylko projekt, który sam jest repozytorium; folder w cudzym repo zostaje, jak jest
     if !folder.join(".git").exists() {
@@ -256,10 +301,16 @@ pub fn task_start(folder: &Path, task: &str) -> Result<Option<String>, String> {
     if !dirty.is_empty() {
         // świeży projekt: poza naszym pustym commitem nie ma historii, więc to, co leży, jest jej początkiem
         let fresh = git(folder, &["log", "--format=%ae"]).is_ok_and(|log| log == EMAIL);
-        if !fresh {
-            return Ok(Some(format!("{} ({}). {}", tr("This task runs without its own branch: you have uncommitted changes", "To zadanie idzie bez własnego brancha: masz niezacommitowane zmiany", "Esta tarea va sin rama propia: tienes cambios sin commit"), dirty.len(), tr("Commit them and the next task will get one.", "Zrób commit, a następne już go dostanie.", "Haz commit y la siguiente la tendrá."))));
+        if !fresh || revision.is_some() {
+            let current = draft(folder, base.clone(), dirty)?;
+            if revision != Some(current.revision.as_str()) {
+                return Ok(Some(current));
+            }
+            if keep { return Ok(None); }
+            stage_and_commit(folder, &current.files, "Save pending changes before Koordo task")?;
+        } else {
+            stage_and_commit(folder, &dirty, "Project files from before task branches")?;
         }
-        stage_and_commit(folder, &dirty, "Project files from before task branches")?;
     }
     if base.starts_with(CHAT) {
         if let Ok(main) = git(folder, &["config", &format!("branch.{base}.koordo-base")]) {
@@ -362,10 +413,6 @@ pub fn finish_request(folder: &Path, message: &str, manual_branch: Option<&str>,
                     return Err(tr("Uncommitted changes in this chat. Review them and click Merge.", "W tej rozmowie są niezatwierdzone zmiany. Sprawdź je i kliknij Scal.", "Hay cambios sin confirmar en este chat. Revísalos y pulsa Fusionar.").into());
                 }
                 let _ = ahead(folder, &branch)?;
-                let staged = git(folder, &["diff", "--cached", "--no-renames", "--name-only", "-z"])?;
-                if staged.split_terminator('\0').any(|path| !files.iter().any(|file| file == path)) {
-                    return Err(tr("Review excluded files staged for commit.", "Sprawdź wykluczone pliki dodane do commita.", "Revisa los archivos excluidos preparados para el commit.").into());
-                }
                 stage_and_commit(folder, &files, message)?;
             }
         }
@@ -471,9 +518,21 @@ mod tests {
         // cudze niezacommitowane zmiany w projekcie z historią zostają nietknięte
         git(&dir, &["switch", "-q", "main"]).unwrap();
         write("index.html", "my draft");
-        assert!(task_start(&dir, "Coś nowego").unwrap().is_some());
+        let preview = task_start(&dir, "Coś nowego").unwrap().unwrap();
+        assert_eq!(preview.files, ["index.html"]);
+        assert_eq!(preview.branch, "main");
+        assert_eq!(start_request(&dir, "Next", Some(&preview.revision), true), Ok(None));
         assert_eq!(head(), "main");
         assert_eq!(std::fs::read_to_string(dir.join("index.html")).unwrap(), "my draft");
+        write("index.html", "edited after preview");
+        let refreshed = start_request(&dir, "Next", Some(&preview.revision), false).unwrap().unwrap();
+        assert_ne!(refreshed.revision, preview.revision);
+        assert_eq!(head(), "main");
+        assert_eq!(git(&dir, &["show", "main:index.html"]).unwrap(), "from user");
+        assert_eq!(start_request(&dir, "Next", Some(&refreshed.revision), false), Ok(None));
+        assert_eq!(head(), "koordo/next");
+        assert_eq!(git(&dir, &["show", "main:index.html"]).unwrap(), "edited after preview");
+        assert_eq!(git(&dir, &["ls-files"]).unwrap(), "index.html");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

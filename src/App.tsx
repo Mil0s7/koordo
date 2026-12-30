@@ -24,6 +24,7 @@ import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState, under } from './Menu.tsx';
 import { learnTask, memoryBusy } from './memory.ts';
 import { MergeBoard } from './ProjectMerge.tsx';
+import { cancelBranch } from './branchStart.ts';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import * as s from './state.ts';
 import { useSentryWatch } from './sentryWatch.ts';
@@ -299,7 +300,10 @@ export function App() {
     if (!state || web) return;
     const ids = s.runningIds(state);
     const gone = running.current.filter((id) => !ids.includes(id));
-    for (const id of gone) pendingStarts.current.delete(id);
+    for (const id of gone) {
+      pendingStarts.current.delete(id);
+      cancelBranch(id);
+    }
     for (const run of gone) observeEvent({ run, kind: 'interrupted' });
     if (gone.length) invoke('stop', { ids: gone });
     running.current = ids;

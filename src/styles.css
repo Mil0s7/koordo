@@ -209,10 +209,12 @@ time { font-size: 12px; color: var(--muted); }
 .text pre code { background: none; padding: 0; font-size: 13px; line-height: 1.5; }
 .codebox { position: relative; }
 .codebox pre { margin: 0; background: var(--bar); padding: 12px 44px 12px 14px; }
-.codebox .copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
-.codebox:hover .copy, .codebox .copy:focus-visible { opacity: 1; }
-.codebox .copy:hover { color: var(--text); }
-.codebox .copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:is(.codebox, .order) > .copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
+.codebox:hover .copy, .copy:focus-visible, .order > .copy { opacity: 1; }
+:is(.codebox, .order) > .copy:hover { color: var(--text); }
+.order { position: relative; }
+.order > .copy { top: 10px; right: 14px; }
+:is(.codebox, .order) > .copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .text a { color: var(--link); }
 .card.sheet { display: block; width: fit-content; max-width: 100%; margin: 8px 0; padding: 0; border-radius: 14px; overflow-x: auto; animation: none; }
 /* nagłówek ma własne tło, a kolumny dzielą pionowe kreski */
@@ -483,6 +485,8 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .messages > .message:hover { background: color-mix(in srgb, var(--hover) 50%, var(--chat)); }
 .reply-button { position: absolute; z-index: 1; top: -14px; right: 20px; display: grid; place-items: center; width: 34px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--muted); opacity: 0; }
 .reply-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.reply-button.copy-button { right: 58px; }
+.copy-button svg { stroke-width: 1.4; }
 .message:hover .reply-button, .reply-button:focus-visible { opacity: 1; }
 .reply-button:hover { background: var(--active); color: var(--strong); }
 .replying { flex-basis: 100%; display: flex; align-items: center; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }

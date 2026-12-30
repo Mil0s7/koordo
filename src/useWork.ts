@@ -1,4 +1,5 @@
 import { invoke } from './invoke.ts';
+import { prepareBranch, type Draft } from './branchStart.ts';
 import { setupOf, startChat, observeEvent } from './chatInsights.ts';
 import { useEffect, useRef } from 'react';
 import { t } from './i18n.ts';
@@ -73,7 +74,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
         'Cada chat de Koordo tiene su propia copia de trabajo. El resultado de la fusión solo cubre este chat. Para fusionar todo el proyecto, comprueba el resultado de cada chat. Si falta confirmación, indícalo y señala el botón Fusionar en cada chat pendiente. No copies archivos entre chats.',
       );
     }
-    if (installing.current[agent.tool]) pendingStarts.current.add(run);
+    pendingStarts.current.add(run);
     // zadanie programisty dostaje własny branch, zanim agent dotknie plików; poprawki i recenzja zostają na nim
     const branch = async () => {
       if (p.memory?.enabled) {
@@ -87,11 +88,19 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
           told.current.set(key, context);
         }
       }
-      if (!job || job.review) return;
-      const note = await invoke<string | null>('task_start', { folder, task: text }).catch((error) => String(error));
-      if (note) update(folder, (now) => s.say(now, 'koordo', s.YELLOW, note, Date.now()));
+      if (!job || job.review || !pendingStarts.current.has(run)) return;
+      await prepareBranch(folder, run, request => invoke<Draft | null>('task_start', { folder, task: text, ...request }), (choice, base) => {
+        const detail = choice === 'save'
+          ? t('Changes saved locally. Task branch created.', 'Zapisano zmiany lokalnie i utworzono gałąź zadania.', 'Cambios guardados localmente y rama creada.')
+          : t(`Continuing on ${base} without a commit`, `Praca na ${base} bez commita`, `Trabajo en ${base} sin commit`);
+        update(folder, now => s.say(now, 'koordo', s.MUTED, '✓ Git · ' + detail, Date.now()));
+      });
     };
-    s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.delete(run), () => branch().then(() => invoke<void>('send', args))).catch((error) => {
+    s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.has(run), async () => {
+      await branch();
+      if (pendingStarts.current.delete(run)) await invoke<void>('send', args);
+    }).catch((error) => {
+      pendingStarts.current.delete(run);
       observeEvent({ run, kind: 'error', data: String(error) });
       observeEvent({ run, kind: 'done' });
       const now = Date.now();

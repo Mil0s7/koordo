@@ -203,16 +203,22 @@ async function answer(cmd, args) {
     // the empty answers below are what the Rust side gives for a fresh project (docs/preview/check.mjs verifies the names)
     case 'cloud_status': return { config:false, turnstile:false, loggedIn:false, email:null, authType:null, url:null, connect:null };
     case 'netlify_status': return { loggedIn:false, account:null };
+    case 'firebase_status': return { loggedIn:false, connected:false, account:null, project:null };
+    case 'firebase_projects': return [];
+    case 'firebase_create': return { id:'nowy-projekt-1a2b3', name:args.name };
+    case 'firebase_setup': return { app:null, database:null, rules:true };
+    case 'firebase_login': case 'firebase_select': case 'firebase_prepare': return null;
     case 'railway_status': return { installed:true, loggedIn:false };
     case 'sentry_status': return { loggedIn:false, project:null, error:null, readOnly:false, loginMethods:[] };
     case 'roblox_status': return { supported:true, installed:false, ready:false, running:false, account:null };
+    case 'roblox_assets': return { path:args.folder + '/assets', exists:false, games:[] };
     case 'blender_status': return { installed:false, ready:false };
     case 'oauth_login_start': return 'https://example.com/login';
     case 'vercel_logged_in': case 'reports_ready': case 'netlify_auto': case 'cloud_fetching': return false;
     case 'plugin:window|is_focused': return true;
     case 'sentry_trace': return '';
     case 'github': case 'gitlab': case 'vercel': case 'netlify': case 'railway': case 'sentry': case 'vercel_site': case 'vercel_refresh':
-    case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'lan_current': case 'remote_config': case 'magic_email': return null;
+    case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'merge_preview': case 'lan_current': case 'remote_config': case 'magic_email': return null;
     // nothing leaves the preview: these only confirm that the app asked
     case 'set_theme': case 'card_close': case 'oauth_migrate': case 'save': case 'save_history': case 'trace': case 'open_url': case 'oauth_login_cancel':
     case 'sign_in_reopen': case 'social_cancel': case 'supabase_login_cancel': case 'vercel_connect': case 'netlify_connect': case 'roblox_open': case 'opencode_close': return null;

@@ -6,6 +6,18 @@ import { MUTED, type Post, RED, YELLOW } from './state/types.ts';
 const post = (text: string, more: Partial<Post> = {}): Post => ({ author: 'koordo', color: YELLOW, text, time: '02:53', ...more });
 const review = { status: 'pass' } as Post['review'];
 
+test('historical branch warnings and Git failures use step cards without changing agent messages', () => {
+  for (const prefix of ['This task runs without its own branch: you have uncommitted changes', 'To zadanie idzie bez własnego brancha: masz niezacommitowane zmiany', 'Esta tarea va sin rama propia: tienes cambios sin commit']) {
+    const text = prefix + ' (19).';
+    const [step] = cardSteps([post(text)]);
+    assert.equal(step.state, 'warning');
+    assert.match(step.detail!, /\(19\)/);
+    assert.deepEqual(milestones(post(text, { author: 'Leon' })), []);
+  }
+  const error = 'Nie udało się scalić tej rozmowy do main.\ngit: conflict';
+  assert.deepEqual(cardSteps([post(error, { color: RED })]), [{ state: 'failed', title: 'Git', detail: error }]);
+});
+
 test('short koordo posts become steps', () => {
   assert.deepEqual(milestones(post('✓ test ✓ build ✓ recenzja', { color: MUTED })).map((r) => r.text), ['test', 'build', 'recenzja']);
   assert.deepEqual(milestones(post('✓ test ✓ build ✓ recenzja', { review })).map((r) => r.text), ['test', 'build']);

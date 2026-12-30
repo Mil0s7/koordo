@@ -1,0 +1,10 @@
+.branch-step .supabase-step { padding-bottom: 0; border: 0; }
+.branch-step .branch-update { display: block; color: var(--yellow); }
+.branch-step bdi { color: var(--strong); overflow-wrap: anywhere; }
+.branch-step .env-keys, .branch-step .branch-actions { margin: 10px 0 0 34px; font-size: 13px; }
+.branch-step .env-keys summary { cursor: pointer; color: var(--text); }
+.branch-step .env-keys ul { max-height: min(160px, 23vh); overflow: auto; overflow-wrap: anywhere; }
+.branch-step .branch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.branch-step .branch-actions button { min-height: 30px; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.branch-step .branch-actions button:not(.action):hover { text-decoration: underline; }
+.branch-step :is(button, summary, ul):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

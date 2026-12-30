@@ -3,11 +3,27 @@ import { isFailure } from './state/posts.ts';
 import { SERVICES, type Service } from './state/services.ts';
 import { type Post, RED } from './state/types.ts';
 
-export type Milestone = { state: 'done' | 'failed' | 'wait'; text: string };
+export type Milestone = { state: 'done' | 'failed' | 'wait' | 'warning'; text: string };
+
+// Dawne komunikaty Git w zapisanych rozmowach opisują zakończoną decyzję.
+function gitStep(text: string): CardStep | undefined {
+  const old = /^(?:This task runs without its own branch: you have uncommitted changes|To zadanie idzie bez własnego brancha: masz niezacommitowane zmiany|Esta tarea va sin rama propia: tienes cambios sin commit) \((\d+)\)/.exec(text);
+  if (old) return {
+    state: 'warning',
+    title: t('Task started on the current branch', 'Zadanie rozpoczęto na bieżącej gałęzi', 'Tarea iniciada en la rama actual'),
+    detail: t('Uncommitted changes', 'Niezatwierdzone zmiany', 'Cambios sin confirmar') + ' (' + old[1] + ')',
+  };
+  if (/^(?:#\d+ · )?(?:git: |Could not merge |Nie udało się scalić |No se pudo fusionar |Unverified changes\. |Niesprawdzone zmiany\. |Cambios sin verificar\. |Looks like a password or key in|Wygląda na hasło lub klucz w|Parece que hay una contraseña o una clave en)/.test(text))
+    return { state: 'failed', title: 'Git', detail: text };
+  if (/^#\d+ · ✓ /.test(text)) return { state: 'done', title: 'Git', detail: text };
+}
 
 /** Krótki wpis Koordo jako kroki karty; pusta lista zostawia zwykłą wiadomość. */
 export function milestones(post: Post): Milestone[] {
-  if (post.author !== 'koordo' || post.retry || post.resume || post.asked || post.images || post.reply || post.text.includes('\n')) return [];
+  if (post.author !== 'koordo' || post.retry || post.resume || post.asked || post.images || post.reply) return [];
+  const git = gitStep(post.text);
+  if (git) return [{ state: git.state, text: post.text }];
+  if (post.text.includes('\n')) return [];
   // błąd bez recenzji ma własny przycisk albo wymaga Twojej uwagi
   if (isFailure(post) || (post.color === RED && !post.review)) return [];
   // zapowiedź drugiego wdrożenia (useAppEvents.ts), jedyny krok bez znaku na początku
@@ -72,6 +88,11 @@ export function cardSteps(posts: Post[], later: Post[] = []): CardStep[] {
   let keyed = false;
   posts.forEach((post, at) => {
     for (const { state, text } of milestones(post)) {
+      const git = gitStep(text);
+      if (git) {
+        steps.push(git);
+        continue;
+      }
       if (state === 'wait') {
         keyed = true;
         steps.push(keysStep(text, [...posts.slice(at + 1), ...later]));

@@ -16,7 +16,11 @@ const SPELLINGS: Record<string, string> = { 'google cloud': 'gcloud', gcloud: 'g
 /** Małą literą to zwykłe słowo: kursor, a po hiszpańsku kolor czerwony. */
 const isWord = (text: string) => text === 'cursor' || (text === 'rojo' && lang === 'es');
 
-// „Vite 8.4.2 → 8.4.4” w linii o aktualizacji; samo „Go” albo „React” w rozmowie to zwykłe słowo
+/** Technologie z logo (Tech.tsx), tylko w dokładnej pisowni. Bez Go, Jest i Express, bo zaczynają zwykłe zdania. */
+const TECHS = ['React', 'Vite', 'TypeScript', 'Next.js', 'Node.js', 'Vue', 'Nuxt', 'Svelte', 'Astro', 'Electron', 'Tauri', 'Tailwind CSS', 'Vitest', 'ESLint', 'Prisma', 'TanStack', 'Python', 'Rust', 'Docker', 'Git', 'npm', 'pnpm', 'Yarn', 'Bun'];
+const TECH_NAMES = new Map([...TECHS.map((name) => [name, name] as const), ['Tailwind', 'Tailwind CSS']]);
+
+// „Go 1.25 → 1.26” w linii o aktualizacji: tu logo dostaje każda technologia
 const TECH = '(?<=[:,] )[^\\s:,@→]+(?: [^\\s:,@→]+){0,2}?(?= \\S+ → \\S)';
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -27,6 +31,7 @@ export function finder(known: Known) {
   const names = new Map<string, Hit>(); // sama nazwa projektu liczy się tylko w `kodzie`, bo bywa zwykłym słowem
   for (const name of PROGRAMS) hits.set(name, { kind: 'program', key: name });
   for (const [name, key] of Object.entries(SPELLINGS)) hits.set(name, { kind: 'program', key });
+  for (const [name, key] of TECH_NAMES) hits.set(name.toLowerCase(), { kind: 'tech', key });
   hits.set('playwright', { kind: 'tech', key: 'Playwright' });
   // wynik sprawdzenia: zielony albo czerwony
   hits.set('✓', { kind: 'sign', key: 'ok' });
@@ -53,9 +58,10 @@ export function finder(known: Known) {
     const out: { text: string; hit?: Hit }[] = [];
     let end = 0;
     for (const m of text.matchAll(pattern)) {
-      if (isWord(m[0])) continue;
+      const hit = hits.get(plain(m[0]));
+      if (isWord(m[0]) || (hit?.kind === 'tech' && hit.key !== 'Playwright' && !TECH_NAMES.has(m[0]))) continue;
       if (m.index > end) out.push({ text: text.slice(end, m.index) });
-      out.push({ text: m[0], hit: hits.get(plain(m[0])) ?? { kind: 'tech', key: m[0] } });
+      out.push({ text: m[0], hit: hit ?? { kind: 'tech', key: m[0] } });
       end = m.index + m[0].length;
     }
     if (end < text.length) out.push({ text: text.slice(end) });

@@ -180,8 +180,8 @@ pub(crate) fn chat_remove(servers: State<Servers>, folder: PathBuf) -> Result<()
 }
 
 #[tauri::command(async)]
-pub(crate) fn task_start(folder: PathBuf, task: String) -> Result<Option<String>, String> {
-    worktree::task_start(&folder, &task)
+pub(crate) fn task_start(folder: PathBuf, task: String, revision: Option<String>, keep: Option<bool>) -> Result<Option<worktree::Draft>, String> {
+    worktree::start_request(&folder, &task, revision.as_deref(), keep.unwrap_or(false))
 }
 
 #[tauri::command(async)]
