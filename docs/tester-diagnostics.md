@@ -1,8 +1,8 @@
 ﻿# Diagnostyka integracji
 
-Administrator ma dostęp do diagnostyki z racji swojej roli. Pozostałym testerom
-administrator dodaje identyfikator konta z Auth do public.tester_grants (user_id).
-Widok public.testers sprawdza dostęp aktualnego użytkownika z obu źródeł.
+The role of an account is `role` in `public.users`: `user`, `tester` or `admin`. An admin can do
+everything a tester can. Change it in the Supabase dashboard. The old `admins` and `tester_grants`
+tables are only a backup and no longer give access. Released apps still read the `testers` view.
 Każdy sam włącza wysyłkę na swoim urządzeniu w Ustawienia → Konto.
 Utrata ostatniej uprawnionej roli kasuje dane diagnostyczne. Zgoda na Sentry jest osobna.
 
