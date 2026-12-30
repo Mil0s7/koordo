@@ -148,6 +148,12 @@ test('po pięciu minutach ciszy można wznowić tylko jednego agenta bez przegl�
   assert.equal(s.retryWithoutBrowser(next, 1, 310000), next);
 });
 
+test('wznowienie bez przeglądarki dotyczy tylko kroków w przeglądarce', () => {
+  for (const step of ['browser: browser_click', 'koordo_browser: browser_navigate', 'claude-in-chrome: navigate', 'Uruchamia: npx playwright test']) assert.equal(s.waitsOn(step), 'browser', step);
+  for (const step of ['Uruchamia: timeout 600 blender -b', 'Runs: npm test', 'Ejecuta: npm test']) assert.equal(s.waitsOn(step), 'command', step);
+  for (const step of ['blender: get_objects_summary', 'Czyta: browser.ts', 'Myśli…']) assert.equal(s.waitsOn(step), undefined, step);
+});
+
 test('tokeny trafiają do ostatniej odpowiedzi tej pracy', () => {
   const data = { input: 2, read: 10, write: 20, output: 5 };
   const end = (state: s.State) => s.applyEvent(s.applyEvent(state, { run: 1, kind: 'usage', data }, 4000), { run: 1, kind: 'done' }, 4001);

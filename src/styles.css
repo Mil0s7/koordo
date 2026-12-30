@@ -779,6 +779,7 @@ i.light.busy { background: var(--yellow); }
 .step > small.helper-meta { flex: none; font-size: 12px; color: var(--muted); }
 .step svg.failed { stroke: var(--red); }
 .silent-agent { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--yellow); }
+.silent-agent.calm { color: var(--muted); }
 .silent-agent .retry { margin: 0 0 0 auto; }
 .steps.order > div { display: block; max-height: 360px; padding: 0 8px; }
 /* dane w zleceniu to cytat, nie wklejony log w drugiej ramce */

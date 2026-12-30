@@ -15,7 +15,7 @@ import { Review, Unproven } from './Review.tsx';
 import { ReviewSteps } from './ReviewSteps.tsx';
 import { GitBar } from './GitBar.tsx';
 import { ChannelIcon } from './ChannelIcon.tsx';
-import { askedLine, clock, idle, isSilent, liveSteps, pendingIndex, thought, type Worktree, type ImageSource, imageRequest, readOnly } from './state.ts';
+import { askedLine, clock, idle, isSilent, liveSteps, pendingIndex, thought, waitsOn, type Worktree, type ImageSource, imageRequest, readOnly } from './state.ts';
 import { web } from './web.ts';
 import { Diagram } from './Diagram.tsx';
 import { Install } from './Install.tsx';
@@ -514,6 +514,7 @@ function Pending({ name, tool, engine, color, chat, queued }: { name: string; to
   const done = live.done.slice(-8);
   // od kiedy trwa ta myśl; następny krok zaczyna liczenie od nowa
   const mind = thought(live.now);
+  const stuck = waitsOn(live.now);
   const thinking = useRef({ key: '', at: 0 });
   const key = mind === undefined ? '' : `m${live.done.length}`;
   if (thinking.current.key !== key) thinking.current = { key, at: Date.now() };
@@ -564,9 +565,9 @@ function Pending({ name, tool, engine, color, chat, queued }: { name: string; to
             </div>
           )}
           {isSilent(chat, now) && (
-            <div className="silent-agent" role="status">
-              <span>{t('No agent updates for', 'Brak wiadomości i kroków od', 'Sin novedades desde hace')} {duration(Math.floor((now - (chat.lastProgressAt ?? chat.started)) / 1000))}</span>
-              {!web && chat.last && !chat.ordered && !chat.last.withoutBrowser && (
+            <div className={stuck === 'command' ? 'silent-agent calm' : 'silent-agent'} role="status">
+              <span>{stuck === 'command' && t('The command may still be running.', 'Polecenie może jeszcze działać.', 'El comando puede seguir en ejecución.') + ' '}{t('No agent updates for', 'Brak wiadomości i kroków od', 'Sin novedades desde hace')} {duration(Math.floor((now - (chat.lastProgressAt ?? chat.started)) / 1000))}</span>
+              {!web && stuck === 'browser' && chat.last && !chat.ordered && !chat.last.withoutBrowser && (
                 <button className="retry" onClick={() => window.dispatchEvent(new CustomEvent('retry-without-browser', { detail: chat.run }))}>
                   {t('Stop and resume without browser', 'Zatrzymaj i wznów bez przeglądarki', 'Detener y reanudar sin navegador')}
                 </button>

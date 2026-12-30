@@ -96,6 +96,13 @@ export const withReply = (prompt: string, reply?: Reply) =>
 export const isSilent = (chat: Chat, now: number) =>
   chat.run !== undefined && now - (chat.lastProgressAt ?? chat.started) >= 300_000;
 
+/** Na czym agent mógł stanąć, sądząc po bieżącym kroku. Końca polecenia programy nie zgłaszają, więc `command` nie znaczy, że ono nadal działa. */
+export const waitsOn = (step: string): 'browser' | 'command' | undefined => {
+  const command = /^(?:Runs|Uruchamia|Ejecuta): /.test(step);
+  if (command ? /\b(?:playwright|agent-browser)\b/.test(step) : /^(?:koordo_)?(?:browser|playwright|claude-in-chrome): /.test(step)) return 'browser';
+  return command ? 'command' : undefined;
+};
+
 /** Treść myśli z wiersza na żywo; `undefined`, gdy agent robi coś innego. */
 export const thought = (step: string) => /^(?:Thinks|Myśli|Piensa): ([\s\S]+)$/.exec(step)?.[1];
 
