@@ -99,7 +99,11 @@ jobs:
         run: |
           npx tauri icon src-tauri/icons/icon.png
           echo '{"bundle":{"active":true,"targets":["dmg"],"macOS":{"signingIdentity":"-"},"icon":["icons/icon.icns","icons/icon.png"]}}' > "$RUNNER_TEMP/dmg.json"
-          npm run tauri build -- --target "$TARGET" --config "$RUNNER_TEMP/dmg.json"
+          # The DMG bundler on the runner sometimes fails to mount a temporary disk image; retry the build.
+          for attempt in 1 2 3; do
+            npm run tauri build -- --target "$TARGET" --config "$RUNNER_TEMP/dmg.json" && break
+            [ "$attempt" -lt 3 ] || exit 1
+          done
           # Without a signature macOS on Apple Silicon says that the downloaded app is damaged
           mkdir -p "$RUNNER_TEMP/dmg"
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg
@@ -188,7 +192,7 @@ jobs:
           pattern: installer-macos-*
           merge-multiple: true
           path: files
-      - run: gh release upload "v$VERSION" files/*.dmg
+      - run: gh release upload "v$VERSION" $(find files -type f -name '*.dmg')
 
   add-linux:
     needs: [version, publish, linux]
@@ -205,4 +209,4 @@ jobs:
         with:
           name: installer-linux
           path: files
-      - run: gh release upload "v$VERSION" files/*.deb files/*.AppImage
+      - run: gh release upload "v$VERSION" $(find files -type f \( -name '*.deb' -o -name '*.AppImage' \))
