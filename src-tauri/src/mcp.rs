@@ -3,6 +3,7 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
@@ -510,6 +511,55 @@ fn upload_block(request: &Value, reply: &Value) -> Option<String> {
     None
 }
 
+struct StudioCall {
+    id: Value,
+    name: String,
+    started: Instant,
+    limit: Duration,
+    expired: bool,
+}
+
+#[derive(Default)]
+struct StudioCalls(Vec<StudioCall>);
+
+impl StudioCalls {
+    fn start(&mut self, request: &Value, now: Instant) {
+        if request["method"] != "tools/call" || request["id"].is_null() { return; }
+        let Some(name) = request["params"]["name"].as_str() else { return };
+        let seconds = match name {
+            n if studio_read(n) => 45,
+            "execute_luau" => 180,
+            // Uploads, generation and user approval can legitimately take much longer.
+            _ => return,
+        };
+        self.0.push(StudioCall {
+            id: request["id"].clone(), name: name.into(), started: now,
+            limit: Duration::from_secs(seconds), expired: false,
+        });
+    }
+
+    fn forward(&mut self, reply: &Value) -> bool {
+        if reply.get("method").is_some() { return true; }
+        let Some(index) = self.0.iter().position(|call| call.id == reply["id"]) else { return true };
+        !self.0.swap_remove(index).expired
+    }
+
+    fn expire(&mut self, now: Instant) -> Vec<Value> {
+        self.0.iter_mut().filter(|call| !call.expired && now.duration_since(call.started) >= call.limit)
+            .map(|call| {
+                // Keep the ID until Studio replies so that the client gets exactly one result.
+                call.expired = true;
+                let advice = if call.name == "execute_luau" {
+                    "The script may still run. Do not replay it. Verify the scene before making further changes."
+                } else {
+                    "Skip this read for now. Continue independent work and report what remains unverified."
+                };
+                let message = format!("ROBLOX_MCP_TIMEOUT: Studio MCP did not answer {} within {}s. {advice}", call.name, call.limit.as_secs());
+                json!({"jsonrpc":"2.0","id":call.id,"result":{"isError":true,"content":[{"type":"text","text":message}]}})
+            }).collect()
+    }
+}
+
 fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: bool) -> i32 {
     use std::io::{BufRead, Write};
     command.stdin(std::process::Stdio::piped());
@@ -525,6 +575,17 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
     let internal = prefix.clone();
     let (send, replies) = std::sync::mpsc::channel();
     let mut sequence = 0u64;
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(StudioCalls::default()));
+    if matches!(editor, Preview::Roblox) {
+        let pending = std::sync::Arc::downgrade(&calls);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let Some(calls) = pending.upgrade() else { break };
+            let errors = calls.lock().unwrap().expire(Instant::now());
+            for error in errors { println!("{error}"); }
+        });
+    }
+    let responses = calls.clone();
     // Zachowaj schematy argumentów z zainstalowanej wersji Studio.
     let output = child.stdout.take().map(|stdout| std::thread::spawn(move || {
         for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -533,6 +594,7 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
                     let _ = send.send(reply);
                     continue;
                 }
+                if !responses.lock().unwrap().forward(&reply) { continue; }
                 keep_studio_tools(&mut reply, &studio_tools_file());
                 if preview { filter_studio_tools(&mut reply); }
                 println!("{reply}");
@@ -578,6 +640,9 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
                     continue;
                 }
             }
+        }
+        if matches!(editor, Preview::Roblox) {
+            calls.lock().unwrap().start(&request, Instant::now());
         }
         let line = if preview { request.to_string() } else { line };
         if writeln!(input, "{line}").is_err() {
@@ -1337,6 +1402,41 @@ pub fn opencode_config(all: &[Server], on: &[String], read_only: bool, folder: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_timeout_does_not_repeat_writes_or_interrupt_approval() {
+        let now = Instant::now();
+        let mut calls = StudioCalls::default();
+        for name in ["execute_luau", "request_permission_change", "open_cloud_invoke"] {
+            calls.start(&json!({"method":"tools/call","id":name,"params":{"name":name}}), now);
+        }
+        let errors = calls.expire(now + Duration::from_secs(180));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["id"], "execute_luau");
+        assert!(errors[0]["result"]["content"][0]["text"].as_str().unwrap().contains("Do not replay"));
+        assert!(calls.expire(now + Duration::from_secs(900)).is_empty());
+    }
+
+    #[test]
+    fn silent_studio_returns_one_error_and_discards_late_output() {
+        let now = Instant::now();
+        let mut calls = StudioCalls::default();
+        let call = |id: Value, name: &str| json!({"method":"tools/call","id":id,"params":{"name":name}});
+        calls.start(&call(json!(7), "get_console_output"), now);
+        calls.start(&call(json!("7"), "execute_luau"), now);
+        calls.start(&call(json!(8), "script_read"), now);
+        assert!(calls.forward(&json!({"id":8,"result":{}})));
+        assert!(calls.forward(&json!({"id":7,"method":"ping"})));
+        assert!(calls.expire(now + Duration::from_secs(44)).is_empty());
+        let errors = calls.expire(now + Duration::from_secs(45));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["id"], 7);
+        assert_eq!(errors[0]["result"]["isError"], true);
+        assert!(errors[0]["result"]["content"][0]["text"].as_str().unwrap().contains("get_console_output"));
+        assert!(!calls.forward(&json!({"id":7,"result":{}})));
+        assert!(calls.forward(&json!({"id":"7","result":{}})));
+        assert!(calls.expire(now + Duration::from_secs(600)).is_empty());
+    }
 
     #[test]
     fn browser_is_chrome_for_claude_and_playwright_for_the_rest() {
