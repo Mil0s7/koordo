@@ -752,6 +752,13 @@ test('praca programisty przechodzi sprawdzenia i recenzję', () => {
   assert.match(ask({}), /- a\.ts \(\+17 −11\)\n- b\.glb\n\nNajpierw przeczytaj każdą dodaną i usuniętą linijkę[\s\S]*Lekka recenzja/);
   assert.match(ask({ changed: 'token' }), /Najpierw przeczytaj każdą[\s\S]*Pełna recenzja/);
   assert.ok(['lib/logos.js', 'app/globals.css', 'components/home.tsx', 'lib/i18n/pl.js'].every((f) => s.small({ ...tiny, files: [f] })));
+  // same obrazy po udanych sprawdzeniach nie idą do recenzenta kodu
+  const pictures = { ...tiny, files: ['assets/ork.png', 'b.JPG'] };
+  const shown = s.checked(done, 7, pictures, 0);
+  assert.deepEqual([shown.queue[0].to, shown.queue[0].report], ['Szef', true]);
+  assert.match(shown.posts.at(-1)!.text, /bez recenzji kodu/);
+  for (const over of [{ files: ['a.png', 'a.ts'] }, { files: ['logo.svg'] }, { checks: [] }]) assert.equal(s.checked(done, 7, { ...pictures, ...over }, 0).queue[0].to, 'Rec', JSON.stringify(over));
+  assert.equal(s.checked({ ...done, ask: true }, 7, pictures, 0).asking?.to, 'Rec', 'włączone pytanie zostaje');
   // po poprawkach rozmiar liczy się od nowa, a Twój wybór zostaje
   const fixed = (work: Partial<s.Job>) => s.checked(finish(s.newProject(config), 'Koder', { ...job, round: 1, ...work }, 'x'), 7, { ...tiny, lines: 500 }, 0).queue[0].job;
   assert.ok(!fixed({ light: true, autoLight: true })?.light);

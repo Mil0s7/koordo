@@ -150,6 +150,10 @@ export const small = ({ files, checks, lines, changed }: Verified): boolean =>
   typeof lines === 'number' && lines <= 60 && files.length <= 5 && !files.some((f) => RISKY.test(f)) &&
   checks.every((c) => c.ok) && checks.some((c) => c.name !== 'lint');
 
+/** Same obrazy, a sprawdzenia przeszły: recenzent kodu nie ma czego czytać, a wygląd oceniasz Ty. SVG może nieść skrypt, więc idzie do recenzji. */
+export const onlyImages = ({ files, checks }: Verified): boolean =>
+  files.length > 0 && files.every((f) => /\.(png|jpe?g|webp|gif)$/i.test(f)) && checks.length > 0 && checks.every((c) => c.ok);
+
 /** Wynik sprawdzeń. Spóźniony (po „Stop wszystko”) jest ignorowany. */
 export function checked(project: Project, run: number, result: Verified, now: number): Project {
   if (project.checking?.run !== run) return project;
@@ -187,6 +191,9 @@ export function checked(project: Project, run: number, result: Verified, now: nu
   const reviewer = project.config.agents.find((a) => isRole(a.role, 'reviewer') && a.name !== job.author);
   if (!reviewer) return marks ? passed(noted, job, marks, now) : unverified(next, job, now,
     result.note || t('No checks or reviewer.', 'Brak sprawdzeń i recenzenta.', 'Sin comprobaciones ni revisor.'));
+  // włączone pytanie o recenzję i Twój wcześniejszy wybór mają pierwszeństwo
+  if (!project.ask && (job.light === undefined || job.autoLight) && onlyImages(result))
+    return passed(noted, job, `${marks} · ${t('images only, no code review', 'same obrazy, bez recenzji kodu', 'solo imágenes, sin revisión de código')}`, now);
   const list = result.files.map((f, i) => {
     const count = result.counts?.[i];
     return `- ${f}${count ? ` (+${count[0]} −${count[1]})` : ''}`;
