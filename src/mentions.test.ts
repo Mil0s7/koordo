@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setLang } from './i18n.ts';
 import { finder } from './mentions.ts';
+import { SERVICES, serverTitle, type Service } from './state.ts';
 
 test('technologia dostaje logo tylko przy zmianie wersji', () => {
   const { split } = finder({ agents: [], projects: [] });
@@ -23,6 +25,28 @@ test('Figma, Firebase i Neon w odpowiedzi dostają ikony', () => {
   assert.deepEqual(keys, ['figma', 'firebase', 'neon']);
   assert.deepEqual(split('otwórz Blender i Roblox Studio').filter((p) => p.hit).map((p) => p.hit!.key), ['blender', 'roblox']);
   assert.deepEqual(split('komponenty 21st.dev. Adres https://21st.dev/mcp').filter((p) => p.hit).map((p) => p.hit!.key), ['21st.dev']);
+});
+
+test('każda integracja i MCP dostaje w czacie swoją ikonę', () => {
+  const { split } = finder({ agents: [], projects: [] });
+  const keys = (text: string) => split(text).filter((p) => p.hit).map((p) => p.hit!.key);
+  for (const service of Object.keys(SERVICES) as Service[]) {
+    const title = serverTitle({ name: service, target: '' });
+    assert.deepEqual(keys(`mamy ${title}, działa`), [service === 'magic' ? '21st.dev' : service], title);
+  }
+  assert.deepEqual(keys('google cloud, shadcn, polyhaven, meshy, rojo i Playwright'), ['gcloud', 'shadcn', 'polyhaven', 'meshy', 'rojo', 'Playwright']);
+  assert.deepEqual(split('Poly Haven')[0].text, 'Poly Haven');
+  assert.deepEqual(keys('Cursor, a w CSS cursor: pointer'), ['cursor cli']);
+});
+
+test('hiszpańskie „rojo” to kolor, a „Rojo” to program', () => {
+  const { split } = finder({ agents: [], projects: [] });
+  setLang('es');
+  try {
+    assert.deepEqual(split('el botón rojo abre Rojo').filter((p) => p.hit).map((p) => p.text), ['Rojo']);
+  } finally {
+    setLang('en');
+  }
 });
 
 test('✓ i ✗ dostają kolor wyniku', () => {

@@ -1,4 +1,5 @@
 // Co w tekście wiadomości dostaje kolor lub ikonę: @agent, ścieżka projektu, nazwa programu, ✓ i ✗.
+import { lang } from './i18n.ts';
 import type { Tool } from './state.ts';
 
 /** Jak wygląda agent w czacie; `gone`: nie ma go już w zespole, więc nie da się do niego napisać. */
@@ -7,7 +8,13 @@ export type Known = { agents: Look[]; projects: { folder: string; color: string 
 export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech' | 'sign'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
-const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', '21st.dev', 'context7', 'firebase', 'blender', 'roblox', 'koordo'];
+const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', '21st.dev', 'context7', 'firebase', 'blender', 'roblox', 'rojo', 'koordo'];
+
+/** Pisownia z tekstu → klucz ikony, gdy się różnią. Że żadnej integracji nie brakuje, pilnuje mentions.test.ts. */
+const SPELLINGS: Record<string, string> = { 'google cloud': 'gcloud', gcloud: 'gcloud', 'shadcn/ui': 'shadcn', shadcn: 'shadcn', 'poly haven': 'polyhaven', polyhaven: 'polyhaven', 'meshy ai': 'meshy', meshy: 'meshy', cursor: 'cursor cli' };
+
+/** Małą literą to zwykłe słowo: kursor, a po hiszpańsku kolor czerwony. */
+const isWord = (text: string) => text === 'cursor' || (text === 'rojo' && lang === 'es');
 
 // „Vite 8.4.2 → 8.4.4” w linii o aktualizacji; samo „Go” albo „React” w rozmowie to zwykłe słowo
 const TECH = '(?<=[:,] )[^\\s:,@→]+(?: [^\\s:,@→]+){0,2}?(?= \\S+ → \\S)';
@@ -19,6 +26,8 @@ export function finder(known: Known) {
   const hits = new Map<string, Hit>();
   const names = new Map<string, Hit>(); // sama nazwa projektu liczy się tylko w `kodzie`, bo bywa zwykłym słowem
   for (const name of PROGRAMS) hits.set(name, { kind: 'program', key: name });
+  for (const [name, key] of Object.entries(SPELLINGS)) hits.set(name, { kind: 'program', key });
+  hits.set('playwright', { kind: 'tech', key: 'Playwright' });
   // wynik sprawdzenia: zielony albo czerwony
   hits.set('✓', { kind: 'sign', key: 'ok' });
   hits.set('✗', { kind: 'sign', key: 'fail' });
@@ -44,6 +53,7 @@ export function finder(known: Known) {
     const out: { text: string; hit?: Hit }[] = [];
     let end = 0;
     for (const m of text.matchAll(pattern)) {
+      if (isWord(m[0])) continue;
       if (m.index > end) out.push({ text: text.slice(end, m.index) });
       out.push({ text: m[0], hit: hits.get(plain(m[0])) ?? { kind: 'tech', key: m[0] } });
       end = m.index + m[0].length;

@@ -42,6 +42,7 @@ import ollama from './logos/ollama.png';
 import llamacpp from './logos/llamacpp.png';
 import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
+import rojo from './logos/rojo.svg';
 import cursor from './logos/cursor.svg';
 import { tokensLabel, tokensTitle } from './tokens.ts';
 import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
@@ -50,7 +51,7 @@ import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, m
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
 
 /** Programy spoza czwórki narzędzi: nazwa w tekście i jej znak w kolorze marki. */
-const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' } };
+const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' }, rojo: { icon: rojo, color: '#e13835' } };
 
 /** Wpisany tekst pocięty na zwykłe kawałki i oznaczenia agentów. */
 const marked = (config: { agents: { name: string }[] }, text: string): { text: string; name?: string }[] => {
