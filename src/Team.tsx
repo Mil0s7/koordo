@@ -5,7 +5,7 @@ import { Avatar, Web } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
 import { Confirm, Modal } from './Modal.tsx';
-import { Mark } from './Mark.tsx';
+import { Mark, TileMark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import { TechPage, TechRows, techGroups, updateAllLabel, useTech } from './Tech.tsx';
 import { Face } from './Face.tsx';
@@ -747,7 +747,7 @@ function Branch({ items, open }: { items: { id: string; name: string }[]; open: 
 function EditorTile({ editor, enabled, flip }: { editor: Editor; enabled: boolean; flip: (on: boolean) => void }) {
   const { online, label } = useConnection(editor, enabled);
   return <label title={editorNote(editor)}>
-    <Tile service={editor} title={editorTitle[editor]} off={!enabled} hint={online && enabled ? t('Connected', 'Połączono', 'Conectado') : label}>
+    <Tile service={editor} title={editorTitle[editor]} hint={online && enabled ? t('Connected', 'Połączono', 'Conectado') : label}>
       <input type="checkbox" role="switch" checked={enabled} onChange={(e) => flip(e.target.checked)} />
     </Tile>
   </label>;
@@ -801,16 +801,16 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
     const on = !!picked?.includes(kind);
     return (
       <label key={k}>
-        <Tile off={!on} service={k} title={k === 'gcloud' ? 'Google Cloud' : s.serverTitle({ name: k, target: '' })} hint={hint(k)}>
+        <Tile service={k} title={k === 'gcloud' ? 'Google Cloud' : s.serverTitle({ name: k, target: '' })} hint={hint(k)}>
           <input type="checkbox" role="switch" checked={on} onChange={() => openCard(kind)} />
         </Tile>
       </label>
     );
   };
   const tile = (k: s.Service) => k === 'gcloud' ? (
-    <Tile key={k} off service={k} title="Google Cloud" hint={hint(k)} onClick={() => openCard('gcloud')} />
+    <Tile key={k} service={k} title="Google Cloud" hint={hint(k)} onClick={() => openCard('gcloud')} />
   ) : (
-    <Tile key={k} off service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => openCard(CARD[k]!))} />
+    <Tile key={k} service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => openCard(CARD[k]!))} />
   );
   const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(choice)}</div>;
   return (
@@ -852,18 +852,22 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
   );
 }
 
-/** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, białe logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#4a3fd1', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#7256c9', polyhaven: '#158268', github: '#24292f', gitlab: '#fc6d26', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#0084d6', firebase: '#ff9100' };
+/** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, a na nim ikona z logo. */
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00' };
+const ART: Partial<Record<s.Service, string>> = { firebase: 'linear-gradient(135deg, #ffc400 0%, #ff9100 30%, #dd2c00 100%)' };
+/** Tło ikony, gdy nie jest białe (kolorowe logo) ani w kolorze kafla (białe logo). */
+const ICON: Partial<Record<s.Service, string>> = { context7: '#059669', github: '#0a0a0a', railway: '#13111c', netlify: 'linear-gradient(105deg, #b9a5f5 0%, #1a55ff 34%, #0040f0 72%, #12cfd0 100%)' };
 
-/** Kafel w stylu strony: kolor marki, białe logo, nazwa i kategoria pod spodem. */
-function Tile({ service, browser, title, hint, children, off, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; off?: boolean; onClick?: () => void }) {
+/** Kafel w stylu strony: kolor marki, ikona z logo, nazwa i kategoria pod spodem. */
+function Tile({ service, browser, title, hint, children, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; onClick?: () => void }) {
   const click = onClick && { role: 'button', tabIndex: 0, title: service && GUIDE[service] ? t('Open the instructions', 'Otwórz instrukcję', 'Abrir las instrucciones') : t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onClick() };
   return (
-    <div className={(off ? 'mcp-tile off' : 'mcp-tile') + (onClick ? ' link' : '')} style={{ '--brand': (service && (BRAND[service] || s.SERVICES[service].color)) || '#2a2a2e' } as CSSProperties} {...click}>
+    <div className={onClick ? 'mcp-tile link' : 'mcp-tile'} style={{ '--brand': (service && (BRAND[service] || s.SERVICES[service].color)) || '#2a2a2e', '--art': service && ART[service] } as CSSProperties} {...click}>
       <span className="art">
-        {browser ? (
+        {service && !browser && <span className="watermark"><Mark service={service} white /></span>}
+        <span className="icon" style={{ background: service && !browser ? ICON[service] : undefined }}>{browser ? (
           <svg className="globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" /><ellipse cx="8" cy="8" rx="2.8" ry="6.4" /><path d="M1.6 8h12.8" /></svg>
-        ) : service ? <Mark service={service} white /> : <b>{title.slice(0, 1).toUpperCase()}</b>}
+        ) : service ? <TileMark service={service} /> : <b>{title.slice(0, 1).toUpperCase()}</b>}</span>
         {children}
       </span>
       <span className="text"><b>{title}</b><small>{hint}</small></span>
