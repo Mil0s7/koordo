@@ -691,6 +691,12 @@ fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, i
             for (item, name) in items.iter().zip(&sessions) {
                 let Some(studio) = item["id"].as_str() else { continue };
                 if name.is_empty() || item["state"] == "Place is not open" { continue; }
+                let has_place = [&item["placeId"], &item["place_id"]].into_iter()
+                    .any(|v| v.as_u64().is_some_and(|n| n > 0) || v.as_str().is_some_and(|s| !s.is_empty()));
+                if !has_place {
+                    games.push(json!({"id":studio,"name":name,"allowed":Value::Null,"local":true}));
+                    continue;
+                }
                 let permissions = rpc(id + games.len() as u32 + 1, "tools/call", json!({"name":"get_permissions","arguments":{"studio_id":studio}}));
                 let allowed = permissions.ok().and_then(|p| upload_allowed(&p, &path.to_string_lossy()));
                 games.push(json!({"id":studio,"name":name,"allowed":allowed}));
@@ -1450,17 +1456,21 @@ mod integrations {
     #[test]
     fn studio_assets_checks_existing_projects_and_each_open_game() {
         let response = [
-            json!({"id":4,"result":{"structuredContent":{"studios":[{"id":"idle","state":"Place is not open"},{"id":"a","name":"Farm"},{"id":"b","name":"Park"}]}}}),
+            json!({"id":4,"result":{"structuredContent":{"studios":[{"id":"idle","state":"Place is not open"},{"id":"a","name":"Farm","placeId":123},{"id":"b","name":"Park","place_id":"456"},{"id":"c","name":"Local"}]}}}),
             json!({"id":5,"result":{"structuredContent":{"upload_directories":["/game/assets/grass"]}}}),
             json!({"id":6,"result":{"content":[{"type":"text","text":"{\"upload_directories\":[\"/game\"]}"}]}}),
         ].map(|v| v.to_string()).join("\n");
         let mut input = Vec::new();
         let mut games = Vec::new();
         probe_studio(&mut input, response.as_bytes(), 4, Some((Path::new("/game/assets"), &mut games))).unwrap();
-        assert_eq!(games, vec![json!({"id":"a","name":"Farm","allowed":false}), json!({"id":"b","name":"Park","allowed":true})]);
+        assert_eq!(games, vec![
+            json!({"id":"a","name":"Farm","allowed":false}),
+            json!({"id":"b","name":"Park","allowed":true}),
+            json!({"id":"c","name":"Local","allowed":Value::Null,"local":true}),
+        ]);
         let calls = String::from_utf8(input).unwrap();
         assert_eq!(calls.matches("get_permissions").count(), 2);
-        assert!(!calls.contains("idle") && !calls.contains("/game"));
+        assert!(!calls.contains("idle") && !calls.contains("/game") && !calls.contains("\"c\""));
     }
 
     #[test]

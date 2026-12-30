@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { assetsWaiting, releaseAssets, skipAssets, subscribeAssets } from './assetsStart.ts';
 import { Avatar } from './Chat.tsx';
 import { useConnection } from './EditorConnection.tsx';
 import { projectEditors } from './editors.ts';
@@ -9,7 +10,7 @@ import { Mark } from './Mark.tsx';
 import type { McpServer } from './state.ts';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
-type Access = { path: string; exists: boolean; games: { id: string; name: string; allowed: boolean | null }[] };
+type Access = { path: string; exists: boolean; games: { id: string; name: string; allowed: boolean | null; local?: boolean }[] };
 
 // Sprawdzamy bieżący stan Studio także dla projektów sprzed dodania karty.
 export function RobloxAssets({ folder }: { folder: string }) {
@@ -34,13 +35,14 @@ function AccessCard({ folder }: { folder: string }) {
   const shown = useRef(new Set<string>());
   const waiting = useRef('');
   const [closed, setClosed] = useState('');
+  const gateWaiting = useSyncExternalStore(subscribeAssets, () => assetsWaiting(folder));
   const read = async (action: 'auto' | 'check' | 'create' = 'auto') => {
     if (checking.current) return;
     checking.current = true;
     if (action !== 'auto') setBusy(true);
     try {
       const next = await invoke<Access>('roblox_assets', { folder, create: action === 'create' });
-      for (const game of next.games) if (game.allowed !== true) shown.current.add(game.id);
+      for (const game of next.games) if (!game.local && game.allowed !== true) shown.current.add(game.id);
       setData(next);
       const current = next.games.find(g => g.id === choice) ?? (next.games.length === 1 ? next.games[0] : undefined);
       if (action === 'check' && current?.allowed === false) {
@@ -72,9 +74,13 @@ function AccessCard({ folder }: { folder: string }) {
     if (game.allowed === false) waiting.current = key;
     if (game.allowed && data?.exists && waiting.current === key) {
       waiting.current = '';
+      releaseAssets(folder);
       window.dispatchEvent(new CustomEvent('roblox-assets-ready', { detail: { folder } }));
     }
   }, [online, closed, key, game, games.length, data?.exists, folder]);
+  useEffect(() => {
+    if (gateWaiting && data && !games.some(g => !g.local && g.allowed === false)) releaseAssets(folder);
+  }, [gateWaiting, data, games, folder]);
   if (!online || !data || !games.length || closed === key || !games.some(g => shown.current.has(g.id))) return null;
   const close = t('Close', 'Zamknij', 'Cerrar');
   const copy = async () => {
@@ -102,7 +108,9 @@ function AccessCard({ folder }: { folder: string }) {
               <option value="" disabled>{t('Select a game', 'Wybierz grę', 'Elige un juego')}</option>
               {games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>} />}
-          {game && (game.allowed === null ? (
+          {game && (game.local ? (
+            <SupabaseStep title={game.name} detail={t('Local game — upload is not used.', 'Gra lokalna — upload nie jest używany.', 'Juego local — no se usa la subida.')} />
+          ) : game.allowed === null ? (
             <SupabaseStep pending icon={icons.alert} title={game.name}
               detail={t('Could not read the permissions for this game.', 'Nie udało się odczytać uprawnień tej gry.', 'No se pudieron leer los permisos del juego.')}>
               <button className="action" disabled={busy} onClick={() => void read('check')}>{t('Retry', 'Ponów', 'Reintentar')}</button>
@@ -123,6 +131,7 @@ function AccessCard({ folder }: { folder: string }) {
             </SupabaseStep>}
             {status && <div className="row" role="status">{status}</div>}
           </>)}
+          {gateWaiting && <div className="row"><button className="action quiet" onClick={() => skipAssets(folder)}>{t('Start anyway', 'Start mimo to', 'Iniciar de todos modos')}</button></div>}
         </IntegrationCard>
       </div>
     </article>

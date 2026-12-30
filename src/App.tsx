@@ -24,8 +24,10 @@ import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState, under } from './Menu.tsx';
 import { learnTask, memoryBusy } from './memory.ts';
 import { MergeBoard } from './ProjectMerge.tsx';
+import { cancelAssets } from './assetsStart.ts';
 import { cancelBranch } from './branchStart.ts';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
+import { askFirst, offerUndo, Removals } from './Removals.tsx';
 import * as s from './state.ts';
 import { useSentryWatch } from './sentryWatch.ts';
 import { useAppEvents } from './useAppEvents.ts';
@@ -303,6 +305,7 @@ export function App() {
     for (const id of gone) {
       pendingStarts.current.delete(id);
       cancelBranch(id);
+      cancelAssets(id);
     }
     for (const run of gone) observeEvent({ run, kind: 'interrupted' });
     if (gone.length) invoke('stop', { ids: gone });
@@ -417,7 +420,42 @@ export function App() {
   };
   const setNotes = (target: string, notes: s.Note[]) => applyNotes(target, s.noteChange(state.projects.find((p) => p.config.folder === target)?.notes ?? [], notes));
   const dismiss = (target: string) => (web ? void act('dismiss', target) : update(target, (p) => ({ ...p, ready: undefined })));
-  const remove = (index: number) => (web ? desktopOnly() : setState((st) => st && s.removeProject(st, index)));
+  const remove = (index: number) => {
+    if (web) return desktopOnly();
+    const target = state.projects[index].config.folder;
+    const gone = s.isMain(target) ? s.chatsOf(state.projects, target) : [state.projects[index]];
+    const name = s.fullName(state.projects[index]);
+    const go = () => setState((st) => st && s.removeProject(st, st.projects.findIndex((p) => p.config.folder === target)));
+    if (gone.some((p) => s.look(p).busy)) return askFirst({
+      title: t(`Remove “${name}” from the list?`, `Usunąć „${name}” z listy?`, `¿Quitar “${name}” de la lista?`),
+      text: <>
+        <p className="loss">{t('Agents are working here. Their work will be stopped.', 'Pracują tu agenci. Ich praca zostanie przerwana.', 'Hay agentes trabajando aquí. Su trabajo se detendrá.')}</p>
+        <p className="kept">{t('The project files will stay unchanged.', 'Pliki projektu pozostaną bez zmian.', 'Los archivos del proyecto no cambiarán.')}</p>
+      </>,
+      go: t('Remove from the list', 'Usuń z listy', 'Quitar de la lista'),
+      onGo: go,
+    });
+    go();
+    offerUndo(t(`“${name}” removed from the list`, `Usunięto z listy: ${name}`, `“${name}” quitado de la lista`), () => setState((st) => st && s.returnProjects(st, state, index)));
+  };
+  const removeAgent = (target: string) => (name: string) => {
+    if (web) return desktopOnly();
+    const before = latest.current!.projects.find((p) => p.config.folder === target)!;
+    const agent = before.config.agents.find((a) => a.name === name);
+    if (!agent) return;
+    const go = () => update(target, (p) => s.changeConfig(p, { ...p.config, agents: p.config.agents.filter((a) => a.name !== name) }));
+    if (s.occupied(before, name)) return askFirst({
+      title: t(`Remove ${name} from the team?`, `Usunąć agenta ${name} z zespołu?`, `¿Quitar a ${name} del equipo?`),
+      text: <>
+        <p className="loss">{t('This agent is working or has tasks waiting. That work will be stopped.', 'Ten agent pracuje albo ma czekające zadania. Ta praca zostanie przerwana.', 'Este agente está trabajando o tiene tareas pendientes. Ese trabajo se detendrá.')}</p>
+        <p className="kept">{t('Messages and project files will stay unchanged.', 'Wiadomości i pliki projektu pozostaną bez zmian.', 'Los mensajes y los archivos del proyecto no cambiarán.')}</p>
+      </>,
+      go: t('Remove from the team', 'Usuń z zespołu', 'Quitar del equipo'),
+      onGo: go,
+    });
+    go();
+    offerUndo(t(`${name} removed from the team`, `Usunięto z zespołu: ${name}`, `${name} quitado del equipo`), () => update(target, (p) => s.returnAgent(p, before, agent)));
+  };
   const move = (from: number, to: number) => (web ? desktopOnly() : setState((st) => st && s.moveProject(st, from, to)));
 
   const projectMenu = (index: number) => (): Item[] => {
@@ -564,6 +602,7 @@ export function App() {
         }
         accounts={accounts}
         change={change(folder)}
+        removeAgent={removeAgent(folder)}
         select={(name) => update(folder, (p) => ({ ...p, selected: name }))}
         openMenu={openMenu}
         editRole={setRole}
@@ -577,6 +616,7 @@ export function App() {
           {offline && <p className="offline">{offline}</p>}
         </>
       )}
+      <Removals />
       {!web && <AskReports />}
       {!web && <WhatsNew returning={state.projects.some((p) => p.posts.length > 0)} />}
       {menu && <Menu menu={menu} close={closeMenu} />}

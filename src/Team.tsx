@@ -1,6 +1,7 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
 import { invoke } from './invoke.ts';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { assetsWaiting, subscribeAssets, waitingForAssets } from './assetsStart.ts';
 import { branchStatus, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import { Avatar, Web } from './Chat.tsx';
 import { MergeButton } from './ProjectMerge.tsx';
@@ -11,6 +12,7 @@ import { Mark, TileMark } from './Mark.tsx';
 import type { Item, MenuState } from './Menu.tsx';
 import { TechPage, TechRows, techGroups, updateAllLabel, useTech } from './Tech.tsx';
 import { Face } from './Face.tsx';
+import { askFirst } from './Removals.tsx';
 import * as s from './state.ts';
 import type { Card } from './ServiceCard.tsx';
 import { Workflow } from './Workflow.tsx';
@@ -81,9 +83,10 @@ type Props = {
   server?: s.Server;
   openCard: (kind: Card) => void;
   toggleServer: (running: boolean) => void;
+  removeAgent: (name: string) => void;
 };
 
-export function Team({ chat, width, project, accounts, change, select, openMenu, editRole, openPage, server, toggleServer, openCard }: Props) {
+export function Team({ chat, width, project, accounts, change, removeAgent, select, openMenu, editRole, openPage, server, toggleServer, openCard }: Props) {
   const { config } = project;
   // menu zostaje otwarte po wyborze, więc jego pozycje czytają stan bieżący, a nie z chwili otwarcia
   const live = useRef({ project, accounts, change });
@@ -169,7 +172,7 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
         label: t('Add a copy (e.g. with another model)', 'Dodaj kopię (np. z innym modelem)', 'Añadir una copia (p. ej. con otro modelo)'),
         onClick: () => change({ ...config, agents: [...config.agents, { ...agent, name: s.freeName(config, s.TITLES[agent.tool]) }] }),
       },
-      { label: t('Remove from the team', 'Usuń z zespołu', 'Quitar del equipo'), color: s.RED, onClick: () => change({ ...config, agents: config.agents.filter((a) => a !== agent) }) },
+      { label: t('Remove from the team', 'Usuń z zespołu', 'Quitar del equipo'), color: s.RED, onClick: () => removeAgent(agent.name) },
     ];
   };
 
@@ -180,7 +183,25 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
     {
       label: t('Delete role', 'Usuń rolę', 'Eliminar rol'),
       color: s.RED,
-      onClick: () => change(s.deleteRole(config, role)),
+      onClick: () => {
+        const { project: { config }, change } = live.current;
+        const left = config.agents.filter((a) => a.role === role.name).map((a) => a.name).join(', ');
+        // z przeglądarki zmiana i tak nie przejdzie, więc nie ma o co pytać
+        if (web) return change(config);
+        askFirst({
+          title: t(`Delete the role “${s.roleLabel(role.name)}”?`, `Usunąć rolę „${s.roleLabel(role.name)}”?`, `¿Eliminar el rol “${s.roleLabel(role.name)}”?`),
+          text: <>
+            <p>{t('Its instructions will be permanently deleted. This action cannot be undone.', 'Jej instrukcja zostanie trwale usunięta. Tej operacji nie można cofnąć.', 'Sus instrucciones se eliminarán de forma permanente. Esta acción no se puede deshacer.')}</p>
+            {left && <p className="kept">{t(`Agents left without a role: ${left}. They stay in the team.`, `Bez roli zostaną: ${left}. Nadal będą w zespole.`, `Agentes sin rol: ${left}. Seguirán en el equipo.`)}</p>}
+          </>,
+          go: t('Delete role', 'Usuń rolę', 'Eliminar rol'),
+          onGo: () => {
+            const { project: { config }, change } = live.current;
+            const now = config.roles.find((r) => r.name === role.name);
+            if (now) change(s.deleteRole(config, now));
+          },
+        });
+      },
     },
   ];
 
@@ -229,12 +250,15 @@ export function Team({ chat, width, project, accounts, change, select, openMenu,
   const roleClass = (role: string) => (dragged && spot?.role === role ? 'drop' : undefined);
 
   const branch = useSyncExternalStore(subscribeBranch, () => branchStatus(config.folder));
+  const assetsWait = useSyncExternalStore(subscribeAssets, () => assetsWaiting(config.folder));
   const member = (agent: s.Agent) => {
     const account = accounts[agent.tool];
     const chat = project.chats[agent.name];
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
-    const about = branch && waitingForBranch(chat?.run)
+    const about = assetsWait && waitingForAssets(chat?.run)
+      ? t('Waiting for Studio access', 'Czeka na dostęp Studio', 'Esperando acceso de Studio')
+      : branch && waitingForBranch(chat?.run)
       ? branch.busy ? t('Preparing branch…', 'Przygotowuję gałąź…', 'Preparando rama…') : t('Waiting for your decision', 'Czeka na decyzję', 'Espera tu decisión')
       : working
       ? nowDoing(s.liveSteps(s.engineOf(agent), chat.steps, chat.live).now)

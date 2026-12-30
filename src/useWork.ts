@@ -1,6 +1,8 @@
 import { invoke } from './invoke.ts';
+import { prepareAssets } from './assetsStart.ts';
 import { prepareBranch, type Draft } from './branchStart.ts';
 import { setupOf, startChat, observeEvent } from './chatInsights.ts';
+import { enabledEditor } from './editors.ts';
 import { useEffect, useRef } from 'react';
 import { t } from './i18n.ts';
 import { contextFor, memoryNote, readMemory } from './memory.ts';
@@ -95,6 +97,26 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
           : t(`Continuing on ${base} without a commit`, `Praca na ${base} bez commita`, `Trabajo en ${base} sin commit`);
         update(folder, now => s.say(now, 'koordo', s.MUTED, '✓ Git · ' + detail, Date.now()));
       });
+      if (!pendingStarts.current.has(run) || !enabledEditor(p.config.mcp, 'roblox')) return;
+      await prepareAssets(
+        folder,
+        run,
+        async () => {
+          const access = await invoke<{ games: { allowed: boolean | null; local?: boolean }[] }>('roblox_assets', { folder, create: true }).catch(() => undefined);
+          return !!access?.games.some(g => !g.local && g.allowed === false);
+        },
+        (choice) => {
+          if (choice === 'granted') {
+            update(folder, now => s.say(now, 'koordo', s.MUTED, '✓ Roblox · ' + t('Studio has access to assets', 'Studio ma dostęp do assets', 'Studio tiene acceso a assets'), Date.now()));
+          } else {
+            args.prompt += '\n\n' + t(
+              'Roblox Studio does not have upload access to the assets folder. Use manual import or skip importing local models; do not ask for permission again.',
+              'Roblox Studio nie ma dostępu do wysyłania plików z folderu assets. Użyj ręcznego importu albo pomiń import modeli z dysku; nie ponawiaj prośby o zgodę.',
+              'Roblox Studio no tiene permiso para subir archivos de la carpeta assets. Usa importación manual u omite la importación de modelos locales; no vuelvas a pedir permiso.',
+            );
+          }
+        },
+      );
     };
     s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.has(run), async () => {
       await branch();
