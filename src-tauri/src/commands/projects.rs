@@ -5,7 +5,7 @@ use crate::engine::Config;
 use crate::{check, engine, skills, stack, worktree};
 use crate::server::Servers;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 pub(crate) const CONFIG: &str = "koordo.json";
@@ -233,21 +233,64 @@ pub(crate) fn project_name(name: &str) -> bool {
         && !reserved
 }
 
+fn err_name() -> String {
+    engine::tr("The name may contain letters, digits, spaces, dots, hyphens and underscores. It must start with a letter or digit.", "Nazwa może mieć litery, cyfry, spacje, kropki, myślniki i podkreślenia. Musi zaczynać się literą lub cyfrą.", "El nombre puede tener letras, números, espacios, puntos, guiones y guiones bajos. Debe empezar por una letra o un número.").into()
+}
+
+fn err_location() -> String {
+    engine::tr("That location does not exist.", "To miejsce nie istnieje.", "Esa ubicación no existe.").into()
+}
+
+fn err_exists() -> String {
+    engine::tr("A folder with this name already exists there. Choose another name or add it as an existing project.", "Jest tam już folder o tej nazwie. Podaj inną nazwę albo dodaj go jako istniejący projekt.", "Ya existe una carpeta con ese nombre. Elige otro nombre o añádela como proyecto existente.").into()
+}
+
 /// Zakłada pusty folder nowego projektu. Istniejącego nie rusza; gita dokłada potem `git_prepare`.
 #[tauri::command(async)]
 pub(crate) fn project_create(parent: PathBuf, name: String) -> Result<PathBuf, String> {
     let name = name.trim();
     if !project_name(name) {
-        return Err(engine::tr("The name may contain letters, digits, spaces, dots, hyphens and underscores. It must start with a letter or digit.", "Nazwa może mieć litery, cyfry, spacje, kropki, myślniki i podkreślenia. Musi zaczynać się literą lub cyfrą.", "El nombre puede tener letras, números, espacios, puntos, guiones y guiones bajos. Debe empezar por una letra o un número.").into());
+        return Err(err_name());
     }
     if !parent.is_absolute() || !parent.is_dir() {
-        return Err(engine::tr("That location does not exist.", "To miejsce nie istnieje.", "Esa ubicación no existe.").into());
+        return Err(err_location());
     }
     let folder = parent.join(name);
     std::fs::create_dir(&folder).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => engine::tr("A folder with this name already exists there. Choose another name or add it as an existing project.", "Jest tam już folder o tej nazwie. Podaj inną nazwę albo dodaj go jako istniejący projekt.", "Ya existe una carpeta con ese nombre. Elige otro nombre o añádela como proyecto existente.").into(),
+        std::io::ErrorKind::AlreadyExists => err_exists(),
         _ => format!("{}: {e}", engine::tr("Could not create the folder", "Nie udało się założyć folderu", "No se pudo crear la carpeta")),
     })?;
+    Ok(folder)
+}
+
+/// Szablon z nazwy `koordo-starter-<id>`; żaden inny adres nie przechodzi, więc nie da się wcisnąć innego serwera.
+fn template_url(template: &str) -> Result<String, String> {
+    let rest = template.strip_prefix("koordo-starter-").filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')).ok_or_else(|| engine::tr("Unknown template.", "Nieznany szablon.", "Plantilla desconocida.").to_string())?;
+    Ok(format!("https://github.com/Mil0s7/koordo-starter-{rest}.git"))
+}
+
+fn clone_template(parent: &Path, name: &str, url: &str) -> Result<(), String> {
+    crate::update::git(parent, &["clone", "--depth", "1", url, name])
+        .map(drop)
+        .map_err(|e| format!("{}: {e}", engine::tr("Could not download the template", "Nie udało się pobrać szablonu", "No se pudo descargar la plantilla")))
+}
+
+/// Klonuje template projektu w wybrane miejsce; folder musi być nowy, a nazwa taka sama jak przy zwykłym projekcie.
+#[tauri::command(async)]
+pub(crate) fn starter_clone(parent: PathBuf, name: String, template: String) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if !project_name(name) {
+        return Err(err_name());
+    }
+    let url = template_url(&template)?;
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(err_location());
+    }
+    let folder = parent.join(name);
+    if folder.exists() {
+        return Err(err_exists());
+    }
+    clone_template(&parent, name, &url)?;
     Ok(folder)
 }
 
@@ -265,6 +308,25 @@ mod tests {
         }
         assert!(super::project_create(parent.join("brak"), "ok".into()).is_err() && super::project_create("wzgledny".into(), "ok".into()).is_err());
         assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn clones_a_template_into_a_new_folder_only() {
+        let parent = std::env::temp_dir().join(format!("koordo-starter-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let seed = parent.join("seed");
+        std::fs::create_dir(&seed).unwrap();
+        crate::update::git(&seed, &["init", "-q"]).unwrap();
+        std::fs::write(seed.join("AGENTS.md"), "# team\n").unwrap();
+        crate::update::git(&seed, &["add", "."]).unwrap();
+        crate::update::git(&seed, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]).unwrap();
+        super::clone_template(&parent, "nowy", seed.to_str().unwrap()).unwrap();
+        assert!(parent.join("nowy").join("AGENTS.md").is_file());
+        assert!(super::clone_template(&parent, "nowy", seed.to_str().unwrap()).is_err());
+        assert!(super::template_url("koordo-starter-saas").unwrap().starts_with("https://github.com/Mil0s7/koordo-starter-saas.git"));
+        assert!(super::template_url("https://zly.pl/x").is_err());
+        assert!(super::template_url("koordo-starter-../zly").is_err());
         std::fs::remove_dir_all(&parent).unwrap();
     }
 }
