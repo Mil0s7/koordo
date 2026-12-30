@@ -423,6 +423,32 @@ fn filter_studio_tools(reply: &mut Value) {
     }
 }
 
+/// Local models get full tool descriptions, and all 50 Studio tools take about 30k tokens of their small context.
+/// These are not needed to edit or test a game. Tools added by a newer Studio stay visible.
+const STUDIO_EXTRAS: &[&str] = &[
+    "generate_mesh", "generate_procedural_model", "generate_avatar", "auto_setup_avatar", "generate_texture", "generate_material",
+    "generate_scene", "generate_animation", "generate_animation_from_video", "segment_mesh",
+    "list_roblox_skills", "get_roblox_skill", "create_skill", "edit_skill", "get_best_practices",
+    "open_plugin", "capture_plugin_gui", "list_plugin_actions", "list_plugin_guis",
+    "video_capture", "submit_feedback", "http_get", "subagent",
+];
+
+const LOCAL_MODEL: &str = "--local-model";
+
+fn drop_studio_extras(reply: &mut Value) {
+    if let Some(tools) = reply.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
+        tools.retain(|tool| !tool["name"].as_str().is_some_and(|name| STUDIO_EXTRAS.contains(&name)));
+    }
+}
+
+/// Shortens the tool list of the built-in Studio bridge. The preview list is already short.
+pub fn for_local_model(all: &mut [Server]) {
+    let Some(studio) = roblox() else { return };
+    for s in all.iter_mut().filter(|s| **s == studio) {
+        s.command.push(LOCAL_MODEL.into());
+    }
+}
+
 fn preview_request(request: &mut Value, preview: Preview) -> Option<Value> {
     let id = &request["id"];
     match request["method"].as_str() {
@@ -570,6 +596,7 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
             return 1;
         }
     };
+    let local_model = std::env::args().nth(2).as_deref() == Some(LOCAL_MODEL);
     // Odpowiedzi na wewnętrzne pytania nie mogą trafić do klienta MCP.
     let prefix = format!("koordo-permissions-{}-", getrandom::u64().unwrap_or_default());
     let internal = prefix.clone();
@@ -597,6 +624,7 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
                 if !responses.lock().unwrap().forward(&reply) { continue; }
                 keep_studio_tools(&mut reply, &studio_tools_file());
                 if preview { filter_studio_tools(&mut reply); }
+                if local_model { drop_studio_extras(&mut reply); }
                 println!("{reply}");
             }
         }
@@ -1761,6 +1789,26 @@ mod integrations {
             call["params"]["name"] = json!(name);
             assert!(check(&mut call).unwrap()["error"].is_object());
         }
+    }
+
+    #[test]
+    fn local_models_get_a_shorter_studio_tool_list() {
+        let mut reply = json!({"result":{"tools":[{"name":"execute_luau"},{"name":"generate_mesh"},{"name":"brand_new_tool"},{"name":"subagent"}]}});
+        drop_studio_extras(&mut reply);
+        assert_eq!(reply["result"]["tools"], json!([{"name":"execute_luau"},{"name":"brand_new_tool"}]));
+        // the agent's instructions name these
+        for name in ["list_roblox_studios", "open_cloud_invoke", "insert_asset", "get_permissions", "request_permission_change", "start_stop_play", "get_console_output", "screen_capture"] {
+            assert!(!STUDIO_EXTRAS.contains(&name));
+        }
+        let Some(server) = roblox() else { return };
+        let mut all = vec![server.clone(), Server { command: vec!["custom".into()], ..server.clone() }];
+        for_local_model(&mut all);
+        assert_eq!(all[0].command[1..], [ROBLOX_BRIDGE, LOCAL_MODEL]);
+        assert_eq!(all[1].command, ["custom"]);
+        let mut preview = vec![server];
+        read_only(&mut preview, &["roblox".into()]);
+        for_local_model(&mut preview);
+        assert_eq!(preview[0].command[1..], [ROBLOX_BRIDGE, PREVIEW]);
     }
 
     #[test]

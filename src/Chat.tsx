@@ -538,6 +538,27 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
   );
 });
 
+// Ilustracja aktywnego kroku, bez sugerowania procentu wykonania ani podglądu wyniku.
+function ImageGeneration() {
+  return (
+    <svg className="image-generation" viewBox="0 0 300 108" aria-hidden="true">
+      <g fill="currentColor">
+        <circle cx="206" cy="40" r="20" opacity=".18" />
+        <path d="M0 81 38 61 66 76 140 32 197 74 251 54 300 82V108H0Z" opacity=".12" />
+        <path d="M0 66 40 77 91 47 162 89 226 62 300 94V108H0Z" opacity=".16" />
+        <path d="M0 92Q64 68 134 90T300 74V108H0Z" opacity=".25" />
+      </g>
+      <g className="image-ink" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+        <circle cx="206" cy="40" r="20" fill="currentColor" fillOpacity=".45" />
+        <path d="M0 81 38 61 58 72M104 53 140 32 197 74M231 61 251 54 300 82" />
+        <path d="M0 66 40 77 91 47 162 89 226 62 281 86" />
+        <path d="M0 92Q64 68 134 90T300 74V108H0Z" fill="currentColor" fillOpacity=".28" />
+        <path d="M49 21v12m-6-6h12m202 0v8m-4-4h8M170 16v6m-3-3h6" strokeLinecap="round" />
+      </g>
+    </svg>
+  );
+}
+
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
 function Pending({ folder, known, name, tool, engine, color, chat, queued }: { folder: string; known: Known; name: string; tool: Logo; engine: Tool; color: string; chat: AgentChat; queued: number }) {
   const [now, setNow] = useState(Date.now);
@@ -584,6 +605,7 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
         <div className={chat.job?.review ? 'card work' : 'contents'}>
         {chat.job?.review && <ReviewSteps report={chat.job} />}
         <Steps steps={live.done.slice(0, last)} folder={folder} known={known} />
+        {['Generates an image', 'Generuje obraz', 'Genera una imagen'].includes(live.now) && <ImageGeneration />}
         <div className="card active-steps">
           {done.map((step, i) => (
             <Step key={live.done.length - done.length + i} step={step} done />

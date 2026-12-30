@@ -252,7 +252,7 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
     run, folder: config.folder, agent, session,
     readOnly: !solo && readOnly(config, agent.name, job),
     instructions: (solo ? soloInstructions() + ' ' + publicValues() : (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + briefing(config, agent.name)) + recovery,
-    prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + (solo ? `\n\n[koordo: ${soloInstructions()}]` : remind(config, agent.name)),
+    prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + (solo ? '' : remind(config, agent.name)),
     mcp: [...config.mcp, ...(withoutBrowser ? ['!browser'] : []), ...guardianMark(config, agent.name)],
     dirs: mentionedFolders(p.posts, mine ? text : '').filter((dir) => !(mine ? reopened(config, text) : config).closed?.includes(folderKey(dir))),
   };

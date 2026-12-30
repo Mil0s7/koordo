@@ -15,6 +15,8 @@ test('Solo is local to a chat and survives history restore with the selected mod
   assert.equal(s.starter(config), lead.name);
   const args = s.sendArgs(solo, lead, 'fix', { run: 1, session: 'existing' });
   assert.equal(args.session, 'existing');
+  assert.equal(args.prompt, 'fix');
+  assert.match(args.instructions, /Work alone|Pracujesz solo|Trabaja en solitario/);
   assert.equal(args.agent.model, 'two');
   assert.equal(args.agent.subagents, false);
   assert.equal(args.readOnly, false);

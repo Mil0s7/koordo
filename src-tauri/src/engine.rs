@@ -392,19 +392,79 @@ fn tokens(tool: Tool, line: &str) -> Option<(String, Tokens)> {
     Some((String::new(), found))
 }
 
-/// Codex podaje sumę od początku rozmowy, więc przy wznowieniu trzeba odjąć to, co było przed nim.
-fn codex_before(dir: &Path, session: &str) -> Option<Tokens> {
+#[derive(Default)]
+struct CodexHistory {
+    total: Option<Tokens>,
+    instructions_present: bool,
+}
+
+// Sprawdzamy zapisane wiadomości modelu, nie kopie w zdarzeniach interfejsu.
+// Po skróceniu historii, cofnięciu tury lub zmianie instrukcji wysyłamy pełny tekst.
+fn codex_history(reader: impl BufRead, prefix: &str, reminder: &str) -> CodexHistory {
+    let mut history = CodexHistory::default();
+    let mut last = None;
+    for line in reader.lines() {
+        let Ok(line) = line else { return CodexHistory::default() };
+        if line.contains("\"total_token_usage\"") {
+            last = Some(line);
+            continue;
+        }
+        if !line.contains("\"compacted\"") && !line.contains("\"thread_rolled_back\"")
+            && !(line.contains("\"response_item\"") && line.contains("\"user\"")) {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(&line) else {
+            history.instructions_present = false;
+            continue;
+        };
+        let item = &event["payload"];
+        if event["type"] == "compacted" || item["type"] == "thread_rolled_back" {
+            history.instructions_present = false;
+        } else if event["type"] == "response_item" && item["role"] == "user" {
+            let first = &item["content"][0];
+            history.instructions_present = item["type"] == "message" && first["type"] == "input_text"
+                && first["text"].as_str().is_some_and(|text| {
+                    text.starts_with(prefix) || (history.instructions_present && text.starts_with(reminder))
+                });
+        }
+    }
+    // Codex podaje sumę od początku rozmowy, więc odejmujemy stan sprzed wznowienia.
+    history.total = last.and_then(|line| {
+        let v: Value = serde_json::from_str(&line).ok()?;
+        let total = &v["payload"]["info"]["total_token_usage"];
+        total.is_object().then(|| codex_tokens(total))
+    });
+    history
+}
+
+fn codex_before(dir: &Path, session: &str, prefix: &str, reminder: &str) -> CodexHistory {
     fn find(dir: &Path, end: &str) -> Option<PathBuf> {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
         // od najnowszych dni
         paths.sort();
         paths.into_iter().rev().find_map(|p| if p.is_dir() { find(&p, end) } else { p.file_name()?.to_string_lossy().ends_with(end).then_some(p) })
     }
-    let file = std::fs::File::open(find(dir, &format!("-{session}.jsonl"))?).ok()?;
-    let last = BufReader::new(file).lines().map_while(Result::ok).filter(|l| l.contains("\"total_token_usage\"")).last()?;
-    let v: Value = serde_json::from_str(&last).ok()?;
-    let total = &v["payload"]["info"]["total_token_usage"];
-    total.is_object().then(|| codex_tokens(total))
+    find(dir, &format!("-{session}.jsonl"))
+        .and_then(|path| std::fs::File::open(path).ok())
+        .map(|file| codex_history(BufReader::new(file), prefix, reminder))
+        .unwrap_or_default()
+}
+
+fn agent_prompt(tool: Tool, session: Option<&str>, system: &str, prompt: &str, sessions: &Path) -> (String, Option<Tokens>) {
+    let zero = Some(Tokens::default());
+    if matches!(tool, Tool::Claude | Tool::Qwen) {
+        return (prompt.to_owned(), zero);
+    }
+    let label = tr("The user's message", "Wiadomość użytkownika", "Mensaje del usuario");
+    let prefix = format!("{system}\n\n{label}:\n");
+    if let (Tool::Codex, Some(id)) = (tool, session) {
+        let same = tr("Keep the last Koordo role and instructions.", "Stosuj ostatnią rolę i instrukcje Koordo.", "Mantén el último rol y las instrucciones de Koordo.");
+        let reminder = format!("[Koordo] {same}\n\n{label}:\n");
+        let history = codex_before(sessions, id, &prefix, &reminder);
+        let header = if history.instructions_present { reminder } else { prefix };
+        return (header + prompt, history.total);
+    }
+    (prefix + prompt, zero)
 }
 
 /// Co pamiętamy między zdarzeniami serwera: rozumowanie do tej pory i nazwy narzędzi (są tylko w zdarzeniu startu).
@@ -670,6 +730,38 @@ fn close_after_answer(child: Arc<Mutex<Child>>, over: Arc<Mutex<Option<std::time
     });
 }
 
+/// Qwen obeys the server's wait time, so a used-up weekly limit would leave it silent for days.
+/// Shorter waits are normal and it handles them itself.
+const MAX_QWEN_RETRY_SECS: u64 = 5 * 60;
+
+/// The reason from Qwen's `Retrying in 361793s (attempt 1/7): HTTP 429: ...`, when the wait is too long to sit through.
+fn long_qwen_retry(line: &str) -> Option<&str> {
+    let (seconds, rest) = line.trim().strip_prefix("Retrying in ")?.split_once("s (attempt ")?;
+    let reason = rest.split_once("): ").map_or(line.trim(), |(_, reason)| reason);
+    (seconds.parse::<u64>().ok()? > MAX_QWEN_RETRY_SECS).then_some(reason)
+}
+
+/// Reads what the program reports until it ends. A line that makes waiting pointless calls `stop` and becomes the whole report.
+fn read_errors(mut from: impl Read, tool: Tool, stop: impl FnOnce()) -> String {
+    let mut all = String::new();
+    if tool != Tool::Qwen {
+        let _ = from.read_to_string(&mut all);
+        return all;
+    }
+    let mut from = BufReader::new(from);
+    let mut line = Vec::new();
+    while from.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        let text = String::from_utf8_lossy(&line);
+        if let Some(reason) = long_qwen_retry(&text) {
+            stop();
+            return reason.to_owned();
+        }
+        all += &text;
+        line.clear();
+    }
+    all
+}
+
 /// Why a single tool call failed: a refused permission, a blocked command, an MCP error. The agent often works around it in silence.
 /// ponytail: Cursor and Antigravity do not say it in a known form; add them once a real line is seen
 fn tool_failure(line: &str) -> Option<String> {
@@ -748,6 +840,9 @@ fn parse(tool: Tool, line: &str) -> Vec<Event> {
             if v["result"].is_string() { &v["result"] } else if v["error"]["message"].is_string() { &v["error"]["message"] } else { &v["subtype"] },
         ),
         (Tool::Codex, "thread.started") => vec![Event::Session(text(&v["thread_id"]))],
+        (Tool::Codex, "item.completed") if v["item"]["type"] == "tool_call" && v["item"]["tool"] == "image_generation" => {
+            vec![Event::Live(tr("Thinking…", "Myśli…", "Pensando…").into())]
+        }
         (Tool::Codex, "item.completed") if v["item"]["type"] == "agent_message" => {
             vec![Event::Text(text(&v["item"]["text"]))]
         }
@@ -2435,9 +2530,9 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
 
 /// Samo formatowanie odpowiedzi na czacie. Treść i długość zostają po stronie modelu: limit długości zubażał recenzje.
 const STYLE: [&str; 3] = [
-    "\nFormatting of the reply (this is only about its look: keep the content, level of detail and length you would normally give, and leave nothing out): write short, mostly plain paragraphs. Where you would put a heading over a single paragraph, open it with a short bold label (**Why:**) instead, but do not label every paragraph, the opening or a closing question. Use headings only to separate larger sections of a long reply, all at the same level (##), without horizontal rules. Put comparisons and lists of items with the same features in a table with short cells, steps in order in a numbered list and other separate items in a flat bulleted list. Put file names, commands and addresses in backticks.",
-    "\nFormatowanie odpowiedzi (dotyczy tylko wyglądu: zachowaj treść, szczegółowość i długość, jakie dałbyś normalnie, i niczego nie pomijaj): pisz krótkie, w większości zwykłe akapity. Tam, gdzie dałbyś nagłówek nad jednym akapitem, zacznij go krótką pogrubioną etykietą (**Dlaczego:**), ale nie dawaj etykiety każdemu akapitowi, wstępowi ani pytaniu na końcu. Nagłówków używaj tylko do oddzielenia większych części długiej odpowiedzi, wszystkich na jednym poziomie (##), bez poziomych linii. Porównania i zestawienia rzeczy o tych samych cechach podaj w tabeli z krótkimi komórkami, kolejne kroki na liście numerowanej, a inne osobne punkty na płaskiej liście punktowanej. Nazwy plików, polecenia i adresy zapisuj w grawisach.",
-    "\nFormato de la respuesta (solo afecta al aspecto: mantén el contenido, el detalle y la longitud que darías normalmente y no omitas nada): escribe párrafos cortos, en su mayoría normales. Donde pondrías un título sobre un solo párrafo, empiézalo con una etiqueta breve en negrita (**Por qué:**), pero no etiquetes todos los párrafos, ni la introducción ni la pregunta final. Usa títulos solo para separar partes grandes de una respuesta larga, todos del mismo nivel (##), sin líneas horizontales. Pon las comparaciones y los elementos con las mismas características en una tabla con celdas breves, los pasos en orden en una lista numerada y los demás elementos separados en una lista simple con viñetas. Pon nombres de archivos, comandos y direcciones entre comillas invertidas.",
+    "\nKeep normal detail, content and length. Use short plain paragraphs. Replace single-paragraph headings with occasional bold opening labels, except in introductions and closing questions. Use ## only for major sections of long replies. No horizontal rules. Use compact tables for comparisons and similar items, numbered steps, flat bullets otherwise. Put filenames, commands and addresses in backticks.",
+    "\nZachowaj treść, szczegóły i długość odpowiedzi. Pisz krótkie, zwykłe akapity. Zamiast nagłówka nad jednym akapitem czasem użyj pogrubionej etykiety na początku, poza wstępem i końcowym pytaniem. Używaj ## tylko dla dużych części długiej odpowiedzi. Bez poziomych linii. Porównania i podobne elementy zestaw w zwięzłej tabeli, kroki numeruj, inne punkty wypisz bez zagnieżdżeń. Nazwy plików, polecenia i adresy ujmuj w grawisy.",
+    "\nMantén el contenido, detalle y extensión habituales. Usa párrafos cortos y sencillos. En vez de titular un solo párrafo, ábrelo a veces con una etiqueta en negrita, salvo en la introducción y la pregunta final. Usa ## solo para secciones grandes de respuestas largas. Sin líneas horizontales. Usa tablas concisas para comparaciones y elementos similares, pasos numerados y viñetas simples para el resto. Pon archivos, comandos y direcciones entre comillas invertidas.",
 ];
 
 /// Jak odkładać rzeczy na kanały; blok czyta `sortOut` w state/answers.ts.
@@ -2669,6 +2764,9 @@ pub fn start(
     }
     // nazwy liczymy przed dołożeniem tokenów, bo po nim serwer nie wygląda już jak nasz
     let enabled = &mcp::enabled(&all, enabled);
+    if local.is_some() {
+        mcp::for_local_model(&mut all);
+    }
     // token tylko wtedy, gdy serwer Supabase jest włączony (czytanie trwa chwilę)
     if enabled.iter().any(|n| n == "supabase") {
         mcp::secrets(&mut all);
@@ -2862,13 +2960,7 @@ pub fn start(
             );
         }
     }
-    // Claude i Qwen mają osobny parametr na instrukcję. Pozostałym dokładamy ją do każdej wiadomości,
-    // żeby zmiana roli działała też w trwającej rozmowie.
-    // ponytail: kilkaset tokenów na wiadomość; wysyłać tylko po zmianie, gdyby zaczęło to ważyć
-    let prompt = match tool {
-        Tool::Claude | Tool::Qwen => prompt.to_string(),
-        _ => format!("{system}\n\n{}:\n{prompt}", tr("The user's message", "Wiadomość użytkownika", "Mensaje del usuario")),
-    };
+    let (prompt, before) = agent_prompt(tool, session, &system, prompt, &home(".codex/sessions"));
     let prepared = match tool {
         Tool::Agy => mcp::agy_dir(&on),
         Tool::Cursor => mcp::cursor_dir(&on),
@@ -2946,11 +3038,6 @@ pub fn start(
         }
         process.env("OPENCODE_CONFIG_CONTENT", config);
     }
-    // `None`: nie wiadomo, ile było wcześniej, więc nie zgadujemy
-    let before = match session {
-        Some(id) if tool == Tool::Codex => codex_before(&home(".codex/sessions"), id),
-        _ => Some(Tokens::default()),
-    };
     let helpers = Arc::new(Mutex::new(Vec::new()));
     let mut events = None;
     if let Some(w) = watcher {
@@ -2995,15 +3082,18 @@ pub fn start(
     // Prompt idzie przez stdin, żeby Windows nie psuł cudzysłowów i długich tekstów.
     let mut stdin = child.stdin.take().expect("stdin jest potokiem");
     let stdout = child.stdout.take().expect("stdout jest potokiem");
-    let mut stderr = child.stderr.take().expect("stderr jest potokiem");
+    let stderr = child.stderr.take().expect("stderr jest potokiem");
     let child = Arc::new(Mutex::new(child));
     std::thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
     });
+    let retrying = child.clone();
     let errors = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text);
-        text
+        read_errors(stderr, tool, || {
+            if let Ok(mut child) = retrying.lock() {
+                kill_tree(&mut child);
+            }
+        })
     });
     let waiting = child.clone();
     let serving = helpers.clone();
@@ -3324,6 +3414,33 @@ mod tests {
         let results: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
         results.iter().for_each(|(text, _)| println!("{text}"));
         assert!(results.iter().all(|(_, good)| *good));
+    }
+
+    #[test]
+    fn a_retry_in_days_stops_the_agent() {
+        let line = "Retrying in 361793s (attempt 1/7): HTTP 429: OpenCode Go usage limit reached (weekly, resets in 4d 4h).";
+        let reason = "HTTP 429: OpenCode Go usage limit reached (weekly, resets in 4d 4h).";
+        assert_eq!(super::long_qwen_retry(line), Some(reason));
+        assert_eq!(super::long_qwen_retry("Retrying in 301s (attempt 1/7)\r\n"), Some("Retrying in 301s (attempt 1/7)"));
+        for normal in ["Retrying in 300s (attempt 1/7): HTTP 429: slow down", "Retrying in 12 seconds", "Retrying provider attempt (0 buffered tool call(s) discarded).", ""] {
+            assert_eq!(super::long_qwen_retry(normal), None);
+        }
+
+        assert_eq!(super::read_errors(line.as_bytes(), Tool::Claude, || panic!("not Qwen")), line);
+        let short = "Retrying in 5s (attempt 1/7): HTTP 429: slow down\n";
+        assert_eq!(super::read_errors(short.as_bytes(), Tool::Qwen, || panic!("short retry")), short);
+
+        // the program keeps stderr open while it waits, so the reader has to act before it closes
+        let script = format!("console.error('INFO: noise');console.error({});setTimeout(()=>{{}},60000)", serde_json::json!(line));
+        let mut child = Command::new("node").args(["-e", &script]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let child = std::sync::Mutex::new(child);
+        let started = std::time::Instant::now();
+        let text = super::read_errors(stderr, Tool::Qwen, || kill_tree(&mut child.lock().unwrap()));
+        assert!(!child.lock().unwrap().wait().unwrap().success());
+        assert!(started.elapsed().as_secs() < 30);
+        assert_eq!(text, reason);
+        assert_eq!(super::read_errors(&b"one\ntwo \xff"[..], Tool::Qwen, || panic!("nothing to stop")), "one\ntwo \u{fffd}");
     }
 
     #[cfg(unix)]
@@ -3711,6 +3828,9 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         assert_eq!(one("web_search", json!({ "query": "x" })), one("websearch", json!({ "query": "x" })));
         assert_eq!(one("execute", json!({ "code": "x" })), one("tool_call", json!({})));
         assert_eq!(one("tool_call", json!({ "tool": "image_generation" })), "Generates an image");
+        let started = r#"{"type":"item.started","item":{"type":"tool_call","tool":"image_generation"}}"#;
+        assert_eq!(parse(Tool::Codex, started), [Event::Activity("Generates an image".into())]);
+        assert_eq!(parse(Tool::Codex, &started.replace("item.started", "item.completed")), [Event::Live("Thinking…".into())]);
     }
 
     #[test]
@@ -3949,17 +4069,49 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
     }
 
     #[test]
+    fn codex_reuses_only_current_instructions_in_the_same_history() {
+        let dir = std::env::temp_dir().join(format!("koordo-codex-prompt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rollout-x-chat.jsonl");
+        let message = |text: &str| json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}}).to_string();
+        let system = [STYLE[0], CHANNELS_EN, SERVER_EN, PACKAGES[0], COMMIT_EN].concat();
+        let send = |session, rules: &str| agent_prompt(Tool::Codex, session, rules, "test", &dir).0;
+        let full = send(None, &system);
+        assert!(full.starts_with(&system));
+        assert_eq!(send(Some("missing"), &system), full);
+        let first = message(&full);
+        std::fs::write(&path, &first).unwrap();
+        let short = send(Some("chat"), &system);
+        assert!(short.starts_with("[Koordo]") && short.ends_with("\ntest") && short.len() < full.len());
+        println!("Codex prompt (bytes): {} -> {}", full.len(), short.len());
+        let turns = format!("{first}\n{}", message(&short));
+        std::fs::write(&path, &turns).unwrap();
+        assert_eq!(send(Some("chat"), &system), short);
+        assert_eq!(send(Some("chat"), "new role"), send(None, "new role"));
+        for change in [
+            json!({"type":"compacted","payload":{}}).to_string(),
+            json!({"type":"event_msg","payload":{"type":"thread_rolled_back"}}).to_string(),
+            message(&send(None, "new role")),
+            message("external message"),
+        ] {
+            std::fs::write(&path, format!("{turns}\n{change}\n{}", message(&short))).unwrap();
+            assert_eq!(send(Some("chat"), &system), full);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn codex_counts_only_the_resumed_turn() {
         let dir = std::env::temp_dir().join(format!("koordo-codex-before-{}", std::process::id()));
         let day = dir.join("2026/12/29");
         std::fs::create_dir_all(&day).unwrap();
         let count = |input: u64, cached: u64, output: u64| json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": input, "cached_input_tokens": cached, "output_tokens": output}}}}).to_string();
         std::fs::write(day.join("rollout-x-abc.jsonl"), format!("{}\n{}\n", count(1, 0, 1), count(14608, 9600, 5))).unwrap();
-        let before = codex_before(&dir, "abc").unwrap();
+        let before = codex_before(&dir, "abc", "full", "short").total.unwrap();
         let after = codex_tokens(&json!({"input_tokens": 29233, "cached_input_tokens": 24205, "output_tokens": 10}));
         assert_eq!(after.minus(before), Some(Tokens { input: 20, read: 14605, write: 0, output: 5 }));
         assert_eq!(before.minus(after), None);
-        assert!(codex_before(&dir, "inna").is_none());
+        assert!(codex_before(&dir, "inna", "full", "short").total.is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

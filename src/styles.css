@@ -760,6 +760,22 @@ i.light.busy { background: var(--yellow); }
 .steps:not(.terminal, .order) > div { max-height: 286px; margin: 0 0 -12px; padding: 10px 0 12px; }
 /* na żywo krok zostaje w jednej linii, żeby karta nie skakała */
 .active-steps wbr { display: none; }
+.image-generation {
+  display: block;
+  width: min(300px, 100%);
+  height: auto;
+  border-radius: 12px;
+  color: color-mix(in srgb, var(--role) 70%, var(--strong));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .image-ink { animation: image-reveal 2.8s ease-in-out infinite alternate; }
+}
+@keyframes image-reveal {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
 /* krok bez logo zostawia na nie miejsce, żeby cały tekst zaczynał się równo */
 :is(.steps, .active-steps):has(.step > .mark) .step:not(:has(> .mark)) > span:last-child { margin-left: 24px; }
 :is(.steps, .active-steps, .review-steps) :is(.step, .review-line) { min-height: 24px; font-size: 13px; line-height: 1.4; }
