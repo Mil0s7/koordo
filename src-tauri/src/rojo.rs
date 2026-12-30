@@ -106,6 +106,31 @@ fn install(dest: &Path) -> io::Result<()> {
     fs::rename(tmp, dest)
 }
 
+const STORE_PLUGIN: &str = "13916111004";
+
+/// The Studio data folder that holds local plugins and, per account, the ones from the Creator Store.
+fn studio_data() -> PathBuf {
+    home(if cfg!(windows) { "AppData/Local/Roblox" } else { "Documents/Roblox" })
+}
+
+fn store_plugin(data: &Path) -> bool {
+    fs::read_dir(data).is_ok_and(|accounts| {
+        accounts.flatten().any(|account| account.path().join("InstalledPlugins").join(STORE_PLUGIN).is_dir())
+    })
+}
+
+fn has_plugin(data: &Path) -> bool {
+    data.join("Plugins/RojoManagedPlugin.rbxm").is_file() || store_plugin(data)
+}
+
+/// Rojo carries the plugin that matches its own version, so every start refreshes it.
+/// A copy from the store stays the only one: two would both try to sync. The server works without it, so failure only leaves the store button.
+fn install_plugin(exe: &Path, data: &Path) {
+    if !store_plugin(data) {
+        let _ = hidden(&exe.to_string_lossy()).args(["plugin", "install"]).stdin(Stdio::null()).output();
+    }
+}
+
 fn projects(folder: &Path) -> io::Result<Vec<String>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(folder)? {
@@ -173,6 +198,7 @@ pub struct Status {
     port: Option<u16>,
     ready: bool,
     conflict: bool,
+    plugin: bool,
 }
 
 #[tauri::command(async)]
@@ -182,7 +208,11 @@ pub fn rojo(
     action: String,
     project: Option<String>,
 ) -> Result<Status, String> {
-    control(&state, &folder, &action, project, binary()).map_err(|e| e.to_string())
+    let exe = binary();
+    if let ("start", Some(exe)) = (action.as_str(), &exe) {
+        install_plugin(exe, &studio_data());
+    }
+    control(&state, &folder, &action, project, exe).map_err(|e| e.to_string())
 }
 
 fn control(
@@ -257,6 +287,7 @@ fn control(
         port,
         ready,
         conflict: folder.join("rojo-src").symlink_metadata().is_ok(),
+        plugin: has_plugin(&studio_data()),
     })
 }
 
@@ -309,6 +340,25 @@ mod tests {
         assert!(dir.join("rojo-src/client").is_dir());
         assert!(init(&dir).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn finds_the_plugin_from_either_source() {
+        let dir = fixture("plugin");
+        assert!(!has_plugin(&dir));
+        fs::create_dir_all(dir.join("Plugins")).unwrap();
+        fs::write(dir.join("Plugins/RojoManagedPlugin.rbxm"), "").unwrap();
+        assert!(has_plugin(&dir) && !store_plugin(&dir));
+        fs::remove_file(dir.join("Plugins/RojoManagedPlugin.rbxm")).unwrap();
+        fs::create_dir_all(dir.join("123/InstalledPlugins").join(STORE_PLUGIN)).unwrap();
+        assert!(has_plugin(&dir) && store_plugin(&dir));
+        install_plugin(Path::new("missing-rojo"), &dir);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "installs the plugin in the real Studio"]
+    fn live_plugin() {
+        install_plugin(&binary().unwrap(), &studio_data());
+        assert!(has_plugin(&studio_data()));
     }
     #[test]
     #[ignore = "requires Rojo and localhost"]
