@@ -1,6 +1,6 @@
 // Pasek nad polem pisania. Projekt bez gita: pusty folder dostaje go sam, przy folderze z plikami pytamy.
 // Zadanie, które nie przeszło sprawdzeń albo recenzji, zostaje na swojej gałęzi: tu scalasz je sam.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { t } from './i18n.ts';
 import { missingPrograms } from './Install.tsx';

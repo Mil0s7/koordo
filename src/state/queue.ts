@@ -134,20 +134,27 @@ export function transfer(order: Order, agent: Agent): Order {
  * Nowe zadanie programisty czeka, aż poprzednie przejdzie sprawdzenia, recenzję i poprawki.
  * Inaczej recenzent starego zadania cofał to, co właśnie zmieniło nowe.
  */
-export function held(project: Project, order: Order): boolean {
-  if (order.login?.length || project.mergeChecks || project.mergePreview) return true;
-  if (order.awaitingMerge && project.merge !== undefined) return true;
+export const held = (project: Project, order: Order) => !!heldBy(project, order);
+
+/** Dlaczego zlecenie jeszcze nie rusza; stały kod dla dziennika (`flow.ts`). */
+export function heldBy(project: Project, order: Order): string | undefined {
+  if (order.login?.length) return 'service_login';
+  if (project.mergeChecks) return 'merge_checks';
+  if (project.mergePreview) return 'merge_preview';
+  if (order.awaitingMerge && project.merge !== undefined) return 'merge';
   const running = Object.values(project.chats).filter(c => c.run !== undefined);
-  if (order.solo) return !!(running.length || project.checking || project.asking || project.batch || project.merge !== undefined || project.queue.some(o => o !== order && !o.mine));
-  if (running.some(c => c.last?.solo)) return true;
+  if (order.solo) return running.length || project.checking || project.asking || project.batch || project.merge !== undefined || project.queue.some(o => o !== order && !o.mine) ? 'solo_needs_idle_team' : undefined;
+  if (running.some(c => c.last?.solo)) return 'solo_running';
   const role = project.config.agents.find((a) => a.name === order.to)?.role;
-  if (order.job || order.report || !role || !isRole(role, 'programmer')) return false;
+  if (order.job || order.report || !role || !isRole(role, 'programmer')) return;
   // zlecenia z tej samej paczki nie czekają na siebie; wszystko inne czeka, aż paczka przejdzie
   const other = (job?: Job) => !!job && (!order.batch || job.batch !== order.batch);
-  if (project.merge !== undefined) return true;
-  if (project.batch && project.batch.id !== order.batch) return true;
-  if (!order.batch && project.queue.some((o) => o !== order && !!o.batch && !o.job)) return true;
-  return !!project.checking || !!project.asking || Object.values(project.chats).some((c) => c.run !== undefined && other(c.job)) || project.queue.some((o) => other(o.job));
+  if (project.merge !== undefined) return 'merge';
+  if (project.batch && project.batch.id !== order.batch) return 'other_batch';
+  if (!order.batch && project.queue.some((o) => o !== order && !!o.batch && !o.job)) return 'batch_first';
+  if (project.checking) return 'checks_running';
+  if (project.asking) return 'review_choice';
+  if (Object.values(project.chats).some((c) => c.run !== undefined && other(c.job)) || project.queue.some((o) => other(o.job))) return 'previous_task';
 }
 
 export function retryWithoutBrowser(project: Project, run: number, now: number): Project {

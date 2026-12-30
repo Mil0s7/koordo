@@ -322,6 +322,8 @@ pub enum Event {
     /// ile tokenów zużyła cała ta praca; raz, tuż przed `Done`
     Usage(Tokens),
     Error(String),
+    /// an agent's tool refused or failed; only for the flow log, the window does not get it
+    Failed(String),
     Done,
 }
 
@@ -666,6 +668,29 @@ fn close_after_answer(child: Arc<Mutex<Child>>, over: Arc<Mutex<Option<std::time
             return;
         }
     });
+}
+
+/// Why a single tool call failed: a refused permission, a blocked command, an MCP error. The agent often works around it in silence.
+/// ponytail: Cursor and Antigravity do not say it in a known form; add them once a real line is seen
+fn tool_failure(line: &str) -> Option<String> {
+    let v = serde_json::from_str::<Value>(line).ok()?;
+    let text = |v: &Value| match v {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        Value::Array(parts) => Some(parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n")),
+        other => Some(other.to_string()),
+    };
+    let (name, why) = match v["type"].as_str()? {
+        "user" => (None, text(&v["message"]["content"].as_array()?.iter().find(|block| block["type"] == "tool_result" && block["is_error"] == true)?["content"])),
+        "item.completed" if v["item"]["status"] == "failed" => {
+            let item = &v["item"];
+            let name = [&item["tool"], &item["command"], &item["type"]].into_iter().find_map(Value::as_str);
+            (name, text(&item["error"]["message"]).or_else(|| text(&item["aggregated_output"])))
+        }
+        "tool_use" if v["part"]["state"]["status"] == "error" => (v["part"]["tool"].as_str(), text(&v["part"]["state"]["error"])),
+        _ => return None,
+    };
+    Some([name.unwrap_or_default(), why.as_deref().unwrap_or_default()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(": "))
 }
 
 /// Jedna linia strumienia JSON danego narzędzia.
@@ -2961,6 +2986,9 @@ pub fn start(
                 used.retain(|(known, _)| id.is_empty() || *known != id);
                 used.push((id, found));
             }
+            if let Some(why) = tool_failure(&line) {
+                emit(&on_event, Event::Failed(why));
+            }
             for event in parse(tool, &line) {
                 // OpenCode powtarza identyfikator sesji w każdym kroku
                 if matches!(event, Event::Session(_)) && std::mem::replace(&mut session_sent, true) {
@@ -3084,6 +3112,21 @@ fn codex_detail(stderr: &str, event: Option<&str>, code: Option<i32>) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_tool_leaves_its_reason() {
+        for (line, want) in [
+            (r#"{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Permission denied"}]}}"#, Some("Permission denied")),
+            (r#"{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":[{"type":"text","text":"Blocked"}]}]}}"#, Some("Blocked")),
+            (r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#, None),
+            (r#"{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"insert_asset","status":"failed","error":{"message":"no access"}}}"#, Some("insert_asset: no access")),
+            (r#"{"type":"item.completed","item":{"type":"command_execution","command":"npm test","status":"completed"}}"#, None),
+            (r#"{"type":"tool_use","part":{"tool":"read","state":{"status":"error","error":"not found"}}}"#, Some("read: not found")),
+            ("not json", None),
+        ] {
+            assert_eq!(super::tool_failure(line).as_deref(), want, "{line}");
+        }
+    }
+
     #[test]
     fn guardian_blocks_the_obvious_ways_in() {
         assert!(super::touches_private("cat private/clients.csv") && super::touches_private("type .\\private\\a.csv") && super::touches_private("cd private && cat a"));
@@ -4306,7 +4349,7 @@ Kolor projektu to: turkus.
                         Event::Session(s) => id = s,
                         Event::Error(e) => panic!("{tool:?}: {e}"),
                         Event::Done => break,
-                        Event::Activity(_) | Event::Live(_) | Event::Sub(_) | Event::Usage(_) => {}
+                        Event::Activity(_) | Event::Live(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) => {}
                     }
                 }
                 (text, id)

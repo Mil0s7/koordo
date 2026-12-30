@@ -211,6 +211,9 @@ pub(crate) fn send(
     held.keep(&folder, &baseline);
     let tool = agent.tool;
     let on_event = move |event: Event| {
+        if let Event::Failed(why) = &event {
+            return trace::write(&project, "tool_failed", serde_json::json!({ "run": run, "why": why }));
+        }
         if matches!(event, Event::Text(_) | Event::Done) {
             tree.refresh();
         }
@@ -248,8 +251,11 @@ pub(crate) fn send(
         }
     };
     held.begin(run, &folder, baseline);
-    trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "instructions": instructions, "prompt": prompt }));
-    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event).inspect_err(|error| reports::agent(tool, error))?;
+    trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "prompt": prompt }));
+    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event).inspect_err(|error| {
+        reports::agent(tool, error);
+        trace::write(&folder, "start_failed", serde_json::json!({ "run": run, "why": error }));
+    })?;
     running.insert(run, process);
     Ok(())
 }

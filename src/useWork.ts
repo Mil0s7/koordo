@@ -77,7 +77,9 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
     }
     pendingStarts.current.add(run);
     // zadanie programisty dostaje własny branch, zanim agent dotknie plików; poprawki i recenzja zostają na nim
+    const stage = (name: string) => trace(folder, 'stage', { run, stage: name });
     const branch = async () => {
+      stage('memory');
       if (p.memory?.enabled) {
         const data = await readMemory(invoke, p).catch(() => undefined);
         if (data) {
@@ -90,16 +92,19 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
         }
       }
       if (!job || job.review || !pendingStarts.current.has(run)) return;
+      stage('branch');
       await prepareBranch(folder, run, request => invoke<Draft | null>('task_start', { folder, task: text, ...request }), (choice, base) => {
+        trace(folder, 'branch_choice', { run, choice, branch: base });
         const detail = choice === 'save'
           ? t('Changes saved locally. Task branch created.', 'Zapisano zmiany lokalnie i utworzono gałąź zadania.', 'Cambios guardados localmente y rama creada.')
           : t(`Continuing on ${base} without a commit`, `Praca na ${base} bez commita`, `Trabajo en ${base} sin commit`);
         update(folder, now => s.say(now, 'koordo', s.MUTED, '✓ Git · ' + detail, Date.now()));
       });
     };
+    if (installing.current[agent.tool]) stage('cli_update');
     s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.has(run), async () => {
       await branch();
-      if (pendingStarts.current.delete(run)) await invoke<void>('send', args);
+      if (pendingStarts.current.delete(run)) stage('agent'), await invoke<void>('send', args);
     }).catch((error) => {
       pendingStarts.current.delete(run);
       observeEvent({ run, kind: 'error', data: String(error) });
@@ -163,6 +168,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
       if (!order) continue;
       const agent = p.config.agents.find((a) => a.name === order.to);
       if (!agent) {
+        trace(p.config.folder, 'dropped', { to: order.to, why: 'agent_not_on_team' });
         // zlecenie do kogoś, kogo już nie ma w zespole, nie może przepaść bez śladu
         const team = p.config.agents.map((a) => a.name).join(', ') || t('nobody', 'nikt', 'nadie');
         update(p.config.folder, (now) => s.say({ ...now, queue: now.queue.filter((o) => o !== order) }, 'koordo', s.YELLOW, t(`The task for ${order.to} was dropped: ${order.to} is no longer on the team. The team now: ${team}.`, `Zlecenie dla ${order.to} przepadło: ${order.to} nie ma już w zespole. Zespół teraz: ${team}.`, `La tarea para ${order.to} se ha descartado: ${order.to} ya no está en el equipo. El equipo ahora: ${team}.`), Date.now()));

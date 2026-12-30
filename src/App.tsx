@@ -10,6 +10,7 @@ import { Channels } from './Channels.tsx';
 import { AskReports } from './ReportConsent.tsx';
 import { WhatsNew } from './WhatsNew.tsx';
 import { hasFiles } from './drop.ts';
+import { flowOf } from './flow.ts';
 import { LANGS, lang, switchLang, t } from './i18n.ts';
 import { Panes } from './Panes.tsx';
 import { logged } from './Terminal.tsx';
@@ -223,7 +224,6 @@ export function App() {
     if (web) return;
     const unlisten = listen<s.AgentEvent>('agent', (e) => {
       observeEvent(e.payload);
-      // Only operational metadata is retained by the trace writer.
       if (e.payload.kind === 'text') {
         const project = latest.current?.projects.find((p) => Object.values(p.chats).some((c) => c.run === e.payload.run));
         const parsed = s.sortOut(e.payload.data, '', 0);
@@ -349,6 +349,7 @@ export function App() {
   useSentryWatch(state?.projects.map((p) => p.config.folder).filter(s.isMain) ?? [], card);
   useAppEvents({ setState, update, setAccounts, setSettings, card, loginDone, latest });
 
+  const flows = useRef<Record<string, string>>({});
   // flow log: new messages (not the agents' own, the backend logs those raw) and every order entering the queue
   useEffect(() => {
     latest.current = state;
@@ -357,6 +358,12 @@ export function App() {
     primed.current = true;
     for (const p of state.projects) {
       const { folder } = p.config;
+      const flow = flowOf(p);
+      const now = JSON.stringify(flow);
+      if (flows.current[folder] !== now) {
+        flows.current[folder] = now;
+        if (log) trace(folder, 'flow', flow);
+      }
       const agents = p.config.agents.map((a) => a.name);
       for (const post of p.posts) {
         if (seen.current.has(post)) continue;
@@ -410,7 +417,7 @@ export function App() {
 
   const { sendTo, answerIn, runNote, handover } = sender({ update, card, servers, readServers, notStarted, openSteps, launch });
 
-  const stopAll = (target: string) => (web ? void act('stop', target) : update(target, (p) => s.stopAll(p, Date.now())));
+  const stopAll = (target: string) => (web ? void act('stop', target) : (trace(target, 'stopped', { by: 'user' }), update(target, (p) => s.stopAll(p, Date.now()))));
   const applyNotes = (target: string, change: s.NoteChange) => {
     const apply = (p: s.Project) => ({ ...p, notes: s.changeNotes(p.notes, change) });
     if (web) return desktopOnly();
