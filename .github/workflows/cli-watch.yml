@@ -66,14 +66,10 @@ jobs:
       - name: Download the npx packages once
         shell: pwsh
         run: |
-          'vercel@latest', 'wrangler@latest', 'netlify-cli@latest', 'sentry@latest', 'supabase', '@playwright/mcp@latest', '@shopify/dev-mcp@latest', '@netlify/mcp' | ForEach-Object -ThrottleLimit 8 -Parallel {
-            npx --yes $_ --version *> $null
-            # downloads side by side can get in each other's way on Windows
-            if ($LASTEXITCODE) { npx --yes $_ --version *> $null }
-            "$_ ready"
+          foreach ($p in 'vercel@latest', 'wrangler@latest', 'netlify-cli@latest', 'sentry@latest', 'supabase', '@playwright/mcp@latest', '@shopify/dev-mcp@latest', '@netlify/mcp') {
+            npx --yes $p --version *> $null
+            "$p ready"
           }
-          # some packages have no --version; the checks below decide whether they work
-          exit 0
       - name: Check every CLI, MCP server, agent and install name like Koordo uses them
         env:
           KOORDO_LIVE: '1'
