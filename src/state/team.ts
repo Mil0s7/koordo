@@ -169,6 +169,29 @@ export function changeConfig(project: Project, config: Config): Project {
   };
 }
 
+/** Agent pracuje albo coś na niego czeka, więc jego usunięcia nie da się w pełni cofnąć. */
+export const occupied = (project: Project, name: string): boolean =>
+  project.chats[name]?.run !== undefined ||
+  project.queue.some((o) => o.to === name || o.job?.author === name) ||
+  project.checking?.job.author === name ||
+  !!project.batch?.jobs.some((j) => j.author === name);
+
+/** Cofnięcie usunięcia: agent wraca na swoje miejsce razem ze swoją rozmową. `before`: projekt sprzed usunięcia. */
+export function returnAgent(project: Project, before: Project, agent: Agent): Project {
+  const { config } = project;
+  const at = before.config.agents.indexOf(agent);
+  // w międzyczasie ktoś mógł zająć nazwę albo usunąć rolę
+  const name = config.agents.some((a) => a.name === agent.name) ? freeName(config, TITLES[agent.tool]) : agent.name;
+  const back = { ...agent, name, role: config.roles.some((r) => r.name === agent.role) ? agent.role : '' };
+  const next = changeConfig(project, { ...config, agents: [...config.agents.slice(0, at), back, ...config.agents.slice(at)] });
+  const session = before.chats[agent.name]?.session;
+  return {
+    ...next,
+    ...(session && { chats: { ...next.chats, [name]: { session, steps: [], started: 0 } } }),
+    selected: before.selected === agent.name ? name : next.selected,
+  };
+}
+
 /**
  * Inny dostawca dla agenta. Model i wysiłek wracają do domyślnych (modele jednego dostawcy nie istnieją u drugiego);
  * nazwa nadana automatycznie („Claude”, „Claude 2”) zmienia się na nazwę nowego dostawcy, własna zostaje.

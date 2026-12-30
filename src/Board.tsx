@@ -22,12 +22,13 @@ type Props = {
   project: Project;
   channel: string;
   change: (notes: Note[]) => void;
+  remove: (note: Note) => void;
   answer: (note: Note, text: string, files?: string[]) => boolean;
   run: (note: Note) => void;
   openMenu: (e: React.MouseEvent, items: MenuState['items']) => void;
 };
 
-export function Board({ title, project, channel, change, answer, run, openMenu }: Props) {
+export function Board({ title, project, channel, change, remove, answer, run, openMenu }: Props) {
   const board = BOARDS[channel];
   const all = project.notes.filter((n) => n.kind === board.kind);
   // pomysły i zadania mają stan „zrobione”; decyzje mają własny (odpowiedź)
@@ -63,7 +64,7 @@ export function Board({ title, project, channel, change, answer, run, openMenu }
     return [
       ...(note.kind === 'idea' ? [move(t('Move to build', 'Przenieś do: budowa', 'Mover a desarrollo'), 'task')] : []),
       ...(note.kind === 'task' ? [move(t('Move to ideas', 'Przenieś do: pomysły', 'Mover a ideas'), 'idea')] : []),
-      { label: t('Delete', 'Usuń', 'Eliminar'), color: RED, onClick: () => change(project.notes.filter((n) => n.id !== note.id)) },
+      { label: t('Delete', 'Usuń', 'Eliminar'), color: RED, onClick: () => remove(note) },
     ];
   };
 

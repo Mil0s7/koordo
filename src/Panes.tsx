@@ -10,6 +10,7 @@ import { SentryChannel } from './SentryChannel.tsx';
 import { type Item, type MenuState, under } from './Menu.tsx';
 import type { Sender } from './send.ts';
 import type { Card } from './ServiceCard.tsx';
+import { askFirst, offerUndo } from './Removals.tsx';
 import * as s from './state.ts';
 import type { WindowLayout } from './useLayout.ts';
 import type { SetCard, SetState, Update } from './useWork.ts';
@@ -156,7 +157,15 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
       ...(extra.length
         ? ['sep' as const, {
             label: t('Delete a chat', 'Usuń rozmowę', 'Eliminar un chat'),
-            children: extra.map((p): Item => ({ label: s.chatTitle(p), color: s.RED, disabled: s.look(p).busy, onClick: () => deleteChat(p.config.folder) })),
+            children: extra.map((p): Item => ({ label: s.chatTitle(p), color: s.RED, disabled: s.look(p).busy, onClick: () => askFirst({
+              title: t(`Delete the chat “${s.chatTitle(p)}”?`, `Usunąć rozmowę „${s.chatTitle(p)}”?`, `¿Eliminar el chat “${s.chatTitle(p)}”?`),
+              text: <>
+                <p>{t('All its messages will be permanently deleted. This action cannot be undone.', 'Wszystkie jej wiadomości zostaną trwale usunięte. Tej operacji nie można cofnąć.', 'Todos sus mensajes se eliminarán de forma permanente. Esta acción no se puede deshacer.')}</p>
+                <p className="kept">{t('A chat with work that is not merged yet will not be deleted.', 'Rozmowa z niescaloną jeszcze pracą nie zostanie usunięta.', 'Un chat con trabajo aún sin fusionar no se eliminará.')}</p>
+              </>,
+              go: t('Delete chat', 'Usuń rozmowę', 'Eliminar chat'),
+              onGo: () => deleteChat(p.config.folder),
+            }) })),
           }]
         : []),
     ];
@@ -303,6 +312,11 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
                 project={p}
                 channel={p.channel}
                 change={(notes) => setNotes(dir, notes)}
+                remove={(note) => {
+                  const at = p.notes.findIndex((n) => n.id === note.id);
+                  setNotes(dir, p.notes.filter((n) => n.id !== note.id));
+                  if (!web) offerUndo(t('Entry deleted', 'Usunięto wpis', 'Entrada eliminada'), () => update(dir, (now) => ({ ...now, notes: s.returnNote(now.notes, note, at) })));
+                }}
                 answer={(note, text, files) => answerIn(p, note, text, files)}
                 run={(note) => runNote(p, note)}
                 openMenu={openMenu}

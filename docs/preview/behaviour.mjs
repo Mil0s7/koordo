@@ -122,7 +122,14 @@ const role = async (open, options) => {
   await settle(page);
   return page;
 };
-const TEXT = '.prefs.roles textarea', ASK = 'dialog[open]';
+const TEXT = '.prefs.roles textarea', ASK = 'dialog[open]', UNDO = '.undo .notice';
+const team = page => page.locator('.member-row b').allInnerTexts();
+/** Opens the first menu that matches and picks the item that deletes. */
+const remove = async (page, button, item) => {
+  await page.locator(button).first().click();
+  await page.locator('.menu button', { hasText: item }).last().click();
+  await settle(page);
+};
 const leave = {
   Escape: page => press(page, 'Escape'),
   'klik obok okna': page => page.mouse.click(4, 4),
@@ -741,6 +748,99 @@ export const tests = [
     await page.click('.limit-actions button:has-text("Maja")');
     await settle(page);
     ok((await page.innerText('.messages')).includes('Przekazuję zadanie') && !(await has(page, '.limit-actions')), 'zadanie nie zostało przekazane');
+  }],
+  ['Usuwanie: agent wraca po „Cofnij”, samą klawiaturą', async open => {
+    const page = await ready(open, 'chat');
+    const before = await team(page);
+    await page.locator('.member-row .dots-menu').first().focus();
+    await press(page, 'Enter', 'End', 'Enter');
+    ok((await team(page)).length === before.length - 1, 'agent nie zniknął');
+    ok(await focused(page) === 'Cofnij', 'fokus: ' + await focused(page));
+    await press(page, 'Enter');
+    ok(JSON.stringify(await team(page)) === JSON.stringify(before), 'zespół nie wrócił: ' + await team(page));
+    ok(!(await has(page, UNDO)) && await focused(page) !== 'body', 'fokus przepadł');
+  }],
+  ['Usuwanie: Escape na „Cofnij” zamyka tylko powiadomienie', async open => {
+    const page = await ready(open, 'busy');
+    await page.evaluate(() => window.preview.ui.setState(all => ({ ...all, projects: all.projects.map((p, i) => i ? p : { ...p, channel: 'ideas' }) })));
+    await remove(page, '.note .more', 'Usuń');
+    ok(await focused(page) === 'Cofnij', 'fokus: ' + await focused(page));
+    await press(page, 'Escape');
+    ok(!(await has(page, UNDO)) && await works(page), 'powiadomienie zostało albo agent stanął');
+  }],
+  ['Usuwanie: pracującego agenta tylko za zgodą', async open => {
+    const page = await ready(open, 'busy');
+    const before = await team(page);
+    const menu = page.locator('.member-row', { hasText: 'Leon' }).locator('.dots-menu');
+    await menu.click();
+    await page.click('.menu button:has-text("Usuń z zespołu")');
+    await settle(page);
+    ok(await has(page, ASK) && await focused(page) === 'Anuluj', 'nie zapytało: ' + await focused(page));
+    await press(page, 'Escape');
+    ok(!(await has(page, ASK)) && (await team(page)).length === before.length && await works(page), 'Escape usunął agenta albo go zatrzymał');
+    await menu.click();
+    await page.click('.menu button:has-text("Usuń z zespołu")');
+    await page.click(ASK + ' .destroy');
+    await settle(page);
+    ok((await team(page)).length === before.length - 1 && !(await has(page, UNDO)), 'agent został');
+  }],
+  ['Usuwanie: wpis wraca na swoje miejsce', async open => {
+    const page = await ready(open, 'chat');
+    await page.evaluate(() => window.preview.ui.setState(all => ({ ...all, projects: all.projects.map((p, i) => i ? p : { ...p, channel: 'ideas' }) })));
+    await page.waitForSelector('.note');
+    const notes = () => page.locator('.note').allInnerTexts();
+    const before = await notes();
+    ok(before.length > 1, 'przygotowanie: za mało wpisów');
+    await remove(page, '.note .more', 'Usuń');
+    await remove(page, '.note .more', 'Usuń');
+    ok((await notes()).length === before.length - 2 && await page.locator(UNDO).count() === 2, 'mają być dwa cofnięcia');
+    await page.locator(UNDO + ' .back-again').last().click();
+    await page.locator(UNDO + ' .back-again').last().click();
+    ok(JSON.stringify(await notes()) === JSON.stringify(before), 'wpisy nie wróciły po kolei');
+  }],
+  ['Usuwanie: rola i rozmowa tylko za zgodą', async open => {
+    const page = await ready(open, 'chat', { state: { replies: { chat_remove: null } } });
+    const roles = () => page.locator('.team .dots-menu').count();
+    const count = await roles();
+    await remove(page, '.team .dots-menu', 'Usuń rolę');
+    ok(await has(page, ASK) && await focused(page) === 'Anuluj', 'rola: nie zapytało');
+    await press(page, 'Enter');
+    ok(await roles() === count && !(await has(page, ASK)), 'rola: Anuluj usunął');
+    ok(await inside(page, '.team .dots-menu'), 'fokus nie wrócił: ' + await focused(page));
+    await remove(page, '.team .dots-menu', 'Usuń rolę');
+    await page.click(ASK + ' .destroy');
+    await settle(page);
+    ok(await roles() < count, 'rola została');
+    await page.evaluate(() => window.preview.ui.setState(all => {
+      const first = all.projects[0];
+      return { ...all, projects: [first, { ...first, chats: {}, queue: [], posts: [], title: 'Druga', config: { ...first.config, folder: first.config.folder + '/.koordo/chats/2' } }, ...all.projects.slice(1)] };
+    }));
+    await settle(page);
+    const erase = async () => {
+      await page.locator('[aria-label="Rozmowy obok siebie"]').first().click();
+      await page.hover('.menu button:has-text("Usuń rozmowę")');
+      await page.locator('.menu.sub button', { hasText: 'Druga' }).click();
+      await settle(page);
+    };
+    await erase();
+    ok(await has(page, ASK) && await called(page, 'chat_remove') === 0, 'rozmowa: nie zapytało');
+    await press(page, 'Escape');
+    ok(await called(page, 'chat_remove') === 0, 'rozmowa: Escape usunął');
+    await erase();
+    await page.click(ASK + ' .destroy');
+    await settle(page);
+    ok(await called(page, 'chat_remove') === 1, 'rozmowa została');
+  }],
+  ['Usuwanie: „Cofnij” samo znika i czeka pod kursorem', async open => {
+    const page = await ready(open, 'chat');
+    await remove(page, '.member-row .dots-menu', 'Usuń z zespołu');
+    const end = () => page.evaluate(selector => document.querySelector(selector + ' > i').getAnimations().forEach(x => x.finish()), UNDO);
+    await page.hover(UNDO);
+    ok(await page.evaluate(selector => getComputedStyle(document.querySelector(selector + ' > i')).animationPlayState, UNDO) === 'paused', 'czas biegnie pod kursorem');
+    await page.mouse.move(5, 5);
+    await end();
+    await settle(page);
+    ok(!(await has(page, UNDO)), 'powiadomienie zostało');
   }],
   shipCard('niewysłany commit', git([], 1), true),
   shipCard('zmieniony plik', git(['src/App.tsx']), true),

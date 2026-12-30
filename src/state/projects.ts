@@ -304,3 +304,14 @@ export function removeProject(state: State, index: number): State {
   const before = state.projects.slice(0, state.current).filter((p) => !gone.includes(p)).length - 1;
   return { projects, current: next >= 0 ? next : Math.max(0, before) };
 }
+
+/** Cofnięcie usunięcia projektu z listy: wraca z rozmowami i zespołem na swoje miejsce. `before` i `index` jak przy usunięciu. */
+export function returnProjects(state: State, before: State, index: number): State {
+  const kept = removeProject(before, index).projects;
+  const gone = before.projects.filter((p) => !kept.includes(p) && !state.projects.some((x) => x.config.folder === p.config.folder));
+  if (!gone.length) return state;
+  const at = before.projects.indexOf(gone[0]);
+  const projects = [...state.projects.slice(0, at), ...gone, ...state.projects.slice(at)];
+  const open = gone.includes(before.projects[before.current]) ? before.projects[before.current] : state.projects[state.current];
+  return { projects, current: projects.indexOf(open) };
+}

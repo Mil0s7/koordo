@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { giveBack } from './layers.ts';
 
 // powiadomienia o czekających agentach i aktualizacje leżą nad oknami i mają działać także przy otwartym oknie
-const LIVE = '.notices, .toasts, .ask-reports, .offline';
+const LIVE = '.notices, .undo, .toasts, .ask-reports, .offline';
 
 const reachable = (box: HTMLElement) =>
   [...box.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex]')].filter((x) =>

@@ -1934,3 +1934,36 @@ test('przeciągnięty agent zmienia rolę i miejsce, a rozmowa i zlecenia zostaj
   const next = s.changeConfig(project, moved);
   assert.deepEqual([next.selected, next.chats, next.queue], ['A', { A: chat }, project.queue]);
 });
+
+test('cofnięcie usunięcia: wpis, agent i projekt wracają na swoje miejsce', () => {
+  const note = (id: string): s.Note => ({ id, kind: 'idea', text: id, by: 'A' });
+  assert.deepEqual(s.returnNote([note('1'), note('3')], note('2'), 1).map((n) => n.id), ['1', '2', '3']);
+  const same = [note('1')];
+  assert.equal(s.returnNote(same, note('1'), 0), same, 'drugie cofnięcie nic nie dokłada');
+
+  const agent = (name: string): s.Agent => ({ name, tool: 'claude', model: '', effort: '', role: 'R' });
+  const config: s.Config = { folder: 'C:\\p', roles: [{ name: 'R', instructions: '' }], agents: [agent('A'), agent('Claude'), agent('C')], mcp: [] };
+  const whole: s.Project = { ...s.newProject(config), selected: 'Claude', chats: { Claude: { session: 'sesja', steps: ['x'], started: 5 }, A: { session: 'a', steps: [], started: 0 } } };
+  const without = s.changeConfig(whole, { ...config, agents: [config.agents[0], config.agents[2]] });
+  assert.equal(without.chats.Claude, undefined);
+  const back = s.returnAgent(without, whole, config.agents[1]);
+  assert.deepEqual(back.config.agents.map((a) => a.name), ['A', 'Claude', 'C']);
+  assert.deepEqual([back.chats.Claude.session, back.chats.Claude.run, back.chats.A.session, back.selected], ['sesja', undefined, 'a', 'Claude']);
+  // w międzyczasie ktoś zajął nazwę, a rola zniknęła
+  const taken = s.returnAgent({ ...without, config: { ...without.config, roles: [], agents: [agent('Claude')] } }, whole, config.agents[1]);
+  assert.deepEqual(taken.config.agents.map((a) => [a.name, a.role]), [['Claude', 'R'], ['Claude 2', '']]);
+
+  assert.ok(!s.occupied(whole, 'Claude'));
+  assert.ok(s.occupied({ ...whole, chats: { Claude: { run: 1, steps: [], started: 0 } } }, 'Claude'));
+  assert.ok(s.occupied({ ...whole, queue: [{ from: s.ME, to: 'Claude', text: '', left: 0 }] }, 'Claude'));
+
+  const project = (folder: string) => s.newProject({ ...config, folder });
+  const all: s.State = { projects: [project('C:\\1'), project('C:\\2'), project('C:\\3')], current: 1 };
+  const folders = (state: s.State) => state.projects.map((p) => p.config.folder);
+  const returned = s.returnProjects(s.removeProject(all, 1), all, 1);
+  assert.deepEqual([folders(returned), returned.current], [folders(all), 1]);
+  assert.equal(s.returnProjects(returned, all, 1), returned);
+  const other = { ...all, current: 2 };
+  const stayed = s.returnProjects(s.removeProject(other, 0), other, 0);
+  assert.deepEqual([folders(stayed), stayed.current], [folders(all), 2], 'zostajesz tam, gdzie jesteś');
+});

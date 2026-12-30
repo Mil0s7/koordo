@@ -35,3 +35,7 @@ export function changeNotes(notes: Note[], { put, drop }: NoteChange): Note[] {
   const known = new Set(notes.map((n) => n.id));
   return [...notes.filter((n) => !drop.includes(n.id)).map((n) => next.get(n.id) ?? n), ...put.filter((n) => !known.has(n.id))];
 }
+
+/** Cofnięcie usunięcia: wpis wraca na swoje miejsce. */
+export const returnNote = (notes: Note[], note: Note, at: number): Note[] =>
+  notes.some((n) => n.id === note.id) ? notes : [...notes.slice(0, at), note, ...notes.slice(at)];

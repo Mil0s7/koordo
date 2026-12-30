@@ -799,6 +799,13 @@ i.light.busy { background: var(--yellow); }
 .notice .x:hover { background: var(--active); color: var(--strong); }
 .notice > i { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: var(--green); transform-origin: left; animation: notice-time linear forwards; }
 @keyframes notice-time { to { transform: scaleX(0); } }
+/* „Cofnij” po usunięciu: na środku, bo w rogu są powiadomienia o pracy */
+.undo { position: fixed; left: 50%; bottom: 120px; z-index: 30; width: min(400px, calc(100vw - 36px)); display: flex; flex-direction: column; gap: 8px; translate: -50%; }
+.undo .notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.undo .back-again { min-height: 32px; padding: 0 12px; border-radius: 8px; background: var(--active); color: var(--strong); font-weight: 600; }
+.undo .back-again:hover { background: color-mix(in srgb, var(--active) 88%, var(--strong)); }
+.undo .notice > i { background: var(--muted); }
+.undo .notice:is(:hover, :has(:focus-visible)) > i { animation-play-state: paused; }
 /* to samo w osobnym okienku w rogu ekranu: wypełnia je całe */
 #root > .notice { height: 100vh; border-radius: 0; animation: none; }
 .toasts { position: fixed; top: 18px; right: 18px; z-index: 30; width: min(340px, calc(100vw - 36px)); max-height: calc(100vh - 60px); overflow-y: auto; background: var(--bar); border-radius: 12px; box-shadow: 0 2px 8px #0003, inset 0 0 0 1px var(--hairline); text-align: left; animation: appear 0.15s ease-out; }
