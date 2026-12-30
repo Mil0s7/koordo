@@ -2,7 +2,7 @@ import { t } from '../i18n.ts';
 import type { Look } from '../mentions.ts';
 import { agentColor } from './posts.ts';
 import { resumeOrder, starter } from './projects.ts';
-import { type Agent, type Chat, type Config, type Job, type Order, type Post, type Project, type Role, TITLES, type Tool, engineOf } from './types.ts';
+import { type Agent, type Chat, type Config, type Job, type Order, type Post, type Project, type Role, TITLES, type Tool, engineOf, logoOf } from './types.ts';
 
 /** Adresat zlecenia: po nazwie, potem po roli, potem po narzędziu (tylko gdy trafia w jednego). Wielkość liter nie gra roli. */
 export function findAgent(agents: Agent[], key: string): Agent | undefined {
@@ -105,9 +105,9 @@ function renames(before: Agent[], after: Agent[]): Map<string, string> {
 /** Zespół oraz ci, którzy już z niego odeszli, ale podpisali wiadomości w tym czacie. */
 export function crew(project: Project): Look[] {
   const looks = new Map<string, Look>();
-  for (const { author, tool, color } of project.posts) if (tool) looks.set(author, { name: author, tool, color, gone: true });
+  for (const { author, tool, model, color } of project.posts) if (tool) looks.set(author, { name: author, tool: logoOf({ tool, model }), color, gone: true });
   for (const { name } of project.config.agents) looks.delete(name);
-  return [...project.config.agents.map((a) => ({ name: a.name, tool: a.tool, color: agentColor(project.config, a.name) })), ...looks.values()];
+  return [...project.config.agents.map((a) => ({ name: a.name, tool: logoOf(a), color: agentColor(project.config, a.name) })), ...looks.values()];
 }
 
 /** Przed zmianą zespołu każda wiadomość zapamiętuje wygląd agentów, o których mówi, więc zmiana nie rysuje historii od nowa. */

@@ -234,9 +234,9 @@ time { font-size: 12px; color: var(--muted); }
 .avatar.agy { background: none; }
 .avatar.agy img { width: 100%; height: 100%; }
 .avatar img { width: 60%; height: 60%; }
-/* niebieski Qwen i czarna lama Ollamy giną na ciemnym tle */
-.avatar.qwen, .avatar.ollama { background: #fff; }
-.avatar.ollama img { width: 72%; height: 72%; }
+/* kolorowe znaki i czarna lama Ollamy giną na ciemnym tle */
+.avatar:is(.qwen, .ollama, .deepseek, .minimax, .gemini, .mistral, .meta, .nvidia, .hunyuan, .longcat, .stepfun) { background: #fff; }
+.avatar:is(.ollama, .mimo) img { width: 72%; height: 72%; }
 
 /* dwie klasy, żeby wygrać z regułą .card zapisaną niżej */
 .card.steps { display: block; margin-bottom: 8px; animation: none; }
@@ -1403,7 +1403,7 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .flow .tool-bg { fill: #2f3340; }
 .flow .tool-bg.claude { fill: #d97757; }
 .flow .tool-bg.agy { fill: none; }
-.flow .tool-bg.qwen, .flow .tool-bg.ollama { fill: #fff; }
+.flow .tool-bg:is(.qwen, .ollama, .deepseek, .minimax, .gemini, .mistral, .meta, .nvidia, .hunyuan, .longcat, .stepfun) { fill: #fff; }
 .flow .role-dot { stroke: var(--input); stroke-width: 1.5; }
 .flow .mark { display: block; width: 100%; height: 100%; }
 .flow-node-text { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3px; text-align: center; color: var(--strong); font-size: 14px; line-height: 1.2; }
@@ -1517,7 +1517,11 @@ small.warn { color: #e8a33d; }
 .crash small { max-width: 600px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* „Myśli…”: treść dopiero po kliknięciu */
-.mind summary { list-style: none; cursor: pointer; }
+.mind summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
+.mind summary::after { content: '▸'; color: var(--muted); }
+.mind[open] summary::after { content: '▾'; }
 .mind summary::-webkit-details-marker { display: none; }
-.mind summary:focus-visible { outline: 1px solid var(--muted); border-radius: 4px; }
-.mind p { margin: 6px 0 0 34px; max-height: 120px; overflow-y: auto; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.mind summary:focus-visible { outline: 1px solid var(--muted); outline-offset: 3px; border-radius: 4px; }
+/* odwrócona kolumna trzyma widok przy najnowszej myśli, a przewinięty w górę zostaje na miejscu */
+.mind .thoughts { display: flex; flex-direction: column-reverse; margin: 6px 0 0 34px; max-height: 6lh; overflow-y: auto; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.mind .thoughts p { margin: 0; }

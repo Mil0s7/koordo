@@ -281,7 +281,7 @@ export function Team({ chat, width, project, accounts, change, removeAgent, sele
           onContextMenu={(e) => openMenu(e, agentMenu(agent))}
         >
           <span className="badge">
-            <Avatar name={agent.name} color={color} tool={agent.tool} size={26} />
+            <Avatar name={agent.name} color={color} tool={s.logoOf(agent)} size={26} />
             <i className={working ? 'dot busy' : account?.loggedIn && !s.modelGone(agent, account) ? 'dot on' : 'dot'} />
           </span>
           <span className="who">

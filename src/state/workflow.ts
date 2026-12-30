@@ -3,9 +3,9 @@ import { agentColor } from './posts.ts';
 import { ROUNDS } from './review.ts';
 import type { Service } from './services.ts';
 import { isRole, roleLabel } from './team.ts';
-import type { Agent, Config, Host, Tool } from './types.ts';
+import { type Agent, type Config, type Host, type Logo, logoOf } from './types.ts';
 
-export type FlowNode = { id: string; title: string; sub: string; x: number; y: number; color?: string; tool?: Tool; service?: Service };
+export type FlowNode = { id: string; title: string; sub: string; x: number; y: number; color?: string; tool?: Logo; service?: Service };
 export type FlowEdge = { from: string; to: string; label?: string; back?: 'left' | 'right' };
 
 /** Droga zadania w tym zespole, do narysowania: te same reguły co `applyEvent`, `checked` i `ciResult`. */
@@ -18,7 +18,7 @@ export function workflow(config: Config, host?: Host, sentry = false, gitlab = f
     row++;
     return items.map((item) => item.id);
   };
-  const node = (a: Agent) => ({ id: a.name, title: a.name, sub: roleLabel(a.role) || t('no role', 'bez roli', 'sin rol'), color: agentColor(config, a.name), tool: a.tool });
+  const node = (a: Agent) => ({ id: a.name, title: a.name, sub: roleLabel(a.role) || t('no role', 'bez roli', 'sin rol'), color: agentColor(config, a.name), tool: logoOf(a) });
   const link = (from: string[], to: string[], label?: string) => from.forEach((a) => to.forEach((b, i) => edges.push({ from: a, to: b, ...(i === 0 && { label }) })));
 
   const lead = config.agents.find((a) => a.role === config.roles[0]?.name) ?? config.agents[0];

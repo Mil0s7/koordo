@@ -48,11 +48,24 @@ import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import rojo from './logos/rojo.svg';
 import cursor from './logos/cursor.svg';
+import zai from './logos/models/zai.svg';
+import deepseek from './logos/models/deepseek.svg';
+import kimi from './logos/models/kimi.svg';
+import minimax from './logos/models/minimax.svg';
+import grok from './logos/models/grok.svg';
+import gemini from './logos/models/gemini.svg';
+import mistral from './logos/models/mistral.svg';
+import mimo from './logos/models/mimo.svg';
+import meta from './logos/models/meta.svg';
+import nvidia from './logos/models/nvidia.svg';
+import hunyuan from './logos/models/hunyuan.svg';
+import longcat from './logos/models/longcat.svg';
+import stepfun from './logos/models/stepfun.svg';
 import { tokensLabel, tokensTitle } from './tokens.ts';
-import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepGroups, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
+import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, logoOf, mainOf, ME, signInFor, soloAgent, standIns, ROLE_COLORS, SERVICES, stepGroups, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Logo, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
-const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
+export const LOGOS: Record<Logo, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp, zai, deepseek, kimi, minimax, grok, gemini, mistral, mimo, meta, nvidia, hunyuan, longcat, stepfun };
 
 /** Programy spoza czwórki narzędzi: nazwa w tekście i jej znak w kolorze marki. */
 const PROGRAM_MARKS: Record<string, { icon: string; color: string }> = { 'qwen code': { icon: qwen, color: '#082dff' }, rojo: { icon: rojo, color: '#e13835' } };
@@ -71,7 +84,7 @@ const marked = (config: { agents: { name: string }[] }, text: string): { text: s
   return [...parts, { text: text.slice(last) }];
 };
 
-export function Avatar({ name, color, tool, size = 32 }: { name: string; color: string; tool?: Tool; size?: number }) {
+export function Avatar({ name, color, tool, size = 32 }: { name: string; color: string; tool?: Logo; size?: number }) {
   // wiadomości od samego programu mają jego logo
   if (name === 'koordo') return <img className="avatar" src={logo} alt="" style={{ width: size, height: size, background: 'none' }} />;
   return (
@@ -433,7 +446,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
   };
   return (
     <article className={joined ? 'message joined' : 'message'} onContextMenu={menu}>
-      {joined ? <span className="indent" /> : <Avatar name={post.author} color={post.color} tool={post.tool} />}
+      {joined ? <span className="indent" /> : <Avatar name={post.author} color={post.color} tool={post.tool && logoOf({ tool: post.tool, model: post.model })} />}
       <div className="body">
         {!joined && <header>
           <strong style={{ color: post.color === '#fff' ? 'var(--strong)' : post.color }}>{post.author === ME ? t('You', 'Ty', 'Tú') : post.author}</strong>
@@ -526,7 +539,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
 });
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
-function Pending({ folder, known, name, tool, engine, color, chat, queued }: { folder: string; known: Known; name: string; tool: Tool; engine: Tool; color: string; chat: AgentChat; queued: number }) {
+function Pending({ folder, known, name, tool, engine, color, chat, queued }: { folder: string; known: Known; name: string; tool: Logo; engine: Tool; color: string; chat: AgentChat; queued: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -580,7 +593,7 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
               <summary title={t('Show the thoughts', 'Pokaż treść myśli', 'Mostrar lo que piensa')}>
                 <Step step={`${t('Thinking…', 'Myśli…', 'Pensando…')} ${duration(Math.max(0, Math.floor((now - thinking.current.at) / 1000)))}`} />
               </summary>
-              <p>{mind}</p>
+              <div className="thoughts"><p>{mind}</p></div>
             </details>
           )}
           {!!chat.subagents?.length && (
@@ -877,7 +890,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
     for (const a of working) {
       const chat = project.chats[a.name];
       inserts.push([pendingIndex(project.posts, chat), Infinity,
-        <Pending key={chat.run} folder={project.config.folder} known={known} name={a.name} tool={a.tool} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
+        <Pending key={chat.run} folder={project.config.folder} known={known} name={a.name} tool={logoOf(soloAgent(a, chat.last?.solo))} engine={engineOf(a)} color={agentColor(project.config, a.name)} chat={chat} queued={project.queue.filter((o) => o.mine && o.to === a.name).length} />
       ]);
     }
     const out = draw(new Set(inserts.map(([post]) => at(post))));
@@ -1078,7 +1091,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
         {!web && project.asking && <Review folder={project.config.folder} order={project.asking} known={known} />}
       </div>
       {!web && <GitBar key={project.config.folder} folder={project.config.folder} idle={idle(project)} />}
-      {working.length > 1 && <AgentWave agents={working} logos={LOGOS} />}
+      {working.length > 1 && <AgentWave agents={working.map((a) => ({ name: a.name, tool: logoOf(soloAgent(a, project.chats[a.name].last?.solo)) }))} logos={LOGOS} />}
       <div className="composer">
         <Attached paths={paths} files={images} problem={problem}
           removePath={(path) => setReferences((old) => ({ ...old, [project.config.folder]: paths.filter((x) => x !== path) }))}
@@ -1095,7 +1108,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
           <div className="mention-list" role="listbox" onMouseDown={(e) => e.preventDefault()}>
             {options.map((a, i) => (
               <button key={a.name} role="option" aria-selected={i === at.index} className={i === at.index ? 'on' : ''} onMouseEnter={() => setAt({ ...at, index: i })} onClick={() => choose(a.name)}>
-                <Avatar name={a.name} color={agentColor(project.config, a.name)} tool={a.tool} size={22} />
+                <Avatar name={a.name} color={agentColor(project.config, a.name)} tool={logoOf(a)} size={22} />
                 <b style={{ color: agentColor(project.config, a.name) }}>{a.name}</b>
                 <small>{a.role}</small>
               </button>
@@ -1108,7 +1121,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
             title={t('Choose agent', 'Wybierz agenta', 'Elegir agente') + ' · @' + recipient}
             style={{ '--color': agentColor(project.config, recipient) } as React.CSSProperties}
             onClick={e => openMenu(e, () => project.config.agents.map(a => ({
-              label: a.name, tool: a.tool, checked: a.name === recipient, onClick: () => {
+              label: a.name, tool: logoOf(a), checked: a.name === recipient, onClick: () => {
                 if (addressed.to) setDraft(addressed.text);
                 select(a.name);
                 input.current?.focus();

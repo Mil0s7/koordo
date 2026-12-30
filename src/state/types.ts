@@ -9,6 +9,20 @@ export type Cli = { tool: Tool; current: string; newer: string | null; npm: bool
 export type CliUpdate = { tool: Tool; finished: Promise<void> };
 export const TOOLS: Tool[] = ['claude', 'codex', 'opencode', 'agy', 'qwen', 'cursor', 'ollama', 'llamacpp'];
 export const TITLES: Record<Tool, string> = { claude: 'Claude', codex: 'ChatGPT', opencode: 'OpenCode', agy: 'Antigravity', qwen: 'Qwen Code', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp' };
+/** Znak przy agencie: jego program, a w OpenCode twórca wybranego modelu. */
+export type Logo = Tool | 'zai' | 'deepseek' | 'kimi' | 'minimax' | 'grok' | 'gemini' | 'mistral' | 'mimo' | 'meta' | 'nvidia' | 'hunyuan' | 'longcat' | 'stepfun';
+const MAKERS: [RegExp, Logo][] = [
+  [/^(chat)?glm/, 'zai'], [/^deepseek/, 'deepseek'], [/^(qwen|qwq)/, 'qwen'], [/^kimi/, 'kimi'], [/^minimax/, 'minimax'], [/^claude/, 'claude'],
+  [/^(gpt|codex|o\d)/, 'codex'], [/^grok/, 'grok'], [/^gemini/, 'gemini'], [/^(mistral|devstral|codestral|magistral|ministral)/, 'mistral'], [/^mimo/, 'mimo'],
+  [/^(llama|muse)/, 'meta'], [/^nemotron/, 'nvidia'], [/^(hunyuan|hy\d)/, 'hunyuan'], [/^longcat/, 'longcat'], [/^step-?\d/, 'stepfun'],
+];
+/** Nieznany albo niewybrany model zostawia znak OpenCode. */
+export const logoOf = ({ tool, model = '' }: { tool: Tool; model?: string }): Logo => {
+  if (tool !== 'opencode') return tool;
+  // „dostawca/twórca/model”, a w Bedrock „us.anthropic.claude-…”
+  const name = model.toLowerCase().split('/').pop()!.replace(/^([a-z]+\.)+/, '');
+  return MAKERS.find(([pattern]) => pattern.test(name))?.[1] ?? tool;
+};
 export type Role = { name: string; instructions: string };
 
 /** `was`: usunięta rola agenta, do której wróci po jej przywróceniu; tylko do zamknięcia programu. */
@@ -57,7 +71,7 @@ export type Worktree = { name: string; branch: string | null };
 export type Tokens = { input: number; read: number; write: number; output: number };
 // Kopie wpisu zachowują znacznik, a historia w JSON go pomija.
 export const livePost = Symbol('livePost');
-export type Post = { tokens?: Tokens; solo?: Solo; asked?: string[]; author: string; color: string; text: string; tool?: Tool; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
+export type Post = { tokens?: Tokens; solo?: Solo; asked?: string[]; author: string; color: string; text: string; tool?: Tool; model?: string; time: string; took?: number; filed?: string; steps?: string[]; subagents?: Subagent[]; images?: string[];
   [livePost]?: object;
   created?: number;
   worktree?: Worktree;

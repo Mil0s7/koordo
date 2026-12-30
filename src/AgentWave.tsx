@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef } from 'react';
 import { t } from './i18n.ts';
-import type { Tool } from './state.ts';
+import type { Logo } from './state.ts';
 
 // Ruch na wzór Agent Wave Loader (Robert Wang, 21st.dev), napisany od nowa bez Tailwinda.
 
 /** Kolory znaków; bez wpisu zostaje kolor tekstu, bo białe logo zniknęłoby na jasnym tle. */
-const COLORS: Partial<Record<Tool, string>> = { claude: '#d97757', qwen: '#7d7bff' };
+const COLORS: Partial<Record<Logo, string>> = { claude: '#d97757', qwen: '#7d7bff' };
 /** Kolorowe obrazki: maska zostawiłaby z nich jeden kształt. */
-const PICTURES: Tool[] = ['agy', 'llamacpp'];
+const PICTURES: Logo[] = ['agy', 'llamacpp', 'deepseek', 'minimax', 'gemini', 'mistral', 'meta', 'nvidia', 'hunyuan', 'longcat', 'stepfun'];
 
 const SIZE = 16;
 const GAP = SIZE * 1.87;
@@ -56,7 +56,7 @@ function play(root: HTMLElement): Animation[] {
 }
 
 /** Kilku agentów pracuje naraz: kropka przeskakuje po ich znakach, a każdy unosi się, gdy nad nim staje. */
-export function AgentWave({ agents, logos }: { agents: { name: string; tool: Tool }[]; logos: Record<Tool, string> }) {
+export function AgentWave({ agents, logos }: { agents: { name: string; tool: Logo }[]; logos: Record<Logo, string> }) {
   const root = useRef<HTMLDivElement>(null);
   const names = agents.map((a) => a.name).join(', ');
   useLayoutEffect(() => {

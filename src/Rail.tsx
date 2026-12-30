@@ -110,7 +110,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
           <small>{tipped.config.folder}</small>
           {tippedChats.flatMap((p) => p.config.agents.filter((a) => p.chats[a.name]?.run !== undefined).map((a) => (
             <span key={`${p.config.folder} ${a.name}`} className="working">
-              <Avatar name={a.name} color={s.agentColor(p.config, a.name)} tool={a.tool} size={20} />
+              <Avatar name={a.name} color={s.agentColor(p.config, a.name)} tool={s.logoOf(a)} size={20} />
               {a.name} <em>{t('is working', 'pracuje', 'está trabajando')}</em>
             </span>
           )))}

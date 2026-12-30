@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { giveBack, useLayer } from './layers.ts';
-import type { Tool } from './state.ts';
+import type { Logo } from './state.ts';
 
 export type Item =
   | 'sep'
@@ -18,7 +18,7 @@ export type Item =
       /** kliknięcie nie zamyka menu; przy `custom` dotyczy też wpisanej wartości */
       keep?: boolean;
       /** logo narzędzia przed napisem */
-      tool?: Tool;
+      tool?: Logo;
       /** ikona przed napisem */
       icon?: React.ReactNode;
       /** wybrana pozycja listy, w której wybiera się jedną: podświetlony wiersz zamiast ptaszka */

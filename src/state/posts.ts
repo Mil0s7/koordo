@@ -2,6 +2,7 @@ import { t } from '../i18n.ts';
 import { reopened } from './answers.ts';
 import { folderKey } from './folders.ts';
 import { topicOf } from './projects.ts';
+import { soloAgent } from './prompts.ts';
 import { type Chat, type Config, livePost, ME, MUTED, type Note, type Post, type Project, RED, ROLE_COLORS, type Reply, type Tool } from './types.ts';
 
 export function agentColor(config: Config, name: string): string {
@@ -43,10 +44,13 @@ export function pendingIndex(posts: Post[], chat: Chat): number {
 }
 
 export function say(project: Project, author: string, color: string, text: string, now: number): Project {
-  const tool = project.config.agents.find((a) => a.name === author)?.tool;
+  const agent = project.config.agents.find((a) => a.name === author);
+  const tool = agent?.tool;
   const chat = project.chats[author];
+  // znak starej wiadomości ma zostać przy modelu, który ją napisał
+  const model = tool === 'opencode' ? soloAgent(agent!, chat?.last?.solo).model : undefined;
   const took = chat ? Math.floor((now - chat.started) / 1000) : undefined;
-  return { ...project, topic: project.topic ?? (author === ME ? topicOf(text, project.config.agents) : undefined), config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { [livePost]: {}, author, color, text, tool, time: clock(now), created: now, took, worktree: chat?.worktree }] };
+  return { ...project, topic: project.topic ?? (author === ME ? topicOf(text, project.config.agents) : undefined), config: author === ME ? reopened(project.config, text) : project.config, posts: [...project.posts, { [livePost]: {}, author, color, text, tool, ...(model && { model }), time: clock(now), created: now, took, worktree: chat?.worktree }] };
 }
 
 /** Błąd agenta od programu: „Nazwa: komunikat”. */

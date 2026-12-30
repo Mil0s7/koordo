@@ -207,6 +207,17 @@ test('zmiana zespołu nie zmienia wyglądu starych wiadomości', () => {
   assert.equal(s.stepLabel('koordo_browser: browser_navigate'), 'browser: browser_navigate');
 });
 
+test('znak agenta OpenCode to twórca modelu', () => {
+  const logo = (model?: string, tool: s.Tool = 'opencode') => s.logoOf({ tool, model });
+  assert.deepEqual(['opencode-go/glm-5.4', 'opencode-go/qwen4-max', 'opencode/deepseek-v4.1-flash', 'openrouter/moonshotai/kimi-k3:free', 'openai/gpt-6', 'amazon-bedrock/us.anthropic.claude-opus-5', 'opencode/hy3-free'].map((m) => logo(m)),
+    ['zai', 'qwen', 'deepseek', 'kimi', 'codex', 'claude', 'hunyuan']);
+  assert.deepEqual([logo(), logo(''), logo('opencode/big-pickle'), logo('glm-5', 'cursor')], ['opencode', 'opencode', 'opencode', 'cursor']);
+  // zmiana modelu nie zmienia znaku przy starych wiadomościach
+  const state = running();
+  const project = { ...state.projects[0], config: { ...config, agents: [{ ...config.agents[0], tool: 'opencode' as const, model: 'opencode-go/glm-5.4' }] } };
+  assert.equal(s.say(project, 'Claude', '', 'hej', 0).posts.at(-1)!.model, 'opencode-go/glm-5.4');
+});
+
 test('events', () => {
   let state = s.applyEvent(running(), { run: 1, kind: 'session', data: 'abc' }, 2000);
   state = s.applyEvent(state, { run: 1, kind: 'activity', data: 'Czyta: a' }, 2000);

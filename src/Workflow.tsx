@@ -2,18 +2,9 @@
 import { invoke } from './invoke.ts';
 import { useEffect, useRef, useState } from 'react';
 import { t } from './i18n.ts';
+import { LOGOS } from './Chat.tsx';
 import { Mark } from './Mark.tsx';
 import * as s from './state.ts';
-import claude from './logos/claude.svg';
-import openai from './logos/openai.svg';
-import opencode from './logos/opencode.svg';
-import agy from './logos/agy.svg';
-import qwen from './logos/qwen.svg';
-import cursor from './logos/cursor.svg';
-import ollama from './logos/ollama.png';
-import llamacpp from './logos/llamacpp.png';
-
-const LOGOS: Record<s.Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
 
 const W = 120;
 const H = W;
