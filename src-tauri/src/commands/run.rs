@@ -130,7 +130,8 @@ pub(crate) fn server_status(servers: State<Servers>, folders: Vec<PathBuf>) -> V
 }
 
 #[tauri::command(async)]
-pub(crate) fn server_start(servers: State<Servers>, held: State<Held>, folder: PathBuf) -> Result<(), String> {
+pub(crate) fn server_start(servers: State<Servers>, held: State<Held>, folder: PathBuf, game: Option<String>) -> Result<(), String> {
+    if let Some(script) = game { return servers.open_game(&folder, &script); }
     held.accept(&folder);
     servers.start(&folder).inspect_err(|_| reports::send("start", &[]))
 }

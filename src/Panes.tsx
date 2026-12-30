@@ -6,6 +6,7 @@ import { logged, Terminal } from './Terminal.tsx';
 import { Chat } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Issues } from './Issues.tsx';
+import { SentryChannel } from './SentryChannel.tsx';
 import { type Item, type MenuState, under } from './Menu.tsx';
 import type { Sender } from './send.ts';
 import type { Card } from './ServiceCard.tsx';
@@ -271,7 +272,7 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
             onFocusCapture={() => focusOn(dir)}
           >
             {/* czat zostaje w tle, żeby nie zgubić wpisanego tekstu */}
-            <Chat changeMode={(solo, selected) => {
+            <Chat game={servers.find(x => x.folder === dir && x.kind === 'game')?.script} changeMode={(solo, selected) => {
               if (web) void act('mode', dir, !!solo, selected, solo?.choice?.model);
               update(dir, now => ({ ...now, solo, selected }));
             }} handover={() => handover(p)} title={channelTitle(p)} openMenu={openMenu} active={p === project} accounts={accounts} countLogins={s.isMain(dir) || web ? setLogins : noLogins} openCard={(kind) => card(dir, kind, true)} dismissReady={() => dismiss(dir)} cards={cards[dir] ?? {}} closeCard={(kind) => (card(dir, kind, false), loginDone(dir, kind, false))} project={p} folders={state.projects.map((x) => x.config.folder)} hidden={channelOf(p) !== 'general'} send={(text, images, reply) => sendTo(p, text, images, undefined, undefined, reply)} select={(name) => update(dir, (now) => ({ ...now, selected: name }))} stopAll={() => stopAll(dir)} answer={(note, text, files) => answerIn(p, note, text, files)} />
@@ -289,6 +290,12 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
                   update(s.mainOf(dir), (now) => ({ ...now, channel: 'general' }));
                 }}
               />
+            )}
+            {channelOf(p) === 'sentry' && (
+              <SentryChannel key={s.mainOf(dir)} title={channelTitle(p)} folder={s.mainOf(dir)} configure={() => {
+                card(dir, 'sentry', true);
+                update(s.mainOf(dir), (now) => ({ ...now, channel: 'general' }));
+              }} />
             )}
             {BOARDS[p.channel] && (
               <Board

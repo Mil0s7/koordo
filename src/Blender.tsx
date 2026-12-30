@@ -1,7 +1,7 @@
 // Karta Blendera w oknie MCP: instalacja, dodatek z serwerem od Blender Lab i otwarcie programu.
 import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
-import { EditorConnection, editorAccess, editorNote, useConnection } from './EditorConnection.tsx';
+import { EditorConnection, editorAccess, editorNote, launchBlender, useBlenderLaunch, useConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
 import { Get } from './Install.tsx';
@@ -15,13 +15,12 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
   const [status, setStatus] = useState<Status>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
-  const { online, check } = useConnection('blender', !!status?.ready);
-  const [opening, setOpening] = useState(false);
+  const { online } = useConnection('blender', !!status?.ready);
+  const { opening, error: launchError } = useBlenderLaunch();
   // wraca dopiero, gdy Blender odpowie albo minie 30 s
   const open = () => {
     setError('');
-    setOpening(true);
-    void invoke('blender_open').then(check, (e) => setError(String(e))).finally(() => setOpening(false));
+    void launchBlender();
   };
   const read = () => void invoke<Status>('blender_status').then(setStatus, (e) => setError(String(e)));
   useEffect(() => {
@@ -75,7 +74,7 @@ export function Blender({ folder, enabled, close }: { folder: string; enabled: b
               {status.installed && !status.ready && <p className="gcloud-warning">{editorNote('blender')}</p>}
             </>
           )}
-          {error && <pre>{error}</pre>}
+          {(error || (!online && launchError)) && <pre>{error || launchError}</pre>}
         </IntegrationCard>
       </div>
     </article>

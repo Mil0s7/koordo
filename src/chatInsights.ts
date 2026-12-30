@@ -1,6 +1,7 @@
 ﻿import type { AgentEvent, Tokens, Tool } from './state/types.ts';
 
 export const services = ['general', 'cloud', 'vercel', 'netlify', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'oauth'] as const;
+import { failureReason } from './failureReason.ts';
 type Service = typeof services[number];
 export type Feedback = 'feedback_steps' | 'feedback_card' | 'feedback_confusing' | 'feedback_missing' | 'feedback_slow';
 /** How the task was started. */
@@ -107,7 +108,11 @@ export function observeEvent(event: AgentEvent | { kind: 'interrupted'; run: num
     if (/(?:^`{3}(?:sh|bash|powershell|cmd)\b|^\s*\$?\s*(?:npm|npx|git|cargo|supabase|vercel)\s+\w)/im.test(text)) signals.add('commands');
     if (prose.length >= 1200) signals.add('long_answer');
   }
-  if (event.kind === 'error') signals.add('agent_error');
+  if (event.kind === 'error') {
+    signals.add('agent_error');
+    const reason = failureReason(event.data);
+    if (reason !== 'error' && ![...signals].some(s => s.startsWith('cause_'))) signals.add('cause_' + reason);
+  }
   if (event.kind !== 'done' && event.kind !== 'interrupted') return;
   runs.delete(event.run);
   if (event.kind === 'interrupted' && !signals.has('agent_error')) signals.add('interrupted');

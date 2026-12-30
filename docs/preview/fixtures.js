@@ -54,7 +54,7 @@ function sample(p) {
   } else if (id === 'error') {
     p.posts.push(post('koordo','Leon: Przerwano połączenie z agentem.','10:29'));
   } else {
-    p.posts.push(success());
+    p.posts.push(id === 'game' ? { ...post('Leon', 'Oświetlenie jest gotowe.', '10:30'), took: 12000 } : success());
   }
   if (id === 'review') p.asking = { from:'Leon', to:'Nina', text:'Sprawdź filtry', left:2,
     job:{ task:'Filtry', author:'Leon', left:2, round:1, marks:'✓ TypeScript  ✓ Testy', checks:['Testy'] } };
@@ -62,6 +62,7 @@ function sample(p) {
 }
 window.preview = {
   calls: [], // every command the app asked for
+  replies, // a test can change an answer while the app is open
   unanswered: [], // commands this file does not know; the check fails on them
   start(first, ui) {
     this.ui = ui;
@@ -152,7 +153,7 @@ async function answer(cmd, args) {
     case 'supabase_status': return { projects:[linked], account:'studio', linked:mailStep >= 0 || connections.has('supabase') ? linked : null };
     case 'supabase_linked': return { prepared:mailStep >= 0, linked:mailStep >= 0 || connections.has('supabase') ? linked : null };
     case 'smtp_status': return { project:'Pracownia', host:sender ? 'smtp.resend.com' : null, sender, localSite:false };
-    case 'resend_status': case 'stripe_status': case 'magic_status': case 'neon_status': {
+    case 'resend_status': case 'stripe_status': case 'magic_status': case 'neon_status': case 'meshy_status': {
       const service = cmd.split('_')[0];
       const active = connections.has(service) || (service === 'resend' && connected);
       return { connected:active, loggedIn:active || (!playback && service === 'resend'), prepared:false };

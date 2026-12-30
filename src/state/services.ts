@@ -4,6 +4,8 @@ import type { Login, McpServer } from './types.ts';
 /** Znane usługi: kategoria na liście i kolor znaku (czarne marki dostają kolor tekstu). */
 export const SERVICES = {
   gcloud: { category: ['Google Cloud CLI', 'Google Cloud CLI', 'Google Cloud CLI'], color: '#4285f4' },
+  meshy: { category: ['AI 3D models', 'Modele 3D z AI', 'Modelos 3D con IA'], color: '#9685ee' },
+  polyhaven: { category: ['CC0 assets', 'Zasoby CC0', 'Recursos CC0'], color: '#42b79c' },
   context7: { category: ['Current library docs', 'Aktualne dokumentacje', 'Documentación actual de librerías'], color: '#059669' },
   supabase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#3ecf8e' },
   railway: { category: ['Hosting', 'Hosting', 'Hosting'], color: 'var(--text)' },
@@ -39,14 +41,14 @@ export const serviceOf = ({ name, target }: McpServer): Service | undefined => {
 };
 
 /** Dostępny w każdym projekcie, ale jeszcze niewłączony: czeka w oknie MCP w „Do podłączenia”, a nie w panelu projektu. */
-export const isWaiting = (m: McpServer, on: string[]) => !m.auto && !m.found && ['shadcn', 'blender', 'roblox'].includes(m.name) && !on.includes(m.name);
+export const isWaiting = (m: McpServer, on: string[]) => !m.auto && !m.found && ['shadcn', 'blender', 'roblox', 'polyhaven'].includes(m.name) && !on.includes(m.name);
 
 /** Wbudowana przeglądarka (mcp.rs): Claude in Chrome dla Claude, Playwright dla pozostałych. */
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
-  context7: 'Context7',
+  context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 

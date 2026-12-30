@@ -147,7 +147,7 @@ export function App() {
   }, [repoFolder]);
   const repo = origin && origin.folder === repoFolder ? origin.repo : undefined;
   /** Kanał, który da się pokazać: #github znika bez repozytorium i w przeglądarce, a zapisany wybór zostaje. */
-  const channelOf = (p: s.Project) => (BOARDS[p.channel] || (p.channel === 'github' && repo) || (p.channel === 'terminal' && logged(servers, p.config.folder)) ? p.channel : 'general');
+  const channelOf = (p: s.Project) => (BOARDS[p.channel] || (p.channel === 'github' && repo) || (p.channel === 'sentry' && !web) || (p.channel === 'terminal' && logged(servers, p.config.folder)) ? p.channel : 'general');
   const closeMenu = useCallback(() => setMenu(undefined), []);
   // rozmowy, które skończyły pracę, gdy patrzyłeś na inny projekt; znak znika po wejściu do projektu
   const [fresh, setFresh] = useState<string[]>([]);
@@ -492,7 +492,7 @@ export function App() {
   // rozmowy obok siebie: główna zawsze, kolejne, dopóki ich nie schowasz; telefon mieści jedną
   const chats = project ? s.chatsOf(state.projects, folder) : [];
   const shown = web ? [project] : chats.filter((p) => s.isMain(p.config.folder) || p === project || !folded.includes(p.config.folder));
-  const channels = [...CHANNELS, ...(project && logged(servers, folder) ? ['terminal'] : []), ...(repo ? ['github'] : [])];
+  const channels = [...CHANNELS, ...(project && logged(servers, folder) ? ['terminal'] : []), ...(repo ? ['github'] : []), ...(web ? [] : ['sentry'])];
   const agentsBusy = state.projects.some((p) => s.look(p).busy);
   const showChat = () => setScreen('chat');
   const rail = <Rail state={state} project={project} setState={setState} update={update} servers={servers} menu={menu} openMenu={openMenu} projectMenu={projectMenu} move={move} fresh={fresh} setFresh={setFresh} addProject={() => setAdding(true)} lan={lan} setLan={setLan} phone={phone} setPhone={setPhone} setSettings={setSettings} clis={clis} updating={updating} waiting={waiting} updateCli={updateCli} account={account} host={host} showChat={showChat} />;

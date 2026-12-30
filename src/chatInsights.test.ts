@@ -37,6 +37,24 @@ test('consent boundary, local classification and one payload per direct run', ()
   assert.equal(events.length, 3);
 });
 
+test('reports one fixed error category with no raw messages or session identifiers', () => {
+  const events = [];
+  observeChats(e => events.push(e));
+  for (const [message, cause] of [
+    ["You've hit your 5-hour limit", 'limit'], ['Not logged in', 'auth'],
+    ['model_not_found', 'model'], ['thread private already has an active writer (exit code 1)', 'session_busy'],
+    ['claude zakończył się błędem', 'cli'], ['ECONNRESET', 'network'],
+  ]) {
+    startChat(33, 'private', 'claude', 'private');
+    observeEvent({ run: 33, kind: 'error', data: message + ' private' });
+    observeEvent({ run: 33, kind: 'error', data: 'exit code 1' });
+    observeEvent({ run: 33, kind: 'done' });
+    assert.deepEqual(events.at(-1).signals, ['agent_error', 'cause_' + cause, 'no_answer']);
+  }
+  assert.ok(!JSON.stringify(events).includes('private'));
+  observeChats();
+});
+
 test('ignores code numbering and internal blocks, keeps projects separate', () => {
   const events = [];
   observeChats(e => events.push(e));

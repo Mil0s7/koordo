@@ -141,9 +141,9 @@ pub fn hint(folder: &Path) -> String {
             "Este proyecto es una aplicación. El usuario la inicia con el botón ▶ junto a «Aplicación» en la sección Proyecto a la derecha; indícale ese botón en lugar de un terminal.",
         )),
         Some(Launch { kind: Kind::Game, .. }) => format!("\n{}", engine::tr(
-            "This project is a Roblox game. The user opens it in Studio with the ▶ button next to “Game” in the Project section on the right and then presses F5; point them there instead of to a folder, a script or a terminal.",
-            "Ten projekt to gra w Robloxie. Użytkownik otwiera ją w Studio przyciskiem ▶ przy „Gra” w sekcji „Projekt” po prawej, a potem naciska F5; wskaż mu ten przycisk zamiast folderu, skryptu albo terminala.",
-            "Este proyecto es un juego de Roblox. El usuario lo abre en Studio con el botón ▶ junto a «Juego» en la sección Proyecto a la derecha y luego pulsa F5; indícale ese botón en lugar de una carpeta, un script o un terminal.",
+            "Koordo provides a button to open the game in Roblox Studio. Skip launch instructions unless asked. Report what you tested.",
+            "Koordo wyświetla przycisk otwierania gry w Roblox Studio. Pomiń instrukcję uruchamiania, chyba że użytkownik o nią prosi. Napisz, co sprawdzono.",
+            "Koordo muestra un botón para abrir el juego en Roblox Studio. Omite las instrucciones de inicio salvo que se soliciten. Indica qué probaste.",
         )),
         _ => String::new(),
     }
@@ -273,6 +273,13 @@ fn run(list: &mut HashMap<PathBuf, Server>, folder: &Path, mut command: Command,
 }
 
 impl Servers {
+    pub fn open_game(&self, folder: &Path, expected: &str) -> Result<(), String> {
+        match launch(folder) {
+            Some(Launch { run: Run::Roblox(file), .. }) if file == expected => open_roblox(folder, &file),
+            _ => Err(engine::tr("Game changed. Try again.", "Plik gry się zmienił. Spróbuj ponownie.", "El juego cambió. Vuelve a intentarlo.").into()),
+        }
+    }
+
     pub fn start(&self, folder: &Path) -> Result<(), String> {
         let launch = launch(folder).ok_or(engine::tr("I found nothing to run: no dev or start script in package.json and no main Python file.", "Nie ma czego uruchomić: w package.json brak skryptu dev i start, a w folderze głównego pliku Pythona.", "No hay nada que ejecutar: package.json no tiene script dev ni start y no hay un archivo principal de Python."))?;
         let mut list = self.0.lock().map_err(|e| e.to_string())?;
@@ -441,8 +448,9 @@ mod tests {
         assert_eq!(place(&dir), None);
         write("warsztat.rbxlx");
         assert_eq!(place(&dir), Some(dir.join("warsztat.rbxlx")));
+        assert!(Servers::default().open_game(&dir, "other.rbxl").is_err());
         assert_eq!(launch(&dir), game(if cfg!(windows) { "ZAGRAJ.bat" } else { "warsztat.rbxlx" }));
-        assert!(hint(&dir).contains('▶'));
+        assert!(!hint(&dir).contains("F5") && hint(&dir).contains("Studio"));
         write("inny.bat");
         assert_eq!(launch(&dir), game("warsztat.rbxlx"), "z dwóch skryptów nie zgadujemy");
         std::fs::remove_dir_all(&dir).unwrap();

@@ -15,7 +15,7 @@ import { Supabase } from './Supabase.tsx';
 import { Update } from './Update.tsx';
 import { Vercel } from './Vercel.tsx';
 
-export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud'] as const;
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud'] as const;
 export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openGithub, close }: { kind: Card; project: Project; openGithub: () => void; close: () => void }) {

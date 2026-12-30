@@ -8,6 +8,12 @@ test('classifies structured failures and empty lists without forwarding text', (
   assert.equal(outcome('timeout', true), 'timeout');
   assert.equal(outcome([]), 'empty');
   assert.equal(outcome(false), 'ok');
+  assert.equal(outcome('Logowanie nie zostało zatwierdzone w ciągu 5 minut.', true), 'timeout');
+  assert.equal(outcome('failed', true, 'oauth_login_wait', 300065), 'timeout');
+  assert.equal(outcome('failed', true, 'oauth_login_wait', 120), 'error');
+  assert.equal(outcome('No login connection', true, 'vercel_connect'), 'github_link');
+  assert.equal(outcome('Missing netlify.toml', true, 'netlify_connect'), 'build_config');
+  assert.equal(outcome('private 14299423', true), 'error');
 });
 
 test('requires tester and consent, retries safe events, forgets pending work on account change', async () => {
@@ -35,7 +41,11 @@ test('requires tester and consent, retries safe events, forgets pending work on 
     assert.equal(begin('vercel'), undefined);
     enable(true);
     assert.equal(begin('private'), undefined);
+    begin('sentry_issues')(null);
+    assert.equal(snapshot().pending, 0);
     begin('vercel_deploy')({ ok: false, log: '401 private' });
+    begin('sentry_issues')([]);
+    begin('sentry_issues')('unexpected response', true);
     rendered({ textContent: '401 private' });
     await flush();
     assert.equal(snapshot().retry, true);
@@ -44,6 +54,7 @@ test('requires tester and consent, retries safe events, forgets pending work on 
     assert.ok(!JSON.stringify(calls).includes('private'));
     assert.equal(calls[0].events[0].rendered, true);
     assert.equal(calls[0].events[0].result, 'auth');
+    assert.deepEqual(calls[0].events.slice(1).map(e => e.result), ['empty', 'error']);
     // one switch covers chat statistics too
     enable(false);
     feedback('vercel', 'feedback_card');

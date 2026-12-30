@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { EditorConnection, useConnection } from './EditorConnection.tsx';
 import { Avatar } from './Chat.tsx';
 import { t } from './i18n.ts';
+import { Rojo } from './Rojo.tsx';
 import { Get } from './Install.tsx';
 import { CardHeader, IntegrationCard } from './IntegrationCard.tsx';
 import { Mark } from './Mark.tsx';
@@ -69,6 +70,7 @@ export function Roblox({ folder, enabled, close }: { folder: string; enabled: bo
                     : !open ? t('Koordo turns it on when it opens Studio', 'Koordo włączy go, otwierając Studio', 'Koordo lo activa al abrir Studio')
                     : t('Connecting… If it takes long, click “MCP off” in the bottom-right corner of Studio.', 'Łączę… Jeśli to trwa długo, kliknij „MCP off” w prawym dolnym rogu Studio.', 'Conectando… Si tarda, haz clic en «MCP off» en la esquina inferior derecha de Studio.')} />
               </>}
+              {status.installed && <Rojo key={folder} folder={folder} />}
               {status.ready && <EditorConnection folder={folder} editor="roblox" enabled={enabled} />}
             </>
           )}

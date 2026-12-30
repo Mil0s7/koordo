@@ -1,6 +1,7 @@
 ﻿import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { observeChats, type Insight } from './chatInsights.ts';
+import { failureReason } from './failureReason.ts';
 
 const operations = new Set([
   'github', 'gitlab', 'vercel', 'cloudflare', 'mcp_servers', 'blender_status', 'blender_connect',
@@ -19,17 +20,15 @@ const operations = new Set([
   'oauth_status', 'oauth_login_start', 'oauth_login_wait'
 ]);
 
-export function outcome(value: unknown, rejected = false) {
+export function outcome(value: unknown, rejected = false, operation = '', duration = 0) {
   const data = value as { ok?: boolean; log?: unknown; error?: unknown } | null;
   if (!rejected && data?.ok !== false && !data?.error)
     return Array.isArray(value) && !value.length ? 'empty' : 'ok';
   const message = String(rejected ? value : data?.error || data?.log || '');
-  if (/401|unauthorized|not logged|unauthenticated|zaloguj/i.test(message)) return 'auth';
-  if (/403|forbidden|permission denied/i.test(message)) return 'permission';
-  if (/429|rate limit/i.test(message)) return 'limit';
-  if (/timeout|timed out/i.test(message)) return 'timeout';
-  if (/network|dns|ECONN|failed to fetch/i.test(message)) return 'network';
-  return 'error';
+  if (operation === 'netlify_connect' && /netlify\.toml/i.test(message)) return 'build_config';
+  if (operation === 'vercel_connect' && /login connection/i.test(message)) return 'github_link';
+  const reason = failureReason(message);
+  return reason === 'error' && operation === 'oauth_login_wait' && duration >= 300000 ? 'timeout' : reason;
 }
 
 type Entry = {
@@ -131,6 +130,17 @@ export async function usageReport(): Promise<UsageRow[] | undefined> {
   return data;
 }
 
+export const reportSession = () => state.tester ? generation : null;
+export type TesterFailure = { version: string; operation: string; reason: string; hits: number; testers: number; latest: string };
+export async function testerFailures(): Promise<TesterFailure[] | null> {
+  if (!client || !owner || !state.tester) return null;
+  const token = generation;
+  const { data, error } = await client.rpc('tester_failures');
+  if (token !== generation) return null;
+  if (error) throw error;
+  return data;
+}
+
 let sending: number | undefined;
 export async function flush() {
   if (!client || !state.enabled || sending === generation) return;
@@ -176,12 +186,15 @@ export function begin(operation: string) {
   const start = Date.now();
   return (value: unknown, rejected = false) => {
     if (token !== generation) return;
-    const result = outcome(value, rejected);
+    // A background check skipped a project without Sentry. An empty list is a real result.
+    if (operation === 'sentry_issues' && !rejected && value === null) return;
+    const duration_ms = Math.min(86400000, Math.max(0, Date.now() - start));
+    const result = outcome(value, rejected, operation, duration_ms);
     const os = navigator.userAgent;
     const entry: Entry = {
       id: crypto.randomUUID(), version, operation, result,
       os: /Windows/.test(os) ? 'windows' : /Macintosh/.test(os) ? 'mac' : /Linux/.test(os) ? 'linux' : 'other',
-      duration_ms: Math.min(86400000, Math.max(0, Date.now() - start)), rendered: null,
+      duration_ms, rendered: null,
     };
     if (!['ok', 'empty'].includes(result) && /^(vercel|netlify|railway|cloud|supabase)(_|$)/.test(operation)) {
       entry.rendered = false;

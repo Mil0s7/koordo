@@ -9,9 +9,9 @@ import { t } from './i18n.ts';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
-export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon';
-const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon' };
-const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech' };
+export type OAuthService = 'resend' | 'stripe' | 'magic' | 'neon' | 'meshy';
+const TITLES: Record<OAuthService, string> = { resend: 'Resend', stripe: 'Stripe', magic: '21st.dev', neon: 'Neon', meshy: 'Meshy AI' };
+const PANELS: Record<OAuthService, string> = { resend: 'https://resend.com/emails', stripe: 'https://dashboard.stripe.com', magic: 'https://21st.dev', neon: 'https://console.neon.tech', meshy: 'https://www.meshy.ai' };
 
 type Status = { connected: boolean; loggedIn: boolean; sender?: string | null; accountKey?: string | null };
 
@@ -174,6 +174,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
             </button>
           </div>
 
+          {service === 'meshy' && <p className="gcloud-warning">{t('Meshy creates 3D models from text or images. Generation can spend account credits. Signing in again disconnects other projects.', 'Meshy tworzy modele 3D z tekstu lub obrazów. Generowanie może zużywać kredyty konta. Ponowne logowanie odłącza inne projekty.', 'Meshy crea modelos 3D a partir de texto o imágenes. Generar puede consumir créditos. Volver a iniciar sesión desconecta otros proyectos.')}</p>}
           {service === 'stripe' && status && (
             <p className="gcloud-warning">{t('Agents can do whatever you allow on the Stripe page. Choose a sandbox there, not live mode. Signing in again disconnects your other projects.', 'Agenci mogą zrobić wszystko, na co pozwolisz na stronie Stripe. Wybierz tam piaskownicę (sandbox), nie tryb live. Ponowne logowanie odłącza Twoje inne projekty.', 'Los agentes pueden hacer todo lo que permitas en la página de Stripe. Elige allí un entorno de prueba (sandbox), no el modo live. Volver a iniciar sesión desconecta tus otros proyectos.')}</p>
           )}

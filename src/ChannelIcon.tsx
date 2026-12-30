@@ -1,5 +1,6 @@
 // Ikona przy nazwie widoku w bocznym pasku i w nagłówku.
 const PATHS: Record<string, string> = {
+  sentry: 'M2 12h5l3-8 4 16 3-8h5',
   general: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   ideas: 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z',
   build: 'M3 6l2 2 3-3M3 17l2 2 3-3M12 6h9M12 18h9',

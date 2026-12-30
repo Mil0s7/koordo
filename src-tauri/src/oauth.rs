@@ -178,7 +178,27 @@ pub static NEON: Service = Service {
     attempt: AtomicU32::new(0),
 };
 
-pub static ALL: [&Service; 6] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON];
+pub static MESHY: Service = Service {
+    id: "meshy",
+    title: "Meshy AI",
+    url: "https://mcp.meshy.ai/mcp",
+    authorize: "https://www.meshy.ai/oauth/authorize",
+    token_url: "https://api.meshy.ai/openapi/oauth/token",
+    register: "https://api.meshy.ai/openapi/oauth/register",
+    client: None,
+    scope: "openid",
+    resource: Some("https://mcp.meshy.ai/mcp"),
+    any_port: false,
+    one_login: true,
+    packages: &[],
+    file: "meshy-login.json",
+    target: "Koordo/Meshy",
+    held: Mutex::new(()),
+    pending: Mutex::new(None),
+    attempt: AtomicU32::new(0),
+};
+
+pub static ALL: [&Service; 7] = [&RESEND, &STRIPE, &MAGIC, &VERCEL, &GITLAB, &NEON, &MESHY];
 
 pub fn find(id: &str) -> Result<&'static Service, String> {
     ALL.into_iter().find(|s| s.id == id).ok_or_else(|| format!("? {id}"))
@@ -671,6 +691,7 @@ mod tests {
         assert_ne!((RESEND.file, RESEND.target, RESEND.url), (STRIPE.file, STRIPE.target, STRIPE.url));
         assert_eq!(find("stripe").unwrap().url, STRIPE.url);
         assert!(find("inny").is_err());
+        assert_eq!(find("meshy").unwrap().form(&[("a", "b")]), "a=b&resource=https%3A%2F%2Fmcp.meshy.ai%2Fmcp");
         assert_eq!(find("magic").unwrap().file, "magic-login.json");
         assert_eq!(STRIPE.form(&[("a", "b")]), "a=b&resource=https%3A%2F%2Fmcp.stripe.com");
         assert_eq!(RESEND.form(&[("a", "b")]), "a=b");

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { invoke as invokeTracked } from './invoke.ts';
 import { useEffect, useSyncExternalStore } from 'react';
 import { editorTitle, type Editor } from './editors.ts';
 import { t } from './i18n.ts';
@@ -49,6 +50,34 @@ function monitor(editor: Editor) {
 }
 const monitors = { roblox: monitor('roblox'), blender: monitor('blender') };
 
+// The project row and the card share one launch, even when the card remounts.
+let launchState = { opening: false, error: '' };
+const launchListeners = new Set<() => void>();
+function publishLaunch(opening: boolean, error = '') {
+  launchState = { opening, error };
+  launchListeners.forEach(notify => notify());
+}
+export function useBlenderLaunch() {
+  return useSyncExternalStore(notify => {
+    launchListeners.add(notify);
+    return () => { launchListeners.delete(notify); };
+  }, () => launchState);
+}
+export async function launchBlender() {
+  if (launchState.opening) return;
+  publishLaunch(true);
+  try {
+    const status = await invokeTracked<{ installed: boolean; ready: boolean }>('blender_status');
+    if (status.installed && status.ready) {
+      await invokeTracked('blender_open');
+      await monitors.blender.check();
+    }
+    publishLaunch(false);
+  } catch (e) {
+    publishLaunch(false, String(e));
+  }
+}
+
 export function useConnection(editor: Editor, enabled: boolean) {
   const source = monitors[editor];
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
@@ -57,19 +86,28 @@ export function useConnection(editor: Editor, enabled: boolean) {
   const connected = !!state.names?.length;
   const names = state.names?.filter(Boolean) ?? [];
   const online = names.length > 0;
+  const { opening } = useBlenderLaunch();
+  const starting = editor === 'blender' && enabled && opening && !online;
   const label = !enabled ? t('Access off', 'Dostęp wyłączony', 'Acceso desactivado')
+    : starting ? t('Opening…', 'Otwieram…', 'Abriendo…')
     : state.error ? t('Connection error', 'Błąd połączenia', 'Error de conexión')
     : !state.names ? t('Checking…', 'Sprawdzam…', 'Comprobando…')
     : online ? names.join(', ')
     : connected ? t('Open a game in Studio', 'Otwórz grę w Studio', 'Abre un juego en Studio')
     : editor === 'roblox' ? t('Waiting for Studio', 'Czekam na Studio', 'Esperando a Studio')
     : t('Blender offline', 'Blender nie odpowiada', 'Blender sin conexión');
-  return { ...state, label, check: source.check, connected, online, status: !enabled ? 'off' : state.error ? 'error' : online ? 'online' : 'waiting' };
+  return { ...state, label, starting, check: source.check, connected, online, status: !enabled ? 'off' : state.error ? 'error' : online ? 'online' : 'waiting' };
 }
 
 export function EditorRow({ editor, enabled, open }: { editor: Editor; enabled: boolean; open: () => void }) {
-  const { status, label, error } = useConnection(editor, enabled);
-  return <button className="mcp editor-row" onClick={open} title={error || label}>
+  const { status, label, error, online, starting } = useConnection(editor, enabled);
+  const launch = editor === 'blender' && enabled && !online;
+  const activate = () => {
+    if (starting) return;
+    if (launch) void launchBlender();
+    open();
+  };
+  return <button className="mcp editor-row" onClick={activate} aria-disabled={starting} aria-busy={starting} title={launch ? t('Open Blender', 'Otwórz Blendera', 'Abrir Blender') : error || label}>
     <span className="service"><Mark service={editor} /><i className="editor-dot" data-state={status} /></span>
     <span className="who"><b>{editorTitle[editor]}</b><small>{label}</small></span>
     <span className="act launch" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4.5 3l9 5-9 5z" /></svg></span>

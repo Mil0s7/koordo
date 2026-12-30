@@ -6,6 +6,17 @@ const ok = (value, message) => { if (!value) throw Error(message); };
 const ready = async (open, ...scene) => { const page = await open(...scene); await page.waitForSelector('.composer textarea'); await settle(page); return page; };
 const draft = '.composer textarea';
 
+/** The "Ready to ship" card, left over from an earlier task, against what git says now. */
+const SHIP = 'Gotowe do wysłania';
+const git = (files, unpushed = 0) => ({ cli: true, account: 'studio', repo: 'studio/portfolio', files, skipped: 0, blocked: [], unpushed, ownEmail: false, name: 'portfolio', host: '' });
+const shipping = (open, status, { replies, ...state } = {}) => ready(open, 'chat', { state: { ...state, replies: {
+  load_history: JSON.stringify({ 'C:/Demo/Pracownia': { posts: [], notes: [], sessions: {}, ready: ['github', 'cloud'] } }), github: 'studio/portfolio', repo_status: status, ...replies,
+} } });
+const shipCard = (name, status, shown, state) => ['Gotowe do wysłania: ' + name, async open => {
+  const page = await shipping(open, status, state);
+  ok((await page.innerText('.messages')).includes(SHIP) === shown, shown ? 'karta zniknęła' : 'karta została');
+}];
+
 /** Escape closes the layer on top and leaves the agent working. */
 const layer = (name, show, selector, state) => ['Escape: ' + name, async open => {
   const page = await ready(open, 'busy', { state });
@@ -119,6 +130,38 @@ const leave = {
 };
 
 export const tests = [
+  ['Sentry: kanał pod GitHubem i odświeżanie', async open => {
+    const page = await ready(open, 'chat', { state: { replies: { github: 'studio/demo', sentry_issues: null } } });
+    const row = page.locator('.channel-row:has-text("github") + .channel-row button', { hasText: 'Sentry' });
+    await row.press('Enter');
+    await page.waitForSelector('.sentry-channel :text("Sentry nie jest skonfigurowane")');
+    await page.evaluate(() => { window.preview.replies.sentry_issues = [{ id: '1', title: 'Test failure', lastSeen: '2026-12-30T12:00:00Z', count: '2', permalink: 'https://example.org/' }]; });
+    await page.click('.header .filter button');
+    await page.waitForSelector('.failure-row :text("Test failure")');
+    ok(!await has(page, '.sentry-channel .scope'), 'widoczny raport bez uprawnień');
+  }],
+  ['Gra w czacie otwiera Studio klawiaturą i pokazuje błąd', async open => {
+    const page = await ready(open, 'game', { state: { replies: {
+      server_status: [{ folder: 'C:/Demo/Pracownia', kind: 'game', script: 'gra.rbxlx', running: false, log: '' }],
+      server_start: { $fail: 'Brak Studio' },
+    } } });
+    const button = page.locator('.game-launch button');
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.game-launch [role=alert]');
+    ok(await button.isEnabled(), 'Nie można ponowić otwierania gry');
+    ok(await page.evaluate(() => window.preview.calls.filter(c => c === 'server_start').length === 1), 'Liczba uruchomień');
+  }],
+  ['Blender: start z paska projektu', async open => {
+    const page = await ready(open, 'chat', { state: { mcp: ['blender'], replies: {
+      editor_check: [], blender_status: { installed: true, ready: true }, blender_open: { $wait: true },
+    } } });
+    const row = page.locator('.editor-row', { hasText: 'Blender' });
+    ok(await called(page, 'blender_open') === 0, 'sam podgląd uruchomił program');
+    await row.press('Enter');
+    await page.waitForSelector('[data-card="blender"] button[aria-busy="true"]:disabled');
+    ok(await row.isDisabled() && await called(page, 'blender_open') === 1, 'oczekiwano jednego uruchomienia');
+  }],
   layer('menu adresata', click('.composer .to'), '.menu'),
   layer('menu plus', click('.composer .add'), '.menu'),
   layer('menu wiadomości', click('.message .text', { button: 'right' }), '.menu'),
@@ -311,8 +354,9 @@ export const tests = [
     ok(await focused(page) === 'Model', 'litera m: ' + await focused(page));
     await press(page, 'ArrowRight');
     ok(await page.evaluate(() => document.activeElement.matches('.menu-search')), 'podmenu nie dostało fokusu');
-    await press(page, 'ArrowLeft');
-    ok(await focused(page) === 'Model' && await page.locator('.menu').count() === 1, 'strzałka w lewo nie wróciła do menu');
+    // the team panel is at the right edge, so this submenu opens on the left and the way back is to the right
+    await press(page, 'ArrowRight');
+    ok(await focused(page) === 'Model' && await page.locator('.menu').count() === 1, 'strzałka w prawo nie wróciła do menu');
     await press(page, 'Enter');
     ok(await inWindow(page, '.menu'), 'podmenu wychodzi poza okno');
     await page.keyboard.type('mój-model');
@@ -321,6 +365,26 @@ export const tests = [
     await press(page, 'Escape');
     ok(await inside(page, '.member-row .dots-menu'), 'fokus nie wrócił: ' + await focused(page));
   }],
+  ...['klawiatura', 'mysz'].map(how => ['Menu agenta: podmenu po lewej otwiera strzałka w lewo, a zamyka w prawo, ' + how, async open => {
+    const page = await ready(open, 'chat');
+    const boxes = () => page.locator('.menu').evaluateAll(all => all.map(x => x.getBoundingClientRect().x));
+    if (how === 'mysz') {
+      await page.locator('.member').first().click({ button: 'right' });
+      await page.click('.menu button:has-text("Rola")');
+    } else {
+      await page.locator('.member-row .dots-menu').first().focus();
+      await press(page, 'Enter', 'r');
+    }
+    ok(await focused(page) === 'Rola', 'przygotowanie: ' + await focused(page));
+    await press(page, 'ArrowLeft');
+    const [menu, sub] = await boxes();
+    ok(sub < menu, 'podmenu nie jest po lewej');
+    ok(await page.evaluate(() => document.activeElement.closest('.menu.sub')), 'strzałka w lewo nie weszła do podmenu: ' + await focused(page));
+    await press(page, 'ArrowLeft');
+    ok(await page.evaluate(() => document.activeElement.closest('.menu.sub')), 'druga strzałka w lewo wyszła z podmenu');
+    await press(page, 'ArrowRight');
+    ok(await focused(page) === 'Rola' && (await boxes()).length === 1, 'strzałka w prawo nie wróciła: ' + await focused(page));
+  }]),
   ['Menu agenta: zmiana dostawcy nie gubi fokusu', async open => {
     const page = await ready(open, 'chat');
     // an agent named after its provider takes the name of the new one
@@ -603,5 +667,18 @@ export const tests = [
     await press(page, 'Enter');
     await page.click('.menu button:has-text("Edytuj rolę")');
     ok(await page.inputValue(TEXT) === 'Nowa instrukcja', 'zmiana przepadła');
+  }],
+  shipCard('niewysłany commit', git([], 1), true),
+  shipCard('zmieniony plik', git(['src/App.tsx']), true),
+  shipCard('błąd gita nie chowa karty', { $fail: 'git' }, true),
+  shipCard('wszystko już wysłane', git([]), false),
+  shipCard('same pliki pomocnicze Supabase', git(['supabase/.temp/cli-latest']), false),
+  shipCard('strona dalej czeka na wdrożenie', git([]), true, { replies: { cloudflare: { config: true, url: null } } }),
+  ['Gotowe do wysłania: push poza kartą chowa ją po powrocie do okna', async open => {
+    const page = await shipping(open, git([], 1));
+    ok((await page.innerText('.messages')).includes(SHIP), 'przygotowanie: brak karty');
+    await page.evaluate(sent => { window.preview.replies.repo_status = sent; window.dispatchEvent(new Event('focus')); }, git([]));
+    await settle(page);
+    ok(!(await page.innerText('.messages')).includes(SHIP), 'karta została');
   }],
 ];

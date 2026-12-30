@@ -193,6 +193,8 @@ export const mcp = [
       ['cloudflare', 'E-mail 3: Cloudflare', 'Symulacja potwierdzenia rekordów w Cloudflare.'], ['sender', 'E-mail 4: nadawca'], ['sent', 'E-mail 5: wysyłka aktywna'],
     ].map(([id, name, hint]) => ({ id, name, hint })),
   }),
+  oauth('meshy', 'Meshy AI', 'https://mcp.meshy.ai/mcp'),
+  service({ key: 'polyhaven', title: 'Poly Haven', server: { name: 'polyhaven', target: 'Koordo --polyhaven-mcp' } }),
   oauth('neon', 'Neon', 'https://mcp.neon.tech/mcp'),
   oauth('stripe', 'Stripe', 'https://mcp.stripe.com'),
   oauth('resend', 'Resend', 'https://mcp.resend.com/mcp', [
@@ -353,10 +355,15 @@ export const mcp = [
   }),
   service({
     key: 'roblox', title: 'Roblox Studio', card: 'roblox', found: true, server: { name: 'roblox', target: 'StudioMCP --stdio', editor: true },
-    base: { roblox_status: { supported: true, installed: true, ready: false }, editor_check: [], install_plan: 'winget install Roblox.RobloxStudio' },
+    base: { rojo: { installed: false, projects: [] }, roblox_status: { supported: true, installed: true, ready: false }, editor_check: [], install_plan: 'winget install Roblox.RobloxStudio' },
     after: { install_program: { roblox_status: { supported: true, installed: true, ready: false } } },
     states: [
       state('Nieobsługiwany system', 'działa tylko na Windowsie i macOS', { replies: { roblox_status: { supported: false, installed: false, ready: false } } }),
+      state('Rojo bez CLI', 'Zainstaluj Rojo', { can: ['Zainstaluj Rojo'] }),
+      state('Nowy projekt Rojo', 'Skonfiguruj', { replies: { rojo: { installed: true, projects: [] } }, can: ['Skonfiguruj'] }),
+      state('Wybór projektu Rojo', 'Uruchom Rojo', { replies: { rojo: { installed: true, projects: ['default.project.json', 'test.project.json'] } }, can: ['Uruchom Rojo'] }),
+      state('Serwer Rojo', '127.0.0.1:34872', { replies: { rojo: { installed: true, ready: true, port: 34872, projects: ['default.project.json'], project: 'default.project.json' } }, can: ['Zatrzymaj'] }),
+      state('Błąd Rojo', 'Port zajęty', { replies: { rojo: fail('Port zajęty') }, can: ['Odśwież'] }),
       state('Brak Studio', 'Zainstaluj Studio', { replies: { roblox_status: { supported: true, installed: false, ready: false } } }),
       state('Instalowanie', 'Instaluję', { replies: { roblox_status: { supported: true, installed: false, ready: false }, install_program: wait }, steps: ['Zainstaluj'] }),
       state('Czekanie na pliki Studio', 'Czekam na pliki Studio'),

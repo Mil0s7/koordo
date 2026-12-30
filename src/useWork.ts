@@ -84,7 +84,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
       if (note) update(folder, (now) => s.say(now, 'koordo', s.YELLOW, note, Date.now()));
     };
     s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.delete(run), () => branch().then(() => invoke<void>('send', args))).catch((error) => {
-      observeEvent({ run, kind: 'error', data: '' });
+      observeEvent({ run, kind: 'error', data: String(error) });
       observeEvent({ run, kind: 'done' });
       const now = Date.now();
       setState((st) => st && s.applyEvent(s.applyEvent(st, { run, kind: 'error', data: String(error) }, now), { run, kind: 'done' }, now));

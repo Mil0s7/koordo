@@ -5,6 +5,21 @@ import { lang, t } from './i18n.ts';
 import { TITLES, type Tool } from './state.ts';
 import { compact } from './tokens.ts';
 
+export const reasonLabels = (): Record<string, string> => ({
+  error: t('Unknown cause', 'Nieznana przyczyna', 'Causa desconocida'),
+  session_busy: t('Session already in use', 'Sesja jest już zajęta', 'Sesión en uso'),
+  model: t('Model unavailable', 'Model niedostępny', 'Modelo no disponible'),
+  auth: t('Authentication failed', 'Błąd uwierzytelnienia', 'Error de autenticación'),
+  permission: t('Access denied', 'Brak uprawnień', 'Acceso denegado'),
+  limit: t('Usage limit', 'Wyczerpany limit', 'Límite de uso'),
+  timeout: t('Timed out', 'Przekroczony czas oczekiwania', 'Tiempo de espera agotado'),
+  network: t('Network error', 'Błąd sieci', 'Error de red'),
+  service: t('Service error', 'Błąd usługi', 'Error del servicio'),
+  cli: t('CLI process failed', 'Błąd procesu CLI', 'Error del proceso CLI'),
+  build_config: t('Netlify build configuration', 'Konfiguracja kompilacji Netlify', 'Configuración de compilación de Netlify'),
+  github_link: t('GitHub account link', 'Powiązanie konta GitHub', 'Vinculación de GitHub'),
+});
+
 const labels = () => ({
   feedback_steps: t('Missing steps', 'Brakuje kroków', 'Faltan pasos'),
   feedback_card: t('Needs a visual card', 'Przydałaby się karta graficzna', 'Falta una tarjeta visual'),
@@ -85,7 +100,7 @@ export function AdminReport() {
     {rows?.length === 0 && <p>{t('No signals yet', 'Brak sygnałów', 'Sin señales')}</p>}
     {rows?.map(r => <p key={[r.version,r.service,r.signal].join('/')}>
       <b>{r.version} · {r.service} · {r.hits}{!r.signal.startsWith('feedback_') && ' / ' + r.runs}</b>
-      {' '}{names[r.signal as keyof typeof names] ?? r.signal}
+      {' '}{r.signal.startsWith('cause_') ? reasonLabels()[r.signal.slice(6)] : names[r.signal as keyof typeof names] ?? r.signal}
     </p>)}
   </details>;
 }

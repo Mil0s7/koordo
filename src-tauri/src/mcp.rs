@@ -107,6 +107,12 @@ pub fn servers(folder: &Path) -> Vec<Server> {
             found.push(Server { name: service.id.into(), url: Some(service.url.into()), command: Vec::new(), headers: Map::new(), env: Map::new(), auto: true });
         }
     }
+    if found.iter().all(|s| s.name != "polyhaven") {
+        if let Ok(exe) = std::env::current_exe() {
+            found.push(Server { name: "polyhaven".into(), command: vec![exe.to_string_lossy().into_owned(), "--polyhaven-mcp".into()],
+                url: None, headers: Map::new(), env: Map::new(), auto: false });
+        }
+    }
     // Shopify: dokumentacja, schematy i sprawdzanie kodu, bez logowania i bez dostępu do sklepu; statystyk do Shopify nie wysyłamy
     if crate::stack::shopify(folder) && found.iter().all(|s| s.name != "shopify") {
         let mut server = npx("shopify", &["@shopify/dev-mcp@latest"]);
@@ -1236,7 +1242,9 @@ mod tests {
         std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"db":{"url":"https://inny"},"cli":{"type":"local","command":["npx","-y","srv"]}}}"#).unwrap();
         let all = servers(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(all.iter().filter(|s| s.name != BROWSER && s.name != "shadcn").map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
+        assert_eq!(all.iter().filter(|s| s.name != BROWSER && s.name != "shadcn" && s.name != "polyhaven").map(|s| (s.name.as_str(), s.entry().target)).collect::<Vec<_>>(), [("db", "https://x/mcp".into()), ("cli", "npx -y srv".into()), ("context7", DOCS_URL.into())]);
+        assert!(all.iter().any(|s| s.name == "polyhaven" && !s.auto && s.command.last().unwrap() == "--polyhaven-mcp"));
+        assert!(!enabled(&all, &[]).contains(&"polyhaven".to_string()));
         let all = &all[..2]; // dalej tylko serwery z plików projektu
         assert!(claude_args(&[]) == ["--no-chrome"] && codex_args(&[]).is_empty());
         assert_eq!(claude_args(&all[1..])[4], "mcp__cli");

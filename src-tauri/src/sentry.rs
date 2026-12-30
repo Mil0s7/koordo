@@ -513,8 +513,14 @@ pub fn choose(folder: &Path, projects: &[String]) -> Result<(), String> {
 }
 
 /// Nierozwiązane błędy z ostatnich 14 dni, od ostatnio widzianych.
-pub fn issues(folder: &Path) -> Result<Vec<Issue>, String> {
-    let setup = detect(folder).ok_or_else(|| tr("This project does not use Sentry.", "Ten projekt nie używa Sentry.", "Este proyecto no usa Sentry.").to_string())?;
+/// None oznacza pominięcie projektu bez Sentry podczas sprawdzania w tle.
+pub fn issues(folder: &Path, background: bool) -> Result<Option<Vec<Issue>>, String> {
+    let Some(setup) = detect(folder) else {
+        if background {
+            return Ok(None);
+        }
+        return Err(tr("This project does not use Sentry.", "Ten projekt nie używa Sentry.", "Este proyecto no usa Sentry.").to_string());
+    };
     let token = token(folder).ok_or_else(|| tr(
         "Not signed in to Sentry. Sign in in the Sentry card (the pulse icon).",
         "Nie jesteś zalogowany do Sentry. Zaloguj się w karcie Sentry (ikona pulsu).", "No has iniciado sesión en Sentry. Hazlo en la tarjeta de Sentry (el icono del pulso).",
@@ -544,7 +550,7 @@ pub fn issues(folder: &Path) -> Result<Vec<Issue>, String> {
     // daty ISO porównują się jak napisy
     found.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
     found.truncate(25);
-    Ok(found)
+    Ok(Some(found))
 }
 
 /// Ostatnie zdarzenie błędu jako tekst: komunikat i ślad stosu, od miejsca, w którym poleciało.
@@ -638,6 +644,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koordo-sentry-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(detect(&dir), None);
+        assert!(matches!(issues(&dir, true), Ok(None)));
+        assert!(issues(&dir, false).is_err());
         assert_eq!(setup(&dir, targets("moja-firma/koordo")), Some(Setup { org: Some("moja-firma".into()), project: Some("koordo".into()) }), "wybrany na karcie, a w kodzie jeszcze nic");
         std::fs::write(dir.join("package.json"), r#"{"dependencies":{"@sentry/nextjs":"^9"}}"#).unwrap();
         assert_eq!(detect(&dir), Some(Setup { org: None, project: None }));
@@ -666,7 +674,7 @@ mod tests {
     #[ignore]
     fn live_sentry_trace() {
         let folder = std::env::var("KOORDO_FOLDER").unwrap();
-        let found = issues(Path::new(&folder)).unwrap();
+        let found = issues(Path::new(&folder), false).unwrap().unwrap();
         let first = found.first().expect("brak błędów");
         assert!(!first.id.is_empty() && !first.first_seen.is_empty());
         println!("TRACE:{}", trace(Path::new(&folder), &first.id).unwrap());

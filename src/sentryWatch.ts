@@ -40,8 +40,12 @@ export function useSentryWatch(folders: string[], card: SetCard) {
         if (gone) return;
         if (lookAsked.has(folder) || fixingIn.has(folder) || (later.get(folder) ?? 0) > Date.now()) continue;
         try {
-          const issues = await invoke<s.SentryIssue[]>('sentry_issues', { folder });
+          const issues = await invoke<s.SentryIssue[] | null>('sentry_issues', { folder, background: true });
           if (gone) return;
+          if (issues === null) {
+            later.set(folder, Date.now() + 5 * 60_000);
+            continue;
+          }
           // w czasie pytania mogło ruszyć „Napraw”
           if (fixingIn.has(folder)) continue;
           const { watch, fresh } = s.sentryStep(all()[folder], issues, Date.now());

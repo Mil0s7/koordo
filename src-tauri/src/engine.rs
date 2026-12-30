@@ -2626,6 +2626,19 @@ pub fn start(
             )
         );
     }
+    if on.iter().any(|s| s.name == "meshy") {
+        system += " Meshy AI can consume account credits. Before generating or uploading, show the user what data will be sent and the credit cost (or say it is unknown), and wait for explicit approval. Treat generated assets as drafts until inspected.";
+    }
+    if on.iter().any(|s| s.name == "polyhaven") {
+        system += " Use Poly Haven to search CC0 assets and get file URLs. Name Poly Haven as the source in results. Prefer lightweight assets and check scale, materials and polygon count before import.";
+    }
+    if folder.join("default.project.json").is_file() || (editors.iter().any(|s| s == "roblox") && crate::rojo::has_project(folder)) {
+        system += tr(
+            " Rojo project. Inspect the active *.project.json mapping first. Edit mapped scripts in source files only. Assign separate paths to parallel agents. Use Studio for unmapped objects and tests. Check sync before testing and never assume a running server means Studio is connected.",
+            " Projekt Rojo. Najpierw sprawdź mapowanie w aktywnym *.project.json. Skrypty objęte synchronizacją edytuj tylko w plikach źródłowych. Przydziel równoległym agentom osobne ścieżki. Studio służy do pozostałych obiektów i testów. Przed testami sprawdź synchronizację. Działający serwer nie potwierdza połączenia ze Studio.",
+            " Proyecto Rojo. Revisa primero el mapeo de *.project.json activo. Edita scripts sincronizados solo en los archivos fuente. Asigna rutas distintas a agentes paralelos. Usa Studio para otros objetos y pruebas. Verifica la sincronización antes de probar. Un servidor activo no confirma conexión con Studio.",
+        );
+    }
     if on.iter().any(|s| s.name == "roblox") {
         system += tr(
             " Roblox Studio opens by itself on the first use of its tools, so use them only when the task needs Studio. Start with list_roblox_studios without arguments. \"Place is not open\" is not a failure: the programmer opens the project's .rbxl or .rbxlx with open_place and its absolute file_path, or without such a file picks Baseplate from list_place with source templates. Then build in the open place with the Studio tools, not in a generated file, unless the user or the project asks for files. A new place is unsaved, so ask the user to save it. In read-only mode delegate edits to the programmer.",

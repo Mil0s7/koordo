@@ -136,6 +136,11 @@ pub(crate) fn stripe_status(folder: PathBuf) -> StripeStatus {
     StripeStatus { prepared: stripe.prepared(&folder), connected: stripe.connected(&folder), logged_in: stripe.logged_in() }
 }
 
+#[tauri::command]
+pub(crate) fn meshy_status(folder: PathBuf) -> StripeStatus {
+    StripeStatus { prepared: false, connected: oauth::MESHY.connected(&folder), logged_in: oauth::MESHY.logged_in() }
+}
+
 /// Neon: projekt z paczką Neon albo zmienną NEON_* w .env.
 #[tauri::command]
 pub(crate) fn neon_status(folder: PathBuf) -> StripeStatus {
@@ -259,6 +264,6 @@ pub(crate) fn sentry_create(folder: PathBuf, org: String, name: String) -> Resul
 }
 
 #[tauri::command(async)]
-pub(crate) fn sentry_issues(folder: PathBuf) -> Result<Vec<sentry::Issue>, String> {
-    sentry::issues(&folder)
+pub(crate) fn sentry_issues(folder: PathBuf, background: Option<bool>) -> Result<Option<Vec<sentry::Issue>>, String> {
+    sentry::issues(&folder, background.unwrap_or(false))
 }

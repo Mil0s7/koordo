@@ -435,6 +435,19 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .issue summary { cursor: pointer; color: var(--strong); overflow-wrap: anywhere; }
 .issue pre { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text); }
 .issue small { color: var(--muted); }
+.sentry-channel > :first-child { margin-top: 0; }
+.sentry-channel section { padding: 18px 22px; max-width: 960px; }
+.sentry-channel h3 { margin: 0; font-size: 15px; color: var(--strong); }
+.sentry-channel .scope { margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
+.sentry-channel .project-errors, .failure-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; flex-wrap: wrap; }
+.sentry-channel .project-errors { margin-bottom: 12px; }
+.failure-row { padding: 11px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.failure-row > div:first-child { flex: 1 1 220px; overflow-wrap: anywhere; }
+.failure-row > div:last-child { text-align: end; margin-left: auto; }
+.failure-row b { color: var(--strong); font-weight: 600; }
+.failure-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.failure-row .web { display: inline-grid; vertical-align: middle; }
+.sentry-channel section .empty, .sentry-channel .issue { padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .issue .web { display: inline-grid; vertical-align: middle; }
 .filter { display: flex; gap: 4px; margin-left: auto; }
 .filter button { padding: 3px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; font-weight: 400; }
@@ -989,6 +1002,9 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .supabase-status svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .supabase-step.pending .supabase-status { color: var(--yellow); }
 .supabase-info { display: grid; gap: 2px; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.rojo-project { width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--strong); font: inherit; }
+.rojo-project:hover { border-color: var(--off); }
+.rojo-project:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .supabase-info b { font-size: 14px; font-weight: 600; color: var(--strong); }
 /* kroki Koordo na czacie: znak stoi przy nazwie, także gdy opis ma dwie linie */
 .step-card .supabase-step { align-items: start; }
@@ -1115,6 +1131,11 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 /* „Ponów” pod błędem agenta */
 .retry { margin: 4px 0 2px; padding: 3px 12px; border-radius: 6px; background: var(--active); color: var(--strong); font-size: 13px; }
 .retry:hover { background: var(--blue); }
+.game-launch .retry { min-height: 34px; margin-top: 10px; font-weight: 600; }
+.game-launch .retry:hover { background: var(--input); color: var(--strong); }
+.game-launch .retry:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.game-launch .retry:disabled { cursor: progress; color: var(--muted); }
+.game-launch [role=alert] { color: var(--strong); overflow-wrap: anywhere; }
 
 /* przy zwykłej odpowiedzi agenta „Ponów” pokazuje się dopiero po najechaniu */
 .retry.soft { opacity: 0; }

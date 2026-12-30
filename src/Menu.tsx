@@ -40,8 +40,8 @@ export const under = (element: Element) => {
 
 const narrow = () => window.matchMedia('(max-width: 700px)').matches;
 
-/** Klawiatura jednego poziomu menu; Enter i spacja to zwykłe kliknięcie, a Esc obsługuje layers.ts. */
-function keys(e: React.KeyboardEvent<HTMLElement>, close: () => void, back?: () => void) {
+/** Klawiatura jednego poziomu menu; Enter i spacja to zwykłe kliknięcie, a Esc obsługuje layers.ts. `left`: podmenu otwarte po lewej, więc wraca się z niego strzałką w prawo. */
+function keys(e: React.KeyboardEvent<HTMLElement>, close: () => void, back?: () => void, left?: boolean) {
   // klawisz z menu nie jest skrótem okna ani czatu pod spodem
   e.stopPropagation();
   if (e.nativeEvent.isComposing) return;
@@ -59,8 +59,18 @@ function keys(e: React.KeyboardEvent<HTMLElement>, close: () => void, back?: () 
   const row = on.closest('.menu-choices');
   if (e.key === 'ArrowDown') return go(at + 1);
   if (e.key === 'ArrowUp') return search && at === 0 ? (e.preventDefault(), search.focus()) : go(at < 0 ? -1 : at - 1);
-  if (e.key === 'ArrowRight' && !typing) return row ? go(at + 1) : on.ariaHasPopup ? (e.preventDefault(), on.click()) : undefined;
-  if (e.key === 'ArrowLeft' && !(typing && search!.selectionEnd)) return row ? go(at - 1) : (e.preventDefault(), back?.());
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const right = e.key === 'ArrowRight';
+    // w polu szukania strzałka najpierw przesuwa kursor po tekście
+    if (typing && (right ? search!.selectionStart! < search!.value.length : search!.selectionEnd)) return;
+    if (row) return go(at + (right ? 1 : -1));
+    e.preventDefault();
+    // przytrzymana strzałka nie wchodzi do podmenu i nie wychodzi z niego na zmianę
+    if (e.repeat) return;
+    if (back && right === !!left) return back();
+    // strona podmenu zależy od miejsca w oknie, więc z menu głównego wchodzi każda z dwóch strzałek
+    return on.ariaHasPopup && !typing ? on.click() : undefined;
+  }
   if (typing) return void (e.key === 'Enter' && (e.preventDefault(), box.querySelector<HTMLElement>('.first')?.click()));
   if (e.key === 'Home') return go(0);
   if (e.key === 'End') return go(-1);
@@ -197,18 +207,20 @@ function useInside(ref: React.RefObject<HTMLDivElement | null>, above?: number) 
 function Sub({ item, row, keys: byKeys, close, done, back }: { item: Exclude<Item, 'sep'>; row: HTMLElement; keys: boolean; close: () => void; done: () => void; back: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [inline] = useState(narrow);
+  const left = useRef(false);
   useLayoutEffect(() => {
     if (inline) return;
     const at = row.getBoundingClientRect();
     const { style, offsetWidth } = ref.current!;
     const right = at.right + 4 + offsetWidth <= window.innerWidth - 8;
+    left.current = !right;
     style.left = `${right ? at.right + 4 : Math.max(8, at.left - 4 - offsetWidth)}px`;
     style.top = `${at.top - 7}px`;
   });
   useInside(ref);
   useEffect(() => void ((byKeys || item.custom) && enter(ref.current!)), [byKeys]);
   const box = (
-    <div ref={ref} className="menu sub" tabIndex={-1} onKeyDown={(e) => keys(e, close, back)}>
+    <div ref={ref} className="menu sub" tabIndex={-1} onKeyDown={(e) => keys(e, close, back, left.current)}>
       <List items={item.children!} close={close} done={done} custom={item.custom} keep={item.keep} label={item.label} />
     </div>
   );

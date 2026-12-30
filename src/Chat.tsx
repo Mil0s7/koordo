@@ -283,7 +283,32 @@ function Filed({ filed, asked }: { filed: string; asked: boolean }) {
   );
 }
 
-export const Message = memo(function Message({ post, known, hide, again, openMenu, after, swap, login }: { post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
+function OpenGame({ folder, script }: { folder: string; script: string }) {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const launch = () => {
+    setOpening(true);
+    setError('');
+    void invoke('server_start', { folder, game: script }).then(() => {
+      timer.current = setTimeout(() => setOpening(false), 3500);
+    }, e => {
+      setOpening(false);
+      setError(String(e));
+    });
+  };
+  return <div className="game-launch">
+    <button className="retry" disabled={opening} aria-busy={opening} onClick={launch}>
+      <span aria-hidden="true">▶</span> {opening ? t('Opening…', 'Otwieram…', 'Abriendo…') : /\.bat$/i.test(script)
+        ? t('Run', 'Uruchom', 'Ejecutar') + ' ' + script
+        : t('Open in Roblox Studio', 'Otwórz w Roblox Studio', 'Abrir en Roblox Studio')}
+    </button>
+    {error && <div role="alert">{error}</div>}
+  </div>;
+}
+
+export const Message = memo(function Message({ game, folder, post, known, hide, again, openMenu, after, swap, login }: { game?: string; folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
   const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
@@ -399,6 +424,7 @@ export const Message = memo(function Message({ post, known, hide, again, openMen
           text
         )}
         {post.images?.map((path) => <Attachment key={path} path={path} />)}
+        {game && folder && <OpenGame key={folder} folder={folder} script={game} />}
         {!web && (urgent || again) && (
           <button className={urgent ? 'retry' : 'retry soft'} onClick={() => send('retry')}>
             {post.fix ? retryLabel : `↻ ${retryLabel}`}
@@ -511,7 +537,7 @@ export function Web({ url }: { url: string }) {
 }
 
 /** `active`: okno, w którym teraz piszesz; tylko ono łapie upuszczone pliki i bierze klawiaturę. */
-type Props = ModeControls & { title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string, files?: string[]) => boolean };
+type Props = ModeControls & { game?: string; title: React.ReactNode; openMenu: OpenMenu; active: boolean; accounts: Accounts; countLogins: (logins: number) => void; openCard: (kind: Card) => void; dismissReady: () => void; cards: Partial<Record<Card, number>>; closeCard: (kind: Card) => void; project: Project; folders: string[]; hidden: boolean; send: (text: string, images: string[], reply?: Reply) => boolean; select: (name: string) => void; stopAll: () => void; answer: (note: Note, text: string, files?: string[]) => boolean };
 
 /** Domknięcie pętli: po sprawdzeniach i recenzji przyciski do kart wysyłki. Samo nic nie wysyła. */
 function Ready({ folder, left, auto, open, close }: { folder: string; left: ('github' | 'cloud')[]; auto?: Host; open: (kind: 'cloud' | Site) => void; close: () => void }) {
@@ -521,10 +547,32 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
   const [deploy, setDeploy] = useState(() => !skipsDeploy(folder));
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
-    Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder }), invoke<string | null>('gitlab', { folder })])
+    let stale = false;
+    const read = async () => {
+      const [repo, { config }, lab] = await Promise.all([invoke<string | null>('github', { folder }), invoke<{ config: boolean }>('cloudflare', { folder }), invoke<string | null>('gitlab', { folder })]);
+      const site: Site = lab ? 'gitlab' : 'github';
+      // push z terminala albo zrobiony przez agenta nie przechodzi przez kartę, więc o tym, czy coś czeka, mówi git
+      const waiting = !!(repo || lab) && await invoke<{ files: string[]; blocked: string[]; unpushed: number }>('repo_status', { site, folder }).then(
+        // pliki pomocnicze Supabase CLI zmieniają się same i nie są pracą do wysłania
+        ({ files, blocked, unpushed }) => unpushed > 0 || [...files, ...blocked].some((path) => !path.startsWith('supabase/.temp/')),
+        () => true,
+      );
+      if (stale) return;
       // przy wdrażaniu po pushu osobny przycisk Cloudflare byłby drugim wdrożeniem tego samego
-      .then(([repo, cloud, lab]) => (setSite(lab ? 'gitlab' : 'github'), setHas({ github: !!(repo || lab), cloud: cloud.config && !(auto === 'Cloudflare' && repo) })));
-  }, [folder, auto]);
+      const cloud = config && !(auto === 'Cloudflare' && repo);
+      // wszystko wysłane: bez skasowania znacznika karta wróciłaby przy następnej edycji pliku
+      if ((repo || lab) && !waiting && !(cloud && left.includes('cloud'))) return close();
+      setSite(site);
+      setHas({ github: waiting, cloud });
+    };
+    const again = () => void read().catch(() => {});
+    again();
+    window.addEventListener('focus', again);
+    return () => {
+      stale = true;
+      window.removeEventListener('focus', again);
+    };
+  }, [folder, auto, left]);
   const rows = left.filter((kind) => has?.[kind]);
   // hosting, który sam wdraża po wysłaniu na GitHuba
   const host = site === 'github' && rows.includes('github') ? auto : undefined;
@@ -572,7 +620,7 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
 
-export function Chat({ changeMode, handover, title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
+export function Chat({ game, changeMode, handover, title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
     const name = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
     if (!name) return;
@@ -878,7 +926,7 @@ export function Chat({ changeMode, handover, title, openMenu, active, accounts, 
             return (
               // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
               <Fragment key={hidden + i}>
-                <Message post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
+                <Message game={!web && game && !running && !project.queue.length && i === shown.length - 1 && post.took !== undefined && !post.asked?.length && !post.retry && !post.resume && !isFailure(post) ? game : undefined} folder={project.config.folder} post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
                 {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
                 {questions(post).map((note) => (
                   <div className="ask" key={note.id}>

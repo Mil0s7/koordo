@@ -14,7 +14,7 @@ export const BOARDS: Record<string, { kind: Kind; empty: string }> = {
 };
 
 const NAMES: Record<string, [string, string]> = { general: ['ogólny', 'general'], ideas: ['pomysły', 'ideas'], build: ['budowa', 'desarrollo'], decisions: ['decyzje', 'decisiones'], terminal: ['terminal', 'terminal'], github: ['github', 'github'] };
-export const channelName = (id: string) => t(id, ...NAMES[id]);
+export const channelName = (id: string) => id === 'sentry' ? 'Sentry' : t(id, ...NAMES[id]);
 
 type Props = {
   /** nazwa kanału z listą do zmiany, wspólna dla wszystkich widoków okna */

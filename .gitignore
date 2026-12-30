@@ -18,6 +18,7 @@ resend.json
 stripe-login.json
 magic-login.json
 neon-login.json
+meshy-login.json
 vercel-mcp.json
 gitlab-mcp.json
 remote.json
