@@ -292,7 +292,7 @@ export function Panes({ state, project, setState, update, view, chats, shown, ch
               />
             )}
             {channelOf(p) === 'sentry' && (
-              <SentryChannel key={s.mainOf(dir)} title={channelTitle(p)} folder={s.mainOf(dir)} configure={() => {
+              <SentryChannel key={s.mainOf(dir)} title={channelTitle(p)} folder={s.mainOf(dir)} koordo={repo?.toLowerCase() === 'mil0s7/koordo'} configure={() => {
                 card(dir, 'sentry', true);
                 update(s.mainOf(dir), (now) => ({ ...now, channel: 'general' }));
               }} />

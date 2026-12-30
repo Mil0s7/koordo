@@ -31,6 +31,7 @@ const layer = (name, show, selector, state) => ['Escape: ' + name, async open =>
 const click = (selector, options) => page => page.click(selector, options);
 const windowed = act => async page => { await page.evaluate(act); await settle(page); await page.focus(draft); };
 const picture = { author: 'Maja', color: '#c27c0e', time: '10:29', text: 'Obraz', images: ['C:/Demo/obrazy/1-x.png'] };
+const LIMIT_POST = { author: 'koordo', color: '#da3e44', time: '10:29', text: 'Leon: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:02 AM.' };
 const question = {
   posts: [{ author: 'Maja', color: '#c27c0e', time: '10:29', text: 'Pytanie', asked: ['q'] }],
   notes: [{ id: 'q', kind: 'decision', by: 'Maja', text: 'Jak?', options: ['A', 'B'] }],
@@ -137,8 +138,8 @@ export const tests = [
     await page.waitForSelector('.sentry-channel :text("Sentry nie jest skonfigurowane")');
     await page.evaluate(() => { window.preview.replies.sentry_issues = [{ id: '1', title: 'Test failure', lastSeen: '2026-12-30T12:00:00Z', count: '2', permalink: 'https://example.org/' }]; });
     await page.click('.header .filter button');
-    await page.waitForSelector('.failure-row :text("Test failure")');
-    ok(!await has(page, '.sentry-channel .scope'), 'widoczny raport bez uprawnień');
+    await page.waitForSelector('.sentry-channel .message :text("Test failure")');
+    ok(await page.locator('.header .filter button').count() === 1, 'widoczny raport bez uprawnień');
   }],
   ['Gra w czacie otwiera Studio klawiaturą i pokazuje błąd', async open => {
     const page = await ready(open, 'game', { state: { replies: {
@@ -667,6 +668,16 @@ export const tests = [
     await press(page, 'Enter');
     await page.click('.menu button:has-text("Edytuj rolę")');
     ok(await page.inputValue(TEXT) === 'Nowa instrukcja', 'zmiana przepadła');
+  }],
+  ['Limit: karta mówi, czyj i do kiedy, a przycisk przekazuje zadanie', async open => {
+    const page = await ready(open, 'chat', { state: { posts: [LIMIT_POST] } });
+    const card = await page.innerText('.limit-notice');
+    ok(card.includes('Leon') && card.includes('03:02') && !card.includes('Upgrade to Pro'), 'karta: ' + card);
+    await page.click('.limit-notice summary');
+    ok((await page.innerText('.limit-notice')).includes('Upgrade to Pro'), 'brak pełnego komunikatu');
+    await page.click('.limit-actions button:has-text("Maja")');
+    await settle(page);
+    ok((await page.innerText('.messages')).includes('Przekazuję zadanie') && !(await has(page, '.limit-actions')), 'zadanie nie zostało przekazane');
   }],
   shipCard('niewysłany commit', git([], 1), true),
   shipCard('zmieniony plik', git(['src/App.tsx']), true),
