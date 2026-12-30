@@ -797,6 +797,21 @@ test('a connected service keeps its card closed while another one is missing', (
   assert.ok(!s.opensCard('supabase', [], 'dodaj tabelę w supabase'));
 });
 
+test('only the agent waiting on Studio assets resumes once, without overriding a pause or another request', () => {
+  const project = s.newProject({ ...config, mcp: ['roblox'] });
+  const agent = config.agents[0];
+  const post = { author: agent.name, tool: agent.tool, color: '', time: '', text: 'ROBLOX_LOCAL_FILE_DENIED' };
+  const waiting = { ...project, posts: [post] };
+  const next = s.assetsReady(waiting, 1);
+  assert.equal(next.queue.length, 1);
+  assert.equal(next.queue[0].to, agent.name);
+  assert.equal(s.assetsReady(next, 2), next);
+  for (const p of [{ ...waiting, paused: true }, { ...waiting, posts: [{ ...post, text: 'Roblox Studio' }] },
+    { ...waiting, posts: [post, { ...post, author: s.ME }] }, { ...waiting, config: { ...config, mcp: [] } }]) {
+    assert.equal(s.assetsReady(p, 1), p);
+  }
+});
+
 test('working DNS records resume the agent that was waiting for them', () => {
   const d = (verified: boolean) => [{ id: 'a', name: 'x.dev', verified }, { id: 'b', name: 'old.dev', verified: true }];
   const start: s.DnsWait = { agent: 'Claude', since: 0, pending: [] };

@@ -1,4 +1,5 @@
 import { t } from '../i18n.ts';
+import { enabledEditor } from '../editors.ts';
 import { say } from './posts.ts';
 import { pause, unpause } from './projects.ts';
 import { ROUNDS } from './review.ts';
@@ -140,6 +141,22 @@ export function dnsStep(wait: DnsWait, domains: { id: string; name: string; veri
   const pending = [...new Set([...wait.pending, ...(domains ?? []).filter((d) => !d.verified).map((d) => d.id)])];
   // agent mógł dopiero zacząć dodawać domenę, więc przez 5 minut czekamy, aż w ogóle się pojawi
   return now - wait.since < (pending.length ? 6 * 3_600_000 : 300_000) ? { next: { ...wait, pending } } : {};
+}
+
+/** Wznowienie tylko po zmianie dostępu w tej samej otwartej grze. */
+export function assetsReady(project: Project, now: number): Project {
+  const last = project.posts.at(-1);
+  if (!last?.tool || !last.text.includes('ROBLOX_LOCAL_FILE_DENIED') || last.asked?.length ||
+      !enabledEditor(project.config.mcp, 'roblox') || project.paused || project.queue.length ||
+      !project.config.agents.some(a => a.name === last.author)) return project;
+  const to = last.author;
+  const text = t(
+    'Studio now allows the assets folder. Verify the same game and exact file path. Resume only the blocked import if still pending and previously authorized. This is not permission to publish or spend.',
+    'Studio ma już dostęp do folderu assets. Sprawdź, czy to ta sama gra i ścieżka pliku. Wznów tylko zablokowany import, jeśli nadal jest potrzebny i wcześniej zatwierdzony. Nie jest to zgoda na publikację ani wydatki.',
+    'Studio ya tiene acceso a assets. Verifica el mismo juego y la ruta exacta. Reanuda solo la importación bloqueada si sigue pendiente y autorizada. Esto no autoriza publicar ni gastar.',
+  );
+  const said = say(project, 'koordo', YELLOW, t(`✓ @${to} is resuming the import.`, `✓ @${to} wznawia import.`, `✓ @${to} reanuda la importación.`), now);
+  return { ...said, queue: [{ from: 'koordo', to, text, solo: project.solo, left: 0 }] };
 }
 
 /** Rekordy zadziałały: agent, który na nie czekał, rusza dalej sam. */

@@ -55,6 +55,21 @@ test('reports one fixed error category with no raw messages or session identifie
   observeChats();
 });
 
+test('a Studio file denial inside a normal answer is reported once without local paths', () => {
+  const events = [];
+  observeChats(e => events.push(e));
+  for (const message of ['private/grass.glb is not a file or inside a directory shared with the Assistant', 'ROBLOX_LOCAL_FILE_DENIED']) {
+    startChat(33, 'private', 'agy', 'sprawdź');
+    observeEvent({ run: 33, kind: 'text', data: message });
+    observeEvent({ run: 33, kind: 'text', data: message });
+    observeEvent({ run: 33, kind: 'done' });
+    assert.equal(events.at(-1).service, 'roblox');
+    assert.deepEqual(events.at(-1).signals, ['agent_error', 'cause_permission']);
+  }
+  assert.ok(!JSON.stringify(events).includes('private'));
+  observeChats();
+});
+
 test('ignores code numbering and internal blocks, keeps projects separate', () => {
   const events = [];
   observeChats(e => events.push(e));

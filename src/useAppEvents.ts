@@ -238,6 +238,11 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       }));
     };
     window.addEventListener('editor-access', editorAccess);
+    const assetsReady = (event: Event) => {
+      const { folder } = (event as CustomEvent<{ folder: string }>).detail;
+      update(folder, p => s.assetsReady(p, Date.now()));
+    };
+    window.addEventListener('roblox-assets-ready', assetsReady);
     const signedIn = (event: Event) => {
       const { folder, service, title } = (event as CustomEvent<{ folder: string; service: string; title: string }>).detail;
       update(folder, (p) => ({
@@ -267,6 +272,7 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       window.removeEventListener('gcloud-access', googleAccess);
       window.removeEventListener('firebase-access', firebaseAccess);
       window.removeEventListener('editor-access', editorAccess);
+      window.removeEventListener('roblox-assets-ready', assetsReady);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);
       window.removeEventListener('pushed', keys);

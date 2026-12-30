@@ -218,7 +218,9 @@ pub(crate) fn send(
         if !matches!(event, Event::Live(_)) {
             trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
         }
-        if let Event::Error(error) = &event {
+        if matches!(&event, Event::Text(s) | Event::Error(s) if s.contains("ROBLOX_LOCAL_FILE_DENIED") || s.contains("is not a file or inside a directory shared with the Assistant")) {
+            while_running(&handle.state::<Runs>().0, run, || reports::send("integration", &["roblox", "local-file-denied"]));
+        } else if let Event::Error(error) = &event {
             while_running(&handle.state::<Runs>().0, run, || reports::agent(tool, error));
         }
         if let Event::Text(text) = &event {

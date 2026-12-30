@@ -1,6 +1,8 @@
 import { invoke } from './invoke.ts';
 import { listen } from '@tauri-apps/api/event';
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { BranchStep } from './BranchStep.tsx';
+import { branchView, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import Markdown from 'react-markdown';
 import { Actions, useActions } from './Actions.tsx';
 import { WorkMode, type ModeControls } from './WorkMode.tsx';
@@ -17,6 +19,8 @@ import { askedLine, clock, idle, isSilent, liveSteps, pendingIndex, thought, typ
 import { web } from './web.ts';
 import { Diagram } from './Diagram.tsx';
 import { Install } from './Install.tsx';
+import { RobloxAssets } from './RobloxAssets.tsx';
+import { enabledEditor } from './editors.ts';
 import { Opened } from './IntegrationCard.tsx';
 import { CARDS, ServiceCard, type Card } from './ServiceCard.tsx';
 import { SignIn } from './SignIn.tsx';
@@ -122,26 +126,35 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
   );
 }
 
-/** Blok kodu z przyciskiem „kopiuj”, widocznym po najechaniu. */
-function CodeBlock({ children }: { children: React.ReactNode }) {
-  const pre = useRef<HTMLPreElement>(null);
+/** Ikona „kopiuj”; ptaszek dopiero wtedy, gdy tekst naprawdę jest w schowku. */
+function CopyButton({ text, className = 'copy' }: { text: () => string; className?: string }) {
   const [done, setDone] = useState(false);
   const copy = () => {
     // po HTTP w sieci lokalnej przeglądarka nie daje schowka
-    void navigator.clipboard?.writeText(pre.current?.textContent?.replace(/\n$/, '') ?? '');
-    setDone(true);
-    setTimeout(() => setDone(false), 1500);
+    void navigator.clipboard?.writeText(text()).then(() => {
+      setDone(true);
+      setTimeout(() => setDone(false), 1500);
+    }, () => {});
   };
+  const label = done ? t('Copied', 'Skopiowano', 'Copiado') : t('Copy', 'Kopiuj', 'Copiar');
+  return (
+    <button className={className} onClick={copy} title={label} aria-label={label}>
+      {done ? (
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+      ) : (
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5h1.5" /></svg>
+      )}
+    </button>
+  );
+}
+
+/** Blok kodu z przyciskiem „kopiuj”, widocznym po najechaniu. */
+function CodeBlock({ children }: { children: React.ReactNode }) {
+  const pre = useRef<HTMLPreElement>(null);
   return (
     <div className="codebox">
       <pre ref={pre}>{children}</pre>
-      <button className="copy" onClick={copy} title={t('Copy', 'Kopiuj', 'Copiar')} aria-label={t('Copy', 'Kopiuj', 'Copiar')}>
-        {done ? (
-          <svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
-        ) : (
-          <svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5h1.5" /></svg>
-        )}
-      </button>
+      <CopyButton text={() => pre.current?.textContent?.replace(/\n$/, '') ?? ''} />
     </div>
   );
 }
@@ -224,7 +237,7 @@ const StepCard = memo(function StepCard({ posts, later, live }: { posts: Post[];
   const row = (step: CardStep, i: number) => (
     <SupabaseStep
       key={i}
-      pending={step.state === 'wait'}
+      pending={step.state === 'wait' || step.state === 'warning'}
       icon={icons.clock}
       check={step.keys && live ? <span className="dots"><i /><i /><i /></span> : step.state === 'failed' ? <span className="supabase-status failed"><svg viewBox="0 0 20 20"><path d="m5.5 5.5 9 9m0-9-9 9" /></svg></span> : undefined}
       title={<>{step.service && <Mark service={step.service} />}{step.title}</>}
@@ -422,6 +435,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
             <summary>
               {t('Task for', 'Zlecenie dla', 'Tarea para')} <Nick name={to.name} known={seen} at />
             </summary>
+            <CopyButton text={() => post.text.slice(to.name.length + 2)} />
             {text}
           </details>
         ) : limit ? (
@@ -464,6 +478,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
             {t('Sign in', 'Zaloguj się', 'Iniciar sesión')}: {TITLES[login]}
           </button>
         )}
+        {openMenu && <CopyButton className="reply-button copy-button" text={() => post.text} />}
         {openMenu && (
           <button className="reply-button" title={t('Reply', 'Odpowiedz', 'Responder')} aria-label={t('Reply', 'Odpowiedz', 'Responder')} onClick={() => send('reply')}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -491,6 +506,18 @@ function Pending({ name, tool, engine, color, chat, queued }: { name: string; to
   const thinking = useRef({ key: '', at: 0 });
   const key = mind === undefined ? '' : `m${live.done.length}`;
   if (thinking.current.key !== key) thinking.current = { key, at: Date.now() };
+  const branch = useSyncExternalStore(subscribeBranch, () => branchView(chat.run!));
+  const waiting = useSyncExternalStore(subscribeBranch, () => waitingForBranch(chat.run));
+  if (waiting && !branch) return null;
+  if (branch) return (
+    <article className="message">
+      <Avatar name="koordo" color="" />
+      <div className="body">
+        <header><strong>koordo</strong><time>{clock(chat.started)}</time></header>
+        <BranchStep run={chat.run!} view={branch} />
+      </div>
+    </article>
+  );
   return (
     <article className="message pending" style={{ '--role': color } as React.CSSProperties}>
       <span className="pulse">
@@ -785,6 +812,9 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
       ...(web ? [] : [[notice.current.get(project.config.folder)!, 0, <Install key={`in ${project.config.folder}`} folder={project.config.folder} tools={project.config.agents.map(engineOf)} working={working.map((a) => a.name).join()} />] as [number, number, React.ReactNode]]),
       [notice.current.get(project.config.folder)!, 0, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
+    if (!web && enabledEditor(project.config.mcp, 'roblox')) {
+      inserts.push([notice.current.get(project.config.folder)!, 0, <RobloxAssets key={`assets ${project.config.folder}`} folder={project.config.folder} />]);
+    }
     // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
     for (const kind of CARDS) {
       const at = cards[kind];
@@ -808,6 +838,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   const addressed = addressee(project.config.agents, draft);
   const recipient = addressed.to ?? to;
   const busy = project.chats[recipient]?.run !== undefined;
+  const waitingForGit = useSyncExternalStore(subscribeBranch, () => waitingForBranch(project.chats[recipient]?.run));
   // kto zaczął wcześniej, stoi wyżej; czas ostatniego komentarza przestawiałby karty w trakcie pracy
   const working = project.config.agents.filter((a) => project.chats[a.name]?.run !== undefined)
     .sort((a, b) => project.chats[a.name].started - project.chats[b.name].started);
@@ -1044,7 +1075,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
           value={draft}
           title={t('Enter: send, Shift+Enter: new line', 'Enter: wyślij, Shift+Enter: nowa linia', 'Enter: enviar, Shift+Enter: nueva línea')}
           placeholder={
-            busy
+            waitingForGit ? t('Waiting for a Git decision…', 'Czekam na decyzję w sprawie Git…', 'Esperando una decisión de Git…') : busy
               ? t('working… reads it next', 'pracuje… odczyta potem', 'trabajando… lo leerá después')
               : t('Message…', 'Napisz…', 'Mensaje…')
           }

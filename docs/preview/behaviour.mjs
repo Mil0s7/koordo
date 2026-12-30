@@ -131,6 +131,44 @@ const leave = {
 };
 
 export const tests = [
+  ['Roblox: dostęp przyznany, wyłączony MCP i kilka gier', async open => {
+    const replies = {
+      mcp_servers: [{ name: 'roblox', editor: true, target: 'StudioMCP' }], editor_check: ['Farma'],
+      roblox_assets: { path: 'C:/Demo/Pracownia/assets', exists: true, games: [{ id: 'a', name: 'Farma', allowed: true }] },
+    };
+    const page = await ready(open, 'chat', { state: { mcp: ['roblox'], replies } });
+    const card = page.locator('[data-card="roblox-assets"]');
+    ok(await page.evaluate(() => window.preview.calls.includes('roblox_assets')), 'Brak kontroli dostępu');
+    ok(!await card.count(), 'Niepotrzebna karta po udostępnieniu folderu');
+    await page.evaluate(() => {
+      window.preview.replies.roblox_assets.games.push({ id: 'b', name: 'Park', allowed: false });
+      window.dispatchEvent(new Event('focus'));
+    });
+    await card.getByRole('combobox').selectOption('b');
+    await card.getByText('Kopiuj ścieżkę').waitFor();
+    await card.getByRole('combobox').selectOption('a');
+    await card.getByText('Studio może importować', { exact: false }).waitFor();
+    const off = await ready(open, 'chat', { state: { mcp: ['!roblox'], replies } });
+    ok(!await off.evaluate(() => window.preview.calls.includes('roblox_assets')), 'Wyłączona integracja sprawdziła folder');
+  }],
+  ['Roblox: istniejący projekt, folder assets i potwierdzenie dostępu', async open => {
+    const access = { path: 'C:/Demo/Pracownia/assets', exists: false, games: [{ id: 'a', name: 'Farma', allowed: false }] };
+    const page = await ready(open, 'chat', { state: { mcp: ['roblox'], replies: {
+      mcp_servers: [{ name: 'roblox', editor: true, target: 'StudioMCP' }], editor_check: ['Farma'], roblox_assets: access,
+    } } });
+    const card = page.locator('[data-card="roblox-assets"]');
+    await page.evaluate(() => { window.preview.replies.roblox_assets.exists = true; });
+    await card.getByRole('button', { name: 'Utwórz folder' }).press('Enter');
+    await card.getByRole('button', { name: 'Sprawdź' }).press('Enter');
+    await card.getByText('Studio nadal nie ma dostępu', { exact: false }).waitFor();
+    await page.evaluate(() => {
+      window.preview.replies.roblox_assets.games[0].allowed = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await card.getByText('Studio może importować', { exact: false }).waitFor();
+    await card.getByRole('button', { name: 'Zamknij' }).press('Enter');
+    await card.waitFor({ state: 'detached' });
+  }],
   ['Sentry: kanał pod GitHubem i odświeżanie', async open => {
     const page = await ready(open, 'chat', { state: { replies: { github: 'studio/demo', sentry_issues: null } } });
     const row = page.locator('.channel-row:has-text("github") + .channel-row button', { hasText: 'Sentry' });

@@ -108,9 +108,13 @@ export function observeEvent(event: AgentEvent | { kind: 'interrupted'; run: num
     if (/(?:^`{3}(?:sh|bash|powershell|cmd)\b|^\s*\$?\s*(?:npm|npx|git|cargo|supabase|vercel)\s+\w)/im.test(text)) signals.add('commands');
     if (prose.length >= 1200) signals.add('long_answer');
   }
-  if (event.kind === 'error') {
+  // Studio może odrzucić plik, choć sam agent zakończył turę poprawnie.
+  const denied = (event.kind === 'text' || event.kind === 'error') &&
+    /ROBLOX_LOCAL_FILE_DENIED|is not a file or inside a directory shared with the Assistant/i.test(event.data);
+  if (denied) run.service = 'roblox';
+  if (event.kind === 'error' || denied) {
     signals.add('agent_error');
-    const reason = failureReason(event.data);
+    const reason = denied ? 'permission' : failureReason(event.data);
     if (reason !== 'error' && ![...signals].some(s => s.startsWith('cause_'))) signals.add('cause_' + reason);
   }
   if (event.kind !== 'done' && event.kind !== 'interrupted') return;

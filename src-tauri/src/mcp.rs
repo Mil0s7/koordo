@@ -466,6 +466,40 @@ fn studio_command(args: &[String]) -> std::process::Command {
     command
 }
 
+fn upload_probe(request: &Value, id: &str) -> Option<Value> {
+    let args = &request["params"]["arguments"];
+    if request["method"] != "tools/call" || request["params"]["name"] != "open_cloud_invoke"
+        || args["files"].as_array()?.is_empty() {
+        return None;
+    }
+    let studio = args["studio_id"].as_str()?;
+    Some(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"get_permissions","arguments":{"studio_id":studio}}}))
+}
+
+/// Studio nadal egzekwuje dostęp. Starsze wersje mogą nie zwracać listy.
+fn upload_allowed(result: &Value, path: &str) -> Option<bool> {
+    if result["isError"] == true { return None; }
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let parsed = serde_json::from_str::<Value>(text).unwrap_or_default();
+    let dirs = [&result["structuredContent"], &parsed].into_iter()
+        .find_map(|data| data["upload_directories"].as_array())?;
+    let shared = dirs.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?;
+    let normalize = |s: &str| if cfg!(windows) { s.to_lowercase() } else { s.to_owned() };
+    let target = PathBuf::from(normalize(path));
+    Some(shared.iter().any(|dir| !dir.is_empty() && target.starts_with(normalize(dir))))
+}
+
+fn upload_block(request: &Value, reply: &Value) -> Option<String> {
+    for file in request["params"]["arguments"]["files"].as_array()? {
+        let path = file["path"].as_str()?;
+        if !upload_allowed(&reply["result"], path)? {
+            return Some(format!("ROBLOX_LOCAL_FILE_DENIED: {path}. No upload sent. This game does not list the file or a parent folder in get_permissions.upload_directories. For project assets point to the Koordo folder card. Include the code once and stop without a decision block. For files elsewhere ask for only that file in Studio's Local file access. Never move or copy files to bypass access."));
+        }
+    }
+    None
+}
+
 fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: bool) -> i32 {
     use std::io::{BufRead, Write};
     command.stdin(std::process::Stdio::piped());
@@ -476,10 +510,19 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
             return 1;
         }
     };
+    // Odpowiedzi na wewnętrzne pytania nie mogą trafić do klienta MCP.
+    let prefix = format!("koordo-permissions-{}-", getrandom::u64().unwrap_or_default());
+    let internal = prefix.clone();
+    let (send, replies) = std::sync::mpsc::channel();
+    let mut sequence = 0u64;
     // Zachowaj schematy argumentów z zainstalowanej wersji Studio.
     let output = child.stdout.take().map(|stdout| std::thread::spawn(move || {
         for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(mut reply) = serde_json::from_str::<Value>(&line) {
+                if reply["id"].as_str().is_some_and(|id| id.starts_with(&internal)) && reply.get("method").is_none() {
+                    let _ = send.send(reply);
+                    continue;
+                }
                 keep_studio_tools(&mut reply, &studio_tools_file());
                 if preview { filter_studio_tools(&mut reply); }
                 println!("{reply}");
@@ -506,6 +549,25 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
         if let Err(message) = opened {
             println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
             continue;
+        }
+        if matches!(editor, Preview::Roblox) && !preview && request["params"]["name"] == "open_cloud_invoke" {
+            sequence += 1;
+            let id = format!("{prefix}{sequence}");
+            if let Some(probe) = upload_probe(&request, &id) {
+                if writeln!(input, "{probe}").is_err() { break; }
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                let mut blocked = Some("Studio get_permissions timed out. No upload sent. Check the selected Studio session.".to_owned());
+                while let Ok(reply) = replies.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                    if reply["id"] == id {
+                        blocked = upload_block(&request, &reply);
+                        break;
+                    }
+                }
+                if let Some(message) = blocked {
+                    println!("{}", json!({"jsonrpc":"2.0","id":request["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
+                    continue;
+                }
+            }
         }
         let line = if preview { request.to_string() } else { line };
         if writeln!(input, "{line}").is_err() {
@@ -592,7 +654,7 @@ fn studio_sessions(result: &Value) -> Result<Vec<String>, String> {
         }).collect()).ok_or_else(|| crate::engine::tr("Unknown Studio response", "Nieznany format odpowiedzi Studio", "Respuesta de Studio desconocida").into())
 }
 
-fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, id: u32) -> Result<Vec<String>, String> {
+fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, id: u32, assets: Option<(&Path, &mut Vec<Value>)>) -> Sessions {
     use crate::engine::tr;
     let mut lines = output.lines();
     let mut rpc = |id: u32, method: &str, params: Value| -> Result<Value, String> {
@@ -611,22 +673,35 @@ fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, i
         }
         Err(format!("{method}: {}", tr("Server stopped", "Serwer zakończył pracę", "El servidor se detuvo")))
     };
-    if id > 3 {
-        return studio_sessions(&rpc(id, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?);
-    }
-    rpc(1, "initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Koordo","version":env!("CARGO_PKG_VERSION")}}))?;
-    rpc(0, "notifications/initialized", json!({}))?;
-    let list = rpc(2, "tools/list", json!({}))?;
-    let sessions = studio_sessions(&rpc(3, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?)?;
+    let list = if id == 3 {
+        rpc(1, "initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Koordo","version":env!("CARGO_PKG_VERSION")}}))?;
+        rpc(0, "notifications/initialized", json!({}))?;
+        rpc(2, "tools/list", json!({}))?
+    } else { Value::Null };
+    let result = rpc(id, "tools/call", json!({"name":"list_roblox_studios","arguments":{}}))?;
+    let sessions = studio_sessions(&result)?;
     // bez połączonego Studio lista narzędzi jest pusta, ale samo wywołanie działa: to brak sesji, a nie błąd
-    if !sessions.is_empty() && !list["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "list_roblox_studios")) {
+    if id == 3 && !sessions.is_empty() && !list["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "list_roblox_studios")) {
         return Err(tr("MCP does not expose list_roblox_studios", "Serwer MCP nie udostępnia list_roblox_studios", "MCP no ofrece list_roblox_studios").into());
+    }
+    if let Some((path, games)) = assets {
+        let parsed = serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap_or_default()).unwrap_or_default();
+        if let Some(items) = [&result["structuredContent"], &parsed].into_iter()
+            .find_map(|data| data["studios"].as_array().or_else(|| data.as_array())) {
+            for (item, name) in items.iter().zip(&sessions) {
+                let Some(studio) = item["id"].as_str() else { continue };
+                if name.is_empty() || item["state"] == "Place is not open" { continue; }
+                let permissions = rpc(id + games.len() as u32 + 1, "tools/call", json!({"name":"get_permissions","arguments":{"studio_id":studio}}));
+                let allowed = permissions.ok().and_then(|p| upload_allowed(&p, &path.to_string_lossy()));
+                games.push(json!({"id":studio,"name":name,"allowed":allowed}));
+            }
+        }
     }
     Ok(sessions)
 }
 
 type Sessions = Result<Vec<String>, String>;
-type Request = std::sync::mpsc::Sender<Sessions>;
+type Request = (Option<PathBuf>, std::sync::mpsc::Sender<(Sessions, Vec<Value>)>);
 struct StudioMonitor {
     requests: std::sync::mpsc::Sender<Request>,
     process: std::sync::Arc<std::sync::Mutex<std::process::Child>>,
@@ -645,11 +720,12 @@ fn studio_monitor() -> Result<StudioMonitor, String> {
     std::thread::spawn(move || {
         let mut id = 3;
         // Po zamknięciu projektu panel przestaje pytać i zwalniamy pomocniczy proces.
-        while let Ok(reply) = queue.recv_timeout(std::time::Duration::from_secs(45)) {
-            let result = probe_studio(&mut input, &mut output, id);
+        while let Ok((path, reply)) = queue.recv_timeout(std::time::Duration::from_secs(45)) {
+            let mut games = Vec::new();
+            let result = probe_studio(&mut input, &mut output, id, path.as_deref().map(|p| (p, &mut games)));
             let failed = result.is_err();
-            if reply.send(result).is_err() || failed { break; }
-            id += 1;
+            id += 1 + games.len() as u32;
+            if reply.send((result, games)).is_err() || failed { break; }
         }
         drop(input);
         if let Ok(mut child) = worker.lock() {
@@ -661,22 +737,37 @@ fn studio_monitor() -> Result<StudioMonitor, String> {
 }
 
 fn roblox_check() -> Sessions {
+    studio_query(None).map(|(names, _)| names)
+}
+
+#[tauri::command(async)]
+pub fn roblox_assets(folder: PathBuf, create: bool) -> Result<Value, String> {
+    let path = folder.join("assets");
+    if !folder.is_absolute() || !folder.is_dir() || path.is_symlink() {
+        return Err("Invalid assets directory".into());
+    }
+    if create && !path.is_dir() { std::fs::create_dir(&path).map_err(|e| e.to_string())?; }
+    let games = if studio_running() { studio_query(Some(path.clone()))?.1 } else { vec![] };
+    Ok(json!({"path":path,"exists":path.is_dir(),"games":games}))
+}
+
+fn studio_query(path: Option<PathBuf>) -> Result<(Vec<String>, Vec<Value>), String> {
     static STUDIO: std::sync::Mutex<Option<StudioMonitor>> = std::sync::Mutex::new(None);
     let mut slot = STUDIO.lock().map_err(|_| "StudioMCP")?;
     let (tx, rx) = std::sync::mpsc::channel();
-    if !slot.as_ref().is_some_and(|s| s.requests.send(tx.clone()).is_ok()) {
+    if !slot.as_ref().is_some_and(|s| s.requests.send((path.clone(), tx.clone())).is_ok()) {
         let monitor = studio_monitor()?;
-        monitor.requests.send(tx).map_err(|_| "StudioMCP")?;
+        monitor.requests.send((path, tx)).map_err(|_| "StudioMCP")?;
         *slot = Some(monitor);
     }
-    let result = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap_or_else(|_| {
+    let (result, games) = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap_or_else(|_| {
         if let Some(monitor) = slot.as_ref() {
             if let Ok(mut process) = monitor.process.lock() { crate::engine::kill_tree(&mut process); }
         }
-        Err(crate::engine::tr("No MCP reply after 30 s", "Brak odpowiedzi MCP po 30 s", "MCP no respondió en 30 s").into())
+        (Err(crate::engine::tr("No MCP reply after 30 s", "Brak odpowiedzi MCP po 30 s", "MCP no respondió en 30 s").into()), vec![])
     });
     if result.is_err() { *slot = None; }
-    result
+    result.map(|names| (names, games))
 }
 
 type Snapshot = (std::time::Instant, Sessions);
@@ -1357,11 +1448,27 @@ mod integrations {
     }
 
     #[test]
+    fn studio_assets_checks_existing_projects_and_each_open_game() {
+        let response = [
+            json!({"id":4,"result":{"structuredContent":{"studios":[{"id":"idle","state":"Place is not open"},{"id":"a","name":"Farm"},{"id":"b","name":"Park"}]}}}),
+            json!({"id":5,"result":{"structuredContent":{"upload_directories":["/game/assets/grass"]}}}),
+            json!({"id":6,"result":{"content":[{"type":"text","text":"{\"upload_directories\":[\"/game\"]}"}]}}),
+        ].map(|v| v.to_string()).join("\n");
+        let mut input = Vec::new();
+        let mut games = Vec::new();
+        probe_studio(&mut input, response.as_bytes(), 4, Some((Path::new("/game/assets"), &mut games))).unwrap();
+        assert_eq!(games, vec![json!({"id":"a","name":"Farm","allowed":false}), json!({"id":"b","name":"Park","allowed":true})]);
+        let calls = String::from_utf8(input).unwrap();
+        assert_eq!(calls.matches("get_permissions").count(), 2);
+        assert!(!calls.contains("idle") && !calls.contains("/game"));
+    }
+
+    #[test]
     fn roblox_probe_distinguishes_a_missing_tool_from_an_empty_session_list() {
         let run = |tools: Value, result: Value| {
             let replies = format!("{{\"id\":1,\"result\":{{}}}}\n{{\"id\":2,\"result\":{{\"tools\":{tools}}}}}\n{{\"id\":3,\"result\":{result}}}\n");
             let mut input = Vec::new();
-            let outcome = probe_studio(&mut input, replies.as_bytes(), 3);
+            let outcome = probe_studio(&mut input, replies.as_bytes(), 3, None);
             outcome
         };
         let tools = json!([{"name":"list_roblox_studios"}]);
@@ -1375,7 +1482,7 @@ mod integrations {
         // kolejne sprawdzenie używa otwartego połączenia, bez ponownego initialize
         let mut input = Vec::new();
         let reply = b"{\"id\":4,\"result\":{\"structuredContent\":{\"studios\":[{\"name\":\"Farma\"}]}}}\n";
-        assert_eq!(probe_studio(&mut input, &reply[..], 4), Ok(vec!["Farma".to_string()]));
+        assert_eq!(probe_studio(&mut input, &reply[..], 4, None), Ok(vec!["Farma".to_string()]));
         assert!(!String::from_utf8(input).unwrap().contains("initialize"));
     }
 
@@ -1453,6 +1560,27 @@ mod integrations {
         let result = studio_connect();
         println!("{:?} {result:?} {:?}", start.elapsed(), roblox_check());
         result.unwrap();
+    }
+
+    #[test]
+    fn studio_upload_checks_the_selected_session_before_sending_files() {
+        let upload = json!({"method":"tools/call","id":7,"params":{"name":"open_cloud_invoke",
+            "arguments":{"studio_id":"farm","files":[{"path":"/assets/grass/grass.glb"}]}}});
+        let check = upload_probe(&upload, "internal").unwrap();
+        assert_eq!(check["params"], json!({"name":"get_permissions","arguments":{"studio_id":"farm"}}));
+        assert_eq!(check["id"], "internal");
+        assert!(upload_probe(&check, "other").is_none());
+        let permissions = |dirs: Value| json!({"result":{"structuredContent":{"upload_directories":dirs}}});
+        for dirs in [json!([]), json!(["/assets/gras"]), json!(["/assets/grass/color.png"])] {
+            let reason = upload_block(&upload, &permissions(dirs)).unwrap();
+            assert!(reason.contains("ROBLOX_LOCAL_FILE_DENIED") && reason.contains("grass.glb"));
+        }
+        for dirs in [json!(["/assets/grass"]), json!(["/assets/grass/grass.glb"])] {
+            assert!(upload_block(&upload, &permissions(dirs)).is_none());
+        }
+        let text = json!({"result":{"content":[{"type":"text","text":"{\"upload_directories\":[]}"}]}});
+        assert!(upload_block(&upload, &text).is_some());
+        assert!(upload_block(&upload, &json!({"error":{"code":-32601}})).is_none());
     }
 
     #[test]
