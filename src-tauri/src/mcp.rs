@@ -44,7 +44,8 @@ impl Server {
 
     pub fn entry(&self) -> Entry {
         let cloud_project = self.env.get("CLOUDSDK_CORE_PROJECT").and_then(Value::as_str)
-            .filter(|id| self.name == "gcloud" && *self == gcloud(id)).map(String::from);
+            .filter(|id| self.name == "gcloud" && *self == gcloud(id)).map(String::from)
+            .or_else(|| self.env.get(AMPLIFY_APP).and_then(Value::as_str).filter(|_| self.name == "amplify").map(String::from));
         Entry { editor: self.editor(), cloud_project, name: self.name.clone(), target: self.url.clone().unwrap_or_else(|| self.command.join(" ")), builtin: built_in(self), auto: self.auto, found: None }
     }
 
@@ -164,6 +165,9 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         if let Some(project) = crate::gcloud::linked(folder) {
             found.push(gcloud(&project));
         }
+    }
+    if let Some(link) = crate::amplify::linked(folder).filter(|_| found.iter().all(|s| s.name != "amplify")) {
+        found.push(amplify(&link));
     }
     // Roblox Studio: serwer wbudowany w Studio, na jego logowaniu; włączasz go sam, bo agent dosięga każdej gry, którą możesz otworzyć
     if let Some(server) = roblox().filter(|_| !cfg!(test) && studio_ready()).filter(|s| found.iter().all(|f| f.name != s.name)) {
@@ -987,6 +991,7 @@ pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
         }
         let editor = s.name.eq_ignore_ascii_case(BLENDER) || s.name.eq_ignore_ascii_case("roblox")
             || s.name.eq_ignore_ascii_case("gcloud") || s.command.iter().any(|arg| arg.starts_with("@google-cloud/gcloud-mcp"))
+            || s.name.eq_ignore_ascii_case("amplify") || s.command.iter().any(|arg| arg.starts_with("mcp-proxy-for-aws"))
             || s.command.iter().any(|arg| arg == "--blender-mcp");
         if editor && on.contains(&s.name) {
             blocked.push(s.name.clone());
@@ -1014,6 +1019,37 @@ fn gcloud(project: &str) -> Server {
     server.env.insert("CLOUDSDK_CORE_PROJECT".into(), json!(project));
     server.env.insert("CLOUDSDK_CORE_DISABLE_PROMPTS".into(), json!("1"));
     server
+}
+
+/// Nazwa aplikacji dla okna MCP; sam serwer jej nie czyta.
+const AMPLIFY_APP: &str = "KOORDO_AMPLIFY_APP";
+
+/// Oficjalny serwer AWS przez ich pośrednika, który podpisuje zapytania logowaniem z AWS CLI. Wydanie `-cli` ma przypięte wszystkie zależności.
+/// Sięga całego konta, więc włączasz go sam.
+fn amplify(link: &crate::amplify::Link) -> Server {
+    let mut command: Vec<String> = ["uvx", "mcp-proxy-for-aws-cli@2.0.3", "https://aws-mcp.us-east-1.api.aws/mcp", "--disable-telemetry", "--metadata"].map(String::from).into();
+    command.push(format!("AWS_REGION={}", link.region));
+    if let Some(profile) = &link.profile {
+        command.extend(["--profile".into(), profile.clone()]);
+    }
+    // logowanie przez `aws login` nie zapisuje regionu w profilu, a bez niego pośrednik nie wstaje
+    let mut env = own_env();
+    env.extend(["AWS_REGION", "AWS_DEFAULT_REGION"].map(|name| (name.to_string(), json!(link.region))));
+    env.insert(AMPLIFY_APP.into(), json!(link.name));
+    Server { name: "amplify".into(), url: None, command, headers: Map::new(), env, auto: false }
+}
+
+#[test]
+fn amplify_is_opt_in_and_excluded_from_read_only_runs() {
+    let link = crate::amplify::Link { profile: Some("koordo".into()), account: "1".into(), region: "eu-central-1".into(), app: "d1".into(), name: "Sklep".into(), branch: "main".into(), url: String::new(), repo: true };
+    let mut all = vec![amplify(&link)];
+    assert!(enabled(&all, &[]).is_empty());
+    assert_eq!(all[0].entry().cloud_project.as_deref(), Some("Sklep"));
+    assert!(all[0].command.join(" ").ends_with("--metadata AWS_REGION=eu-central-1 --profile koordo"));
+    assert!(!amplify(&crate::amplify::Link { profile: None, ..link }).command.contains(&"--profile".to_string()));
+    let picked = vec!["amplify".to_string()];
+    assert_eq!(read_only(&mut all, &picked), picked);
+    assert!(all.is_empty());
 }
 
 #[test]

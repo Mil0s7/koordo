@@ -240,6 +240,11 @@ pub fn sign_in_page(site: &str) -> Option<String> {
 /// Logowanie przez CLI, które wypisuje adres strony z kodem i czeka na zgodę. Vercel od 69 i Railway od 5.9 przeglądarki same nie otwierają (a Wranglerowi wyłączamy to sami),
 /// więc pierwszy adres zaczynający się od `site` otwiera `open`. Po 5 minutach bez zgody kończymy i pokazujemy, co wypisało CLI.
 pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str, open: impl Fn(String)) -> Result<(), String> {
+    sign_in_answering(folder, program, args, ci, site, open, None)
+}
+
+/// `answer`: odpowiedź na pytanie, które CLI zadaje w terminalu po zgodzie w przeglądarce.
+pub fn sign_in_answering(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str, open: impl Fn(String), answer: Option<&str>) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc::RecvTimeoutError;
     if let Some(package) = npx_package(program, args) {
@@ -253,10 +258,14 @@ pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str
     if ci {
         command.env("CI", "1");
     }
-    command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.args(args).current_dir(folder).stdin(if answer.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // bez okna konsoli
     let mut child = command.spawn().map_err(|e| format!("{program}: {e}"))?;
+    if let (Some(mut pipe), Some(answer)) = (child.stdin.take(), answer) {
+        // program, który o nic nie zapytał, mógł już zamknąć wejście
+        let _ = std::io::Write::write_all(&mut pipe, answer.as_bytes());
+    }
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let pipes: [Option<Box<dyn Read + Send>>; 2] = [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
     for pipe in pipes.into_iter().flatten() {
@@ -734,6 +743,9 @@ mod tests {
         assert_eq!(*opened.lock().unwrap(), ["https://vercel.com/oauth/device?user_code=AB-CD"]);
         assert_eq!(sign_in_page("https://vercel.com/").as_deref(), Some("https://vercel.com/oauth/device?user_code=AB-CD"));
         assert!(sign_in(Path::new("."), "node", &["-e", "process.exit(3)"], false, "https://vercel.com/", |_| {}).is_err());
+        let asks = "process.stdin.once('data', (d) => process.exit(String(d).trim() === 'y' ? 0 : 1)).once('end', () => process.exit(2))";
+        let answered = |answer| sign_in_answering(Path::new("."), "node", &["-e", asks], false, "https://vercel.com/", |_| {}, answer).is_ok();
+        assert!(answered(Some("y\n")) && !answered(None));
         assert_eq!(sign_in_page("https://vercel.com/"), None, "nowa próba zapomina stary kod");
     }
 

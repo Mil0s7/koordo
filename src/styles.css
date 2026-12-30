@@ -970,8 +970,8 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .info-tip:is(:hover, :focus-visible) { color: var(--strong); }
 .info-tip:is(:hover, :focus-visible)::after { content: attr(data-tip) / ''; position: absolute; z-index: 10; top: calc(100% + 8px); left: 50%; translate: -50%; width: 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgb(0 0 0 / .35); }
 /* krótki tytuł: wyśrodkowana podpowiedź wychodziłaby poza kartę */
-[data-card='firebase'] .info-tip:is(:hover, :focus-visible)::after { left: -70px; translate: none; }
-[data-card='gcloud'] .supabase-info .pick, [data-card='firebase'] .supabase-info .pick { height: 34px; padding: 0 10px; }
+[data-card='firebase'] .info-tip:is(:hover, :focus-visible)::after, [data-card='amplify'] .info-tip:is(:hover, :focus-visible)::after { left: -70px; translate: none; }
+[data-card='gcloud'] .supabase-info .pick, [data-card='firebase'] .supabase-info .pick, [data-card='amplify'] .supabase-info .pick { height: 34px; padding: 0 10px; }
 .cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
 .cloud .fields input { flex: 1; min-width: 0; }
 .cloud .fields input:focus, .cloud .fields textarea:focus, .cloud .fields select:focus { outline: none; }

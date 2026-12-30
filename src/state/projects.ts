@@ -81,7 +81,7 @@ export function shared(before: State | undefined, after: State | undefined): Sta
     const was = old.get(folder);
     if (!was || (was.notes === p.notes && was.memory === p.memory && was.config.mcp === p.config.mcp)) continue;
     // Dostęp można włączyć na karcie w czacie albo przełącznikiem MCP.
-    const enabled = ['gcloud', 'higgsfield'].filter((name) => !was.config.mcp.includes(name) && p.config.mcp.includes(name));
+    const enabled = ['gcloud', 'amplify', 'higgsfield'].filter((name) => !was.config.mcp.includes(name) && p.config.mcp.includes(name));
     projects = projects.map((x) => {
       if (mainOf(x.config.folder) !== mainOf(folder)) return x;
       const next = x.config.folder === folder ? x : shareWith(x, p);

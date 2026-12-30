@@ -4,6 +4,7 @@ import type { Login, McpServer } from './types.ts';
 /** Znane usługi: kategoria na liście i kolor znaku (czarne marki dostają kolor tekstu). */
 export const SERVICES = {
   gcloud: { category: ['Google Cloud CLI', 'Google Cloud CLI', 'Google Cloud CLI'], color: '#4285f4' },
+  amplify: { category: ['Hosting', 'Hosting', 'Hosting'], color: '#dd344c' },
   meshy: { category: ['AI 3D models', 'Modele 3D z AI', 'Modelos 3D con IA'], color: '#9685ee' },
   polyhaven: { category: ['CC0 assets', 'Zasoby CC0', 'Recursos CC0'], color: '#42b79c' },
   context7: { category: ['Current library docs', 'Aktualne dokumentacje', 'Documentación actual de librerías'], color: '#059669' },
@@ -50,6 +51,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 
 const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
+  amplify: 'AWS Amplify',
   context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };

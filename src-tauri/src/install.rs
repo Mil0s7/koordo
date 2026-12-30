@@ -89,6 +89,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "glab" => "GLab.GLab",
                 "node" => "OpenJS.NodeJS.LTS",
                 "gcloud" => "Google.CloudSDK",
+                "aws" => "Amazon.AWSCLI",
                 "python" => "Python.Python.3.14",
                 "rust" => "Rustlang.Rustup",
                 "roblox" => "Roblox.RobloxStudio",
@@ -99,8 +100,8 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             };
             // --no-upgrade: kliknięcie niczego nie aktualizuje, gdy program już jest, tylko nie było go na PATH
             let mut args = words(&["winget", "install", "--id", id, "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity", "--no-upgrade"]);
-            // karta pyta o Blendera także wtedy, gdy jest za stary
-            if program == "blender" {
+            // karta pyta o te programy także wtedy, gdy są za stare
+            if matches!(program, "blender" | "aws") {
                 args.retain(|w| w != "--no-upgrade");
             }
             // bez PrependPath instalator Pythona nie dopisuje się do PATH i agenci go nie znajdą
@@ -113,8 +114,8 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
             if let Some(cask) = match program { "roblox" => Some("robloxstudio"), "blender" => Some("blender"), "gcloud" => Some("gcloud-cli"), _ => None } {
                 return tool.map(|brew| words(&[&brew.to_string_lossy(), "install", "--cask", cask]));
             }
-            let program = if program == "llamacpp" { "llama.cpp" } else { program };
-            if !matches!(program, "ollama" | "llama.cpp" | "git" | "gh" | "glab" | "node" | "python" | "rust") {
+            let program = match program { "llamacpp" => "llama.cpp", "aws" => "awscli", other => other };
+            if !matches!(program, "awscli" | "ollama" | "llama.cpp" | "git" | "gh" | "glab" | "node" | "python" | "rust") {
                 return None;
             }
             let Some(brew) = tool else { return package(program) };
@@ -518,6 +519,11 @@ mod tests {
         assert_eq!(command("gcloud", "macos", Some(Path::new("brew")), None).unwrap(), ["brew", "install", "--cask", "gcloud-cli"]);
         assert_eq!(command("gcloud", "linux", None, Some("dnf")).unwrap()[3], "dnf install -y google-cloud-cli");
         assert!(command("gcloud", "linux", None, Some("pacman")).is_none());
+        // dystrybucje mają w paczkach AWS CLI 1, bez `aws login`
+        assert!(command("aws", "linux", None, Some("apt-get")).is_none());
+        let aws = command("aws", "windows", Some(Path::new("winget.exe")), None).unwrap();
+        assert!(aws.contains(&"Amazon.AWSCLI".to_string()) && !aws.contains(&"--no-upgrade".to_string()));
+        assert_eq!(command("aws", "macos", Some(Path::new("brew")), None).unwrap(), ["brew", "install", "awscli"]);
     }
 
     #[test]

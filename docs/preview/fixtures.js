@@ -196,6 +196,7 @@ async function answer(cmd, args) {
     case 'gcloud_status':
       if (args.login) google.account = 'studio@example.com';
       return { ...google };
+    case 'amplify_status': return { installed:true, uv:true, loggedIn:false, connected:false, account:null, link:null };
     case 'gcloud_select': google.project = args.project; return;
     // these two come with Koordo, so a real project always has them
     case 'mcp_servers': return [

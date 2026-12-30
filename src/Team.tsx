@@ -446,6 +446,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
 
   const techs = useTech(config.folder);
   const cloudflare = site.config || !!site.turnstile;
+  const amplifyApp = all.find(server => server.name === 'amplify' && server.cloud_project)?.cloud_project;
   const googleProject = all.find(server => server.name === 'gcloud' && server.cloud_project)?.cloud_project;
   // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
   const project = (
@@ -609,6 +610,18 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
           <Act label={t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')} onClick={() => openCard('gcloud')} />
         </div>
       )}
+      {amplifyApp && (
+        <div className="mcp repo">
+          <span className="open" title={amplifyApp}>
+            <span className="service"><Mark service="amplify" /></span>
+            <span className="who">
+              <b>AWS Amplify</b>
+              <small>{amplifyApp}</small>
+            </span>
+          </span>
+          <Act label={t('Manage', 'Zarządzaj', 'Gestionar')} onClick={() => openCard('amplify')} />
+        </div>
+      )}
       {(fire.connected || all.some((server) => server.name === 'firebase' && server.auto)) && (
         <div className="mcp repo">
           <span className="open" title={fire.project ?? undefined}>
@@ -769,7 +782,7 @@ function Skills({ folder }: { folder: string }) {
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender', firebase: 'firebase' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender', firebase: 'firebase', amplify: 'amplify' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
 const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
@@ -877,7 +890,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
         ))}</div>
       </section>}
       {servers && group('mcp-project', start ? t('Connected', 'Podłączone', 'Conectados') : t('Project', 'Projekt', 'Proyecto'), servers.filter((m) => !m.builtin && !m.found && !apps.some((a) => a === m.name) && !waiting.includes(m)))}
-      {servers?.some(m => !m.found && m.cloud_project) && (
+      {servers?.some(m => !m.found && m.name === 'gcloud' && m.cloud_project) && (
         <button className="link" onClick={() => openCard('gcloud')}>{t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')}</button>
       )}
       {start && servers && (
@@ -902,7 +915,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
 }
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, a na nim ikona z logo. */
-const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', forgegui: '#24272c', higgsfield: '#5f7d00', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00' };
+const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', forgegui: '#24272c', higgsfield: '#5f7d00', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00', amplify: '#dd344c' };
 const ART: Partial<Record<s.Service, string>> = { firebase: 'linear-gradient(135deg, #ffc400 0%, #ff9100 30%, #dd2c00 100%)' };
 /** Tło ikony, gdy nie jest białe (kolorowe logo) ani w kolorze kafla (białe logo). */
 const ICON: Partial<Record<s.Service, string>> = { context7: '#059669', github: '#0a0a0a', railway: '#13111c', netlify: 'linear-gradient(105deg, #b9a5f5 0%, #1a55ff 34%, #0040f0 72%, #12cfd0 100%)' };

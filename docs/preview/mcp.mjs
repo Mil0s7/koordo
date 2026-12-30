@@ -172,6 +172,12 @@ const firebase = { loggedIn: true, connected: false, account: 'studio@example.co
 const ready = { ...firebase, connected: true, project: 'studio-demo' };
 const made = { app: 'Pracownia', database: 'europe-central2', rules: true };
 const google = { node: true, installed: true, account: 'studio@example.com', projects: ['studio-demo', 'portfolio-demo'] };
+const awsOut = { installed: true, uv: true, loggedIn: false, connected: false, account: null, link: null };
+const awsIn = { ...awsOut, loggedIn: true, account: '123456789012 · studio' };
+const awsLink = { region: 'eu-central-1', app: 'd1demo', name: 'Pracownia', branch: 'main', url: 'https://main.d1demo.amplifyapp.com', repo: true };
+const awsOn = { linked: true, replies: { amplify_status: { ...awsIn, connected: true, link: awsLink } } };
+const awsWith = (replies, more = {}) => ({ ...awsOn, ...more, replies: { ...awsOn.replies, ...replies } });
+const inRegion = [{ press: '.pick' }, 'Frankfurt (eu-central-1)'];
 const vercelReady = { account_name: 'studio', vercel: 'pracownia' };
 const railwayIn = { railway_status: { installed: true, loggedIn: true } };
 const railwayOut = { railway_status: { installed: true, loggedIn: false } };
@@ -371,6 +377,42 @@ export const mcp = [
       state('MCP: wyłączone', 'Dostęp agentówWyłączony', { linked: true, replies: { gcloud_status: { ...google, project: 'studio-demo' } } }),
       state('MCP: włączone', 'Dostęp agentówWłączony', { linked: true, mcp: ['gcloud'], replies: { gcloud_status: { ...google, project: 'studio-demo' } } }),
       state('Błąd', 'Token wygasł', { replies: { gcloud_status: { node: true, installed: true, error: 'Token wygasł. Zaloguj się ponownie.' } } }),
+    ],
+  }),
+  service({
+    key: 'amplify', title: 'AWS Amplify', card: 'amplify', server: { name: 'amplify', target: 'uvx mcp-proxy-for-aws-cli@2.0.3', cloud_project: 'Pracownia' },
+    base: { amplify_status: awsOut, amplify_login: null, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }, { id: 'd2demo', name: 'Portfolio' }], amplify_branches: ['main', 'dev'], amplify_select: awsLink, amplify_job: null, amplify_deploy: { id: '8', state: 'running' }, install_plan: 'winget install Amazon.AWSCLI' },
+    after: { amplify_login: { amplify_status: awsIn }, install_program: { amplify_status: awsOut }, amplify_deploy: { amplify_job: { id: '8', state: 'running' } } },
+    states: [
+      state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { amplify_status: wait } }),
+      state('Brak AWS CLI', 'AWS CLI 2.32+Nie zainstalowano albo za stara wersja', { can: ['Zainstaluj'], not: 'Zaloguj', replies: { amplify_status: { ...awsOut, installed: false } } }),
+      state('Instalowanie', 'Trwa pobieranie i instalacja', { has: working, replies: { amplify_status: { ...awsOut, installed: false }, install_program: wait }, steps: ['Zainstaluj'] }),
+      state('Błąd instalacji', 'winget nie odpowiada', { replies: { amplify_status: { ...awsOut, installed: false }, install_program: fail('winget nie odpowiada.') }, after: { install_program: {} }, steps: ['Zainstaluj'] }),
+      state('Instalacja tylko ręczna', 'Nie zainstalowano', { can: ['Instrukcja ↗'], replies: { amplify_status: { ...awsOut, installed: false }, install_plan: null } }),
+      signIn(),
+      state('Czekanie na przeglądarkę', browserLogin, { can: ['Otwórz ponownie'], replies: { amplify_login: wait }, steps: ['Zaloguj'] }),
+      state('Błąd logowania', ['Logowanie nie wyszło', denied], { can: ['Zaloguj'], replies: { amplify_login: fail(denied) }, after: { amplify_login: {} }, steps: ['Zaloguj'] }),
+      state('Wybór regionu', ['123456789012 · studio', 'Wybierz region'], { can: ['Inne konto'], not: 'Aplikacja', steps: ['Zaloguj'] }),
+      state('Lista regionów', 'Wybierz region', { can: ['Frankfurt (eu-central-1)'], replies: { amplify_status: awsIn }, steps: [{ press: '.pick' }] }),
+      state('Wczytywanie aplikacji', 'Wczytuję aplikacje', { replies: { amplify_status: awsIn, amplify_apps: wait }, steps: inRegion }),
+      state('Wybór aplikacji', 'Wybierz aplikację', { replies: { amplify_status: awsIn }, steps: inRegion }),
+      state('Jedyna aplikacja wybrana sama', ['Pracownia', 'main'], { can: ['Połącz'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }] }, steps: inRegion }),
+      state('Brak aplikacji w regionie', 'Brak aplikacji w tym regionie', { can: ['Odśwież'], replies: { amplify_status: awsIn, amplify_apps: [] }, steps: inRegion }),
+      state('Błąd wczytywania aplikacji', offline, { can: ['Ponów'], replies: { amplify_status: awsIn, amplify_apps: fail(offline) }, steps: inRegion }),
+      state('Aplikacja bez gałęzi', 'nie ma jeszcze gałęzi', { replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }], amplify_branches: [] }, steps: inRegion }),
+      state('Błąd wczytywania gałęzi', offline, { can: ['Ponów'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }], amplify_branches: fail(offline) }, steps: inRegion }),
+      state('Błąd łączenia', offline, { can: ['Połącz'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }], amplify_select: fail(offline) }, steps: [...inRegion, 'Połącz'] }),
+      state('Połączono po wyborze', ['Buduje kod z repozytorium', 'Dostęp agentówWyłączony'], { can: ['Wdróż', 'Odłącz'], replies: { amplify_status: awsIn, amplify_apps: [{ id: 'd1demo', name: 'Pracownia' }] }, steps: [...inRegion, 'Połącz'] }),
+      state('MCP: wyłączone', 'Dostęp agentówWyłączony', { can: ['Włącz', 'Wdróż'], ...awsOn }),
+      state('MCP: włączone', 'Dostęp agentówWłączony, całe konto AWS', { can: ['Wyłącz'], mcp: ['amplify'], ...awsOn }),
+      state('Brak uv', ['Uruchamia serwer MCP', 'Najpierw zainstaluj uv'], { can: ['Zainstaluj', 'Wdróż'], ...awsWith({ amplify_status: { ...awsIn, uv: false, connected: true, link: awsLink } }) }),
+      state('Wdrażanie', 'Amplify buduje stronę', { has: working, ...awsOn, steps: ['Wdróż'] }),
+      state('Wdrożone', 'StronaWdrożone', { can: ['Wdróż'], ...awsWith({ amplify_job: { id: '7', state: 'ok' } }) }),
+      state('Budowanie nie wyszło', 'Ostatnie budowanie nie wyszło', { can: ['Wdróż'], ...awsWith({ amplify_job: { id: '7', state: 'failed' } }) }),
+      state('Błąd wdrożenia', 'AccessDenied', { can: ['Wdróż'], ...awsWith({ amplify_deploy: fail('AccessDeniedException') }, { after: { amplify_deploy: {} } }), steps: ['Wdróż'] }),
+      state('Aplikacja bez repozytorium', 'nie ma repozytorium', { not: 'Wdróż', ...awsWith({ amplify_status: { ...awsIn, connected: true, link: { ...awsLink, repo: false } } }) }),
+      state('Odłączono', 'Wybierz region', { not: 'Dostęp agentów', ...awsWith({ amplify_select: null }), steps: ['Odłącz'] }),
+      broken('Błąd wczytywania', { replies: { amplify_status: fail(offline) } }),
     ],
   }),
   service({

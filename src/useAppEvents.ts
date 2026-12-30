@@ -216,15 +216,18 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       update(folder, (p) => s.say(p, 'koordo', s.YELLOW, text, Date.now()));
     };
     window.addEventListener('actions-done', actions);
-    const googleAccess = (event: Event) => {
+    // serwery z dostępem do całego konta: działają dopiero po włączeniu na karcie
+    const access = (service: string) => (event: Event) => {
       const { folder, enabled } = (event as CustomEvent<{ folder: string; enabled: boolean }>).detail;
       update(folder, (p) => {
-        const mcp = p.config.mcp.filter((name) => name !== 'gcloud' && name !== '!gcloud');
-        if (enabled) mcp.push('gcloud');
+        const mcp = p.config.mcp.filter((name) => name !== service && name !== `!${service}`);
+        if (enabled) mcp.push(service);
         return { ...p, config: { ...p.config, mcp } };
       });
     };
+    const googleAccess = access('gcloud'), amplifyAccess = access('amplify');
     window.addEventListener('gcloud-access', googleAccess);
+    window.addEventListener('amplify-access', amplifyAccess);
     // serwer Firebase włącza się sam, więc wyłączenie trzeba zapisać wprost
     const firebaseAccess = (event: Event) => {
       const { folder, enabled } = (event as CustomEvent<{ folder: string; enabled: boolean }>).detail;
@@ -279,6 +282,7 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       window.removeEventListener('actions-done', actions);
       window.removeEventListener('oauth-linked', signedIn);
       window.removeEventListener('gcloud-access', googleAccess);
+      window.removeEventListener('amplify-access', amplifyAccess);
       window.removeEventListener('firebase-access', firebaseAccess);
       window.removeEventListener('editor-access', editorAccess);
       window.removeEventListener('roblox-assets-ready', assetsReady);

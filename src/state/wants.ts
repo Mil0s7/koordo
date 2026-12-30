@@ -19,7 +19,7 @@ export const logins = (text: string): Login[] => {
   return source ? (source === 'codex' ? [] : [source]) : named_(text);
 };
 const named_ = (text: string): Login[] =>
-  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['firebase', wantsFirebase], ['forgegui', wantsForgegui], ['higgsfield', wantsHiggsfield], ['gcloud', wantsGoogleCloud]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
+  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['firebase', wantsFirebase], ['forgegui', wantsForgegui], ['higgsfield', wantsHiggsfield], ['gcloud', wantsGoogleCloud], ['amplify', wantsAmplify]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
 
 /** Dopisek dla agenta: co jest połączone, a z czego użytkownik zrezygnował. */
 export function withLogins(text: string, linked: Login[], skipped: Login[] = []): string {
@@ -102,6 +102,10 @@ export const wantsGoogleCloud = (text: string) => {
   return /\bgooglecloud\b/i.test(request) && wants('googlecloud', request);
 };
 export const wantsCloud = (text: string) => wants('cloudflare', text);
+
+/** „amplify” to też zwykłe angielskie słowo, więc bez „AWS” i wielkiej litery liczy się tylko prośba o konto albo wdrożenie. */
+export const wantsAmplify = (text: string) =>
+  /\bamplify/i.test(text) && (/\baws\b/i.test(text) || /\bAmplify/.test(text) || ACCOUNT.test(plain(text))) && wants('amplify', text);
 
 /** Prośba o wrzucenie na Vercel albo zalogowanie. Otwiera tylko kartę; wdraża dopiero Twoje kliknięcie. */
 export const wantsVercel = (text: string) => wants('vercel', text);

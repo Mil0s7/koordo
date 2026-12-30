@@ -2421,6 +2421,13 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
     args
 }
 
+/// Samo formatowanie odpowiedzi na czacie. Treść i długość zostają po stronie modelu: limit długości zubażał recenzje.
+const STYLE: [&str; 3] = [
+    "\nFormatting of the reply (this is only about its look: keep the content, level of detail and length you would normally give, and leave nothing out): write short, mostly plain paragraphs. Where you would put a heading over a single paragraph, open it with a short bold label (**Why:**) instead, but do not label every paragraph, the opening or a closing question. Use headings only to separate larger sections of a long reply, all at the same level (##), without horizontal rules. Put comparisons and lists of items with the same features in a table with short cells, steps in order in a numbered list and other separate items in a flat bulleted list. Put file names, commands and addresses in backticks.",
+    "\nFormatowanie odpowiedzi (dotyczy tylko wyglądu: zachowaj treść, szczegółowość i długość, jakie dałbyś normalnie, i niczego nie pomijaj): pisz krótkie, w większości zwykłe akapity. Tam, gdzie dałbyś nagłówek nad jednym akapitem, zacznij go krótką pogrubioną etykietą (**Dlaczego:**), ale nie dawaj etykiety każdemu akapitowi, wstępowi ani pytaniu na końcu. Nagłówków używaj tylko do oddzielenia większych części długiej odpowiedzi, wszystkich na jednym poziomie (##), bez poziomych linii. Porównania i zestawienia rzeczy o tych samych cechach podaj w tabeli z krótkimi komórkami, kolejne kroki na liście numerowanej, a inne osobne punkty na płaskiej liście punktowanej. Nazwy plików, polecenia i adresy zapisuj w grawisach.",
+    "\nFormato de la respuesta (solo afecta al aspecto: mantén el contenido, el detalle y la longitud que darías normalmente y no omitas nada): escribe párrafos cortos, en su mayoría normales. Donde pondrías un título sobre un solo párrafo, empiézalo con una etiqueta breve en negrita (**Por qué:**), pero no etiquetes todos los párrafos, ni la introducción ni la pregunta final. Usa títulos solo para separar partes grandes de una respuesta larga, todos del mismo nivel (##), sin líneas horizontales. Pon las comparaciones y los elementos con las mismas características en una tabla con celdas breves, los pasos en orden en una lista numerada y los demás elementos separados en una lista simple con viñetas. Pon nombres de archivos, comandos y direcciones entre comillas invertidas.",
+];
+
 /// Jak odkładać rzeczy na kanały; blok czyta `sortOut` w state/answers.ts.
 const CHANNELS_EN: &str = r#"
 The app has the channels ideas, build and decisions. When the conversation brings up something new to put aside, end your answer with this block (leave out empty lists):
@@ -2524,10 +2531,11 @@ fn integration_clis(dirs: &[PathBuf], picked: &[String]) -> Vec<&'static str> {
         ("vercel", "vercel"), ("railway", "railway"), ("netlify", "netlify"),
         ("firebase", "firebase"), ("supabase", "supabase"), ("neon", "neonctl"),
         ("stripe", "stripe"), ("sentry", "sentry-cli"), ("gcloud", "gcloud"),
+        ("amplify", "aws"),
     ];
     tools.into_iter().filter_map(|(name, cli)| {
         if picked.iter().any(|entry| entry.strip_prefix('!') == Some(name))
-            || (name == "gcloud" && !picked.iter().any(|entry| entry == name)) {
+            || (["gcloud", "amplify"].contains(&name) && !picked.iter().any(|entry| entry == name)) {
             return None;
         }
         let exe = format!("{cli}{}", std::env::consts::EXE_SUFFIX);
@@ -2679,6 +2687,10 @@ pub fn start(
             "Rozmawiasz po polsku w czacie, który renderuje markdown. Możesz czytać i zmieniać pliki w folderze projektu. Gdy użytkownik prosi, żeby coś zbudować lub poprawić, zrób to od razu i nie kończ na planie. Foldery spoza projektu są tylko do czytania. Przed rzeczami nieodwracalnymi (kasowanie, push, wdrożenie) zapytaj. Nie zostawiaj niczego w tle: serwer potrzebny do sprawdzenia zamknij przed odpowiedzią. Twoja tura kończy się z odpowiedzią i nic się po niej nie dzieje: nie pisz, że wrócisz za chwilę; zrób całe zadanie teraz i odpowiedz wynikami.", "Hablas en un chat que muestra markdown; responde en el idioma en que escriba el usuario. Puedes leer y cambiar archivos en la carpeta del proyecto. Cuando el usuario pida construir o arreglar algo, hazlo enseguida y no te quedes en un plan. Las carpetas fuera del proyecto son de solo lectura. Pregunta antes de cualquier cosa irreversible (borrar, push, despliegue). No dejes nada ejecutándose en segundo plano: cierra el servidor que hayas necesitado para probar antes de responder. Tu turno termina con tu respuesta y después no pasa nada: nunca digas que volverás más tarde; haz toda la tarea ahora y responde con los resultados.",
         )
     );
+    // Claude Code ma takie zasady we własnej instrukcji, a pozostałe programy formatują bez nich każdy po swojemu
+    if tool != Tool::Claude {
+        system += tr(STYLE[0], STYLE[1], STYLE[2]);
+    }
     system += tr(CHANNELS_EN, CHANNELS_PL, CHANNELS_ES);
     system += tr(SERVER_EN, SERVER_PL, SERVER_ES);
     system += tr(PACKAGES[0], PACKAGES[1], PACKAGES[2]);
@@ -2705,6 +2717,9 @@ pub fn start(
         ));
     }
     system += &integration_policy(preview, tool != Tool::OpenCode, enabled);
+    if let Some(link) = crate::amplify::linked(folder).filter(|_| on.iter().any(|s| s.name == "amplify")) {
+        system += &crate::amplify::note(&link);
+    }
     if !on.is_empty() {
         let names: Vec<&str> = on.iter().map(|s| s.name.as_str()).collect();
         system += &format!(" MCP: {}.", names.join(", "));
@@ -3783,12 +3798,13 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
     fn integration_access_tracks_role_shell_and_disabled_services() {
         let dir = std::env::temp_dir().join(format!("koordo-tools-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for cli in ["gh", "glab", "gcloud"] {
+        for cli in ["gh", "glab", "gcloud", "aws"] {
             std::fs::File::create(dir.join(format!("{cli}{}", std::env::consts::EXE_SUFFIX))).unwrap();
         }
         let dirs = std::slice::from_ref(&dir);
         assert_eq!(super::integration_clis(dirs, &["!github".into()]), ["glab"]);
         assert_eq!(super::integration_clis(dirs, &["gcloud".into()]), ["gh", "glab", "gcloud"]);
+        assert_eq!(super::integration_clis(dirs, &["amplify".into()]), ["gh", "glab", "aws"]);
         std::fs::remove_dir_all(dir).unwrap();
         let picked = ["!firebase".to_owned(), "roblox".to_owned()];
         for (preview, shell) in [(true, true), (false, false), (false, true)] {

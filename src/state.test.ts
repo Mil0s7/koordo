@@ -19,6 +19,16 @@ test('Google Cloud requests wait for explicit access alongside other services', 
   assert.match(ready.queue[0].text, /serwer: gcloud/);
 });
 
+test('AWS Amplify requests open its card, the English verb does not', () => {
+  for (const text of ['Połącz AWS Amplify', 'podłącz amplify', 'deploy this to Amplify', 'dodaj integrację aws amplify']) assert.deepEqual(s.logins(text), ['amplify'], text);
+  for (const text of ['Add a button to amplify the sound', 'Simplify the form and add a title', 'Jak działa AWS Amplify?']) assert.deepEqual(s.logins(text), [], text);
+  const waiting = s.awaitLogin(s.newProject(config), 'Claude', 'Połącz AWS Amplify', [], 0, ['amplify'], []);
+  const ready = s.shared({ projects: [waiting], current: 0 }, { projects: [{ ...waiting, config: { ...waiting.config, mcp: ['amplify'] } }], current: 0 })!.projects[0];
+  assert.ok(s.held(waiting, waiting.queue[0]) && !s.held(ready, ready.queue[0]));
+  const server = { name: 'amplify', target: 'uvx mcp-proxy-for-aws-cli@2.0.3', cloud_project: 'Sklep' };
+  assert.deepEqual([s.serverTitle(server), s.categoryOf(server)], ['AWS Amplify', 'Sklep']);
+});
+
 test('Google Cloud MCP shows the selected project and keeps custom server names', () => {
   const server = { name: 'gcloud', target: 'npx -y @google-cloud/gcloud-mcp@0.5.3', cloud_project: 'project-demo' };
   assert.equal(s.serverTitle(server), 'Google Cloud');

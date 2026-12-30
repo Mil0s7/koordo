@@ -39,6 +39,7 @@ test('każda integracja i MCP dostaje w czacie swoją ikonę', () => {
   }
   assert.deepEqual(keys('google cloud, shadcn, polyhaven, meshy, rojo i Playwright'), ['gcloud', 'shadcn', 'polyhaven', 'meshy', 'rojo', 'Playwright']);
   assert.deepEqual(split('Poly Haven')[0].text, 'Poly Haven');
+  assert.deepEqual(keys('Amplify, to amplify'), ['amplify']);
   assert.deepEqual(keys('Cursor, a w CSS cursor: pointer'), ['cursor cli']);
 });
 

@@ -284,6 +284,7 @@ pub(crate) fn sign_in_reopen(service: String) -> Result<(), String> {
         "cloudflare" => "https://dash.cloudflare.com/",
         "railway" => "https://railway.com/",
         "firebase" => crate::firebase::SITE,
+        "amplify" => crate::amplify::SITE,
         other => return Err(other.to_string()),
     };
     check::sign_in_page(site).map_or(Ok(()), browse)
