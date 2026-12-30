@@ -630,6 +630,15 @@ img.mark { object-fit: contain; }
 .add-project .place small { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 .add-project .place button { flex: none; color: var(--link); border-radius: 4px; }
 .add-project .place button:hover { text-decoration: underline; }
+/* galeria starterów: karty jak w oknie „Wygląd”, z panelem logo usług */
+.starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.starters button { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; text-align: left; cursor: pointer; transition: border-color 120ms; }
+.starters button:hover { border-color: var(--off); }
+.starters .marks { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 8px; background: var(--rail); box-shadow: 0 0 0 1px var(--line); }
+.starters .marks .mark { width: 22px; height: 22px; }
+.starters b { color: var(--strong); }
+.starters small { color: var(--muted); }
+@media (max-width: 560px) { .starters { grid-template-columns: 1fr; } }
 /* zespół nowego projektu: jak lista zespołu po prawej, tylko z wyborem w każdym wierszu */
 .pick-team { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 14px; }
 .pick-role h3 { display: flex; justify-content: space-between; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }

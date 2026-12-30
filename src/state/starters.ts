@@ -16,9 +16,9 @@ export const STARTERS: Starter[] = [
   {
     id: 'saas',
     name: ['Web SaaS', 'Web SaaS', 'Web SaaS'],
-    blurb: ['An app that fixes its own Sentry errors and ships itself.', 'Aplikacja, która sama naprawia błędy z Sentry i sama się wdraża.', 'Una app que arregla sola sus errores de Sentry y se publica sola.'],
-    chips: ['React', 'TypeScript', 'Supabase', 'Neon', 'Stripe'],
-    integrations: ['supabase', 'neon', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'sentry', 'stripe', 'resend', 'shadcn', 'magic', 'context7'],
+    blurb: ['A Next.js app on Vercel that fixes its own Sentry errors and ships itself.', 'Aplikacja Next.js na Vercel, która sama naprawia błędy z Sentry i sama się wdraża.', 'Una app Next.js en Vercel que arregla sola sus errores de Sentry y se publica sola.'],
+    chips: ['Next.js', 'Supabase', 'Neon', 'Stripe'],
+    integrations: ['supabase', 'neon', 'vercel', 'stripe', 'resend', 'sentry', 'github', 'gitlab', 'context7', 'shadcn', 'magic'],
   },
   {
     id: 'astro-firebase-aws',
@@ -47,6 +47,27 @@ export const STARTERS: Starter[] = [
     blurb: ['Your own store: React, Stripe and a Supabase/Neon backend.', 'Własny sklep: React, Stripe i backend na Supabase/Neon.', 'Tu tienda: React, Stripe y backend en Supabase/Neon.'],
     chips: ['React', 'Stripe', 'Railway'],
     integrations: ['supabase', 'neon', 'stripe', 'railway', 'resend', 'sentry', 'shadcn', 'magic', 'context7'],
+  },
+  {
+    id: 'api',
+    name: ['Backend API', 'API backendowa', 'API backend'],
+    blurb: ['Hono on Railway with Neon and Resend for mail.', 'Hono na Railway z Neonem i mailami z Resend.', 'Hono en Railway con Neon y correos de Resend.'],
+    chips: ['Hono', 'Railway', 'Neon'],
+    integrations: ['railway', 'neon', 'supabase', 'resend', 'sentry', 'github', 'context7'],
+  },
+  {
+    id: 'mobile',
+    name: ['Mobile app', 'Aplikacja mobilna', 'App móvil'],
+    blurb: ['React Native with Firebase auth and notifications via Resend.', 'React Native z Firebase i powiadomieniami z Resend.', 'React Native con Firebase y notificaciones por Resend.'],
+    chips: ['React Native', 'Firebase', 'Resend'],
+    integrations: ['firebase', 'amplify', 'resend', 'sentry', 'github', 'context7'],
+  },
+  {
+    id: 'docs',
+    name: ['Docs / blog', 'Dokumentacja / blog', 'Docs / blog'],
+    blurb: ['A docs site on Cloudflare Pages with designs from Figma.', 'Strona dokumentów na Cloudflare Pages z projektami z Figma.', 'Sitio de docs en Cloudflare Pages con diseños de Figma.'],
+    chips: ['Astro', 'Cloudflare Pages', 'Figma'],
+    integrations: ['cloudflare', 'github', 'context7', 'figma'],
   },
   {
     id: 'roblox',

@@ -86,6 +86,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const [error, setError] = useState('');
   const [gallery, setGallery] = useState(false);
   const [starter, setStarter] = useState<Starter>();
+  const galleryOpen = gallery && !starter;
   useEffect(() => {
     void invoke<s.Role[]>('default_roles').then(setStandard, () => {});
     // pierwszy projekt nie ma z czego skopiować zespołu: układa go zaplecze z programów, które tu są
@@ -110,12 +111,12 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
     made.then((folder) => (add(folder, team, true, starter?.id), close()), (problem) => setError(String(problem)));
   };
 
-  const title = fresh ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
+  const title = fresh && !galleryOpen ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
   return (
     <Modal close={() => !menu && close()}>
-      <form className={fresh ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
+      <form className={fresh && !galleryOpen || galleryOpen ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
         <h2>{title}</h2>
-        {gallery && !starter ? (
+        {galleryOpen ? (
           <StarterGallery pick={(picked) => (setStarter(picked), setFresh(true))} close={() => setGallery(false)} />
         ) : fresh ? (
           <>
