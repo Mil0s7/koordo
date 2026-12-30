@@ -140,7 +140,8 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
           `Cloudflare compila desde GitHub sin tus claves de .env (${names.join(', ')}). Cuando termine, despliego de nuevo desde aquí para que lleguen al sitio.`,
         ), Date.now()));
         await invoke('cloud_wait_build', { folder });
-        const result = await invoke<{ ok: boolean; log: string }>('cloud_deploy', { folder });
+        const result = await invoke<{ ok: boolean; log: string }>('cloud_deploy', { folder })
+          .catch((error) => ({ ok: false, log: String(error) }));
         if (result.ok) window.dispatchEvent(new CustomEvent('deployed', { detail: { folder, keys: true } }));
         else update(folder, (p) => s.say(p, 'koordo', s.RED, `${t('Cloudflare: the deployment with your keys failed', 'Cloudflare: wdrożenie z Twoimi kluczami nie wyszło', 'Cloudflare: el despliegue con tus claves falló')}\n${result.log.slice(-400)}`, Date.now()));
       }, () => {});
