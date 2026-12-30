@@ -8,6 +8,8 @@ import { Avatar } from './Chat.tsx';
 import { Menu, under, type Item, type MenuState } from './Menu.tsx';
 import { Modal } from './Modal.tsx';
 import { effortItems, modelItems, toolItems } from './Team.tsx';
+import { repoOf, type Starter } from './state/starters.ts';
+import { StarterGallery } from './Starters.tsx';
 
 const KINDS = ['coordinator', 'programmer', 'reviewer', 'data'] as const;
 
@@ -72,7 +74,7 @@ function TeamPick({ team, standard, accounts, change, openMenu }: { team: s.Conf
 }
 
 /** `current`: ustawienia otwartego projektu; nowy proponujemy obok niego i z takim samym zespołem. */
-export function AddProject({ current, accounts, add, close }: { current?: s.Config; accounts: s.Accounts; add: (folder: string, team?: s.Config, fresh?: boolean) => void; close: () => void }) {
+export function AddProject({ current, accounts, add, close }: { current?: s.Config; accounts: s.Accounts; add: (folder: string, team?: s.Config, fresh?: boolean, starter?: string) => void; close: () => void }) {
   const near = current?.folder;
   useLayer(close);
   const [team, setTeam] = useState(current);
@@ -82,6 +84,8 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const [name, setName] = useState('');
   const [parent, setParent] = useState(near ? s.parentOf(near) : '');
   const [error, setError] = useState('');
+  const [gallery, setGallery] = useState(false);
+  const [starter, setStarter] = useState<Starter>();
   useEffect(() => {
     void invoke<s.Role[]>('default_roles').then(setStandard, () => {});
     // pierwszy projekt nie ma z czego skopiować zespołu: układa go zaplecze z programów, które tu są
@@ -102,7 +106,8 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const create = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !parent) return;
-    invoke<string>('project_create', { parent, name }).then((folder) => (add(folder, team, true), close()), (problem) => setError(String(problem)));
+    const made = starter ? invoke<string>('starter_clone', { parent, name, template: repoOf(starter.id) }) : invoke<string>('project_create', { parent, name });
+    made.then((folder) => (add(folder, team, true, starter?.id), close()), (problem) => setError(String(problem)));
   };
 
   const title = fresh ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
@@ -110,8 +115,13 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
     <Modal close={() => !menu && close()}>
       <form className={fresh ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
         <h2>{title}</h2>
-        {fresh ? (
+        {gallery && !starter ? (
+          <StarterGallery pick={(picked) => (setStarter(picked), setFresh(true))} close={() => setGallery(false)} />
+        ) : fresh ? (
           <>
+            {starter && (
+              <p><b>{t(starter.name[0], starter.name[1], starter.name[2])}</b> · {starter.chips.join(' · ')}</p>
+            )}
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus maxLength={60} value={name} placeholder={t('e.g. my-shop', 'np. moj-sklep', 'p. ej. mi-tienda')} onChange={(e) => (setName(e.target.value), setError(''))} />
@@ -124,12 +134,19 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
             {team && <TeamPick team={team} standard={standard} accounts={accounts} change={setTeam} openMenu={setMenu} />}
             {error && <p className="error" role="alert">{error}</p>}
             <div className="buttons">
-              <button type="button" onClick={() => (setFresh(false), setError(''))}>{t('Back', 'Wstecz', 'Atrás')}</button>
+              <button type="button" onClick={() => (starter ? (setGallery(true), setStarter(undefined)) : (setFresh(false), setError('')))}>{t('Back', 'Wstecz', 'Atrás')}</button>
               <button className="primary" disabled={!name.trim() || !parent}>{t('Create', 'Utwórz', 'Crear')}</button>
             </div>
           </>
         ) : (
           <>
+            <button type="button" className="option" onClick={() => setGallery(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5zm-9 9l9 5 9-5" /></svg>
+              <span>
+                <b>{t('From a starter', 'Ze startera', 'Desde una plantilla')}</b>
+                <small>{t('Pick a ready-made stack with integrations', 'Wybierz gotowy stack z integracjami', 'Elige una plantilla con integraciones')}</small>
+              </span>
+            </button>
             <button type="button" className="option" autoFocus onClick={() => setFresh(true)}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
               <span>
