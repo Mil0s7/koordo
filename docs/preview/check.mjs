@@ -10,6 +10,7 @@ import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { frame, mcp } from '../frontend-map.mjs';
 import { tests } from './behaviour.mjs';
+import { SERVICES } from '../../src/state/services.ts';
 
 export const THEMES = ['plum', 'dark', 'gray', 'light'];
 const SIZES = [[900, 500], [1280, 800], [1920, 1080]]; // smallest allowed, default (tauri.conf.json), large
@@ -33,8 +34,14 @@ async function open(id, { theme = 'plum', lang = 'pl', state, size: [width, heig
   page.on('pageerror', error => page.problems.push('błąd strony: ' + error.message));
   page.on('console', message => message.type() === 'error' && page.problems.push('błąd w konsoli: ' + message.text().split('\n')[0]));
   page.on('request', request => /^(data|blob|about):/.test(request.url()) || page.problems.push('zapytanie do sieci: ' + request.url()));
-  await page.setContent(frame.replace('__SCENE__', () => JSON.stringify({ id, theme, lang, state }).replaceAll('<', '\\u003c')));
-  await page.waitForSelector('#root > *');
+  try {
+    await page.setContent(frame.replace('__SCENE__', () => JSON.stringify({ id, theme, lang, state }).replaceAll('<', '\\u003c')));
+    await page.waitForSelector('#root > *');
+  } catch (error) {
+    // the caller never gets this page, so nobody else would close it
+    await context.close();
+    throw error;
+  }
   return page;
 }
 async function finish(page) {
@@ -42,11 +49,11 @@ async function finish(page) {
   await page.context().close();
   if (page.problems.length) throw Error([...new Set(page.problems)].join('; '));
 }
-/** Runs the jobs side by side; every problem is reported, none stops the rest. */
+/** Runs the jobs side by side; every problem is reported, none stops the rest. Six windows keep the computer usable; twelve are only about 20% faster. */
 async function run(title, jobs) {
   const started = Date.now(), before = failed.length;
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(12, Math.max(2, availableParallelism() - 4)) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(6, Math.max(2, availableParallelism() - 4)) }, async () => {
     while (next < jobs.length) {
       const [name, job] = jobs[next++];
       let page;
@@ -64,6 +71,8 @@ async function run(title, jobs) {
 
 console.log('Przeglądarka: ' + browser.version());
 if (wants('states')) {
+  // every integration the app knows must have its states in the map
+  for (const key of Object.keys(SERVICES)) if (!mcp.some(server => server.key === key)) failed.push('states · integracji nie ma w mapie, dopisz ją w docs/preview/mcp.mjs: ' + key);
   await run('states', mcp.flatMap(server => server.items.filter(item => item.see).map(item => [server.title + ' · ' + item.name, async open => {
     const page = await open(item.id, { state: item });
     let problem;
