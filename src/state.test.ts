@@ -1536,6 +1536,24 @@ test('a service hint points at the card in the chat, not at MCP tiles', () => {
   }
 });
 
+test('hosting tasks use tools and verify deployment after confirmation', () => {
+  for (const host of ['vercel', 'netlify', 'railway', 'cloudflare']) {
+    const prompt = s.forAgent('deploy to ' + host);
+    assert.match(prompt, /MCP/);
+    assert.match(prompt, /confirmation|potwierdzeniu|confirmar/);
+    assert.doesNotMatch(prompt, /do not run|nie uruchamiaj|no ejecutes/i);
+  }
+  assert.match(s.withLogins('task', ['firebase'], ['stripe']), /Stripe: .*CLI .*API/);
+});
+
+test('asking to connect Firebase opens its card', () => {
+  for (const text of ['podłącz firebase', 'connect firebase to this project']) {
+    assert.deepEqual(s.logins(text), ['firebase'], text);
+    assert.match(s.forAgent(text), /Firebase card|kart[aęy] Firebase/, text);
+  }
+  assert.deepEqual(s.logins('what is firebase?'), []);
+});
+
 test('asking to connect Neon opens its card', () => {
   for (const text of ['podłącz neon', 'connect neon to this project', 'zrób bazę na neonie']) assert.ok(s.wantsNeon(text), text);
   assert.ok(!s.wantsNeon('what is neon?'));

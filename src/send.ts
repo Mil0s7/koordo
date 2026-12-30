@@ -66,10 +66,13 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
       }
       launch(project, agent, prompt, { left: project.solo ? 0 : s.HANDOFFS, note }, [s.ME, '#fff', `@${agent.name} ${text}`], undefined, images, reply);
     };
-    const logins = s.logins(text);
-    const mail = s.wantsMail(text);
+    const requested = s.logins(text);
+    const disabled = requested.filter((name) => project.config.mcp.includes(`!${name}`));
+    const logins = requested.filter((name) => !disabled.includes(name));
+    const task = s.withLogins(text, [], disabled);
+    const mail = s.wantsMail(text) && !project.config.mcp.includes('!resend');
     if (!logins.length && !mail && !social.length) {
-      deliver(text);
+      deliver(task);
       return true;
     }
     // praca z usługą, której nie połączono, czeka na kartę; połączonej agent po prostu używa
@@ -77,17 +80,17 @@ export function sender({ update, card, servers, readServers, notStarted, openSte
       service === 'gcloud'
         ? project.config.mcp.includes('gcloud') && invoke<s.McpServer[]>('mcp_servers', { folder: s.mainOf(folder) })
           .then((servers) => servers.some((server) => server.name === 'gcloud' && !!server.cloud_project), () => false)
-        : invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => true);
-    void (mail || social.length ? openSteps(folder, mail, social) : Promise.resolve(false)).then(async (steps) => {
+        : invoke<{ linked?: unknown; connected?: boolean }>(service === 'supabase' ? 'supabase_linked' : `${service}_status`, { folder }).then((x) => !!(x.linked || x.connected), () => false);
+    void ((mail || social.length) && !project.config.mcp.includes('!supabase') ? openSteps(folder, mail, social) : Promise.resolve(false)).then(async (steps) => {
       if (!steps) for (const repo of repos) if (!push.includes(repo)) card(folder, repo[0], true);
       // kroki na karcie Supabase obejmują też logowanie do Resend i aplikację w Google
       const wanted = steps ? logins.filter((service) => !(mail && service === 'resend') && !(social.includes('google') && service === 'gcloud')) : logins;
       const ok = await Promise.all(wanted.map(connected));
       const missing = wanted.filter((_, i) => !ok[i]);
       const linked = wanted.filter((_, i) => ok[i]);
-      if (missing.length) update(folder, (p) => s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply, project.solo ?? null));
+      if (missing.length) update(folder, (p) => s.asked(s.awaitLogin(p, agent.name, text, images, Date.now(), missing, linked, note, reply, project.solo ?? null), p, task));
       else {
-        let prompt = s.withLogins(text, linked);
+        let prompt = s.withLogins(task, linked);
         if (steps && mail) prompt = s.withMail(prompt);
         if (steps && social.length) prompt = s.withSocial(prompt, social);
         deliver(prompt);

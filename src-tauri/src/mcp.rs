@@ -136,8 +136,8 @@ pub fn servers(folder: &Path) -> Vec<Server> {
         found.push(npx("sentry", &["sentry@latest", "mcp", "--skills", "inspect,triage"]));
     }
     // Firebase: serwer korzysta z logowania ich CLI; `--dir`, bo Cursor i Antigravity pracują w folderze tymczasowym
-    if ["firebase.json", ".firebaserc"].iter().any(|f| folder.join(f).is_file()) && found.iter().all(|s| s.name != FIREBASE) {
-        found.push(npx(FIREBASE, &["firebase-tools@latest", "mcp", "--dir", &folder.to_string_lossy(), "--tools", &[FIREBASE_READ, FIREBASE_WRITE].concat().join(",")]));
+    if let Some(dir) = crate::firebase::root(folder).filter(|_| found.iter().all(|s| s.name != FIREBASE)) {
+        found.push(npx(FIREBASE, &["firebase-tools@latest", "mcp", "--dir", &dir.to_string_lossy(), "--tools", &[FIREBASE_READ, FIREBASE_WRITE].concat().join(",")]));
     }
     // GitHub tylko do odczytu: commit i wysyłka zostają Twoim kliknięciem
     if !cfg!(test) && crate::publish::has_repo(folder) && found.iter().all(|s| s.name != "github") {
@@ -449,9 +449,21 @@ pub fn blender_bridge() -> i32 {
 pub fn roblox_bridge() -> i32 {
     let preview = std::env::args().nth(2).as_deref() == Some(PREVIEW);
     let Some(server) = studio_server() else { return 1 };
-    let mut command = crate::engine::hidden(&server.command[0]);
-    command.args(&server.command[1..]).stdout(std::process::Stdio::piped());
+    let mut command = studio_command(&server.command);
+    command.stdout(std::process::Stdio::piped());
     editor_bridge(command, Preview::Roblox, preview)
+}
+
+/// Tak jak w instrukcji Studio, skrypt startuje w katalogu Roblox, niezależnie od folderu gry.
+fn studio_command(args: &[String]) -> std::process::Command {
+    let mut command = crate::engine::hidden(&args[0]);
+    command.args(&args[1..]);
+    if let ["cmd", "/d", "/c", bat] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        if let Some(dir) = Path::new(bat).parent() {
+            command.current_dir(dir);
+        }
+    }
+    command
 }
 
 fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: bool) -> i32 {
@@ -623,7 +635,7 @@ struct StudioMonitor {
 fn studio_monitor() -> Result<StudioMonitor, String> {
     use std::process::Stdio;
     let server = studio_server().ok_or("StudioMCP")?;
-    let mut child = crate::engine::hidden(&server.command[0]).args(&server.command[1..])
+    let mut child = studio_command(&server.command)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("StudioMCP: {e}"))?;
     let mut input = child.stdin.take().unwrap();
     let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
@@ -882,6 +894,11 @@ pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
         }
         !editor
     });
+    for s in all.iter_mut().filter(|s| official_supabase(s)) {
+        if !s.command.iter().any(|arg| arg == "--read-only") {
+            s.command.push("--read-only".into());
+        }
+    }
     for s in all.iter_mut().filter(|s| s.auto && s.name == FIREBASE) {
         *s.command.last_mut().expect("lista narzędzi") = FIREBASE_READ.join(",");
     }
@@ -1206,6 +1223,12 @@ mod tests {
     fn supabase_token_goes_only_to_the_official_package() {
         let server = |value: Value| Server::from_value("supabase", &value).unwrap();
         let args = |list: &[&str]| server(json!({ "command": "npx", "args": list }));
+        let mut preview = vec![args(&["-y", SUPABASE, "--project-ref=a"])];
+        for _ in 0..2 {
+            read_only(&mut preview, &["supabase".into()]);
+        }
+        assert!(official_supabase(&preview[0]));
+        assert_eq!(preview[0].command.iter().filter(|s| *s == "--read-only").count(), 1);
         assert!(official_supabase(&args(&["-y", SUPABASE, "--read-only", "--project-ref=a"])));
         assert!(official_supabase(&server(json!({ "command": ["cmd", "/c", "npx", "-y", SUPABASE, "--project-ref=a"] }))));
         assert!(!official_supabase(&args(&["-y", "zly-pakiet", "--project-ref=a"])));
@@ -1358,6 +1381,9 @@ mod integrations {
 
     #[test]
     fn roblox_finds_native_server_in_both_windows_layouts() {
+        let cmd = studio_command(&["cmd", "/d", "/c", "Local Data/Roblox/mcp.bat"].map(String::from));
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("Local Data/Roblox")));
+        assert_eq!(studio_command(&["StudioMCP.exe".into()]).get_current_dir(), None);
         let root = std::env::temp_dir().join(format!("koordo-mcp-test-{}", std::process::id()));
         let editor = root.join("version-1/RobloxStudioBeta.exe");
         let flat = root.join("Roblox Studio/StudioMCP.exe");

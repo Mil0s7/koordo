@@ -3,13 +3,13 @@ import { titles_ } from './services.ts';
 import type { Login } from './types.ts';
 
 export const logins = (text: string): Login[] =>
-  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['gcloud', wantsGoogleCloud]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
+  ([['supabase', wantsSupabase], ['resend', wantsResend], ['stripe', wantsStripe], ['magic', wantsMagic], ['neon', wantsNeon], ['firebase', wantsFirebase], ['gcloud', wantsGoogleCloud]] as const).filter(([, wants]) => wants(text)).map(([service]) => service);
 
 /** Dopisek dla agenta: co jest połączone, a z czego użytkownik zrezygnował. */
 export function withLogins(text: string, linked: Login[], skipped: Login[] = []): string {
   const parts = [
-    linked.length ? t(`${titles_(linked)}: connected through the app, you already have its MCP tools (server: ${linked.join(', ')}). Use them. No API key, environment variable or MCP config file is needed, so do not ask for one or create one.`, `${titles_(linked)}: połączone przez program, masz już narzędzia MCP (serwer: ${linked.join(', ')}). Używaj ich. Klucz API, zmienna środowiskowa ani plik z konfiguracją MCP nie są potrzebne, więc o nie nie proś i ich nie twórz.`, `${titles_(linked)}: conectado mediante la app, ya tienes sus herramientas MCP (servidor: ${linked.join(', ')}). Úsalas. No hace falta clave API, variable de entorno ni archivo de configuración MCP, así que no los pidas ni los crees.`) : '',
-    skipped.length ? t(`${titles_(skipped)}: the user chose to continue without connecting it. You do not have its tools; do the rest and do not ask for an API key.`, `${titles_(skipped)}: użytkownik kontynuuje bez połączenia. Nie masz narzędzi tej usługi; zrób resztę i nie proś o klucz API.`, `${titles_(skipped)}: el usuario continúa sin conectarlo. No tienes sus herramientas; haz el resto y no pidas una clave API.`) : '',
+    linked.length ? t(`${titles_(linked)}: connected in Koordo (server: ${linked.join(', ')}). Check the enabled tools and use them directly. Do not ask for credentials or change MCP configuration.`, `${titles_(linked)}: połączone w Koordo (serwer: ${linked.join(', ')}). Sprawdź włączone narzędzia i użyj ich samodzielnie. Nie proś o dane logowania ani nie zmieniaj konfiguracji MCP.`, `${titles_(linked)}: conectado en Koordo (servidor: ${linked.join(', ')}). Comprueba las herramientas activadas y úsalas directamente. No pidas credenciales ni cambies la configuración MCP.`) : '',
+    skipped.length ? t(`${titles_(skipped)}: continue without this service, including its CLI and API. Do the rest without requesting keys.`, `${titles_(skipped)}: kontynuuj bez tej usługi, także bez jej CLI i API. Dokończ resztę bez proszenia o klucze.`, `${titles_(skipped)}: continúa sin este servicio, incluida su CLI y API. Termina el resto sin pedir claves.`) : '',
   ].filter(Boolean);
   return parts.length ? `${text}\n\n[koordo: ${parts.join(' ')}]` : text;
 }
@@ -117,9 +117,9 @@ export const mailStep = (step: string) => /(^|_)resend: (create-domain|get-domai
 /** Dopisek dla agenta, gdy na czacie stoi karta z krokami. */
 export const withMail = (text: string) =>
   `${text}\n\n[koordo: ${t(
-    'The app has just shown the Supabase card in this chat with numbered steps for sign-in e-mails: Resend account, domain, DNS records, turning on SMTP in Supabase. The user does it there. Do NOT add a domain, create a Resend API key or ask for one, and do not repeat the steps; point to the card and do the rest of the task.',
-    'Program właśnie pokazał w tym czacie kartę Supabase z numerowanymi krokami wysyłania maili logowania: konto Resend, domena, rekordy DNS, włączenie SMTP w Supabase. Robi to na niej użytkownik. NIE dodawaj domeny, NIE twórz klucza API Resend ani o niego nie proś i nie powtarzaj kroków; wskaż kartę i zrób resztę zadania.',
-    'La app acaba de mostrar en este chat la tarjeta de Supabase con pasos numerados para los correos de acceso: cuenta de Resend, dominio, registros DNS y activar SMTP en Supabase. Lo hace el usuario allí. NO añadas un dominio, NO crees ni pidas una clave API de Resend y no repitas los pasos; señala la tarjeta y haz el resto de la tarea.',
+    'Check Resend, DNS and Supabase SMTP with authorized tools. Prepare the required changes and verify them after approval. Use the Supabase card for secure key setup and missing access. Never ask for a secret or duplicate an operation already in progress.',
+    'Sprawdź Resend, DNS i SMTP Supabase dostępnymi narzędziami. Przygotuj zmiany i po zatwierdzeniu zweryfikuj wynik. Karta Supabase służy do bezpiecznej konfiguracji kluczy i uzyskania dostępu. Nie proś o sekret ani nie powtarzaj trwającej operacji.',
+    'Comprueba Resend, DNS y SMTP de Supabase con las herramientas autorizadas. Prepara los cambios y verifícalos tras la aprobación. Usa la tarjeta Supabase para configurar claves de forma segura y obtener acceso. No pidas secretos ni dupliques operaciones en curso.',
   )}]`;
 
 /** Logowanie użytkowników strony przez konto w innej usłudze. */
@@ -149,15 +149,16 @@ export const withoutSocial = (text: string) => plain(text).replace(SOCIAL, ' ');
 export const withSocial = (text: string, social: Social[]) => {
   const names = social.map((site) => SOCIALS[site]).join(', ');
   return `${text}\n\n[koordo: ${t(
-    `The app has just shown the Supabase card in this chat. It says whether sign-in with ${names} is on in Supabase and has steps to turn it on: create the app at the provider, paste Client ID and Client Secret. The user does it there. Do NOT ask for these keys and do not repeat the steps; point to the card and do the rest: the code of the site, or the cause if sign-in is already on and still fails.`,
-    `Program właśnie pokazał w tym czacie kartę Supabase. Widać na niej, czy logowanie przez ${names} jest włączone w Supabase, i są kroki włączenia: aplikacja u dostawcy, wklejenie Client ID i Client Secret. Robi to na niej użytkownik. NIE proś o te klucze i nie powtarzaj kroków; wskaż kartę i zrób resztę: kod strony albo przyczynę, jeśli logowanie jest już włączone i dalej nie działa.`,
-    `La app acaba de mostrar la tarjeta de Supabase en este chat. Indica si el acceso con ${names} está activado en Supabase y tiene los pasos para activarlo: crear la aplicación en el proveedor y pegar Client ID y Client Secret. Lo hace el usuario allí. NO pidas esas claves y no repitas los pasos; señala la tarjeta y haz el resto: el código del sitio, o la causa si el acceso ya está activado y sigue fallando.`,
+    `Check ${names} sign-in in Supabase, provider settings and redirects. Implement and test the flow with authorized tools. Use the Supabase card for any missing authorization or secure entry of secrets. Never request secrets in chat.`,
+    `Sprawdź logowanie przez ${names} w Supabase, ustawienia dostawcy i przekierowania. Wdróż i przetestuj logowanie dostępnymi narzędziami. Wskaż kartę Supabase, jeśli brakuje autoryzacji lub trzeba bezpiecznie podać sekret. Nie proś o sekrety na czacie.`,
+    `Comprueba el acceso con ${names} en Supabase, el proveedor y las redirecciones. Implementa y prueba el flujo con las herramientas autorizadas. Usa la tarjeta Supabase para autorizaciones o secretos pendientes. No pidas secretos por chat.`,
   )}]`;
 };
 
 /** Prośba o podłączenie Stripe. Bez poprawiania literówek, bo „strip” i „strike” to zwykłe słowa w rozmowie o kodzie. */
 /** Prośba o 21st.dev; nazwa z cyframi, więc zamieniamy ją na słowo, które nie pada w zwykłej rozmowie. */
 export const wantsNeon = (text: string) => wants('neon', text);
+export const wantsFirebase = (text: string) => wants('firebase', text);
 
 // „zbuduj stronę z 21st.dev” to też prośba; tylko tutaj, bo „the vercel build failed” nią nie jest
 const BUILD = /\b(zbuduj|zbudowa|buduj|uzyc|uzywaj|uzywajac|wykorzyst|build|using|construye|usando)/;

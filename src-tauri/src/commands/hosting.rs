@@ -283,6 +283,7 @@ pub(crate) fn sign_in_reopen(service: String) -> Result<(), String> {
         "vercel" => "https://vercel.com/",
         "cloudflare" => "https://dash.cloudflare.com/",
         "railway" => "https://railway.com/",
+        "firebase" => crate::firebase::SITE,
         other => return Err(other.to_string()),
     };
     check::sign_in_page(site).map_or(Ok(()), browse)

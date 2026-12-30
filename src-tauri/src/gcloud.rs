@@ -10,7 +10,7 @@ fn selection(folder: &Path) -> PathBuf {
     home(".local/share/koordo/gcloud").join(URL_SAFE_NO_PAD.encode(key))
 }
 
-fn valid(id: &str) -> bool {
+pub(crate) fn valid(id: &str) -> bool {
     (6..=30).contains(&id.len())
         && id.as_bytes()[0].is_ascii_lowercase()
         && !id.ends_with('-')

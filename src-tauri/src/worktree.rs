@@ -100,7 +100,7 @@ fn stage_and_commit(folder: &Path, files: &[String], message: &str) -> Result<()
     commit(folder, &["commit", "-q", "--no-verify", "-m", message]).map(drop)
 }
 
-fn slug(task: &str) -> String {
+pub(crate) fn slug(task: &str) -> String {
     let plain: String = task
         .lines()
         .find(|line| !line.trim().is_empty())

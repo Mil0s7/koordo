@@ -16,7 +16,7 @@ const operations = new Set([
   'supabase_status', 'supabase_linked', 'supabase_login_start', 'supabase_login_code', 'supabase_connect',
   'supabase_create', 'smtp_status', 'smtp_domains', 'smtp_domain', 'smtp_domain_add', 'smtp_domain_verify',
   'smtp_enable', 'social_status', 'social_enable', 'social_github', 'social_google', 'resend_status',
-  'stripe_status', 'magic_status', 'magic_email', 'neon_status', 'oauth_connect', 'oauth_disconnect',
+  'stripe_status', 'magic_status', 'magic_email', 'neon_status', 'firebase_status', 'firebase_login', 'firebase_projects', 'firebase_select', 'firebase_create', 'firebase_setup', 'firebase_prepare', 'oauth_connect', 'oauth_disconnect',
   'oauth_status', 'oauth_login_start', 'oauth_login_wait'
 ]);
 

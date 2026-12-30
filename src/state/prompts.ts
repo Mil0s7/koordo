@@ -4,18 +4,18 @@ import { folderKey } from './folders.ts';
 import { mentionedFolders, withImages, withReply } from './posts.ts';
 import { guardianOf, isRole } from './team.ts';
 import { type Agent, type Config, type Job, type Order, type Project, type Reply, engineOf } from './types.ts';
-import { plain, wantsCloud, wantsGithub, wantsGitlab, wantsMagic, wantsNeon, wantsNetlify, wantsRailway, wantsResend, wantsStripe, wantsSupabase, wantsVercel } from './wants.ts';
+import { plain, wantsCloud, wantsFirebase, wantsGithub, wantsGitlab, wantsMagic, wantsNeon, wantsNetlify, wantsRailway, wantsResend, wantsStripe, wantsSupabase, wantsVercel } from './wants.ts';
 
 /**
  * Wiadomość dla agenta. Gdy mowa o włączaniu projektu, przypominamy tuż przy niej, kto włącza serwer:
  * w dłuższej rozmowie agent powtarza to, co robił wcześniej, mimo instrukcji systemowej.
  */
-/** Karta usługi pokazana właśnie w czacie: agent ma wskazać ją, a nie zgadywać zakładki, kafelki MCP czy wygląd strony. */
-const onCard = (site: string, steps: string) =>
+/** Karta służy do autoryzacji. Stan narzędzi przekazuje silnik przy starcie zadania. */
+const onCard = (site: string, steps = '') =>
   t(
-    `The app has just shown the ${site} card in this chat under the user's message${steps ? `: ${steps}` : ''}. That card is the only place to do it: there is no separate ${site} tab, MCP setting, tile or 'Connect account' button, so do not describe any and do not guess what the website shows; tell the user to use that card. If they do not see it, tell them to write 'connect ${site}'.`,
-    `Program właśnie pokazał kartę ${site} w tym czacie pod wiadomością użytkownika${steps ? `: ${steps}` : ''}. Tylko na niej się to robi: nie ma osobnej zakładki ${site}, ustawień MCP, kafelka ani przycisku „Połącz konto”, więc ich nie opisuj i nie zgaduj, co pokazuje strona; powiedz, żeby użył tej karty. Jeśli jej nie widzi, niech napisze „połącz ${site}”.`,
-    `La app acaba de mostrar la tarjeta de ${site} en este chat bajo el mensaje del usuario${steps ? `: ${steps}` : ''}. Solo se hace en esa tarjeta: no hay pestaña de ${site}, ajustes de MCP, mosaico ni botón «Conectar cuenta» aparte, así que no describas ninguno ni adivines lo que muestra la web; dile que use esa tarjeta. Si no la ve, que escriba «conecta ${site}».`,
+    `Use available MCP tools first. Only if access is missing, point to the ${site} card in this chat${steps ? ' — ' + steps : ''}.`,
+    `Najpierw użyj dostępnych narzędzi MCP. Tylko gdy brakuje dostępu, wskaż kartę ${site} w tym czacie${steps ? ' — ' + steps : ''}.`,
+    `Usa primero las herramientas MCP disponibles. Solo si falta acceso, indica la tarjeta de ${site} en este chat${steps ? ' — ' + steps : ''}.`,
   );
 
 export function forAgent(text: string): string {
@@ -25,10 +25,11 @@ export function forAgent(text: string): string {
   if ((wantsGithub(text) || wantsGitlab(text)) && !wantsCloud(text)) {
     const site = wantsGithub(text) ? 'GitHub' : 'GitLab';
     const push = t(
-      `do NOT commit, push or create the repository yourself. The user does it with the ${site} card, which the app has just shown in this chat under their message: it offers Install for a missing program, Sign in with a one-time code, then Send. There is no separate ${site} tab or 'Connect account' button, so do not describe any; if the user does not see the card, tell them to write 'send the project to ${site}'. Only help with files if they are needed, such as .gitignore or README.`,
-      `NIE commituj, NIE wypychaj i NIE zakładaj repozytorium sam. Robi to użytkownik na karcie ${site}, którą program właśnie pokazał w tym czacie pod jego wiadomością: ma „Zainstaluj” przy brakującym programie, „Zaloguj” z jednorazowym kodem, a potem „Wyślij”. Nie ma osobnej zakładki ${site} ani przycisku „Połącz konto”, więc ich nie opisuj; jeśli użytkownik nie widzi karty, niech napisze „wrzuć projekt na ${site}”. Pomóż tylko z plikami, jeśli trzeba, np. .gitignore albo README.`, `NO hagas commit, push ni crees el repositorio tú mismo. Lo hace el usuario con la tarjeta de ${site} que la app acaba de mostrar en este chat bajo su mensaje: ofrece Instalar si falta un programa, Iniciar sesión con un código de un solo uso y luego Enviar. No hay una pestaña de ${site} ni un botón «Conectar cuenta», así que no los describas; si el usuario no ve la tarjeta, que escriba «sube el proyecto a ${site}». Ayuda solo con los archivos si hacen falta, como .gitignore o README.`,
+      'Check the destination, visibility, branch and files for secrets. Koordo handles task commits and merges. After explicit confirmation, publish the approved revision using an authorized tool and verify the remote.',
+      'Sprawdź cel, widoczność, gałąź i pliki pod kątem sekretów. Koordo obsługuje commity i scalanie zadań. Po wyraźnym potwierdzeniu opublikuj zatwierdzoną wersję dostępnym uprawnionym narzędziem i sprawdź zdalne repozytorium.',
+      'Comprueba destino, visibilidad, rama y posibles secretos. Koordo gestiona los commits y fusiones de tareas. Tras la confirmación explícita publica la revisión aprobada con una herramienta autorizada y verifica el repositorio remoto.',
     );
-    return `${text}\n\n[koordo: ${push}]`;
+    return `${text}\n\n[koordo: ${push} ${onCard(site)}]`;
   }
   if (wantsResend(text)) {
     const resend = t(
@@ -44,6 +45,14 @@ export function forAgent(text: string): string {
       'NO pidas una clave API de Neon ni la cadena de conexión y no inicies sesión tú. El usuario inicia sesión en la tarjeta de Neon de la app. Una vez conectado tienes las herramientas neon (proyectos, ramas de base de datos, SQL, migraciones): úsalas en lugar de pedir que pegue SQL. La cadena de conexión va solo en .env, nunca en el código.',
     );
     return `${text}\n\n[koordo: ${neon} ${onCard('Neon', '')}]`;
+  }
+  if (wantsFirebase(text)) {
+    const firebase = t(
+      'Use only the linked Firebase project. Check the SDK, rules and logs as needed. Never ask for a service account key.',
+      'Używaj tylko połączonego projektu Firebase. W razie potrzeby sprawdź SDK, reguły i logi. Nie proś o klucz konta usługi.',
+      'Usa solo el proyecto Firebase vinculado. Revisa el SDK, las reglas y los registros según sea necesario. No pidas claves de cuentas de servicio.',
+    );
+    return `${text}\n\n[koordo: ${firebase} ${onCard('Firebase', '')}]`;
   }
   if (wantsMagic(text)) {
     const magic = t(
@@ -69,33 +78,18 @@ export function forAgent(text: string): string {
 
 [koordo: ${supabase} ${onCard('Supabase', t('Sign in opens the browser, the user copies the code shown there into the Code field and clicks Confirm, then picks an existing project or creates a new one on the card', 'Zaloguj otwiera przeglądarkę, użytkownik przepisuje pokazany tam kod do pola Kod i klika Potwierdź, a potem na karcie wybiera istniejący projekt albo zakłada nowy', 'Iniciar sesión abre el navegador, el usuario copia el código que aparece allí en el campo Código y pulsa Confirmar, y luego elige un proyecto existente o crea uno nuevo en la tarjeta'))}]`;
   }
-  if (wantsRailway(text)) {
-    const railway = t(
-      'do NOT sign in or deploy yourself and do not run the railway CLI. The user signs in and deploys with the buttons in the Railway card of the app.',
-      'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI railway. Użytkownik loguje się i wdraża przyciskami na karcie Railway w programie.', 'NO inicies sesión ni despliegues tú mismo y no ejecutes la CLI de railway. El usuario inicia sesión y despliega con los botones de la tarjeta de Railway de la app.',
+  const hosts = ([['Railway', wantsRailway], ['Netlify', wantsNetlify], ['Vercel', wantsVercel], ['Cloudflare', wantsCloud]] as const)
+    .filter(([, wants]) => wants(text)).map(([name]) => name);
+  if (hosts.length) {
+    const deploy = t(
+      'Check the linked site and environment, prepare and test the build. After explicit confirmation of the target and version, deploy once and verify the result. Check existing deployments before retrying.',
+      'Sprawdź powiązaną stronę i środowisko, przygotuj i przetestuj kompilację. Po wyraźnym potwierdzeniu celu i wersji wdróż raz i sprawdź wynik. Przed ponowieniem sprawdź istniejące wdrożenia.',
+      'Comprueba el sitio vinculado y el entorno, prepara y prueba la compilación. Tras confirmar expresamente destino y versión, despliega una vez y verifica el resultado. Revisa los despliegues antes de reintentar.',
     );
-    return `${text}\n\n[koordo: ${railway} ${onCard('Railway', '')}]`;
-  }
-  if (wantsNetlify(text)) {
-    const netlify = t(
-      'do NOT sign in or deploy yourself and do not run the netlify CLI. The user signs in and deploys with the buttons in the Netlify card of the app.',
-      'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI netlify. Użytkownik loguje się i wdraża przyciskami na karcie Netlify w programie.', 'NO inicies sesión ni despliegues tú mismo y no ejecutes la CLI de netlify. El usuario inicia sesión y despliega con los botones de la tarjeta de Netlify de la app.',
-    );
-    return `${text}\n\n[koordo: ${netlify} ${onCard('Netlify', '')}]`;
-  }
-  if (wantsVercel(text)) {
-    const vercel = t(
-      'do NOT sign in or deploy yourself and do not run the vercel CLI. Vercel needs no config file for a typical site. The user signs in and deploys with the buttons in the Vercel card of the app.',
-      'NIE loguj się, NIE wdrażaj sam i nie uruchamiaj CLI vercel. Typowa strona nie potrzebuje pliku konfiguracji. Użytkownik loguje się i wdraża przyciskami na karcie Vercel w programie.', 'NO inicies sesión ni despliegues tú mismo y no ejecutes la CLI de vercel. Vercel no necesita archivo de configuración para un sitio típico. El usuario inicia sesión y despliega con los botones de la tarjeta de Vercel de la app.',
-    );
-    return `${text}\n\n[koordo: ${vercel} ${onCard('Vercel', '')}]`;
-  }
-  if (wantsCloud(text)) {
-    const cloud = t(
-      'do NOT sign in or deploy yourself. If the project has no wrangler config yet, prepare wrangler.jsonc for Cloudflare Workers (static assets for a static site). The user signs in and deploys with the buttons in the Cloudflare card of the app.',
-      'NIE loguj się i NIE wdrażaj sam. Jeśli projekt nie ma jeszcze pliku wrangler, przygotuj wrangler.jsonc dla Cloudflare Workers (static assets dla strony statycznej). Użytkownik loguje się i wdraża przyciskami na karcie Cloudflare w programie.', 'NO inicies sesión ni despliegues tú mismo. Si el proyecto aún no tiene configuración de wrangler, prepara wrangler.jsonc para Cloudflare Workers (recursos estáticos para un sitio estático). El usuario inicia sesión y despliega con los botones de la tarjeta de Cloudflare de la app.',
-    );
-    return `${text}\n\n[koordo: ${cloud} ${onCard('Cloudflare', '')}]`;
+    const workers = hosts.includes('Cloudflare') ? t(
+      'For Workers prepare wrangler.jsonc if missing.', 'Dla Workers przygotuj brakujący wrangler.jsonc.', 'Para Workers prepara wrangler.jsonc si falta.',
+    ) : '';
+    return `${text}\n\n[koordo: ${[deploy, workers, ...hosts.map((name) => onCard(name))].filter(Boolean).join(' ')}]`;
   }
   if (!/\b(wlacz|odpal|uruchom|run|start|launch)/.test(m) || !/\b(projekt|stron|serwer|aplikacj|apk|appk|project|site|website|server|app\b|page)/.test(m)) return text;
   const note = t(

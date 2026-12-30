@@ -269,6 +269,8 @@ pub fn sign_in(folder: &Path, program: &str, args: &[&str], ci: bool, site: &str
     loop {
         match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok(line) => {
+                // Firebase koloruje adres także poza terminalem
+                let line = engine::without_colors(&line);
                 if !opened {
                     if let Some(url) = url_in(&line, site) {
                         if let Ok(mut pages) = PAGES.lock() {
@@ -726,7 +728,7 @@ mod tests {
     #[test]
     fn sign_in_opens_the_printed_address() {
         let opened = std::sync::Mutex::new(Vec::new());
-        let script = "console.log('npm notice x'); console.error('  Visit https://vercel.com/oauth/device?user_code=AB-CD')";
+        let script = "console.log('npm notice x'); console.error('  Visit \\x1b[1m\\x1b[4mhttps://vercel.com/oauth/device?user_code=AB-CD\\x1b[24m')";
         let result = sign_in(Path::new("."), "node", &["-e", script], false, "https://vercel.com/", |url| opened.lock().unwrap().push(url));
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(*opened.lock().unwrap(), ["https://vercel.com/oauth/device?user_code=AB-CD"]);

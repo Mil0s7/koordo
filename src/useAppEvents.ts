@@ -224,6 +224,12 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       });
     };
     window.addEventListener('gcloud-access', googleAccess);
+    // serwer Firebase włącza się sam, więc wyłączenie trzeba zapisać wprost
+    const firebaseAccess = (event: Event) => {
+      const { folder, enabled } = (event as CustomEvent<{ folder: string; enabled: boolean }>).detail;
+      update(folder, (p) => ({ ...p, config: { ...p.config, mcp: [...p.config.mcp.filter((name) => name !== 'firebase' && name !== '!firebase'), enabled ? 'firebase' : '!firebase'] } }));
+    };
+    window.addEventListener('firebase-access', firebaseAccess);
     const editorAccess = (event: Event) => {
       const { folder, editor, enabled } = (event as CustomEvent<{ folder: string; editor: Editor; enabled: boolean }>).detail;
       update(folder, (p) => ({
@@ -259,6 +265,7 @@ export function useAppEvents({ setState, update, setAccounts, setSettings, card,
       window.removeEventListener('actions-done', actions);
       window.removeEventListener('oauth-linked', signedIn);
       window.removeEventListener('gcloud-access', googleAccess);
+      window.removeEventListener('firebase-access', firebaseAccess);
       window.removeEventListener('editor-access', editorAccess);
       window.removeEventListener('cloud-signed-in', cloud);
       window.removeEventListener('pushed', pushed);

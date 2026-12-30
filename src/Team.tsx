@@ -343,6 +343,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
   const [pay, setPay] = useState({ prepared: false, connected: false });
   const [ui, setUi] = useState({ prepared: false, connected: false });
   const [db, setDb] = useState({ prepared: false, connected: false });
+  const [models, setModels] = useState({ prepared: false, connected: false });
+  const [fire, setFire] = useState<{ connected: boolean; project?: string | null }>({ connected: false });
   const [site, setSite] = useState<{ config: boolean; url: string | null; turnstile?: boolean }>({ config: false, url: null });
   useEffect(() => {
     let stale = false;
@@ -363,9 +365,11 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         get('stripe_status', { prepared: false, connected: false }),
         get('magic_status', { prepared: false, connected: false }),
         get('neon_status', { prepared: false, connected: false }),
+        get('meshy_status', { prepared: false, connected: false }),
+        get<{ connected: boolean; project?: string | null }>('firebase_status', { connected: false }),
         get<string | null>('gitlab', null),
         get<{ prepared: boolean; linked: { id: string; name: string } | null }>('supabase_linked', { prepared: false, linked: null }),
-      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, lab, base]) => {
+      ]).then(([servers, repo, hosted, vercelUrl, netlify, railway, sentry, site, mail, pay, ui, db, models, fire, lab, base]) => {
         if (stale) return;
         setServers(servers);
         setRepo(repo ?? lab);
@@ -380,6 +384,8 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         setPay(pay);
         setUi(ui);
         setDb(db);
+        setModels(models);
+        setFire(fire);
         setBase(base);
       });
     read();
@@ -571,6 +577,19 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
           <Act label={t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')} onClick={() => openCard('gcloud')} />
         </div>
       )}
+      {(fire.connected || all.some((server) => server.name === 'firebase' && server.auto)) && (
+        <div className="mcp repo">
+          <span className="open" title={fire.project ?? undefined}>
+            <span className="service"><Mark service="firebase" /></span>
+            <span className="who">
+              <b>Firebase</b>
+              <small>{fire.connected ? fire.project : t('not connected', 'niepołączone', 'sin conectar')}</small>
+            </span>
+          </span>
+          {fire.connected && <Web url={`https://console.firebase.google.com/project/${fire.project}`} />}
+          <Act label={fire.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard('firebase')} />
+        </div>
+      )}
       {(base.prepared || base.linked) && (
         <div className="mcp repo">
           <span className="open">
@@ -589,6 +608,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
         ['stripe', 'Stripe', pay, 'https://dashboard.stripe.com', t('payments', 'płatności', 'pagos')],
         ['magic', '21st.dev', ui, 'https://21st.dev', t('UI components', 'komponenty UI', 'componentes UI')],
         ['neon', 'Neon', db, 'https://console.neon.tech', t('database', 'baza danych', 'base de datos')],
+        ['meshy', 'Meshy AI', models, 'https://www.meshy.ai', t('3D models', 'modele 3D', 'modelos 3D')],
       ] as const).map(([kind, name, state, url, what]) => (state.prepared || state.connected) && (
         <div className="mcp repo" key={kind}>
           <span className="open">
@@ -715,14 +735,13 @@ function Skills({ folder }: { folder: string }) {
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', roblox: 'roblox', blender: 'blender' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', roblox: 'roblox', blender: 'blender', firebase: 'firebase' };
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
-const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', firebase: 'https://firebase.google.com/docs/cli#initialize_a_firebase_project', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
+const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
 
-// nowy projekt: najpierw to, co zmienia sam kod; hosting i błędy przydają się dopiero, gdy jest co wdrożyć
-const START: s.Service[] = ['github', 'supabase', 'neon', 'stripe', 'resend', 'magic'];
-const LATER: s.Service[] = ['vercel', 'netlify', 'cloudflare', 'gcloud', 'railway', 'sentry', 'gitlab'];
+// nowy projekt: te usługi idą pierwsze, a po nich cała reszta z SERVICES, więc nowa integracja pojawi się tu sama
+const START: s.Service[] = ['github', 'supabase', 'neon', 'firebase', 'stripe', 'resend', 'magic'];
 
 /** Czy na tym komputerze jest już konto tej usługi; brak odpowiedzi to „nie wiadomo”. */
 const signedIn = async (kind: Card, folder: string): Promise<boolean> => {
@@ -761,7 +780,7 @@ const MCP_SECTIONS = () => [
   { id: 'mcp-more', name: t('Available to connect', 'Do podłączenia', 'Disponibles para conectar') },
 ];
 
-/** `start`: krok po utworzeniu projektu, z krótszą listą usług. Tam kafle się zaznacza (`picked`), a `openCard` przełącza wybór; poza nim otwiera kartę usługi w czacie. */
+/** `start`: krok po utworzeniu projektu, z najczęstszymi usługami na początku. Tam kafle się zaznacza (`picked`), a `openCard` przełącza wybór; poza nim otwiera kartę usługi w czacie. */
 function McpPage({ config, change, project, start, picked, openCard }: McpProps & { project?: s.Project; start?: boolean; picked?: Card[]; openCard: (kind: Card) => void }) {
   const [logged, setLogged] = useState<Partial<Record<Card, boolean>>>({});
   const [servers, setServers] = useState<s.McpServer[] | null>();
@@ -786,7 +805,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
   // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Blender i Roblox Studio obywają się bez logowania w Koordo, więc działają też z cudzych
   const found = servers?.filter((m) => m.found && (['blender', 'roblox'].includes(s.serviceOf(m)!) || !CARD[s.serviceOf(m)!])) ?? [];
   const apps = !start && project && !web && servers ? projectEditors(servers, []) : [];
-  const waiting = servers?.filter((m) => !apps.some((a) => a === m.name) && s.isWaiting(m, config.mcp)) ?? [];
+  const waiting = servers?.filter((m) => !apps.some((a) => a === m.name) && s.isWaiting(m, start ? [] : config.mcp)) ?? []; // na starcie włączony kafel zostaje na swoim miejscu
   const hint = (k: s.Service) => {
     if (k === 'gcloud') return t('Choose a project', 'Wybierz projekt', 'Elige un proyecto');
     if (k === 'blender') return t('needs Blender', 'wymaga Blendera', 'requiere Blender');
@@ -812,7 +831,6 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
   ) : (
     <Tile key={k} service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => openCard(CARD[k]!))} />
   );
-  const pick = (list: s.Service[]) => <div className="mcp-grid">{list.filter((k) => missing.includes(k)).map(choice)}</div>;
   return (
     <div className="scroll mcp-page">
       {servers === undefined && <p>{t('Loading…', 'Ładowanie…', 'Cargando…')}</p>}
@@ -829,13 +847,10 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
         <button className="link" onClick={() => openCard('gcloud')}>{t('Google Cloud settings', 'Ustawienia Google Cloud', 'Ajustes de Google Cloud')}</button>
       )}
       {start && servers && (
-        <>
-          {pick(START)}
-          <details>
-            <summary>{t('Show more', 'Pokaż więcej', 'Mostrar más')}</summary>
-            {pick(LATER)}
-          </details>
-        </>
+        <div className="mcp-grid">
+          {[...new Set([...START, ...missing])].filter((k) => missing.includes(k)).map((k) => (k === 'gcloud' || CARD[k] ? choice : tile)(k))}
+          {waiting.map(row)}
+        </div>
       )}
       {servers && group('mcp-builtin', t('Built-in tools', 'Wbudowane narzędzia', 'Herramientas integradas'), servers.filter((m) => m.builtin))}
       {!start && group('mcp-found', t('Found on this computer', 'Znalezione na tym komputerze', 'Encontrados en este equipo'), found)}

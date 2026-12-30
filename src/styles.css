@@ -949,7 +949,9 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .info-tip { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1; cursor: help; }
 .info-tip:is(:hover, :focus-visible) { color: var(--strong); }
 .info-tip:is(:hover, :focus-visible)::after { content: attr(data-tip) / ''; position: absolute; z-index: 10; top: calc(100% + 8px); left: 50%; translate: -50%; width: 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgb(0 0 0 / .35); }
-[data-card='gcloud'] .supabase-info .pick { height: 34px; padding: 0 10px; }
+/* krótki tytuł: wyśrodkowana podpowiedź wychodziłaby poza kartę */
+[data-card='firebase'] .info-tip:is(:hover, :focus-visible)::after { left: -70px; translate: none; }
+[data-card='gcloud'] .supabase-info .pick, [data-card='firebase'] .supabase-info .pick { height: 34px; padding: 0 10px; }
 .cloud .fields { display: flex; gap: 6px; padding-left: 34px; }
 .cloud .fields input { flex: 1; min-width: 0; }
 .cloud .fields input:focus, .cloud .fields textarea:focus, .cloud .fields select:focus { outline: none; }
@@ -1346,8 +1348,6 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .team .restore:hover { background: var(--hover); color: var(--text); }
 .prefs.roles .mcp-page h3 { margin: 0 12px 8px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .start .buttons { flex: none; padding: 14px 24px; border-top: 1px solid var(--line); }
-.start summary { width: fit-content; margin: 0 12px 12px; color: var(--muted); cursor: pointer; }
-.start summary:hover { color: var(--text); }
 .prefs.roles .mcp-page label.mcp { flex-direction: row; align-items: center; gap: 12px; font-weight: 400; color: var(--text); text-transform: none; }
 .workflow-canvas { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .prefs.roles .workflow-returns { flex: none; flex-direction: row; align-items: center; gap: 8px; padding: 8px 16px; text-transform: none; }
