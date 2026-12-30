@@ -785,6 +785,9 @@ type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie
 const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender', firebase: 'firebase', amplify: 'amplify' };
 
+/** Karta, którą podłączymy usługę; gcloud nie ma wpisu w CARD, ale ma własną kartę. */
+export const cardOf = (k: s.Service): Card | undefined => (k === 'gcloud' ? 'gcloud' : CARD[k]);
+
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
 const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
 
@@ -975,9 +978,9 @@ function mcpRow({ config, change }: McpProps, tile = false) {
 }
 
 /** Krok po utworzeniu projektu: zaznaczasz usługi, a „Zacznij budować” otwiera ich karty w czacie. Wszystko można pominąć i podłączyć później w oknie MCP. */
-export function StartWindow({ project, change, close, openCard }: { openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void }) {
+export function StartWindow({ project, change, close, openCard, preset }: { openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void; preset?: Card[] }) {
   useLayer(close);
-  const [picked, setPicked] = useState<Card[]>([]);
+  const [picked, setPicked] = useState<Card[]>(preset ?? []);
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
   return (
     <Modal>
