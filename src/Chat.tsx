@@ -44,7 +44,7 @@ import agy from './logos/agy.svg';
 import qwen from './logos/qwen.svg';
 import cursor from './logos/cursor.svg';
 import { tokensLabel, tokensTitle } from './tokens.ts';
-import { addressee, agentColor, crew, duration, engineOf, isFailure, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
+import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, mainOf, ME, signInFor, standIns, ROLE_COLORS, SERVICES, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 const LOGOS: Record<Tool, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp };
@@ -354,7 +354,10 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
   const joined = !!to && after === post.author;
   const send = (event: 'reply' | 'retry') => window.dispatchEvent(new CustomEvent(event, { detail: post }));
   const urgent = post.resume || post.retry || isFailure(post);
+  const limit = limitHit(post);
   const retryLabel = post.fix ? t('Fix', 'Napraw', 'Arreglar') : post.resume ? t('Resume', 'Wznów', 'Reanudar') : t('Retry', 'Ponów', 'Reintentar');
+  // po zmianie składu zlecenie ma już kogoś innego, więc „Ponów” też jest przekazaniem
+  const heir = limit && post.retry && post.retry.to !== limit.name ? post.retry.to : undefined;
   const menu = (e: React.MouseEvent) => {
     // przy zaznaczonym tekście zostaje systemowe menu; na telefonie przytrzymanie zaznacza tekst
     const selection = window.getSelection();
@@ -420,12 +423,37 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
             </summary>
             {text}
           </details>
+        ) : limit ? (
+          <div className="card cloud supabase-card step-card limit-notice">
+            <SupabaseStep
+              pending
+              icon={icons.clock}
+              title={t('Usage limit reached', 'Limit wyczerpany', 'Límite agotado')}
+              detail={<><Nick name={limit.name} known={seen} />{limit.resets && ` · ${t('resets at', 'odnowi się:', 'se renueva:')} ${limit.resets}`}</>}
+            />
+            {!web && urgent && (
+              <div className="limit-actions">
+                {swap?.split('\n').map((name) => (
+                  <button key={name} className="retry" onClick={() => window.dispatchEvent(new CustomEvent('handover', { detail: { post, to: name } }))}>
+                    {t('Hand to', 'Przekaż:', 'Pasar a')} <Nick name={name} known={known} />
+                  </button>
+                ))}
+                <button className="retry" onClick={() => send('retry')}>
+                  {heir ? <>{t('Hand to', 'Przekaż:', 'Pasar a')} <Nick name={heir} known={known} /></> : `↻ ${retryLabel}`}
+                </button>
+              </div>
+            )}
+            <details className="env-keys">
+              <summary>{t('Full message', 'Pełny komunikat', 'Mensaje completo')}</summary>
+              {text}
+            </details>
+          </div>
         ) : (
           text
         )}
         {post.images?.map((path) => <Attachment key={path} path={path} />)}
         {game && folder && <OpenGame key={folder} folder={folder} script={game} />}
-        {!web && (urgent || again) && (
+        {!web && !limit && (urgent || again) && (
           <button className={urgent ? 'retry' : 'retry soft'} onClick={() => send('retry')}>
             {post.fix ? retryLabel : `↻ ${retryLabel}`}
           </button>
@@ -434,16 +462,6 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
           <button className="retry" onClick={() => window.dispatchEvent(new CustomEvent('agent-login', { detail: login }))}>
             {t('Sign in', 'Zaloguj się', 'Iniciar sesión')}: {TITLES[login]}
           </button>
-        )}
-        {!web && swap && (
-          <div className="swap">
-            <small>{t('The limit is used up. Hand the task to:', 'Limit wyczerpany. Przekaż zadanie:', 'Límite agotado. Pasa la tarea a:')}</small>
-            {swap.split('\n').map((name) => (
-              <button key={name} className="retry" onClick={() => window.dispatchEvent(new CustomEvent('handover', { detail: { post, to: name } }))}>
-                → <Nick name={name} known={known} />
-              </button>
-            ))}
-          </div>
         )}
         {openMenu && (
           <button className="reply-button" title={t('Reply', 'Odpowiedz', 'Responder')} aria-label={t('Reply', 'Odpowiedz', 'Responder')} onClick={() => send('reply')}>

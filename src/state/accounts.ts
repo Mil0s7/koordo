@@ -1,6 +1,7 @@
-import { isFailure } from './posts.ts';
+import { t } from '../i18n.ts';
+import { clock, isFailure } from './posts.ts';
 import { retryOrder } from './queue.ts';
-import type { Account, Accounts, Agent, Config, Post, Project, Tool } from './types.ts';
+import { type Account, type Accounts, type Agent, type Config, MUTED, type Post, type Project, RED, type Tool } from './types.ts';
 
 // narzędzie nie zna już zapisanej sesji (np. wyczyszczona) albo Codex nie odczyta jej na innym koncie, więc kolejna wiadomość zaczyna nową
 export const LOST_SESSION = /no conversation found|no saved session|(session|thread|conversation)\b.*not found|invalid_encrypted_content|encrypted content .*could not be/i;
@@ -12,12 +13,31 @@ export const LOST_SESSION = /no conversation found|no saved session|(session|thr
 // wyczerpany limit konta: „Ponów” u tego samego nic nie da do resetu
 const LIMIT = /usage limit|rate limit|limit reached|hit your .{0,20}limit|quota|out of credits|credit balance|too many requests|try again at|resets? at/i;
 
+/** Godzina odnowienia z komunikatu programu, w zapisie użytkownika: „3:02 AM” → „03:02”, „Dec 22nd, 2026 12:26 AM” → „22 gru, 00:26”. */
+function resetTime(text: string): string | undefined {
+  // ponytail: godzina w strefie tego komputera, bo programy podają ją lokalnie; nieznany zapis zostaje w szczegółach
+  const [, month, day, hour, minute, half] = /(?:try again at|resets?(?: at)?)\s+(?:([a-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?,?(?: \d{4},?)?(?: at)? )?(\d{1,2})(?::(\d\d))?\s*([ap])m\b/i.exec(text) ?? [];
+  if (!hour) return;
+  const at = new Date(month ? `${month} ${day}, ${new Date().getFullYear()}` : Date.now());
+  if (Number.isNaN(at.getTime())) return;
+  at.setHours((Number(hour) % 12) + (half.toLowerCase() === 'p' ? 12 : 0), Number(minute ?? 0));
+  return (month ? at.toLocaleDateString(t('en-GB', 'pl-PL', 'es-ES'), { day: 'numeric', month: 'short' }) + ', ' : '') + clock(at.getTime());
+}
+
+/** Błąd wyczerpanego limitu, także już obsłużony (szary): czyj to limit i kiedy się odnowi. */
+export function limitHit(post: Post): { name: string; resets?: string } | undefined {
+  if (!isFailure(post) && !(post.color === MUTED && isFailure({ ...post, color: RED }))) return;
+  return LIMIT.test(post.text) ? { name: post.text.split(': ')[0], resets: resetTime(post.text) } : undefined;
+}
+
 /** Kto może przejąć zadanie po wyczerpanym limicie: każdy z zespołu w innym programie (ten sam program to to samo konto), także w innej roli. */
 export function standIns(project: Project, post: Post): Agent[] {
   if (!isFailure(post) || !LIMIT.test(post.text)) return [];
   const name = retryOrder(project, post)?.to;
-  const tool = project.config.agents.find((a) => a.name === name)?.tool;
-  return name ? project.config.agents.filter((a) => a.name !== name && a.tool !== tool) : [];
+  // po zmianie składu zlecenie ma już kogoś innego, ale limit skończył się temu z komunikatu
+  const spent = [name, post.text.split(': ')[0]];
+  const tools = [...(post.cast ?? []), ...project.config.agents].filter((a) => spent.includes(a.name)).map((a) => a.tool);
+  return name ? project.config.agents.filter((a) => !spent.includes(a.name) && !tools.includes(a.tool)) : [];
 }
 
 /** Program, do którego trzeba się zalogować, żeby „Ponów” pod tym błędem miało sens. */

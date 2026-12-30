@@ -1052,6 +1052,17 @@ test('po wyczerpanym limicie zadanie może przejąć ktoś w innym programie, ta
   assert.deepEqual(s.standIns(project, project.posts.at(-1)!).map((a) => a.name), ['Claude', 'OpenCode 3']);
   const claude = s.say(s.say(s.newProject(config), 'koordo', s.MUTED, '@Claude Sprawdź', 1), 'koordo', s.RED, "Claude: You've hit your 5-hour limit · resets 12am (Europe/Warsaw)", 2);
   assert.deepEqual(s.standIns(claude, claude.posts.at(-1)!).map((a) => a.name), ['ChatGPT 2', 'ChatGPT', 'OpenCode 3']);
+  // karta limitu: czyj i do kiedy, także gdy sprawa jest już obsłużona
+  const hit = (text: string, color = s.RED) => s.limitHit(s.say(project, 'koordo', color, text, 2).posts.at(-1)!);
+  const at = (hour: number, minute = 0) => s.clock(new Date(2026, 0, 1, hour, minute).getTime());
+  assert.deepEqual(hit('ChatGPT 2: You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 3:02 AM.', s.MUTED), { name: 'ChatGPT 2', resets: at(3, 2) });
+  assert.equal(hit("Claude: You've hit your 5-hour limit · resets 12am (Europe/Warsaw)")?.resets, at(0));
+  assert.ok(hit('ChatGPT 2: usage limit, try again at Dec 22nd, 2026 12:26 PM.')?.resets?.endsWith(', ' + at(12, 26)));
+  assert.deepEqual(hit('Claude: usage limit reached'), { name: 'Claude', resets: undefined });
+  assert.equal(hit('Claude: codex ended with an error'), undefined);
+  // zlecenie ma już następcę: ani on, ani ten z wyczerpanym limitem nie są propozycją
+  const moved = { ...project.posts.at(-1)!, retry: { from: s.ME, to: 'Claude', text: 'x', left: 0 } };
+  assert.deepEqual(s.standIns(project, moved).map((a) => a.name), ['OpenCode 3']);
   // zwykły błąd ponawia się u tego samego
   project = s.say(project, 'koordo', s.RED, 'ChatGPT 2: codex ended with an error', 3);
   assert.deepEqual(s.standIns(project, project.posts.at(-1)!), []);

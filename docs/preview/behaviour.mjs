@@ -31,6 +31,7 @@ const layer = (name, show, selector, state) => ['Escape: ' + name, async open =>
 const click = (selector, options) => page => page.click(selector, options);
 const windowed = act => async page => { await page.evaluate(act); await settle(page); await page.focus(draft); };
 const picture = { author: 'Maja', color: '#c27c0e', time: '10:29', text: 'Obraz', images: ['C:/Demo/obrazy/1-x.png'] };
+const LIMIT_POST = { author: 'koordo', color: '#da3e44', time: '10:29', text: 'Leon: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:02 AM.' };
 const question = {
   posts: [{ author: 'Maja', color: '#c27c0e', time: '10:29', text: 'Pytanie', asked: ['q'] }],
   notes: [{ id: 'q', kind: 'decision', by: 'Maja', text: 'Jak?', options: ['A', 'B'] }],
@@ -667,6 +668,16 @@ export const tests = [
     await press(page, 'Enter');
     await page.click('.menu button:has-text("Edytuj rolę")');
     ok(await page.inputValue(TEXT) === 'Nowa instrukcja', 'zmiana przepadła');
+  }],
+  ['Limit: karta mówi, czyj i do kiedy, a przycisk przekazuje zadanie', async open => {
+    const page = await ready(open, 'chat', { state: { posts: [LIMIT_POST] } });
+    const card = await page.innerText('.limit-notice');
+    ok(card.includes('Leon') && card.includes('03:02') && !card.includes('Upgrade to Pro'), 'karta: ' + card);
+    await page.click('.limit-notice summary');
+    ok((await page.innerText('.limit-notice')).includes('Upgrade to Pro'), 'brak pełnego komunikatu');
+    await page.click('.limit-actions button:has-text("Maja")');
+    await settle(page);
+    ok((await page.innerText('.messages')).includes('Przekazuję zadanie') && !(await has(page, '.limit-actions')), 'zadanie nie zostało przekazane');
   }],
   shipCard('niewysłany commit', git([], 1), true),
   shipCard('zmieniony plik', git(['src/App.tsx']), true),
