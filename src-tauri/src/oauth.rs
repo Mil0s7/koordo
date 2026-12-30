@@ -329,6 +329,32 @@ fn email(reply: &[u8]) -> Option<String> {
     reply["email"].as_str().filter(|email| !email.is_empty()).map(String::from)
 }
 
+/// Saldo Meshy. `downloads`: ile modeli da się jeszcze pobrać; `None` to brak limitu.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Balance {
+    credits: i64,
+    downloads: Option<i64>,
+}
+
+fn balance(result: &Value) -> Option<Balance> {
+    let v: Value = serde_json::from_str(result["content"][0]["text"].as_str()?).ok()?;
+    let left = &v["downloads"];
+    let downloads = if left["unlimited"] == true { None } else { Some(left["period_left"].as_i64()? + left["extra_left"].as_i64()?) };
+    Some(Balance { credits: v["balance"].as_i64()?, downloads })
+}
+
+/// Odpowiedź serwera MCP z nagłówkami (`curl -D -`): sesja i wynik; treść przychodzi jako JSON albo jako zdarzenia `data:`.
+fn mcp_answer(raw: &str, id: u64) -> (Option<String>, Option<Value>) {
+    let session = raw.lines().find_map(|l| l.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("mcp-session-id")).map(|(_, v)| v.trim().to_string()))
+        // trafia do ustawień curl w cudzysłowie
+        .filter(|s| s.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\'));
+    let result = raw.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data:").unwrap_or(l).trim()).ok())
+        .find(|v| v["id"] == id)
+        .map(|mut v| v["result"].take());
+    (session, result)
+}
+
 struct Pending {
     listener: TcpListener,
     state: String,
@@ -498,6 +524,34 @@ impl Service {
         child.stdin.take().ok_or("curl")?.write_all(format!("header = \"Authorization: Bearer {key}\"\n").as_bytes()).map_err(|e| e.to_string())?;
         let out = child.wait_with_output().map_err(|e| e.to_string())?.stdout;
         Ok(String::from_utf8_lossy(&out).lines().last().unwrap_or_default().to_string())
+    }
+
+    /// Jedno pytanie do serwera MCP. Klucz idzie przez stdin, żeby nie było go widać na liście procesów.
+    fn ask(&self, key: &str, session: Option<&str>, body: &Value) -> Option<String> {
+        let mut child = hidden("curl")
+            .args(["-sf", "--max-time", "15", "-A", "Koordo", "-D", "-", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream", "-H", "MCP-Protocol-Version: 2025-06-18", "--data", &body.to_string(), "-K", "-", self.url])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut config = format!("header = \"Authorization: Bearer {key}\"\n");
+        if let Some(session) = session {
+            config += &format!("header = \"Mcp-Session-Id: {session}\"\n");
+        }
+        child.stdin.take()?.write_all(config.as_bytes()).ok()?;
+        let out = child.wait_with_output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Kredyty i pobrania konta Meshy połączonego z tym projektem; samo pytanie nic nie kosztuje.
+    pub fn balance(&self, folder: &Path) -> Option<Balance> {
+        let key = self.token(folder)?;
+        let hello = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "koordo", "version": env!("CARGO_PKG_VERSION") } } });
+        let (session, _) = mcp_answer(&self.ask(&key, None, &hello)?, 1);
+        self.ask(&key, session.as_deref(), &serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        let call = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "get_balance", "arguments": {} } });
+        balance(&mcp_answer(&self.ask(&key, session.as_deref(), &call)?, 2).1?)
     }
 
     /// Logowanie zostaje dla innych projektów.
@@ -751,6 +805,19 @@ mod tests {
         for key in ["", "  ", "a b", "a\"b", "a\nurl = x"] {
             assert!(FORGEGUI.use_key(Path::new("."), key).is_err(), "{key:?}");
         }
+    }
+
+    #[test]
+    fn reads_the_meshy_balance() {
+        let text = |downloads: &str| serde_json::json!({ "jsonrpc": "2.0", "id": 2, "result": { "content": [{ "type": "text", "text": format!(r#"{{"balance":100,"downloads":{downloads}}}"#) }] } });
+        let free = text(r#"{"extra_left":2,"period_left":1,"period_limit":3,"plan":"free","unlimited":false}"#);
+        // both ways a server may answer, with and without a session
+        let (session, result) = mcp_answer(&format!("HTTP/2 200\r\nMcp-Session-Id: abc-1\r\n\r\nevent: message\r\ndata: {free}\r\n\r\n"), 2);
+        assert_eq!((session.as_deref(), balance(&result.unwrap())), (Some("abc-1"), Some(Balance { credits: 100, downloads: Some(3) })));
+        let (session, result) = mcp_answer(&format!("HTTP/2 200\r\n\r\n{}", text(r#"{"unlimited":true}"#)), 2);
+        assert_eq!((session, balance(&result.unwrap())), (None, Some(Balance { credits: 100, downloads: None })));
+        assert_eq!(mcp_answer("mcp-session-id: a\"b\r\n", 2), (None, None));
+        assert_eq!(balance(&serde_json::json!({ "isError": true, "content": [{ "text": "no" }] })), None);
     }
 
     #[test]

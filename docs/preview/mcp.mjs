@@ -234,7 +234,11 @@ export const mcp = [
       ['cloudflare', 'E-mail 3: Cloudflare', 'Symulacja potwierdzenia rekordów w Cloudflare.'], ['sender', 'E-mail 4: nadawca'], ['sent', 'E-mail 5: wysyłka aktywna'],
     ].map(([id, name, hint]) => ({ id, name, hint })),
   }),
-  oauth('meshy', 'Meshy AI', 'https://mcp.meshy.ai/mcp'),
+  oauth('meshy', 'Meshy AI', 'https://mcp.meshy.ai/mcp', [
+    state('Saldo', 'Kredyty: 91 · Pobrania modeli: 0', { linked: true, can: ['Odśwież'], replies: { meshy_status: { connected: true, loggedIn: true } } }),
+    state('Saldo: bez limitu pobrań', 'Pobrania modeli: bez limitu', { linked: true, replies: { meshy_status: { connected: true, loggedIn: true }, meshy_balance: { credits: 1200, downloads: null } } }),
+    state('Saldo: brak odpowiedzi', 'Nie udało się sprawdzić salda', { linked: true, can: ['Odśwież'], replies: { meshy_status: { connected: true, loggedIn: true }, meshy_balance: null } }),
+  ]),
   service({ key: 'polyhaven', title: 'Poly Haven', server: { name: 'polyhaven', target: 'Koordo --polyhaven-mcp' } }),
   oauth('neon', 'Neon', 'https://mcp.neon.tech/mcp'),
   oauth('stripe', 'Stripe', 'https://mcp.stripe.com'),

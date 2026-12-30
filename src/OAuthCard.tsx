@@ -44,6 +44,25 @@ function Account({ service, folder, status, connect, login }: { service: OAuthSe
   );
 }
 
+/** Kredyty i pobrania Meshy: bez pobrań model powstanie, ale nie trafi do projektu. */
+function Balance({ folder }: { folder: string }) {
+  // `null`: Meshy nie odpowiedziało
+  const [left, setLeft] = useState<{ credits: number; downloads: number | null } | null>();
+  const read = () => {
+    setLeft(undefined);
+    invoke<{ credits: number; downloads: number | null } | null>('meshy_balance', { folder }).then(setLeft, () => setLeft(null));
+  };
+  useEffect(read, [folder]);
+  return (
+    <SupabaseStep pending={!left} icon={left === null ? icons.alert : icons.clock} title={t('Balance', 'Saldo', 'Saldo')}
+      detail={<span role="status">{left
+        ? `${t('Credits', 'Kredyty', 'Créditos')}: ${left.credits} · ${t('Model downloads', 'Pobrania modeli', 'Descargas de modelos')}: ${left.downloads ?? t('no limit', 'bez limitu', 'sin límite')}`
+        : left === null ? t('Could not check the balance', 'Nie udało się sprawdzić salda', 'No se pudo comprobar el saldo') : t('Checking…', 'Sprawdzam…', 'Comprobando…')}</span>}>
+      <button className={left === undefined ? 'action quiet spinning' : 'action quiet'} disabled={left === undefined} aria-busy={left === undefined} onClick={read}>{t('Refresh', 'Odśwież', 'Actualizar')}</button>
+    </SupabaseStep>
+  );
+}
+
 type Domain = { id: string; name: string; verified: boolean };
 type Dns = { id: string; link: string | null; records: { kind: string; name: string; value: string; priority: number | null }[] };
 
@@ -236,6 +255,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
             <>
               <Account key={status.accountKey} service={service} folder={folder} status={status} connect={() => run(() => invoke('oauth_connect', { service, folder }), linked)} login={login} />
               {status.connected && <>
+                {service === 'meshy' && <Balance key={status.accountKey} folder={folder} />}
                 <SupabaseStep title={t('Project', 'Projekt', 'Proyecto')} detail={status.sender ? `${t('Sender', 'Nadawca', 'Remitente')}: ${status.sender}` : t('Connected', 'Połączony', 'Conectado')}>
                   <Web url={PANELS[service]} />
                   <button className="action" onClick={() => run(() => invoke('oauth_disconnect', { service, folder }), () => { if (service === 'higgsfield') access(false); window.dispatchEvent(new Event('project-changed')); })}>

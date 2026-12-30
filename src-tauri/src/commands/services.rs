@@ -141,6 +141,12 @@ pub(crate) fn meshy_status(folder: PathBuf) -> StripeStatus {
     StripeStatus { prepared: false, connected: oauth::MESHY.connected(&folder), logged_in: oauth::MESHY.logged_in() }
 }
 
+/// Osobno od statusu, bo pyta serwer Meshy, a karta ma się otworzyć od razu.
+#[tauri::command(async)]
+pub(crate) fn meshy_balance(folder: PathBuf) -> Option<oauth::Balance> {
+    oauth::MESHY.balance(&folder)
+}
+
 /// Neon: projekt z paczką Neon albo zmienną NEON_* w .env.
 #[tauri::command]
 pub(crate) fn neon_status(folder: PathBuf) -> StripeStatus {
