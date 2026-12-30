@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { assetsWaiting, releaseAssets, skipAssets, subscribeAssets } from './assetsStart.ts';
+import { useEffect, useRef, useState } from 'react';
 import { Avatar } from './Chat.tsx';
 import { useConnection } from './EditorConnection.tsx';
 import { projectEditors } from './editors.ts';
@@ -12,7 +11,7 @@ import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Access = { path: string; exists: boolean; games: { id: string; name: string; allowed: boolean | null; local?: boolean }[] };
 
-// Sprawdzamy bieżący stan Studio także dla projektów sprzed dodania karty.
+// Karta stoi pod wiadomością, w której Studio odrzuciło plik (Chat.tsx). Praca bez importu jej nie potrzebuje.
 export function RobloxAssets({ folder }: { folder: string }) {
   const [builtin, setBuiltin] = useState(false);
   useEffect(() => {
@@ -35,7 +34,6 @@ function AccessCard({ folder }: { folder: string }) {
   const shown = useRef(new Set<string>());
   const waiting = useRef('');
   const [closed, setClosed] = useState('');
-  const gateWaiting = useSyncExternalStore(subscribeAssets, () => assetsWaiting(folder));
   const read = async (action: 'auto' | 'check' | 'create' = 'auto') => {
     if (checking.current) return;
     checking.current = true;
@@ -74,13 +72,9 @@ function AccessCard({ folder }: { folder: string }) {
     if (game.allowed === false) waiting.current = key;
     if (game.allowed && data?.exists && waiting.current === key) {
       waiting.current = '';
-      releaseAssets(folder);
       window.dispatchEvent(new CustomEvent('roblox-assets-ready', { detail: { folder } }));
     }
   }, [online, closed, key, game, games.length, data?.exists, folder]);
-  useEffect(() => {
-    if (gateWaiting && data && !games.some(g => !g.local && g.allowed === false)) releaseAssets(folder);
-  }, [gateWaiting, data, games, folder]);
   if (!online || !data || !games.length || closed === key || !games.some(g => shown.current.has(g.id))) return null;
   const close = t('Close', 'Zamknij', 'Cerrar');
   const copy = async () => {
@@ -131,7 +125,6 @@ function AccessCard({ folder }: { folder: string }) {
             </SupabaseStep>}
             {status && <div className="row" role="status">{status}</div>}
           </>)}
-          {gateWaiting && <div className="row"><button className="action quiet" onClick={() => skipAssets(folder)}>{t('Start anyway', 'Start mimo to', 'Iniciar de todos modos')}</button></div>}
         </IntegrationCard>
       </div>
     </article>

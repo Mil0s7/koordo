@@ -30,6 +30,7 @@ const layer = (name, show, selector, state) => ['Escape: ' + name, async open =>
 }];
 const click = (selector, options) => page => page.click(selector, options);
 const windowed = act => async page => { await page.evaluate(act); await settle(page); await page.focus(draft); };
+const denied = { author: 'Maja', tool: 'claude', color: '#c27c0e', time: '10:29', created: new Date(2026, 11, 30, 10, 29).getTime(), text: 'ROBLOX_LOCAL_FILE_DENIED: assets/kura.glb' };
 const picture = { author: 'Maja', color: '#c27c0e', time: '10:29', text: 'Obraz', images: ['C:/Demo/obrazy/1-x.png'] };
 const LIMIT_POST = { author: 'koordo', color: '#da3e44', time: '10:29', text: 'Leon: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:02 AM.' };
 const question = {
@@ -143,7 +144,7 @@ export const tests = [
       mcp_servers: [{ name: 'roblox', editor: true, target: 'StudioMCP' }], editor_check: ['Farma'],
       roblox_assets: { path: 'C:/Demo/Pracownia/assets', exists: true, games: [{ id: 'a', name: 'Farma', allowed: true }] },
     };
-    const page = await ready(open, 'chat', { state: { mcp: ['roblox'], replies } });
+    const page = await ready(open, 'chat', { state: { mcp: ['roblox'], posts: [denied], replies } });
     const card = page.locator('[data-card="roblox-assets"]');
     ok(await page.evaluate(() => window.preview.calls.includes('roblox_assets')), 'Brak kontroli dostępu');
     ok(!await card.count(), 'Niepotrzebna karta po udostępnieniu folderu');
@@ -160,10 +161,16 @@ export const tests = [
   }],
   ['Roblox: istniejący projekt, folder assets i potwierdzenie dostępu', async open => {
     const access = { path: 'C:/Demo/Pracownia/assets', exists: false, games: [{ id: 'a', name: 'Farma', allowed: false }] };
-    const page = await ready(open, 'chat', { state: { mcp: ['roblox'], replies: {
-      mcp_servers: [{ name: 'roblox', editor: true, target: 'StudioMCP' }], editor_check: ['Farma'], roblox_assets: access,
-    } } });
+    const replies = { mcp_servers: [{ name: 'roblox', editor: true, target: 'StudioMCP' }], editor_check: ['Farma'], roblox_assets: access };
+    const plain = await ready(open, 'chat', { state: { mcp: ['roblox'], replies } });
+    ok(!await plain.locator('[data-card="roblox-assets"]').count(), 'Karta bez odrzuconego importu');
+    const after = { author: 'koordo', color: '#c27c0e', time: '10:31', created: denied.created + 120000, text: 'Późniejsza wiadomość' };
+    const page = await ready(open, 'chat', { state: { mcp: ['roblox'], posts: [{ ...after, time: '10:28', created: denied.created - 60000, text: 'Wcześniejsza wiadomość' }, denied, after], replies } });
     const card = page.locator('[data-card="roblox-assets"]');
+    await card.waitFor();
+    ok((await card.locator('header time').innerText()).includes('10:29'), 'Karta bez godziny odmowy');
+    const text = await page.innerText('.messages');
+    ok(text.indexOf('kura.glb') < text.indexOf('Dostęp do plików') && text.indexOf('Dostęp do plików') < text.indexOf('Późniejsza'), 'Karta w złym miejscu');
     await page.evaluate(() => { window.preview.replies.roblox_assets.exists = true; });
     await card.getByRole('button', { name: 'Utwórz folder' }).press('Enter');
     await card.getByRole('button', { name: 'Sprawdź' }).press('Enter');

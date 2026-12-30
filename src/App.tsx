@@ -24,7 +24,6 @@ import { awaitDns, useDnsWait } from './dnsWait.ts';
 import { Menu, type Item, type MenuState, under } from './Menu.tsx';
 import { learnTask, memoryBusy } from './memory.ts';
 import { MergeBoard } from './ProjectMerge.tsx';
-import { cancelAssets } from './assetsStart.ts';
 import { cancelBranch } from './branchStart.ts';
 import { addAgentItems, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
 import { askFirst, offerUndo, Removals } from './Removals.tsx';
@@ -305,7 +304,6 @@ export function App() {
     for (const id of gone) {
       pendingStarts.current.delete(id);
       cancelBranch(id);
-      cancelAssets(id);
     }
     for (const run of gone) observeEvent({ run, kind: 'interrupted' });
     if (gone.length) invoke('stop', { ids: gone });

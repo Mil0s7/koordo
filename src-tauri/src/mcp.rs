@@ -496,7 +496,7 @@ fn upload_block(request: &Value, reply: &Value) -> Option<String> {
     for file in request["params"]["arguments"]["files"].as_array()? {
         let path = file["path"].as_str()?;
         if !upload_allowed(&reply["result"], path)? {
-            return Some(format!("ROBLOX_LOCAL_FILE_DENIED: {path}. No upload sent. This game does not list the file or a parent folder in get_permissions.upload_directories. For project assets point to the Koordo folder card. Include the code once and stop without a decision block. For files elsewhere ask for only that file in Studio's Local file access. Never move or copy files to bypass access."));
+            return Some(format!("ROBLOX_LOCAL_FILE_DENIED: {path}. No upload sent. This game does not list the file or a parent folder in get_permissions.upload_directories. For project assets point to the Koordo folder card. Finish the work that does not need this file, then include the code once and stop without a decision block. For files elsewhere ask for only that file in Studio's Local file access. Never move or copy files to bypass access."));
         }
     }
     None

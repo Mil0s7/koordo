@@ -1,7 +1,7 @@
 # Brama dostępu do zasobów Roblox przed startem zadania
 
 Data: 2026-12-30
-Status: zatwierdzony do implementacji
+Status: superseded on 2026-12-30. The start gate (sections 2, 3, 5 and the "Start anyway" button) was removed because it held every programmer task, also those without an import. The card now appears under the message that reports the denied file.
 
 ## Problem
 

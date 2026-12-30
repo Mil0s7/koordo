@@ -838,7 +838,9 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
       [notice.current.get(project.config.folder)!, 0, <SignIn key={`si ${project.config.folder}`} folder={project.config.folder} open={cards} openCard={openCard} count={countLogins} />],
     ];
     if (!web && enabledEditor(project.config.mcp, 'roblox')) {
-      inserts.push([notice.current.get(project.config.folder)!, 0, <RobloxAssets key={`assets ${project.config.folder}`} folder={project.config.folder} />]);
+      const denied = project.posts.map((post) => !!post.tool && post.text.includes('ROBLOX_LOCAL_FILE_DENIED')).lastIndexOf(true);
+      const when = project.posts[denied]?.created ?? 0;
+      if (denied >= hidden) inserts.push([denied + 1, 0, <Opened key={`assets ${when} ${project.config.folder}`} value={when}><RobloxAssets folder={project.config.folder} /></Opened>]);
     }
     // karta zostaje tam, gdzie ją otwarto, więc to, co z niej wynika, pojawia się pod nią, a nie nad
     for (const kind of CARDS) {

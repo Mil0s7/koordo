@@ -1,7 +1,6 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
 import { invoke } from './invoke.ts';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { assetsWaiting, subscribeAssets, waitingForAssets } from './assetsStart.ts';
 import { branchStatus, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import { Avatar, Web } from './Chat.tsx';
 import { MergeButton } from './ProjectMerge.tsx';
@@ -250,15 +249,12 @@ export function Team({ chat, width, project, accounts, change, removeAgent, sele
   const roleClass = (role: string) => (dragged && spot?.role === role ? 'drop' : undefined);
 
   const branch = useSyncExternalStore(subscribeBranch, () => branchStatus(config.folder));
-  const assetsWait = useSyncExternalStore(subscribeAssets, () => assetsWaiting(config.folder));
   const member = (agent: s.Agent) => {
     const account = accounts[agent.tool];
     const chat = project.chats[agent.name];
     const working = chat?.run !== undefined;
     const color = s.agentColor(config, agent.name);
-    const about = assetsWait && waitingForAssets(chat?.run)
-      ? t('Waiting for Studio access', 'Czeka na dostęp Studio', 'Esperando acceso de Studio')
-      : branch && waitingForBranch(chat?.run)
+    const about = branch && waitingForBranch(chat?.run)
       ? branch.busy ? t('Preparing branch…', 'Przygotowuję gałąź…', 'Preparando rama…') : t('Waiting for your decision', 'Czeka na decyzję', 'Espera tu decisión')
       : working
       ? nowDoing(s.liveSteps(s.engineOf(agent), chat.steps, chat.live).now)
