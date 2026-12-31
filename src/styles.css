@@ -847,31 +847,10 @@ i.light.busy { background: var(--yellow); }
 .image-status { color: var(--muted); font-size: 12px; }
 .image-generation {
   display: block;
-  margin-top: 8px;
-  width: min(360px, 100%);
-  border-radius: 10px;
-  fill: var(--strong);
-  background: color-mix(in srgb, var(--role) 12%, var(--input));
-}
-.image-generation .image-accent { fill: color-mix(in srgb, var(--role) 80%, var(--strong)); }
-@media (prefers-reduced-motion: no-preference) {
-  .image-swatch { animation: image-select 4.8s ease-in-out infinite; }
-  .image-slider { animation: image-adjust 4.8s ease-in-out infinite; }
-  .image-sun, .image-ridge, .image-hill { animation: image-compose 4.8s ease-in-out infinite; }
-  .image-ridge { animation-delay: -.3s; }
-  .image-hill { animation-delay: -.6s; }
-}
-@keyframes image-select {
-  0%, 15%, 100% { opacity: 1; }
-  25%, 90% { opacity: .24; }
-}
-@keyframes image-adjust {
-  25% { transform: translateX(29px); }
-  75% { transform: translateX(-24px); }
-}
-@keyframes image-compose {
-  0%, 100% { transform: translateY(14px); fill-opacity: .35; }
-  22%, 75% { transform: translateY(0); fill-opacity: 1; }
+  margin-top: 12px;
+  width: min(324px, 100%);
+  height: auto;
+  color: #128cf5;
 }
 /* krok bez logo zostawia na nie miejsce, żeby cały tekst zaczynał się równo */
 :is(.steps, .active-steps):has(.step > .mark) .step:not(:has(> .mark)) > span:last-child { margin-left: 24px; }

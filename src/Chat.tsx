@@ -540,24 +540,56 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
 
 // Ilustracja aktywnego kroku, bez sugerowania procentu wykonania ani podglądu wyniku.
 const ImageGeneration = memo(function ImageGeneration() {
-  return (
-    <svg className="image-generation" viewBox="0 0 320 92" aria-hidden="true">
-      <svg x="20" y="12" width="154" height="80" overflow="hidden">
-        <rect width="154" height="88" rx="5" opacity=".12" />
-        <circle className="image-accent image-sun" cx="113" cy="24" r="11" />
-        <path className="image-ridge" d="M37 80L92 37Q96 33 100 37L119 55 130 46Q134 42 138 46L154 61V80Z" opacity=".25" />
-        <path className="image-accent image-hill" d="M0 64L43 25Q47 21 51 25L111 80H0Z" />
-      </svg>
-      <rect x="193" y="17" width="69" height="7" rx="3" opacity=".5" />
-      <rect x="193" y="30" width="98" height="4" rx="2" opacity=".24" />
-      {[0, 1, 2, 3].map(i => (
-        <rect key={i} x={193 + i * 28} y="44" width="22" height="17" rx="3"
-          className="image-accent image-swatch" style={{ animationDelay: `${i * 1.2 - 4.8}s` }} opacity={i === 0 ? 1 : .24} />
-      ))}
-      <rect x="193" y="74" width="106" height="3" rx="1.5" opacity=".22" />
-      <circle className="image-slider" cx="242" cy="75.5" r="4.5" />
-    </svg>
-  );
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let frame = 0;
+    let visible = false;
+    const start = performance.now();
+
+    const draw = (now: number) => {
+      const t = reduced.matches ? 0 : (now - start) / 1000;
+      const ax = 13 + 7 * Math.sin(t * .93);
+      const ay = 13 + 6 * Math.cos(t * 1.14);
+      const bx = 13 + 6 * Math.cos(t * 1.29 + 1);
+      const by = 13 - 7 * Math.sin(t * .83 + .8);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = getComputedStyle(canvas).color;
+      const spacing = canvas.width / 27;
+      for (let y = 0; y < 27; y++) {
+        for (let x = 0; x < 27; x++) {
+          const a = (x - ax) ** 2 + (y - ay) ** 2;
+          const b = (x - bx) ** 2 + (y - by) ** 2;
+          const wave = Math.min(1, .83 * Math.exp(-a / 84) + .62 * Math.exp(-b / 58));
+          ctx.globalAlpha = .32 + .68 * wave;
+          ctx.beginPath();
+          ctx.arc((x + .5) * spacing, (y + .5) * spacing, spacing * (.064 + .18 * wave), 0, 2 * Math.PI);
+          ctx.fill();
+        }
+      }
+      if (!reduced.matches) frame = requestAnimationFrame(draw);
+    };
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      if (visible) draw(performance.now());
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    });
+    observer.observe(canvas);
+    reduced.addEventListener('change', sync);
+    return () => {
+      observer.disconnect();
+      reduced.removeEventListener('change', sync);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return <canvas className="image-generation" ref={ref} width={648} height={648} aria-hidden="true" />;
 });
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
