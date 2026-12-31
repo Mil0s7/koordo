@@ -40,6 +40,8 @@ enum Run {
     Python(String),
     /// skrypt `.bat` gry albo plik gry w folderze projektu
     Roblox(String),
+    /// gra zapisana w chmurze Robloxa: numer i nazwa
+    Cloud(u64, String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -54,6 +56,7 @@ impl Launch {
             Run::Npm(args) => format!("npm {args}"),
             Run::Python(file) => format!("python {file}"),
             Run::Roblox(file) => file.clone(),
+            Run::Cloud(id, name) => format!("{name} ({id})"),
         }
     }
 }
@@ -91,7 +94,7 @@ pub struct Status {
 
 /// Tylko to, co jest zapisane w projekcie; agent nie może podać własnego polecenia.
 fn launch(folder: &Path) -> Option<Launch> {
-    npm(folder).or_else(|| roblox(folder)).or_else(|| python(folder))
+    npm(folder).or_else(|| roblox(folder)).or_else(|| cloud(folder)).or_else(|| python(folder))
 }
 
 fn places(files: &[String]) -> Vec<&String> {
@@ -117,6 +120,30 @@ fn roblox(folder: &Path) -> Option<Launch> {
     let scripts: Vec<&String> = files.iter().filter(|name| cfg!(windows) && ends(name, ".bat") && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))).collect();
     let only = |list: &[&String]| (list.len() == 1).then(|| list[0].clone());
     Some(Launch { kind: Kind::Game, run: Run::Roblox(only(&scripts).or_else(|| only(&places))?) })
+}
+
+/// Kopie robocze rozmów i zadań leżą w `<projekt>/.koordo/`, a gra jest jedna na projekt.
+fn cloud_file(folder: &Path) -> PathBuf {
+    let own = folder.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == ".koordo"));
+    own.map_or_else(|| folder.join(".koordo"), Path::to_path_buf).join("roblox.json")
+}
+
+/// Gra z chmury nie zostawia pliku w folderze, więc zapamiętujemy ją, gdy agent projektu widzi ją w Studio.
+pub fn remember_cloud(folder: &Path, id: u64, name: &str) {
+    let file = cloud_file(folder);
+    // bez `.koordo` to nie jest folder projektu Koordo
+    if file.parent().is_some_and(Path::is_dir) && cloud(folder) != Some(cloud_launch(id, name)) {
+        let _ = std::fs::write(file, serde_json::json!({ "placeId": id, "name": name }).to_string());
+    }
+}
+
+fn cloud_launch(id: u64, name: &str) -> Launch {
+    Launch { kind: Kind::Game, run: Run::Cloud(id, name.into()) }
+}
+
+fn cloud(folder: &Path) -> Option<Launch> {
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(cloud_file(folder)).ok()?).ok()?;
+    Some(cloud_launch(saved["placeId"].as_u64()?, saved["name"].as_str()?))
 }
 
 /// Nie trafia na listę serwerów: zamknięcie Koordo zabiłoby Studio razem z niezapisaną pracą.
@@ -276,6 +303,7 @@ impl Servers {
     pub fn open_game(&self, folder: &Path, expected: &str) -> Result<(), String> {
         match launch(folder) {
             Some(Launch { run: Run::Roblox(file), .. }) if file == expected => open_roblox(folder, &file),
+            Some(game @ Launch { run: Run::Cloud(id, _), .. }) if game.line() == expected => crate::mcp::roblox_open_cloud(id),
             _ => Err(engine::tr("Game changed. Try again.", "Plik gry się zmienił. Spróbuj ponownie.", "El juego cambió. Vuelve a intentarlo.").into()),
         }
     }
@@ -297,6 +325,7 @@ impl Servers {
                 return run(&mut list, folder, python_command(folder, launch.kind, file)?, false);
             }
             Run::Roblox(file) => return open_roblox(folder, file),
+            Run::Cloud(id, _) => return crate::mcp::roblox_open_cloud(*id),
         };
         if launch.kind == Kind::App && folder.join("src-tauri").is_dir() && !engine::cargo() {
             return Err(engine::tr(
@@ -335,7 +364,7 @@ impl Servers {
 
     /// O start poprosił agent. Plik Pythona albo skrypt gry napisał sam i nikt go jeszcze nie widział, więc uruchamiasz go tylko Ty.
     pub fn start_for_agent(&self, folder: &Path) -> Result<(), String> {
-        if matches!(launch(folder), Some(Launch { run: Run::Python(_) | Run::Roblox(_), .. })) {
+        if matches!(launch(folder), Some(Launch { run: Run::Python(_) | Run::Roblox(_) | Run::Cloud(..), .. })) {
             return Ok(());
         }
         self.start(folder)
@@ -453,6 +482,27 @@ mod tests {
         assert!(!hint(&dir).contains("F5") && hint(&dir).contains("Studio"));
         write("inny.bat");
         assert_eq!(launch(&dir), game("warsztat.rbxlx"), "z dwóch skryptów nie zgadujemy");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remembers_the_cloud_game_of_the_project() {
+        let dir = std::env::temp_dir().join(format!("koordo-cloud-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let chat = dir.join(".koordo/chats/2");
+        std::fs::create_dir_all(dir.join("plain")).unwrap();
+        remember_cloud(&dir.join("plain"), 7, "Farm");
+        assert_eq!(launch(&dir.join("plain")), None, "to nie jest folder projektu Koordo");
+        std::fs::create_dir_all(&chat).unwrap();
+        remember_cloud(&chat, 7, "Farm");
+        assert_eq!(launch(&dir), Some(cloud_launch(7, "Farm")));
+        assert_eq!(launch(&chat), launch(&dir));
+        assert_eq!(launch(&dir).unwrap().line(), "Farm (7)");
+        assert!(Servers::default().open_game(&dir, "Park (8)").is_err());
+        std::fs::write(dir.join("a.rbxl"), "").unwrap();
+        assert_eq!(launch(&dir).unwrap().line(), "a.rbxl", "jedyny plik gry ma pierwszeństwo");
+        std::fs::write(dir.join("b.rbxl"), "").unwrap();
+        assert_eq!(launch(&dir).unwrap().line(), "Farm (7)", "z dwóch plików nie zgadujemy");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -623,6 +623,10 @@ fn editor_bridge(mut command: std::process::Command, editor: Preview, preview: b
                 }
                 if !responses.lock().unwrap().forward(&reply) { continue; }
                 keep_studio_tools(&mut reply, &studio_tools_file());
+                // most działa w folderze, w którym pracuje agent, więc wiadomo, czyja to gra
+                if let (Preview::Roblox, Some((id, name)), Ok(folder)) = (editor, cloud_place(&reply["result"]), std::env::current_dir()) {
+                    crate::server::remember_cloud(&folder, id, &name);
+                }
                 if preview { filter_studio_tools(&mut reply); }
                 if local_model { drop_studio_extras(&mut reply); }
                 println!("{reply}");
@@ -755,6 +759,17 @@ fn studio_sessions(result: &Value) -> Result<Vec<String>, String> {
             item["name"].as_str().or_else(|| item["placeName"].as_str()).or_else(|| item["studioName"].as_str())
                 .or_else(|| item.as_str()).unwrap_or("Roblox Studio").to_owned()
         }).collect()).ok_or_else(|| crate::engine::tr("Unknown Studio response", "Nieznany format odpowiedzi Studio", "Respuesta de Studio desconocida").into())
+}
+
+/// Gra zapisana w chmurze Robloxa, gdy jest jedyną otwartą w Studio; z kilku nie zgadujemy, która należy do projektu.
+fn cloud_place(result: &Value) -> Option<(u64, String)> {
+    let parsed = serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap_or_default()).unwrap_or_default();
+    let items = [&result["structuredContent"], &parsed].into_iter().find_map(|data| data["studios"].as_array())?;
+    let open: Vec<&Value> = items.iter().filter(|item| item["state"] != "Place is not open").collect();
+    let [item] = open[..] else { return None };
+    if item["persistedToCloud"] == false { return None; }
+    let id = [&item["placeId"], &item["place_id"]].into_iter().find_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())).filter(|id| *id > 0)?;
+    Some((id, item["name"].as_str().unwrap_or("Roblox").chars().take(100).collect()))
 }
 
 fn probe_studio(mut input: impl std::io::Write, output: impl std::io::BufRead, id: u32, assets: Option<(&Path, &mut Vec<Value>)>) -> Sessions {
@@ -1058,6 +1073,33 @@ pub fn roblox_open(game: Option<&Path>) -> Result<(), String> {
         command
     };
     use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// Otwiera w Studio grę z chmury, udokumentowanym poleceniem `--task EditPlace` (create.roblox.com/docs/studio/cli).
+pub fn roblox_open_cloud(place: u64) -> Result<(), String> {
+    use std::process::Stdio;
+    let app = studio().ok_or_else(|| crate::engine::tr("Roblox Studio is not on this computer.", "Na tym komputerze nie ma Roblox Studio.", "Roblox Studio no está en este equipo."))?;
+    // Studio wymaga też numeru doświadczenia, a zna go tylko Roblox
+    let url = format!("https://apis.roblox.com/universes/v1/places/{place}/universe");
+    let reply = crate::engine::hidden("curl").args(["-s", "--max-time", "10", &url]).output().map_err(|e| e.to_string())?;
+    let universe = serde_json::from_slice::<Value>(&reply.stdout).ok().and_then(|v| v["universeId"].as_u64())
+        .ok_or_else(|| crate::engine::tr("Could not find this game on Roblox. Check your connection and try again.", "Nie udało się znaleźć tej gry w Robloxie. Sprawdź połączenie i spróbuj ponownie.", "No se encontró este juego en Roblox. Comprueba la conexión e inténtalo de nuevo."))?;
+    let task = format!("--task EditPlace --placeId {place} --universeId {universe}");
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = crate::engine::hidden("cmd");
+        command.env("KOORDO_STUDIO", &app).raw_arg(format!("/d /v:off /c start \"\" \"%KOORDO_STUDIO%\" {task}"));
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        // bez -n otwarte już Studio nie dostałoby argumentów
+        command.arg("-na").arg(&app).arg("--args").args(task.split(' '));
+        command
+    };
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop).map_err(|e| e.to_string())
 }
 
@@ -1655,6 +1697,16 @@ mod integrations {
         let all = vec![npx("sentry", &["sentry", "mcp"])];
         assert_eq!(enabled(&all, &[]), ["sentry"]);
         assert!(!enabled(&all, &["!sentry".to_string()]).contains(&"sentry".to_string()));
+    }
+
+    #[test]
+    fn remembers_only_a_single_open_cloud_game() {
+        let list = |studios: Value| cloud_place(&json!({"content":[{"type":"text","text":json!({"studios":studios}).to_string()}]}));
+        assert_eq!(list(json!([{"id":"idle","state":"Place is not open"},{"id":"a","name":"Farm","placeId":123}])), Some((123, "Farm".into())));
+        assert_eq!(list(json!([{"id":"a","name":"Farm","place_id":"456"}])), Some((456, "Farm".into())));
+        assert_eq!(list(json!([{"name":"Farm","placeId":123},{"name":"Park","placeId":4}])), None);
+        assert_eq!(list(json!([{"name":"clicker.rbxlx","persistedToCloud":false,"placeId":0}])), None);
+        assert_eq!(cloud_place(&json!({"content":[{"text":"ok"}]})), None);
     }
 
     #[test]

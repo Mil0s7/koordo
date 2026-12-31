@@ -1082,15 +1082,23 @@ pub fn cli_update(tool: Tool) -> Result<Cli, String> {
         crate::install::update_local(tool.name())?;
         return cli(tool).filter(|after| after.newer.is_none()).ok_or_else(|| format!("{} {}", tr("Could not update", "Nie udało się zaktualizować", "No se pudo actualizar"), tool.title()));
     }
-    let mut update = npm_update(tool).unwrap_or_else(|| {
+    let npm = npm_update(tool);
+    let standalone = npm.is_none();
+    let mut update = npm.unwrap_or_else(|| {
         let mut own = command(tool);
         own.arg(if tool == Tool::OpenCode { "upgrade" } else { "update" });
         own
     });
     let output = crate::check::output(&mut update, 900).map_err(|e| e.to_string())?;
-    let after = cli(tool);
+    let mut after = cli(tool);
+    let mut done = output.status.success() && after.as_ref().is_some_and(|a| a.newer.is_none());
+    // `qwen update` czeka na rejestr tylko 5 s i na wolnym łączu się poddaje; oficjalny instalator nadpisuje tę samą instalację
+    if !done && standalone && tool == Tool::Qwen && crate::install::run(tool.name(), true).is_ok() {
+        after = cli(tool);
+        done = after.as_ref().is_some_and(|a| a.newer.is_none());
+    }
     match after {
-        Some(after) if output.status.success() && after.newer.is_none() => Ok(after),
+        Some(after) if done => Ok(after),
         _ => {
             let text = without_colors(&[output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n"));
             let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(3).collect();
