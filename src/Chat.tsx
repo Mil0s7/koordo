@@ -558,7 +558,6 @@ const ImageGeneration = memo(function ImageGeneration() {
       const bx = 13 + 6 * Math.cos(t * 1.29 + 1);
       const by = 13 - 7 * Math.sin(t * .83 + .8);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = getComputedStyle(canvas).color;
       const spacing = canvas.width / 27;
       for (let y = 0; y < 27; y++) {
         for (let x = 0; x < 27; x++) {
@@ -575,16 +574,20 @@ const ImageGeneration = memo(function ImageGeneration() {
     };
     const sync = () => {
       cancelAnimationFrame(frame);
-      if (visible) draw(performance.now());
+      if (!visible) return;
+      ctx.fillStyle = getComputedStyle(canvas).color;
+      draw(performance.now());
     };
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       sync();
     });
     observer.observe(canvas);
+    window.addEventListener('theme', sync);
     reduced.addEventListener('change', sync);
     return () => {
       observer.disconnect();
+      window.removeEventListener('theme', sync);
       reduced.removeEventListener('change', sync);
       cancelAnimationFrame(frame);
     };

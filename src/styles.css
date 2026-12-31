@@ -850,7 +850,7 @@ i.light.busy { background: var(--yellow); }
   margin-top: 12px;
   width: min(324px, 100%);
   height: auto;
-  color: #128cf5;
+  color: var(--blue);
 }
 /* krok bez logo zostawia na nie miejsce, żeby cały tekst zaczynał się równo */
 :is(.steps, .active-steps):has(.step > .mark) .step:not(:has(> .mark)) > span:last-child { margin-left: 24px; }
