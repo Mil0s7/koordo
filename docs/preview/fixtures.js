@@ -148,7 +148,10 @@ async function answer(cmd, args) {
     case 'usage': return [
       JSON.stringify({ five_hour:{ utilization:42, resets_at:soon(2) }, seven_day:{ utilization:81, resets_at:soon(70) } }),
       JSON.stringify({ payload:{ rate_limits:{ primary:{ window_minutes:300, used_percent:17, resets_at:Date.parse(soon(3))/1000 }, secondary:{ window_minutes:10080, used_percent:96, resets_at:Date.parse(soon(50))/1000 } } } }),
-      '', '',
+      '',
+      JSON.stringify({ command:{ data:{ groups:[['Gemini Models',0.26,1],['Claude and GPT models',0.99,0.98]].map(([name,week,hours]) => ({ name, buckets:[
+        { window:'weekly', remaining_fraction:week, reset_time:soon(144) }, { window:'5h', remaining_fraction:hours, reset_time:soon(4) },
+      ] })) } } }),
     ];
     case 'spending': return { prices:true, rows:Array.from({ length:28 }, (_,i) => ({
       hour:soon(-24*Math.floor(i/2)).slice(0,13), tool:i%2 ? 'codex' : 'claude', model:i%2 ? 'gpt-5' : 'sonnet',

@@ -391,6 +391,10 @@ test('usage limits', () => {
   const [a, b, c, d] = s.parseUsage([claude, codex, opencode, agy], 1000);
   assert.deepEqual([c.tool, c.limits], ['opencode', [{ minutes: 300, pct: 30, resets: 3_600_000 }]]);
   assert.deepEqual([d.tool, d.limits], ['agy', [{ minutes: 300, pct: 50, resets: 3_600_000 }, { minutes: 10080, pct: 75, resets: 3_600_000 }]]);
+  // two groups of models have separate limits, so the same window appears twice and needs the group name
+  const weekly = (name: string, remaining_fraction: number) => ({ name, buckets: [{ window: 'weekly', remaining_fraction, reset_time: '1970-01-01T01:00:00Z' }] });
+  const two = JSON.stringify({ command: { data: { groups: [weekly('Gemini Models', 0.25), weekly('Claude Models', 1)] } } });
+  assert.deepEqual(s.parseUsage(['', '', '', two], 1000)[0].limits.map((l) => [l.group, l.minutes, l.pct]), [['Gemini Models', 10080, 75], ['Claude Models', 10080, 0]]);
   assert.deepEqual(a.limits.map((l) => [l.minutes, l.pct]), [[300, 42], [10080, 0]]);
   assert.deepEqual(b.limits, [{ minutes: 300, pct: 100, resets: 7_200_000 }]);
   const api = JSON.stringify({ five_hour: { utilization: 1, resets_at: '1970-01-01T01:00:00+00:00' }, seven_day: { utilization: 7, resets_at: '1970-01-01T02:00:00+00:00' }, seven_day_opus: null });

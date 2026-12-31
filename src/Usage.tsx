@@ -16,13 +16,14 @@ const windowTitle = (minutes: number) =>
 
 /** Paski okien limitu; te same na karcie przy pierścieniu i w ustawieniach przy agentach. */
 export const Bars = ({ limits }: { limits: Limit[] }) =>
-  limits.map((l) => (
-    <div key={l.minutes}>
+  limits.map((l, i) => (
+    <div key={`${l.group} ${l.minutes}`}>
+      {l.group && l.group !== limits[i - 1]?.group && <b className="limit-group">{l.group}</b>}
       <span>
         {/* ile zużyto, nie ile zostało (ChatGPT pokazuje odwrotnie), więc słowo przy liczbie */}
         {windowTitle(l.minutes)} <b style={{ color: tone(l.pct) }}>{Math.round(l.pct)}% {t('used', 'zużyte', 'usado')}</b>
       </span>
-      <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
+      <div className="bar" role="meter" aria-label={[l.group, windowTitle(l.minutes)].filter(Boolean).join(', ')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(l.pct)}>
         <i style={{ width: `${Math.min(100, l.pct)}%`, background: tone(l.pct) }} />
       </div>
       <small>{l.resets > Date.now() ? `${t('resets in', 'reset za', 'se reinicia en')} ${until(l.resets, Date.now())}` : t('reset', 'zresetowane', 'reiniciado')}</small>
@@ -92,7 +93,7 @@ export function Usage({ running }: { running: number }) {
       {usage.map(({ tool, limits }) => {
         const top = limits.reduce((a, l) => (l.pct > a.pct ? l : a));
         return (
-          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} onClick={(e) => e.currentTarget.focus()} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna', 'de la ventana')} ${windowName(top.minutes)}`}>
+          <div className="limit" key={tool} tabIndex={0} onMouseEnter={nearIcon} onFocus={nearIcon} onClick={(e) => e.currentTarget.focus()} aria-label={`${TITLES[tool]}: ${Math.round(top.pct)}% ${t('of the window', 'okna', 'de la ventana')} ${windowName(top.minutes)}${top.group ? ` (${top.group})` : ''}`}>
             <span className="ring" style={{ background: `conic-gradient(${tone(top.pct)} ${top.pct}%, var(--active) 0)` }}>
               <Avatar name={TITLES[tool]} color="#94959c" tool={tool} size={24} />
             </span>

@@ -1,7 +1,7 @@
 import type { Tool } from './types.ts';
 
-/** Jedno okno limitu: ile minut trwa, ile procent zużyte i kiedy się zeruje (ms). */
-export type Limit = { minutes: number; pct: number; resets: number };
+/** Jedno okno limitu: ile minut trwa, ile procent zużyte i kiedy się zeruje (ms). `group`: których modeli dotyczy, gdy agent ma osobne limity dla kilku grup. */
+export type Limit = { minutes: number; pct: number; resets: number; group?: string };
 export type Usage = { tool: Tool; limits: Limit[] };
 
 /** Okna limitów Antigravity (`agy usage`): nazwa okna na minuty. */
@@ -22,8 +22,8 @@ export function parseUsage([claude, codex, opencode, agy]: [string, string, stri
   const x = json(codex)?.payload?.rate_limits;
   const o = json(opencode)?.usage;
   // `agy` podaje, ile limitu zostało, a panel pokazuje, ile zużyto
-  const groups = json(agy)?.command?.data?.groups;
-  const buckets = (Array.isArray(groups) ? groups : []).flatMap((group) => (Array.isArray(group?.buckets) ? group.buckets : []));
+  const found = json(agy)?.command?.data?.groups;
+  const groups: any[] = Array.isArray(found) ? found : [];
   const all: Usage[] = [
     {
       tool: 'claude',
@@ -40,10 +40,13 @@ export function parseUsage([claude, codex, opencode, agy]: [string, string, stri
     },
     {
       tool: 'agy',
-      limits: buckets.flatMap((w) => {
-        const minutes = AGY_WINDOWS[w?.window] ?? 0;
-        return minutes ? limit(minutes, typeof w?.remaining_fraction === 'number' ? (1 - w.remaining_fraction) * 100 : undefined, Date.parse(w?.reset_time) || 0) : [];
-      }),
+      limits: groups.flatMap((group) =>
+        (Array.isArray(group?.buckets) ? group.buckets : []).flatMap((w: any) => {
+          const minutes = AGY_WINDOWS[w?.window] ?? 0;
+          const limits = minutes ? limit(minutes, typeof w?.remaining_fraction === 'number' ? (1 - w.remaining_fraction) * 100 : undefined, Date.parse(w?.reset_time) || 0) : [];
+          return groups.length > 1 && typeof group.name === 'string' ? limits.map((l) => ({ ...l, group: group.name as string })) : limits;
+        }),
+      ),
     },
   ];
   return all.filter((u) => u.limits.length > 0);
