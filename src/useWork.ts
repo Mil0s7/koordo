@@ -16,6 +16,7 @@ export type SetCard = (from: string, kind: Card, open: boolean) => void;
 
 // numery uruchomień nie mogą się powtórzyć po przeładowaniu okna w trybie dev
 let lastRun = Date.now();
+export const nextRun = () => ++lastRun;
 
 /** Flow log in the project folder (`.koordo/log.jsonl`); never allowed to disturb the work. */
 export const trace = (folder: string, kind: string, data: unknown) => void invoke('trace', { folder, kind, data }).catch(() => {});
@@ -34,7 +35,7 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
   /** Uruchamia agenta: na Twoją wiadomość, na zlecenie albo z raportem. */
   const launch = (p: s.Project, agent: s.Agent, text: string, extra: Partial<s.Chat>, post?: [string, string, string], order?: s.Order, images: string[] = [], reply = order?.reply) => {
     const folder = p.config.folder;
-    const run = ++lastRun;
+    const run = nextRun();
     // praca programisty idzie potem do sprawdzeń
     const solo = s.runMode(p, order);
     const job = s.teamJob(p, agent, text, extra, order);

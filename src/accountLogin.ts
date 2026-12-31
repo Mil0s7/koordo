@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { t } from './i18n.ts';
 
-export const providers = { github: 'GitHub', google: 'Google' } as const;
+export const providers = { github: 'GitHub', google: 'Google', gitlab: 'GitLab', discord: 'Discord' } as const;
 export type Provider = keyof typeof providers;
 
 export async function accountLogin(provider: Provider, auth: SupabaseClient['auth'], browser: {

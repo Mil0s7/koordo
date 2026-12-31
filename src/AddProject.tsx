@@ -8,8 +8,9 @@ import { Avatar, prefill } from './Chat.tsx';
 import { Menu, under, type Item, type MenuState } from './Menu.tsx';
 import { Modal } from './Modal.tsx';
 import { effortItems, modelItems, toolItems } from './Team.tsx';
-import { scaffoldOf, type Starter } from './state/starters.ts';
-import { StarterGallery, starterBrief } from './Starters.tsx';
+import { scaffoldOf, starterBrief, type Starter } from './state/starters.ts';
+import { StarterGallery } from './Starters.tsx';
+import type { Talk } from './Advisor.tsx';
 
 const KINDS = ['coordinator', 'programmer', 'reviewer', 'data'] as const;
 
@@ -89,6 +90,8 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const [gallery, setGallery] = useState(false);
   const [starter, setStarter] = useState<Starter>();
   const [last, setLast] = useState<Starter>();
+  // tutaj, żeby „Wstecz” z formularza wracało do tej samej rozmowy
+  const [talk, setTalk] = useState<Talk>({ draft: '', posts: [] });
   const galleryOpen = gallery && !starter;
   useEffect(() => {
     void invoke<s.Role[]>('default_roles').then(setStandard, () => {});
@@ -126,7 +129,7 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
       <form className={`window add-project${galleryOpen ? ' prefs gallery' : fresh ? ' fresh' : ''}`} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
         {!galleryOpen && <h2>{title}</h2>}
         {galleryOpen ? (
-          <StarterGallery start={last} pick={(picked) => (setStarter(picked), setLast(picked), setFresh(true))} close={close} />
+          <StarterGallery start={last} pick={(picked) => (setStarter(picked), setLast(picked), setFresh(true))} close={close} advisor={{ talk, setTalk, accounts, team, openMenu: setMenu }} />
         ) : fresh ? (
           <>
             {starter && (

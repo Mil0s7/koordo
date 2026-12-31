@@ -16,7 +16,10 @@ import logo from './logos/logo.png';
 import * as remote from './remote.ts';
 import { providers, type Provider } from './accountLogin.ts';
 import githubMark from './logos/github.svg';
-import { Friends } from './Friends.tsx';
+import googleMark from './logos/google.svg';
+import gitlabMark from './logos/gitlab.svg';
+import discordMark from './logos/discord.svg';
+import { Friends, unread } from './Friends.tsx';
 import { act, web } from './web.ts';
 import { hourFormat, setHourFormat, TITLES, visibleUpdates, type Accounts, type Cli, type HourFormat, type Project, type Tool } from './state.ts';
 import { updateAllLabel } from './Tech.tsx';
@@ -51,6 +54,9 @@ function LangFlag({ id }: { id: Lang }) {
     </svg>
   );
 }
+
+const MARKS: Record<Provider, string> = { github: githubMark, google: googleMark, gitlab: gitlabMark, discord: discordMark };
+const PROVIDERS = Object.keys(providers) as Provider[];
 
 /** Formularz logowania na konto Supabase, na stronie „Konto” w ustawieniach. */
 function RemoteWork() {
@@ -92,14 +98,6 @@ function RemoteWork() {
       setPending(undefined);
     }
   });
-  const eye = show ? (
-    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22" />
-  ) : (
-    <>
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </>
-  );
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     go(() =>
@@ -110,20 +108,12 @@ function RemoteWork() {
   };
   return (
     <form className="login" onSubmit={submit}>
-      <img src={logo} alt="" />
-      <h2>{up ? t('Create an account', 'Załóż konto', 'Crea una cuenta') : t('Welcome back!', 'Witaj ponownie!', '¡Hola de nuevo!')}</h2>
-      <p className="sub">{up ? t('One account for the app and your browser.', 'Jedno konto dla aplikacji i przeglądarki.', 'Una sola cuenta para la app y tu navegador.') : t('Sign in to chat with Koordo from anywhere.', 'Zaloguj się, żeby rozmawiać z Koordo z dowolnego miejsca.', 'Inicia sesión para chatear con Koordo desde cualquier lugar.')}</p>
+      <h2>{up ? t('Create an account', 'Załóż konto', 'Crea una cuenta') : t('Log in to Koordo', 'Zaloguj się do Koordo', 'Inicia sesión en Koordo')}</h2>
+      {up && <p className="sub">{t('You need an account for remote access. The app works without one.', 'Konto przyda się do zdalnego dostępu. Sama aplikacja działa bez niego.', 'La cuenta sirve para el acceso remoto. La app funciona sin ella.')}</p>}
       <div className="providers">
-        {(['github', 'google'] as const).map((provider) => (
-          <button key={provider} type="button" disabled={busy || !available?.[provider]} onClick={() => social(provider)}>
-            {provider === 'github' ? <i className="mark" style={{ maskImage: `url("${githubMark}")` }} /> : (
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z" />
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.23 1.05-3.71 1.05-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z" />
-                <path fill="#FBBC05" d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.15a11 11 0 0 0 0 9.88Z" />
-                <path fill="#EA4335" d="M12 5.37c1.62 0 3.07.56 4.21 1.65l3.15-3.15A10.54 10.54 0 0 0 12 1a11 11 0 0 0-9.85 6.06L5.84 9.9C6.71 7.3 9.14 5.37 12 5.37Z" />
-              </svg>
-            )}
+        {PROVIDERS.map((provider) => (
+          <button key={provider} type="button" className={provider} disabled={busy || !available?.[provider]} onClick={() => social(provider)}>
+            <i className="mark" style={{ maskImage: `url("${MARKS[provider]}")` }} />
             {t('Continue with', 'Kontynuuj przez', 'Continuar con')} {providers[provider]}
           </button>
         ))}
@@ -131,28 +121,33 @@ function RemoteWork() {
       {pending ? <p className="switch" role="status">
         {t('Finish signing in in your browser.', 'Dokończ logowanie w przeglądarce.', 'Completa el inicio de sesión en tu navegador.')}{' '}
         <button type="button" onClick={() => pending.abort()}>{t('Cancel', 'Anuluj', 'Cancelar')}</button>
-      </p> : available !== undefined && (!available?.github || !available.google) && (
-        <p className="provider-note">{available ? t('Currently unavailable', 'Obecnie niedostępne', 'No disponible') + ' · ' + (['github', 'google'] as const).filter(p => !available[p]).map(p => providers[p]).join(', ') : t('Could not check sign-in options.', 'Nie udało się sprawdzić metod logowania.', 'No se pudieron comprobar las opciones de acceso.')}</p>
+      </p> : available !== undefined && (!available || PROVIDERS.some((p) => !available[p])) && (
+        <p className="provider-note">{available ? t('Currently unavailable', 'Obecnie niedostępne', 'No disponible') + ' · ' + PROVIDERS.filter(p => !available[p]).map(p => providers[p]).join(', ') : t('Could not check sign-in options.', 'Nie udało się sprawdzić metod logowania.', 'No se pudieron comprobar las opciones de acceso.')}</p>
       )}
       <div className="login-divider">{t('or', 'lub', 'o')}</div>
       <label>
-        <span>E-mail <i>*</i></span>
-        <input type="email" autoComplete="email" required value={email} onChange={(e) => { setEmail(e.target.value); setMessage(''); }} />
+        <input type="email" autoComplete="email" required placeholder=" " value={email} onChange={(e) => { setEmail(e.target.value); setMessage(''); }} />
+        <span>E-mail</span>
       </label>
-      <label>
-        <span>{t('Password', 'Hasło', 'Contraseña')} <i>*</i></span>
-        <div className="secret">
-          <input type={show ? 'text' : 'password'} autoComplete={up ? 'new-password' : 'current-password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
-          <button type="button" aria-label={show ? t('Hide password', 'Ukryj hasło', 'Ocultar contraseña') : t('Show password', 'Pokaż hasło', 'Mostrar contraseña')} onClick={() => setShow(!show)}>
-            <svg viewBox="0 0 24 24">{eye}</svg>
-          </button>
-        </div>
-      </label>
+      <div className="secret">
+        <label>
+          <input type={show ? 'text' : 'password'} autoComplete={up ? 'new-password' : 'current-password'} required placeholder=" " value={password} onChange={(e) => setPassword(e.target.value)} />
+          <span>{t('Password', 'Hasło', 'Contraseña')}</span>
+        </label>
+        <button type="button" aria-label={show ? t('Hide password', 'Ukryj hasło', 'Ocultar contraseña') : t('Show password', 'Pokaż hasło', 'Mostrar contraseña')} onClick={() => setShow(!show)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+            {show && <path d="M3 3l18 18" />}
+          </svg>
+        </button>
+      </div>
+      {!up && <button type="button" className="forgot" onClick={() => void invoke('open_url', { url: `https://koordo.dev${lang === 'en' ? '' : '/' + lang}/forgot-password` }).catch(() => {})}>{t('Forgot password?', 'Nie pamiętasz hasła?', '¿Olvidaste la contraseña?')}</button>}
       {message && <p className={confirmed ? 'login-note success' : 'login-note'} role="status">{message}</p>}
       <button className="submit" disabled={busy || !email || !password}>{up ? t('Create account', 'Załóż konto', 'Crear cuenta') : t('Sign in', 'Zaloguj się', 'Iniciar sesión')}</button>
       <p className="switch">
-        {up ? t('Already have an account?', 'Masz już konto?', '¿Ya tienes cuenta?') : t('Need an account?', 'Potrzebujesz konta?', '¿Necesitas una cuenta?')}{' '}
-        <button type="button" disabled={busy} onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się', 'Iniciar sesión') : t('Register', 'Zarejestruj się', 'Registrarse')}</button>
+        {up ? t('Already have an account?', 'Masz już konto?', '¿Ya tienes cuenta?') : t('New here?', 'Nowy tutaj?', '¿Eres nuevo?')}{' '}
+        <button type="button" disabled={busy} onClick={() => { setUp(!up); setMessage(''); }}>{up ? t('Sign in', 'Zaloguj się', 'Iniciar sesión') : t('Sign up', 'Załóż konto', 'Crear cuenta')}</button>
       </p>
     </form>
   );
@@ -209,7 +204,6 @@ function Account() {
               {t('Sign out', 'Wyloguj', 'Cerrar sesión')}
             </button>
           </div>
-          <Friends key={r.email} />
         </>
       ) : r.config ? (
         <div className="guest-login">
@@ -411,7 +405,7 @@ export function UpdateToasts({ busy, clis, updating, waiting, updateCli }: { bus
 }
 
 /** `busy`: ktoś pracuje, więc przeładowanie albo restart zgubiłyby tę pracę. */
-export function Settings({ project, start, busy, accounts, recheckAgent, clis, checkClis, updating, waiting, updateCli, close }: { project?: Project; start: 'account' | 'general' | 'opencode'; busy: boolean; accounts: Accounts; recheckAgent: (tool: Tool) => Promise<unknown>; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
+export function Settings({ project, start, busy, accounts, recheckAgent, clis, checkClis, updating, waiting, updateCli, close }: { project?: Project; start: 'account' | 'friends' | 'general' | 'opencode'; busy: boolean; accounts: Accounts; recheckAgent: (tool: Tool) => Promise<unknown>; clis?: Cli[]; updating: Tool[]; waiting: Tool[]; checkClis: () => Promise<void>; updateCli: (tool: Tool) => Promise<void>; close: () => void }) {
   const [update, setUpdate] = useState<Update>();
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState(false);
@@ -435,8 +429,10 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
       .then(() => setDone((list) => [...list, tool]))
       .catch((error) => setFailed((all) => ({ ...all, [tool]: String(error) })));
   };
-  const [page, setPage] = useState<'account' | 'general' | 'agents' | 'theme' | 'alerts' | 'spending' | 'updates' | 'report'>(web ? 'general' : start === 'opencode' ? 'agents' : start);
-  const { email } = remote.useRemote();
+  const [page, setPage] = useState<'account' | 'friends' | 'general' | 'agents' | 'theme' | 'alerts' | 'spending' | 'updates' | 'report'>(web ? 'general' : start === 'opencode' ? 'agents' : start);
+  const { email, friends } = remote.useRemote();
+  // kliknięte powiadomienie o wiadomości zmienia stronę także w otwartych ustawieniach
+  useEffect(() => { if (start === 'friends') setPage('friends'); }, [start]);
 
   const run = (message: string, action: () => Promise<void>) => {
     setWorking(true);
@@ -464,6 +460,7 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
   const [langs, setLangs] = useState(false);
   const pages = [
     ['account', t('Account', 'Konto', 'Cuenta'), <><circle cx="12" cy="8" r="4" /><path d="M4 21c.7-4.4 4-6.5 8-6.5s7.3 2.1 8 6.5" /></>],
+    ['friends', t('Friends', 'Znajomi', 'Amigos'), <><circle cx="9" cy="8.5" r="3.5" /><path d="M2.5 20c.6-4 3.2-6 6.5-6s5.9 2 6.5 6M16 5.3a3.5 3.5 0 0 1 0 6.4M18.5 14.5c1.7.9 2.7 2.7 3 5.5" /></>],
     ['general', t('Language & time', 'Język i czas', 'Idioma y hora'), <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>],
     ['agents', t('Agents', 'Agenci', 'Agentes'), <><rect x="5" y="8" width="14" height="11" rx="3" /><path d="M12 8V4M9 13v1m6-1v1" /></>],
     ['theme', t('Appearance', 'Wygląd', 'Apariencia'), <><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" /></>],
@@ -484,10 +481,11 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
             </span>
           </button>}
           <h3>{t('Settings', 'Ustawienia', 'Ajustes')}</h3>
-          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'agents' && id !== 'spending' && id !== 'report')).map(([id, label, icon]) => (
+          {pages.filter(([id]) => !web || (id !== 'account' && id !== 'friends' && id !== 'agents' && id !== 'spending' && id !== 'report')).map(([id, label, icon]) => (
             <button key={id} className={id === page ? 'on' : ''} onClick={() => setPage(id)}>
               <svg viewBox="0 0 24 24">{icon}</svg>
               {label}
+              {id === 'friends' && unread(friends) > 0 && <i className="tally">{unread(friends) > 9 ? '9+' : unread(friends)}</i>}
             </button>
           ))}
         </nav>
@@ -503,6 +501,15 @@ export function Settings({ project, start, busy, accounts, recheckAgent, clis, c
           <div className="scroll">
             <div className="inner">
               {page === 'account' && <Account />}
+              {page === 'friends' && (email ? <Friends key={email} /> : (
+                <div className="row">
+                  <div>
+                    <b>{t('Sign in to talk with friends', 'Zaloguj się, żeby pisać ze znajomymi', 'Inicia sesión para hablar con amigos')}</b>
+                    <small>{t('Friends are linked to your Koordo account.', 'Znajomi są przypisani do Twojego konta Koordo.', 'Los amigos están vinculados a tu cuenta de Koordo.')}</small>
+                  </div>
+                  <button className="act" onClick={() => setPage('account')}>{t('Sign in', 'Zaloguj się', 'Iniciar sesión')}</button>
+                </div>
+              ))}
               {page === 'general' && (
                 <>
                 <div className="row lang">

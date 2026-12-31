@@ -211,6 +211,36 @@ export const tests = [
     await marker.waitFor({ state: 'detached' });
     ok(await called(page, 'supabase:share_work') === 2, 'serwer nie dostał prośby o usunięcie danych');
   }],
+  ['Znajomi: status, rozmowa i „Nie przeszkadzać” z klawiatury', async open => {
+    const page = await open('general', { state: { replies: { remote_config: { url: 'https://demo.supabase.co', anonKey: 'demo', vault: false } },
+      supabase: { koordo_friends: { handle: 'studio', issue: null, hidden: false, links: [{ handle: 'ala', state: 'received', online: false, unread: 0 }, { handle: 'jan', state: 'friend', online: true, unread: 2 }, { handle: 'ola', state: 'friend', online: false, unread: 0 }] },
+        koordo_chat: [{ id: 1, mine: false, text: 'Hej, działa?', at: '2026-12-30T12:00:00Z' }, { id: 2, mine: true, text: 'Działa', at: '2026-12-30T12:01:00Z' }] } } });
+    await page.locator('.rail [aria-label="Znajomi · nieprzeczytane: 2"]').waitFor();
+    const nav = page.locator('.prefs nav button:not(.me)');
+    ok((await nav.nth(0).innerText()).trim() === 'Konto' && (await nav.nth(1).innerText()).startsWith('Znajomi'), 'Znajomi nie są pod Kontem');
+    await nav.nth(1).focus();
+    await page.keyboard.press('Enter');
+    const row = page.locator('.friends .row', { hasText: 'jan' });
+    ok((await row.innerText()).includes('Dostępny') && (await page.locator('.friends .row', { hasText: 'ola' }).innerText()).includes('Niedostępny'), 'zły status znajomego');
+    ok(await page.locator('.friends .row', { hasText: 'ala' }).getByRole('button', { name: 'Napisz' }).count() === 0, 'można pisać do niezaakceptowanej osoby');
+    await page.locator('.friends[aria-busy=false]').waitFor();
+    const before = await called(page, 'supabase:koordo_friends');
+    await page.getByRole('switch', { name: 'Nie przeszkadzać' }).focus();
+    await page.keyboard.press('Space');
+    for (let i = 0; i < 40 && await called(page, 'supabase:koordo_friends') === before; i++) await page.waitForTimeout(50);
+    ok(await called(page, 'supabase:koordo_friends') === before + 1, 'zmiana statusu nie poszła');
+    await row.getByRole('button', { name: 'Napisz' }).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.friend-chat .mine').waitFor();
+    await page.locator('.rail [aria-label="Znajomi"]').waitFor();
+    const read = await called(page, 'supabase:koordo_chat');
+    await page.keyboard.type('Super');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.friend-chat textarea').value === '');
+    ok(await called(page, 'supabase:koordo_chat') === read + 1, 'wiadomość nie poszła dokładnie raz');
+    await page.getByRole('button', { name: 'Wróć do znajomych' }).click();
+    await row.waitFor();
+  }],
   ['Zadania testerów: lista, powód czekania i oś czasu', async open => {
     const run = { id: 'r', project_id: 'p', user_id: 'u', users: { handle: 'jan' }, agent: 'codex', model: 'gpt-5', status: 'failed', started_at: '2026-12-30T12:00:00Z', ended_at: '2026-12-30T12:01:05Z', version: '0.1.1', revision: 'abc1234', os: 'windows' };
     const entry = (kind, data) => ({ at: '2026-12-30T12:00:10Z', kind, run_id: 'r', project_id: 'p', data, users: { handle: 'jan' } });
@@ -279,6 +309,25 @@ export const tests = [
     await page.waitForSelector('.window.start');
     const text = await page.inputValue('.composer textarea');
     ok(text.includes('Tauri + React') && text.includes('Instalatory'), 'brak zlecenia w polu: ' + text);
+    const service = name => page.locator('.window.start label', { hasText: name }).first();
+    await service('GitHub').click();
+    await service('Supabase').click();
+    await page.click('.window.start .primary');
+    await page.waitForSelector('.window.start', { state: 'detached' });
+    const final = await page.inputValue('.composer textarea');
+    ok(/Stack: .*Supabase/.test(final) && /Nie używaj: .*GitHub/.test(final), 'zlecenie nie zna wybranych usług: ' + final);
+  }],
+  ['Startery: AI doradza, a polecony starter otwiera się z odpowiedzi', async open => {
+    const page = await open('add', { state: { answer: 'Weź `nextjs-store`.', replies: { list_dirs: { path: 'C:/Demo', parent: null, dirs: [] } } } });
+    await page.click('.option');
+    await page.click('.advisor-open');
+    await page.keyboard.type('Sklep z kubkami');
+    await page.keyboard.press('Enter');
+    await page.click('.advisor-pick');
+    ok((await page.innerText('.details h2')).includes('Next.js + Stripe'), 'polecony starter się nie otwiera');
+    await page.click('.gallery .primary');
+    await page.click('.add-project .buttons button');
+    ok((await page.innerText('.advisor-log')).includes('Sklep z kubkami'), 'rozmowa zniknęła po „Wstecz”');
   }],
   ['Startery: strona każdego otwiera się i ma trzy różne szkice', async open => {
     const page = await open('add');

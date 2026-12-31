@@ -26,8 +26,9 @@ import { Menu, type Item, type MenuState, under } from './Menu.tsx';
 import { learnTask, memoryBusy } from './memory.ts';
 import { MergeBoard } from './ProjectMerge.tsx';
 import { cancelBranch } from './branchStart.ts';
-import { addAgentItems, cardOf, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
-import { STARTERS } from './state/starters.ts';
+import { addAgentItems, cardOf, chosenServices, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
+import { prefill } from './Chat.tsx';
+import { STARTERS, starterBrief } from './state/starters.ts';
 import { askFirst, offerUndo, Removals } from './Removals.tsx';
 import * as s from './state.ts';
 import { useSentryWatch } from './sentryWatch.ts';
@@ -61,8 +62,9 @@ export function App() {
   const [role, setRole] = useState<RoleDraft | 'workflow' | 'mcp' | 'start'>();
   // stempl, z którego powstał otwarty projekt: jego integracje są zaznaczone na starcie
   const [starterOf, setStarterOf] = useState<string>();
+  const startedFrom = STARTERS.find((x) => x.id === starterOf);
   // otwarte ustawienia i strona, na której się zaczynają
-  const [settings, setSettings] = useState<false | 'account' | 'general' | 'opencode'>(false);
+  const [settings, setSettings] = useState<false | 'account' | 'friends' | 'general' | 'opencode'>(false);
   // karta telefonu: odległość od dołu okna, tuż przy ikonie
   const [phone, setPhone] = useState<number>();
   // dostęp z telefonu w tej samej sieci: adres i kod QR, gdy włączony
@@ -642,7 +644,7 @@ export function App() {
       {settings && (
         <Settings project={project} start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role === 'start' && <StartWindow preset={starterOf ? (STARTERS.find((x) => x.id === starterOf)?.integrations ?? []).map(cardOf).filter((k): k is Card => !!k) : []} openCard={openCard} key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
+      {role === 'start' && <StartWindow preset={(startedFrom?.integrations ?? []).map(cardOf).filter((k): k is Card => !!k)} decided={(picked) => startedFrom && prefill(folder, starterBrief(startedFrom, chosenServices(startedFrom.integrations, picked)))} openCard={openCard} key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
       {role && role !== 'start' && <RoleWindow openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} save={saveRoles} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
     </div>
   );

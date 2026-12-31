@@ -787,6 +787,11 @@ const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'g
 
 /** Karta, którą podłączymy usługę; gcloud nie ma wpisu w CARD, ale ma własną kartę. */
 export const cardOf = (k: s.Service): Card | undefined => (k === 'gcloud' ? 'gcloud' : CARD[k]);
+/** Usługi startera po zmianach w oknie startowym. Tych bez karty (np. shadcn/ui) nie da się tam odznaczyć, więc zostają. */
+export const chosenServices = (from: s.Service[], picked: Card[]): s.Service[] => {
+  const on = (k: s.Service) => picked.includes(cardOf(k)!);
+  return [...from.filter((k) => !cardOf(k) || on(k)), ...(Object.keys(s.SERVICES) as s.Service[]).filter((k) => !from.includes(k) && on(k))];
+};
 
 // te podłącza się w ich własnym programie, więc kafel prowadzi do instrukcji
 const GUIDE: Partial<Record<s.Service, string>> = { figma: 'https://help.figma.com/hc/en-us/articles/32132100833559', shopify: 'https://shopify.dev/docs/apps/build/scaffold-app' };
@@ -972,7 +977,7 @@ function mcpRow({ config, change }: McpProps, tile = false) {
 }
 
 /** Krok po utworzeniu projektu: zaznaczasz usługi, a „Zacznij budować” otwiera ich karty w czacie. Wszystko można pominąć i podłączyć później w oknie MCP. */
-export function StartWindow({ project, change, close, openCard, preset }: { openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void; preset?: Card[] }) {
+export function StartWindow({ project, change, close, openCard, preset, decided }: { /** „Zacznij budować” z tymi usługami */ decided?: (picked: Card[]) => void; openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void; preset?: Card[] }) {
   useLayer(close);
   const [picked, setPicked] = useState<Card[]>(preset ?? []);
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
@@ -984,7 +989,7 @@ export function StartWindow({ project, change, close, openCard, preset }: { open
           <McpPage start picked={picked} openCard={(kind) => setPicked((all) => all.includes(kind) ? all.filter((k) => k !== kind) : [...all, kind])} config={project.config} change={change} project={project} />
           <div className="buttons">
             <button type="button" onClick={close}>{t('Skip', 'Pomiń', 'Omitir')}</button>
-            <button type="button" autoFocus className="primary" onClick={() => { close(); picked.forEach(openCard); }}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>
+            <button type="button" autoFocus className="primary" onClick={() => { decided?.(picked); close(); picked.forEach(openCard); }}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>
           </div>
         </div>
       </div>

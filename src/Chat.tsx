@@ -792,7 +792,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
     projects: folders.map((folder, i) => ({ folder, color: ROLE_COLORS[i % ROLE_COLORS.length] })),
   });
   const known = useMemo(() => JSON.parse(key) as Known, [key]);
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => ({ ...unsent }));
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[project.config.folder] ?? unsent[project.config.folder] ?? '';
   useEffect(() => void (unsent[project.config.folder] = draft), [project.config.folder, draft]);
   const [references, setReferences] = useState<Record<string, string[]>>({});

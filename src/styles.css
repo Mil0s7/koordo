@@ -640,7 +640,14 @@ img.mark { object-fit: contain; }
 .gallery nav button .mark { width: 18px; height: 18px; }
 .gallery nav h3 { display: flex; align-items: center; gap: 10px; }
 .gallery nav h3 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.gallery nav h3:not(:first-child) { margin-top: 18px; }
+.gallery nav :is(details, details > div) { flex: none; display: flex; flex-direction: column; gap: inherit; }
+.gallery nav summary { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 8px; padding-right: 12px; border-radius: 8px; cursor: pointer; }
+.gallery nav summary h3 { margin: 0; }
+.gallery nav summary::-webkit-details-marker { display: none; }
+.gallery nav summary::after { content: ''; flex: none; width: 6px; height: 6px; margin-right: 2px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: -45deg; }
+.gallery nav details[open] > summary::after { rotate: 45deg; }
+.gallery nav summary:hover h3 { color: var(--strong); }
+.gallery nav summary:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .starters:focus { outline: 0; }
 .gallery nav small { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .gallery header { gap: 12px; }
@@ -651,21 +658,18 @@ img.mark { object-fit: contain; }
 .starters b { margin-top: 10px; font-size: 15px; font-weight: 600; color: var(--strong); }
 .starters small { font-size: 13px; color: var(--muted); }
 .starters .marks { display: flex; align-items: center; justify-content: center; --size: 17cqw; --gap: 2.2cqw; gap: var(--gap); aspect-ratio: 2.1; position: relative; overflow: hidden; border-radius: 12px; background: var(--brand); transition: filter 120ms; }
-/* światło na panelu jak na kaflach w oknie MCP */
-.starters .marks::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 55%, rgba(0,0,0,.12)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+.starters .marks::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
 .starters button:hover .marks { filter: brightness(1.08); }
 .starters button:focus-visible { outline: 0; }
 .starters button:focus-visible .marks { outline: 2px solid var(--link); outline-offset: -2px; }
-.starters .watermark { position: absolute; right: -14%; bottom: -70%; height: 200%; aspect-ratio: 1; rotate: -14deg; opacity: .08; pointer-events: none; }
-.starters .watermark > .mark { display: block; width: 100%; height: 100%; }
 .starters .icon { position: relative; flex: none; width: var(--size); aspect-ratio: 1; display: grid; place-items: center; border-radius: 25%; background: var(--art, var(--brand)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 8px 18px -8px rgba(0,0,0,.45); }
 .starters .icon:has(> img) { background: #fff; }
 /* logo frameworka w swoim kolorze na ciemnym kaflu, więc bez koloru marki jest białe w każdym motywie */
 .starters .icon.tech { --text: #fff; background: #17171b; }
 .starters .icon > .mark { width: 60%; height: 60%; }
-/* od pięciu ikon (pierwszym dzieckiem jest logo w tle): dwa rzędy, po trzy albo po cztery */
-.starters .marks:has(> :nth-child(6)) { flex-wrap: wrap; align-content: center; padding: 0 calc(50cqw - 1.5 * var(--size) - 1.5 * var(--gap)); }
-.starters .marks:has(> :nth-child(8)) { padding: 0 calc(50cqw - 2 * var(--size) - 2 * var(--gap)); }
+/* od pięciu ikon dwa rzędy, po trzy albo po cztery */
+.starters .marks:has(> :nth-child(5)) { flex-wrap: wrap; align-content: center; padding: 0 calc(50cqw - 1.5 * var(--size) - 1.5 * var(--gap)); }
+.starters .marks:has(> :nth-child(7)) { padding: 0 calc(50cqw - 2 * var(--size) - 2 * var(--gap)); }
 .starters .features { display: grid; gap: 3px; margin-top: 10px; font-size: 13px; color: var(--muted); }
 .starters .features > span { position: relative; padding-left: 18px; }
 .starters .features > span::before { content: ''; position: absolute; left: 4px; top: 4px; width: 4px; height: 8px; border: solid var(--green); border-width: 0 2px 2px 0; rotate: 45deg; }
@@ -673,9 +677,50 @@ img.mark { object-fit: contain; }
 .starters button:is(:hover, :focus-visible) b::after { opacity: 1; }
 .starters .features i { font-style: normal; font-weight: 600; color: var(--text); }
 .gallery .buttons { flex: none; padding: 14px 24px; border-top: 1px solid var(--line); }
+/* czat z AI w rogu galerii; na stronie startera nad paskiem z przyciskami */
+.gallery .page { position: relative; }
+.advisor-open, .advisor { position: absolute; right: 24px; bottom: 12px; z-index: 1; border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+/* „Zapytaj AI” stoi zawsze w tym samym rogu, więc stopka zostawia mu miejsce; otwarta rozmowa jest nad stopką */
+.gallery .buttons:has(~ :is(.advisor-open, .advisor)) { padding-right: 206px; }
+.gallery .buttons ~ .advisor { bottom: 84px; }
+.advisor-open { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; background: var(--input); color: var(--strong); font-weight: 600; }
+.advisor-open:hover { background: linear-gradient(var(--active), var(--active)) var(--input); }
+.advisor-open:focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
+.advisor-open svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.advisor { width: min(400px, calc(100% - 48px)); height: min(560px, calc(100% - 88px)); display: flex; flex-direction: column; border-radius: 12px; background: var(--chat); overflow: hidden; }
+.gallery .buttons ~ .advisor { height: min(560px, calc(100% - 152px)); }
+.advisor-top { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.advisor-top b { padding: 6px 8px; color: var(--strong); }
+.advisor-top .pick-field { min-width: 0; }
+.advisor-top .x { flex: none; margin-left: auto; }
+.advisor-log { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; line-height: 1.5; }
+.advisor-log:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
+.advisor-log p { margin: 0; }
+.advisor-log .text p { margin-bottom: 8px; }
+.advisor-log .hint { color: var(--muted); }
+.advisor-log .error { white-space: pre-line; overflow-wrap: anywhere; }
+.advisor-log .mine { align-self: flex-end; max-width: 85%; padding: 8px 12px; border-radius: 12px; background: var(--active); color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.advisor-pick { display: inline; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--strong); font-weight: 600; }
+.advisor-pick:hover { background: var(--active); }
+.advisor-pick:focus-visible { outline: 2px solid var(--link); }
+.advisor-write { flex: none; display: flex; align-items: flex-end; gap: 8px; margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); }
+.advisor-write:focus-within { border-color: var(--muted); }
+.advisor-write textarea { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; resize: none; font-size: 14px; line-height: 20px; }
+.advisor-write button { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--active); color: var(--strong); }
+.advisor-write button:disabled { color: var(--muted); }
+.advisor-write button:focus-visible { outline: 2px solid var(--link); }
+.advisor-write svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* ostatni rząd kart da się przewinąć nad przycisk */
+.starters { padding-bottom: 84px; }
 /* galeria potrzebuje więcej miejsca niż ustawienia */
 @media (min-width: 701px) { .window.prefs.gallery { width: min(1720px, 95vw); max-width: none; height: 94vh; max-height: none; } }
 @media (min-width: 1600px) { .starters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* obok okna jest miejsce: przycisk i rozmowa stoją w rogu ekranu i nie zasłaniają starterów */
+@media (min-width: 2480px) {
+  .gallery .page > :is(.advisor-open, .advisor) { position: fixed; right: 16px; bottom: 16px; }
+  .gallery .page > .advisor { width: min(400px, calc((100vw - 1720px) / 2 - 32px)); height: min(640px, calc(100vh - 32px)); }
+  .gallery .buttons:has(~ :is(.advisor-open, .advisor)) { padding-right: 24px; }
+}
 /* strona startera */
 .starters[hidden] { display: none; }
 .starters.details { grid-template-columns: minmax(0, 1fr); gap: 32px; font-size: 14px; line-height: 1.5; color: var(--muted); }
@@ -699,15 +744,14 @@ img.mark { object-fit: contain; }
 .details .features, .starters.details ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; margin: 0; padding: 0; font-size: 14px; }
 .details .features > span { padding-left: 24px; }
 .details .features > span::before { left: 6px; top: 4px; width: 5px; height: 10px; }
-.starters.details ul { list-style: none; }
+.starters.details ul { list-style: none; grid-template-columns: minmax(0, 1fr); }
 .starters.details ul li { display: flex; align-items: flex-start; gap: 14px; margin: 0; }
-.starters.details ul li.wide { grid-column: 1 / -1; }
 .details ul .icon { flex: none; width: 44px; height: 44px; box-shadow: none; border: 1px solid var(--line); }
 .details ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; counter-reset: step; }
 .details ol li { counter-increment: step; padding-top: 14px; border-top: 1px solid var(--line); }
 .details ol li::before { content: counter(step); display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--link); }
 @media (max-width: 560px) {
-  .details .features, .starters.details ul { grid-template-columns: minmax(0, 1fr); }
+  .details .features { grid-template-columns: minmax(0, 1fr); }
   .starters.details > .marks { flex-wrap: wrap; align-content: center; gap: 10px; padding: 0 40px; }
   .starters.details > .marks .icon { flex: none; width: 52px; }
 }
@@ -948,10 +992,6 @@ i.light.busy { background: var(--yellow); }
 .toasts footer button:hover:not(:disabled) { background: var(--text); }
 .toasts footer button:disabled { opacity: .45; }
 .update .ok { font-size: 13px; font-weight: 600; color: var(--green); }
-/* pasek pracy pod wierszem: instalator nie mówi, ile zostało */
-.update.working { overflow: hidden; }
-.update.working::after { content: ''; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; background: var(--blue); animation: toast-working 1.2s ease-in-out infinite; }
-@keyframes toast-working { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .gear svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .settings h3 { margin: 6px 0 0; font-size: 12px; color: var(--muted); text-transform: uppercase; }
 .settings p, .settings ul { margin: 0; }
@@ -1275,28 +1315,12 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .retry.soft { opacity: 0; }
 .message:hover .retry.soft, .retry.soft:focus { opacity: 1; }
 
-/* okno logowania: wyśrodkowany nagłówek, etykiety nad polami, jeden duży przycisk */
+/* formularz logowania: wyśrodkowany nagłówek, jeden duży przycisk */
 .login { display: flex; flex-direction: column; gap: 16px; }
-.login img { align-self: center; width: 64px; height: 64px; margin-bottom: -4px; }
 .login h2 { text-align: center; font-size: 24px; }
 .login .sub { margin: -8px 0 4px; text-align: center; color: var(--muted); font-size: 14px; }
 .login label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; font-size: 14px; }
-.login label i { color: var(--red); font-style: normal; }
 .login label input { width: 100%; padding: 12px; }
-.login .secret { position: relative; }
-.login .secret input { padding-right: 44px; }
-.login .secret button { position: absolute; top: 0; right: 0; bottom: 0; width: 44px; display: grid; place-items: center; color: var(--muted); }
-.login .secret button:hover { color: var(--strong); }
-.login .secret svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* WebView2 (Edge) dokłada własne oko do pola hasła; mamy swoje, więc chowamy natywne */
-.login .secret input::-ms-reveal,
-.login .secret input::-ms-clear { display: none; }
-.login .providers { display: grid; gap: 8px; }
-.login .providers button { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 42px; border: 1px solid var(--line); background: var(--input); color: var(--strong); border-radius: 8px; font-size: 14px; font-weight: 600; }
-.login .providers button:hover:not(:disabled) { background: var(--active); }
-.login .providers button:disabled { opacity: .7; }
-.login .providers .mark, .login .providers svg { width: 18px; height: 18px; }
-.login .providers .mark { background: currentColor; }
 .login .login-divider, .login .provider-note { color: var(--muted); font-size: 13px; text-align: center; }
 .login .provider-note { margin: -8px 0 0; }
 .login .login-divider { display: flex; align-items: center; gap: 12px; }
@@ -1399,13 +1423,75 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .prefs .profile b { font-size: 20px; color: var(--strong); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .prefs .profile small { color: var(--muted); }
 .prefs .guest-login { width: 100%; max-width: 400px; margin: 24px auto 0; }
-.prefs .friends { border-top: 1px solid var(--line); }
 .prefs .friends .row { flex-wrap: wrap; gap: 10px; padding: 14px 0; }
 .prefs .friends .row > div { flex: 1; overflow-wrap: anywhere; }
 .prefs .friends input { flex: 1 1 180px; min-width: 0; background: var(--input); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
 .prefs .friends > small { color: var(--muted); }
 .prefs .friends .row + .row { border-top: 1px solid var(--line); }
-.prefs .guest-login .login > img { display: none; }
+.prefs .friends .mcp input { flex: none; }
+.tally { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--red); color: #fff; font-size: 11px; font-style: normal; font-weight: 700; line-height: 18px; text-align: center; }
+.gear .tally { position: absolute; right: -7px; top: -6px; }
+.prefs nav .tally { margin-left: auto; }
+.prefs .act .tally { display: inline-block; margin-left: 8px; }
+.friend-face { position: relative; flex: none; }
+.friend-face .face { width: 36px; height: 36px; background: var(--active); color: var(--strong); }
+.friend-face .dot { position: absolute; right: -3px; bottom: -3px; border-color: var(--chat); }
+/* rozmowa zajmuje całą stronę ustawień: przewija się sama lista, a pole zostaje na dole */
+.prefs .scroll:has(.friend-chat) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+.prefs .inner:has(.friend-chat) { flex: 1; min-height: 0; width: 100%; }
+.friend-chat { display: flex; flex-direction: column; gap: 10px; height: 100%; }
+.friend-chat > small { color: var(--muted); font-size: 13px; }
+.window .friend-chat header { flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 4px 0 12px; border-bottom: 1px solid var(--line); }
+.friend-chat header div { display: flex; flex-direction: column; min-width: 0; }
+.friend-chat header small { color: var(--muted); font-size: 13px; }
+.friend-chat .leave { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; color: var(--muted); }
+.friend-chat .leave:hover { background: var(--hover); color: var(--strong); }
+.friend-chat .leave svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.friend-chat .talk { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 8px 4px 0; }
+.friend-chat .talk > :first-child { margin-top: auto; }
+.friend-chat .talk small { color: var(--muted); font-size: 12px; }
+.friend-chat .talk p { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; max-width: 80%; margin-bottom: 0; }
+.friend-chat .talk p.mine { align-self: flex-end; align-items: flex-end; }
+.friend-chat .talk p span { padding: 8px 12px; border-radius: 10px; background: var(--input); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.friend-chat .talk p.mine span { background: var(--active); color: var(--strong); }
+.friend-chat form { flex: none; display: flex; align-items: flex-end; gap: 10px; }
+.window .friend-chat textarea { flex: 1; min-width: 0; max-height: 140px; field-sizing: content; padding: 9px 12px; background: var(--input); color: var(--strong); border-color: color-mix(in srgb, var(--strong) 22%, transparent); resize: none; line-height: 20px; }
+.window .friend-chat textarea:focus { background: var(--active); }
+.friend-chat .act:disabled { opacity: .6; }
+.friend-chat :is(.talk, .leave):focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
+/* konto Koordo: ten sam układ co koordo.dev/login; kolory marek są stałe, a tło, akcent i zaokrąglenia z aplikacji */
+.guest-login .login { gap: 14px; }
+.guest-login .login h2 { margin-bottom: 6px; }
+.guest-login .providers { display: grid; gap: 10px; }
+.guest-login .providers button { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 46px; border-radius: 8px; background: var(--shade); color: #fff; font-size: 15px; font-weight: 600; transition: filter 120ms; }
+.guest-login .providers .github { --shade: #333338; }
+.guest-login .providers .google { --shade: #1a73e8; }
+.guest-login .providers .gitlab { --shade: #c9430b; }
+.guest-login .providers .discord { --shade: #5865f2; }
+.guest-login .providers button:hover:not(:disabled) { filter: brightness(.88); }
+.guest-login .providers .github:hover:not(:disabled) { filter: brightness(1.25); }
+.guest-login .providers button:disabled { opacity: .6; }
+.guest-login .providers .mark { width: 20px; height: 20px; background: #fff; }
+.guest-login .login label { position: relative; display: block; font-weight: 400; }
+.guest-login .login label input { height: 54px; padding: 20px 16px 6px; border: 1px solid color-mix(in srgb, var(--strong) 22%, transparent); border-radius: 8px; background: var(--input); color: var(--strong); font-size: 15px; outline: 0; box-shadow: none; }
+.guest-login .login label input:hover { border-color: color-mix(in srgb, var(--strong) 32%, transparent); }
+/* bez jasnej obwódki: pole, w którym piszesz, ma jaśniejsze tło */
+.guest-login .login label input:focus { border-color: color-mix(in srgb, var(--strong) 22%, transparent); background: var(--active); }
+.guest-login .login label span { position: absolute; left: 17px; top: 17px; color: var(--muted); font-size: 15px; line-height: 20px; pointer-events: none; transition: top 120ms, font-size 120ms; }
+.guest-login .login label :is(input:focus, input:not(:placeholder-shown), input:-webkit-autofill) + span { top: 5px; font-size: 13px; }
+.guest-login .secret { position: relative; }
+.guest-login .login .secret input { padding-right: 56px; }
+.guest-login .secret button { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 8px; color: var(--muted); }
+.guest-login .secret svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.guest-login .secret button:hover { color: var(--strong); }
+.guest-login .forgot { align-self: flex-start; margin-top: -4px; color: color-mix(in srgb, var(--blue) 65%, var(--strong)); font-size: 14px; }
+.guest-login .forgot:hover { color: var(--strong); }
+.guest-login .login .submit { min-height: 48px; background: var(--active); color: var(--strong); font-size: 15px; }
+.guest-login .login .submit:disabled { opacity: .6; }
+.guest-login .login .switch button { font-weight: 600; }
+.guest-login .login .switch button:hover { text-decoration: none; color: var(--strong); }
+.guest-login :is(.providers button, .secret button, .forgot, .submit, .switch button):focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .guest-login .login label span { transition: none; } }
 /* wiersz z przełącznikiem: `.window input` i `.mcp` z panelu zespołu psuły mu tło i pismo */
 .prefs label.row.mcp { font-size: inherit; padding-inline: 0; border-radius: 0; background: none; }
 .window .mcp input { flex: none; }
@@ -1440,8 +1526,6 @@ button.spinning::after { content: ''; position: absolute; top: calc(50% - 7px); 
 .prefs .limits .bar { height: 5px; border-radius: 3px; overflow: hidden; background: var(--active); }
 .prefs .limits .bar i { display: block; height: 100%; border-radius: 3px; }
 .prefs .limits small { font-size: 12px; }
-.prefs .row.working { position: relative; overflow: hidden; }
-.prefs .row.working::after { content: ''; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; background: var(--blue); animation: toast-working 1.2s ease-in-out infinite; }
 .prefs .row em { font-style: normal; font-size: 12px; color: var(--red); overflow-wrap: anywhere; }
 .prefs .row .dots i { background: var(--blue); }
 .prefs .row .ok { font-size: 13px; font-weight: 600; color: var(--green); }

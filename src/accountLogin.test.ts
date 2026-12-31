@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { accountLogin } from './accountLogin.ts';
 
 const redirect = 'http://127.0.0.1:45678/account/test';
-for (const provider of ['github', 'google'] as const) {
+for (const provider of ['github', 'google', 'gitlab', 'discord'] as const) {
   test(provider + ' uses a browser and exchanges the callback code with PKCE', async () => {
     let exchanged = false;
     const { auth } = createClient('https://example.supabase.co', 'test', {

@@ -7,13 +7,13 @@ import { createClient, type RealtimeChannel, type Session, type SupabaseClient }
 import { invoke } from './invoke.ts';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
-import { accountLogin, type Provider } from './accountLogin.ts';
+import { accountLogin, providers, type Provider } from './accountLogin.ts';
 import { t } from './i18n.ts';
 import { collector, split, type Part } from './wire.ts';
 
-export type Remote = { config: boolean; email: string | null; share: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error: string };
+export type Remote = { config: boolean; email: string | null; share: boolean; state: 'off' | 'connecting' | 'online' | 'error'; error: string; friends?: FriendsData; /** rośnie, gdy serwer dał znać o zmianie u znajomych */ news: number };
 
-let status: Remote = { config: false, email: null, share: localStorage.getItem('remote') === '1', state: 'off', error: '' };
+let status: Remote = { config: false, email: null, share: localStorage.getItem('remote') === '1', state: 'off', error: '', news: 0 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<Remote>) => {
   status = { ...status, ...patch };
@@ -143,14 +143,38 @@ export async function init(onAct: (name: string, args: unknown[]) => void, open:
     identify(client!, session?.user.id ?? '', version);
     set({ email: session?.user.email ?? null });
     void sync(session);
+    void meet(session?.user.id);
   });
+}
+
+let person: string | undefined;
+let inbox: RealtimeChannel | undefined;
+let beat: number | undefined;
+/** Znajomi: znak życia co minutę i kanał, którym serwer mówi „coś się zmieniło, zapytaj jeszcze raz”. */
+async function meet(id?: string) {
+  // to samo konto: odświeżony token albo powrót do okna
+  if (id === person) return;
+  person = id;
+  clearInterval(beat);
+  if (inbox) void client!.removeChannel(inbox);
+  inbox = undefined;
+  set({ friends: undefined });
+  if (!id) return;
+  const news = () => friends('list').then(() => set({ news: status.news + 1 }), console.error);
+  // serwer bez czatu nie zna `here`
+  const here = () => friends('here').then(() => set({ news: status.news + 1 }), news);
+  beat = window.setInterval(here, 60_000);
+  await here();
+  if (person !== id) return;
+  inbox = client!.channel('inbox:' + id, { config: { private: true } });
+  inbox.on('broadcast', { event: 'changed' }, () => void news()).subscribe();
 }
 
 export async function availableProviders(signal: AbortSignal) {
   const response = await fetch(server.url + '/auth/v1/settings', { signal, headers: { apikey: server.anonKey } });
   if (!response.ok) throw new Error();
   const { external } = await response.json();
-  return { github: external.github === true, google: external.google === true };
+  return Object.fromEntries(Object.keys(providers).map((id) => [id, external[id] === true])) as Record<Provider, boolean>;
 }
 
 export async function socialSignIn(provider: Provider, signal: AbortSignal) {
@@ -179,19 +203,37 @@ export async function signUp(email: string, password: string) {
   return !!data.session;
 }
 
-export const signOut = () => client?.auth.signOut();
+export async function signOut() {
+  // znajomi od razu widzą, że nas nie ma; bez sieci i tak się wylogowujemy
+  await friends('bye').catch(() => {});
+  await client?.auth.signOut();
+}
 
 export type FriendsData = {
   handle: string | null;
   issue: 'taken' | 'unknown' | 'self' | 'exists' | null;
-  links: { handle: string; state: 'friend' | 'received' | 'sent' }[];
+  /** „Nie przeszkadzać”; brak pola: serwer nie ma jeszcze czatu */
+  hidden?: boolean;
+  links: { handle: string; state: 'friend' | 'received' | 'sent'; online?: boolean; unread?: number }[];
 };
-export type FriendAction = 'list' | 'register' | 'invite' | 'accept' | 'decline' | 'cancel' | 'remove';
+export type FriendMessage = { id: number; mine: boolean; text: string; at: string };
+export type FriendAction = 'list' | 'register' | 'invite' | 'accept' | 'decline' | 'cancel' | 'remove' | 'here' | 'bye' | 'hide' | 'show';
 
 export async function friends(operation: FriendAction, target = ''): Promise<FriendsData> {
+  const id = person;
   const { data, error } = await client!.rpc('koordo_friends', { operation, target });
   if (error) throw error;
+  if (id === person) set({ friends: data ?? undefined });
   return data;
+}
+
+/** Ostatnie wiadomości ze znajomym, od razu oznaczone jako przeczytane; z `body` najpierw wysyła. */
+export async function friendChat(target: string, body?: string): Promise<FriendMessage[]> {
+  const { data, error } = await client!.rpc('koordo_chat', { target, body: body ?? null });
+  if (error) throw error;
+  const list = status.friends;
+  if (list) set({ friends: { ...list, links: list.links.map((l) => (l.handle === target ? { ...l, unread: 0 } : l)) } });
+  return data ?? [];
 }
 
 export function setShare(on: boolean) {

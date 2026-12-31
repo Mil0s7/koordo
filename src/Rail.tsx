@@ -3,6 +3,7 @@ import { useRef, useState, useSyncExternalStore } from 'react';
 import { Avatar } from './Chat.tsx';
 import { dropPaths, hasFiles } from './drop.ts';
 import { Face } from './Face.tsx';
+import { FriendsButton } from './Friends.tsx';
 import { t } from './i18n.ts';
 import type { Item, MenuState } from './Menu.tsx';
 import { Notices } from './Notices.tsx';
@@ -34,7 +35,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
   setLan: (lan?: Lan) => void;
   phone?: number;
   setPhone: (bottom?: number) => void;
-  setSettings: (page: 'account' | 'general') => void;
+  setSettings: (page: 'account' | 'friends' | 'general') => void;
   account: ReturnType<typeof useRemote>;
   host: string | null;
   showChat: () => void;
@@ -155,6 +156,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
         projects={state.projects}
         finished={(dir) => setFresh((all) => [...all.filter((x) => x !== dir), dir])}
         open={(folder, channel) => {
+          if (channel === 'friends') return setSettings('friends');
           showChat();
           setState((st) => st && { ...st, current: Math.max(0, st.projects.findIndex((p) => p.config.folder === folder)) });
           update(folder, (p) => ({ ...p, channel }));
@@ -170,6 +172,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
         <i className="dot on" />
         <svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></svg>
       </button>}
+      {!web && account.email && <FriendsButton open={() => setSettings('friends')} />}
       {account.config && (
         <button
           className={`account${account.state === 'online' ? ' online' : ''}`}

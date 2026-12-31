@@ -1,12 +1,14 @@
 // Galeria starterów w układzie okna ustawień: kategorie po lewej, a karta to panel z ikonami frameworka i wszystkich integracji, a pod nim nazwa, opis i funkcje.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Advisor, type AdvisorProps } from './Advisor.tsx';
 import { t } from './i18n.ts';
 import { Layer } from './layers.ts';
 import { BRAND, Mark, ServiceIcon } from './Mark.tsx';
 import { TechMark } from './Tech.tsx';
-import { TITLES_OF_SERVICES } from './state/services.ts';
+import { TITLES_OF_SERVICES, type Service } from './state/services.ts';
+import { web } from './web.ts';
 import { EXAMPLES, EXAMPLES_OF, SERVICE_NOTES, TECH_NOTES, sketchOf, type Sketch } from './state/starterInfo.ts';
-import { FEATURES, FRAMEWORKS, KINDS, frameworksOf, scaffoldOf, startersOf, type Kind, type Starter } from './state/starters.ts';
+import { FEATURES, FRAMEWORKS, KINDS, TECHNOLOGIES, frameworksOf, scaffoldOf, startersOf, type Kind, type Starter } from './state/starters.ts';
 
 const ICONS: Record<Kind, ReactNode> = {
   web: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M7 6.5h.01" /></>,
@@ -19,19 +21,8 @@ const ICONS: Record<Kind, ReactNode> = {
   game: <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" />,
 };
 
-/** Zlecenie, które po założeniu projektu czeka niewysłane w polu wiadomości: kreator daje sam framework, a resztę karty dobudowują agenci. */
-export const starterBrief = (starter: Starter) => [
-  `${starter.name}: ${t(...starter.blurb)}`,
-  scaffoldOf(starter)
-    ? t('The project skeleton is already in the folder. Build on it, do not create it again.', 'Szkielet projektu jest już w folderze. Rozbuduj go, nie zakładaj od nowa.', 'El esqueleto del proyecto ya está en la carpeta. Amplíalo, no lo crees de nuevo.')
-    : t('The folder is empty: start by setting up the project.', 'Folder jest pusty: zacznij od założenia projektu.', 'La carpeta está vacía: empieza por crear el proyecto.'),
-  `Stack: ${starter.chips.join(', ')}`,
-  `${t('Add', 'Dodaj', 'Añade')}:\n${starter.features.map((key) => `- ${t(...FEATURES[key])}`).join('\n')}`,
-].join('\n\n');
-
 const Marks = ({ starter }: { starter: Starter }) => (
   <span className="marks" style={{ '--brand': BRAND[starter.integrations[0]] } as CSSProperties}>
-    <span className="watermark"><Mark service={starter.integrations[0]} white /></span>
     {frameworksOf(starter).map((name) => <span className="icon tech" key={name}><TechMark name={name} /></span>)}
     {starter.integrations.map((service) => <ServiceIcon key={service} service={service} />)}
   </span>
@@ -114,7 +105,7 @@ const Details = ({ starter }: { starter: Starter }) => (
     <section>
       <h3>{t('What it is made of', 'Z czego się składa', 'De qué se compone')}</h3>
       <ul>
-        {frameworksOf(starter).map((name) => <li key={name} className="wide"><span className="icon tech"><TechMark name={name} /></span><span><i>{name}</i> {t(...TECH_NOTES[name])}</span></li>)}
+        {frameworksOf(starter).map((name) => <li key={name}><span className="icon tech"><TechMark name={name} /></span><span><i>{name}</i> {t(...TECH_NOTES[name])}</span></li>)}
         {starter.integrations.map((service) => service !== 'context7' && <li key={service}><ServiceIcon service={service} /><span><i>{TITLES_OF_SERVICES[service]}</i> {t(...SERVICE_NOTES[service])}</span></li>)}
       </ul>
     </section>
@@ -132,7 +123,7 @@ const Details = ({ starter }: { starter: Starter }) => (
 );
 
 /** `close` zamyka całe okno, a `start` to starter, z którego formularza ktoś się cofnął. */
-export function StarterGallery({ start, pick, close }: { start?: Starter; pick: (starter: Starter) => void; close: () => void }) {
+export function StarterGallery({ start, pick, close, advisor }: { advisor: AdvisorProps; start?: Starter; pick: (starter: Starter) => void; close: () => void }) {
   const [seen, setSeen] = useState(start);
   const list = useRef<HTMLDivElement>(null);
   // lista zostaje pod spodem, więc wraca w to samo miejsce, a fokus na tę samą kartę
@@ -141,11 +132,11 @@ export function StarterGallery({ start, pick, close }: { start?: Starter; pick: 
     setSeen(undefined);
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus());
   };
-  // kategoria albo framework; pusto znaczy wszystkie
+  // kategoria, framework albo technologia; pusto znaczy wszystkie
   const [filter, setFilter] = useState('');
   // klawiatura od razu przewija listę, a Tab idzie po kartach
   useEffect(() => { if (!start) list.current?.focus(); }, []);
-  const label = filter in KINDS ? t(...KINDS[filter as Kind]) : filter || t('All', 'Wszystkie', 'Todas');
+  const label = filter in KINDS ? t(...KINDS[filter as Kind]) : TITLES_OF_SERVICES[filter as Service] ?? (filter || t('All', 'Wszystkie', 'Todas'));
   const item = (value: string, name: string, icon: ReactNode) => (
     <button type="button" key={value} className={filter === value ? 'on' : ''} aria-pressed={filter === value} onClick={() => (setFilter(value), setSeen(undefined))}>
       {icon}
@@ -160,8 +151,15 @@ export function StarterGallery({ start, pick, close }: { start?: Starter; pick: 
         <h3>{line(<path d="M12 3l9 5-9 5-9-5 9-5zm-9 9l9 5 9-5" />)}{t('Starters', 'Startery', 'Plantillas')}</h3>
         {item('', t('All', 'Wszystkie', 'Todas'), line(<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />))}
         {(Object.keys(KINDS) as Kind[]).map((key) => item(key, t(...KINDS[key]), line(ICONS[key])))}
-        <h3>{line(<path d="M9 4c-3 0-3 2-3 4s0 3-3 4c3 1 3 2 3 4s0 4 3 4M15 4c3 0 3 2 3 4s0 3 3 4c-3 1-3 2-3 4s0 4-3 4" />)}{t('Frameworks', 'Frameworki', 'Frameworks')}</h3>
-        {FRAMEWORKS.map((name) => item(name, name, <TechMark name={name} />))}
+        {/* wspólna nazwa: otwarta jest jedna lista naraz, więc obie widać bez przewijania */}
+        <details name="starter-filter">
+          <summary><h3>{line(<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" />)}{t('Technologies', 'Technologie', 'Tecnologías')}</h3></summary>
+          <div>{TECHNOLOGIES.map((service) => item(service, TITLES_OF_SERVICES[service], <Mark service={service} />))}</div>
+        </details>
+        <details name="starter-filter" open>
+          <summary><h3>{line(<path d="M9 4c-3 0-3 2-3 4s0 3-3 4c3 1 3 2 3 4s0 4 3 4M15 4c3 0 3 2 3 4s0 3 3 4c-3 1-3 2-3 4s0 4-3 4" />)}{t('Frameworks', 'Frameworki', 'Frameworks')}</h3></summary>
+          <div>{FRAMEWORKS.map((name) => item(name, name, <TechMark name={name} />))}</div>
+        </details>
       </nav>
       <div className="page">
         <header>
@@ -177,7 +175,6 @@ export function StarterGallery({ start, pick, close }: { start?: Starter; pick: 
               <Marks starter={starter} />
               <b>{starter.name}</b>
               <small>{t(...starter.blurb)}</small>
-              <span className="features">{starter.features.map((key) => <Labelled key={key} text={t(...FEATURES[key])} />)}</span>
             </button>
           ))}
         </div>
@@ -191,6 +188,8 @@ export function StarterGallery({ start, pick, close }: { start?: Starter; pick: 
             </div>
           </>
         )}
+        {/* odpowiedzi agenta dostaje tylko okno na komputerze */}
+        {!web && <Advisor {...advisor} seen={seen} show={setSeen} />}
       </div>
     </>
   );

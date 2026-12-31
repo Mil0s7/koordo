@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { SERVICES, type Service } from './state/services.ts';
-import { FEATURES, FRAMEWORKS, KINDS, STARTERS, scaffoldOf, startersOf } from './state/starters.ts';
+import { FEATURES, FRAMEWORKS, KINDS, STARTERS, TECHNOLOGIES, scaffoldOf, startersOf, NEEDS, starterBrief } from './state/starters.ts';
+import { advisorPrompt, answerOf } from './state/advisor.ts';
 import { EXAMPLES, EXAMPLES_OF, TECH_NOTES, sketchOf } from './state/starterInfo.ts';
 
 test('każdy starter ma nazwę, opis w trzech językach, unikalne id i chipy', () => {
@@ -36,10 +37,9 @@ test('każda integracja, kategoria i framework ma swój starter', () => {
 
 test('funkcje mają nazwę i wyjaśnienie, a obiecują tylko to, co dają integracje startera', () => {
   for (const [key, texts] of Object.entries(FEATURES)) for (const text of texts) assert.equal(text.split(': ').length, 2, key);
-  const needs = { mail: 'resend', contact: 'resend', confirm: 'resend', ordermail: 'resend', errors: 'sentry', turnstile: 'cloudflare', cfpages: 'cloudflare', vercel: 'vercel', netlify: 'netlify', railway: 'railway', subs: 'stripe', checkout: 'stripe', credits: 'stripe', mobilepay: 'stripe', rls: 'supabase', drizzle: 'neon', prisma: 'neon', pgdata: 'neon', sync: 'supabase', firestore: 'firebase', figma: 'figma', ui: 'shadcn', meshy: 'meshy', blender: 'blender', aigraphics: 'higgsfield' } satisfies Partial<Record<keyof typeof FEATURES, Service>>;
   for (const { id, features, integrations } of STARTERS) {
     assert.equal(new Set(features).size, 4, id);
-    for (const [key, service] of Object.entries(needs)) if (features.includes(key as keyof typeof FEATURES)) assert.ok(integrations.includes(service), `${id}: ${key}`);
+    for (const [key, service] of Object.entries(NEEDS)) if (features.includes(key as keyof typeof FEATURES)) assert.ok(integrations.includes(service), `${id}: ${key}`);
   }
 });
 
@@ -59,4 +59,29 @@ test('strona każdego startera ma trzy przykłady, a każdy framework opis', () 
   for (const text of Object.values(EXAMPLES).flat()) assert.equal(text.split(': ').length, 2, text);
   assert.deepEqual((Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).filter((key) => !sketchOf(key)), []);
   assert.deepEqual(FRAMEWORKS.filter((name) => !TECH_NOTES[name]), []);
+});
+
+test('filtr technologii daje dokładnie startery z tą usługą', () => {
+  for (const service of TECHNOLOGIES) assert.deepEqual(startersOf(service), STARTERS.filter((s) => s.integrations.includes(service)), service);
+});
+
+test('doradca dostaje listę raz, a po zmianie AI także dotychczasową rozmowę', () => {
+  const first = advisorPrompt('sklep', []);
+  assert.ok(STARTERS.every((s) => first.includes(s.id + ' | ')) && !first.includes('Conversation so far'));
+  assert.ok(advisorPrompt('dalej', [{ me: true, text: 'sklep' }, { error: true, text: 'awaria' }]).includes('User: sklep\n\nUser: dalej'));
+  assert.equal(advisorPrompt('dalej'), 'dalej');
+  assert.deepEqual(answerOf([{ me: true, text: 'a' }, { text: 'b' }], 'c\n```koordo\n{}\n```'), [{ me: true, text: 'a' }, { text: 'b\n\nc' }]);
+});
+
+test('zlecenie mówi tylko o usługach, które ktoś naprawdę wybrał', () => {
+  const starter = STARTERS.find((s) => s.id === 'nextjs-supabase')!;
+  const whole = starterBrief(starter);
+  assert.ok(whole.startsWith('Next.js + Supabase: ') && whole.includes('Turnstile'));
+  assert.equal(starterBrief(starter, starter.integrations), whole);
+  const [head, ...rest] = starterBrief(starter, ['vercel', 'resend', 'github', 'magic']).split('\n\n');
+  assert.ok(head.startsWith('Next.js: '), head);
+  assert.ok(rest.includes('Stack: Next.js, Resend, Vercel, 21st.dev'), rest.join('|'));
+  const list = rest.find((part) => part.includes('\n- '))!;
+  assert.equal(list.split('\n- ').length - 1, 2, list);
+  assert.ok(rest.at(-1)!.includes('Supabase, Cloudflare'), rest.at(-1));
 });

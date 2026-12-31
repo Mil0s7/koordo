@@ -1,4 +1,5 @@
-import type { Service } from './services.ts';
+import { t } from '../i18n.ts';
+import { TITLES_OF_SERVICES, type Service } from './services.ts';
 
 /** Kategorie galerii, w kolejności filtrów. */
 export const KINDS = {
@@ -172,13 +173,13 @@ export const STARTERS: Starter[] = [
   { id: 'nextjs-firebase', kind: 'web', name: 'Next.js + Firebase', chips: ['Next.js', 'Firebase', 'Vercel'], integrations: ['firebase', 'vercel', 'sentry', 'github'],
     features: ['auth', 'firestore', 'errors', 'vercel'],
     blurb: ['An app where many people work on the same data at once.', 'Aplikacja, w której wiele osób naraz pracuje na tych samych danych.', 'Una app donde muchas personas trabajan a la vez con los mismos datos.'] },
-  { id: 'nextjs-shadcn', kind: 'web', name: 'Next.js + shadcn/ui', chips: ['Next.js', 'shadcn/ui', 'Supabase', 'Vercel'], integrations: ['shadcn', 'supabase', 'vercel', 'github'],
+  { id: 'nextjs-shadcn', kind: 'web', name: 'Next.js + shadcn/ui', chips: ['Next.js', 'shadcn/ui', 'Supabase', 'Vercel', '21st.dev'], integrations: ['shadcn', 'supabase', 'vercel', 'magic', 'github'],
     features: ['tables', 'charts', 'roles', 'ui'],
     blurb: ['An admin panel for running a company or product.', 'Panel administracyjny do prowadzenia firmy lub produktu.', 'Un panel de administración para una empresa o producto.'] },
   { id: 'nextjs-amplify', kind: 'web', name: 'Next.js + AWS Amplify', chips: ['Next.js', 'AWS Amplify', 'Cognito'], integrations: ['amplify', 'sentry', 'github'],
     features: ['cognito', 'amplifydata', 'files', 'errors'],
     blurb: ['An app on AWS with sign-in through Cognito.', 'Aplikacja na AWS z logowaniem przez Cognito.', 'Una app en AWS con inicio de sesión de Cognito.'] },
-  { id: 'react-supabase', kind: 'web', name: 'React + Supabase', chips: ['React', 'Vite', 'Supabase', 'Netlify'], integrations: ['supabase', 'netlify', 'shadcn', 'github'],
+  { id: 'react-supabase', kind: 'web', name: 'React + Supabase', chips: ['React', 'Vite', 'Supabase', 'Netlify', '21st.dev'], integrations: ['supabase', 'netlify', 'shadcn', 'magic', 'github'],
     features: ['auth', 'rls', 'ui', 'netlify'],
     blurb: ['A light Vite app without its own server.', 'Lekka aplikacja na Vite, bez własnego serwera.', 'Una app ligera con Vite, sin servidor propio.'] },
   { id: 'react-firebase', kind: 'web', name: 'React + Firebase', chips: ['React', 'Vite', 'Firebase'], integrations: ['firebase', 'sentry', 'github'],
@@ -199,7 +200,7 @@ export const STARTERS: Starter[] = [
   { id: 'nextjs-trpc', kind: 'web', name: 'Next.js + tRPC', chips: ['Next.js', 'tRPC', 'Prisma', 'Neon', 'Vercel'], integrations: ['neon', 'vercel', 'sentry', 'github'],
     features: ['authjs', 'trpc', 'prisma', 'errors'],
     blurb: ['The popular T3 set: types from the database to the button.', 'Popularny zestaw T3: typy od bazy aż po przycisk.', 'El popular conjunto T3: tipos desde la base hasta el botón.'] },
-  { id: 'react-vite', kind: 'web', name: 'React + Vite', chips: ['React', 'Vite', 'shadcn/ui', 'Netlify'], integrations: ['shadcn', 'netlify', 'github'],
+  { id: 'react-vite', kind: 'web', name: 'React + Vite', chips: ['React', 'Vite', 'shadcn/ui', 'Netlify', '21st.dev'], integrations: ['shadcn', 'netlify', 'magic', 'github'],
     features: ['hot', 'ui', 'tests', 'netlify'],
     blurb: ['A clean React app, without a database.', 'Czysta aplikacja w React, bez bazy danych.', 'Una app limpia en React, sin base de datos.'] },
   { id: 'vue-supabase', kind: 'web', name: 'Vue + Supabase', chips: ['Vue', 'Vite', 'Supabase', 'Netlify'], integrations: ['supabase', 'netlify', 'github'],
@@ -211,7 +212,7 @@ export const STARTERS: Starter[] = [
   { id: 'astro-supabase', kind: 'web', name: 'Astro + Supabase', chips: ['Astro', 'Supabase', 'Vercel'], integrations: ['supabase', 'vercel', 'resend', 'github'],
     features: ['auth', 'rls', 'mail', 'ssr'],
     blurb: ['A content site with an area for signed-in users.', 'Strona z treścią i strefą dla zalogowanych.', 'Un sitio de contenido con zona para usuarios registrados.'] },
-  { id: 'tanstack-supabase', kind: 'web', name: 'TanStack Start + Supabase', chips: ['TanStack Start', 'Supabase', 'Netlify'], integrations: ['supabase', 'netlify', 'shadcn', 'github'],
+  { id: 'tanstack-supabase', kind: 'web', name: 'TanStack Start + Supabase', chips: ['TanStack Start', 'Supabase', 'Netlify', '21st.dev'], integrations: ['supabase', 'netlify', 'shadcn', 'magic', 'github'],
     features: ['auth', 'rls', 'routes', 'ui'],
     blurb: ['A modern React app with accounts and typed routes.', 'Nowoczesna aplikacja w React z kontami i typowanymi trasami.', 'Una app moderna en React con cuentas y rutas tipadas.'] },
   { id: 'sveltekit-cloudflare', kind: 'web', name: 'SvelteKit + Cloudflare', chips: ['SvelteKit', 'Cloudflare Workers', 'D1'], integrations: ['cloudflare', 'sentry', 'github'],
@@ -239,13 +240,13 @@ export const STARTERS: Starter[] = [
   { id: 'nextjs-saas', kind: 'business', name: 'Next.js SaaS + Supabase', chips: ['Next.js', 'Supabase', 'Stripe', 'Resend', 'Turnstile', 'Sentry', 'Vercel'], integrations: ['supabase', 'vercel', 'stripe', 'resend', 'cloudflare', 'sentry', 'github'],
     features: ['subs', 'portal', 'mail', 'errors'],
     blurb: ['A paid online service, from sign-up to invoice.', 'Płatna usługa online, od rejestracji do faktury.', 'Un servicio de pago en línea, del registro a la factura.'] },
-  { id: 'nextjs-saas-neon', kind: 'business', name: 'Next.js SaaS + Neon', chips: ['Next.js', 'Neon', 'Drizzle', 'Stripe', 'Resend', 'Vercel'], integrations: ['neon', 'vercel', 'stripe', 'resend', 'sentry', 'github'],
+  { id: 'nextjs-saas-neon', kind: 'business', name: 'Next.js SaaS + Neon', chips: ['Next.js', 'Neon', 'Drizzle', 'Stripe', 'Resend', 'Vercel', '21st.dev'], integrations: ['neon', 'vercel', 'stripe', 'resend', 'sentry', 'magic', 'github'],
     features: ['subs', 'teams', 'drizzle', 'mail'],
     blurb: ['A paid service for companies and teams.', 'Płatna usługa dla firm i zespołów.', 'Un servicio de pago para empresas y equipos.'] },
   { id: 'sveltekit-saas', kind: 'business', name: 'SvelteKit SaaS', chips: ['SvelteKit', 'Supabase', 'Stripe', 'Resend', 'Vercel'], integrations: ['supabase', 'vercel', 'stripe', 'resend', 'github'],
     features: ['subs', 'pricing', 'auth', 'mail'],
     blurb: ['A light paid service written in Svelte.', 'Lekka płatna usługa napisana w Svelte.', 'Un servicio de pago ligero escrito en Svelte.'] },
-  { id: 'nextjs-store', kind: 'business', name: 'Next.js + Stripe', chips: ['Next.js', 'Stripe', 'Supabase', 'Resend', 'Vercel'], integrations: ['stripe', 'supabase', 'vercel', 'resend', 'github'],
+  { id: 'nextjs-store', kind: 'business', name: 'Next.js + Stripe', chips: ['Next.js', 'Stripe', 'Supabase', 'Resend', 'Vercel', '21st.dev'], integrations: ['stripe', 'supabase', 'vercel', 'resend', 'magic', 'github'],
     features: ['products', 'cart', 'checkout', 'ordermail'],
     blurb: ['Your own store, without a monthly store platform fee.', 'Własny sklep, bez abonamentu za platformę sklepową.', 'Tu propia tienda, sin cuota mensual de plataforma.'] },
   { id: 'nextjs-shopify', kind: 'business', name: 'Next.js + Shopify', chips: ['Next.js', 'Shopify', 'Vercel'], integrations: ['shopify', 'vercel', 'sentry', 'github'],
@@ -260,7 +261,7 @@ export const STARTERS: Starter[] = [
   { id: 'nuxt-saas', kind: 'business', name: 'Nuxt SaaS', chips: ['Nuxt', 'Supabase', 'Stripe', 'Resend', 'Vercel'], integrations: ['supabase', 'vercel', 'stripe', 'resend', 'github'],
     features: ['subs', 'portal', 'auth', 'mail'],
     blurb: ['A paid online service written in Vue.', 'Płatna usługa online napisana w Vue.', 'Un servicio de pago en línea escrito en Vue.'] },
-  { id: 'tanstack-saas', kind: 'business', name: 'TanStack Start SaaS', chips: ['TanStack Start', 'Neon', 'Stripe', 'Resend', 'Netlify'], integrations: ['neon', 'netlify', 'stripe', 'resend', 'github'],
+  { id: 'tanstack-saas', kind: 'business', name: 'TanStack Start SaaS', chips: ['TanStack Start', 'Neon', 'Stripe', 'Resend', 'Netlify', '21st.dev'], integrations: ['neon', 'netlify', 'stripe', 'resend', 'magic', 'github'],
     features: ['subs', 'teams', 'drizzle', 'mail'],
     blurb: ['A paid service in React, not tied to Vercel.', 'Płatna usługa w React, niezwiązana z Vercel.', 'Un servicio de pago en React, sin depender de Vercel.'] },
   { id: 'laravel-saas', kind: 'business', name: 'Laravel SaaS', chips: ['Laravel', 'PHP', 'Neon', 'Stripe', 'Resend', 'Railway'], integrations: ['neon', 'railway', 'stripe', 'resend', 'github'],
@@ -270,7 +271,7 @@ export const STARTERS: Starter[] = [
     features: ['products', 'checkout', 'ordermail', 'cfpages'],
     blurb: ['A small, fast store with a few products.', 'Mały, szybki sklep z kilkoma produktami.', 'Una tienda pequeña y rápida con pocos productos.'] },
 
-  { id: 'nextjs-ai-chat', kind: 'ai', name: 'Next.js + AI SDK', chips: ['Next.js', 'AI SDK', 'Neon', 'Vercel'], integrations: ['neon', 'vercel', 'shadcn', 'github'],
+  { id: 'nextjs-ai-chat', kind: 'ai', name: 'Next.js + AI SDK', chips: ['Next.js', 'AI SDK', 'Neon', 'Vercel', '21st.dev'], integrations: ['neon', 'vercel', 'shadcn', 'magic', 'github'],
     features: ['chat', 'history', 'models', 'ui'],
     blurb: ['Your own chatbot, similar to ChatGPT.', 'Własny czatbot, podobny do ChatGPT.', 'Tu propio chatbot, parecido a ChatGPT.'] },
   { id: 'nextjs-rag', kind: 'ai', name: 'Next.js + pgvector', chips: ['Next.js', 'AI SDK', 'Supabase', 'pgvector', 'Vercel'], integrations: ['supabase', 'vercel', 'sentry', 'github'],
@@ -301,7 +302,7 @@ export const STARTERS: Starter[] = [
   { id: 'nextjs-landing', kind: 'site', name: 'Next.js + 21st.dev', chips: ['Next.js', '21st.dev', 'shadcn/ui', 'Higgsfield', 'Vercel'], integrations: ['magic', 'shadcn', 'higgsfield', 'vercel', 'github'],
     features: ['blocks', 'aigraphics', 'seo', 'vercel'],
     blurb: ['A product landing page with ready-made sections and AI graphics.', 'Landing produktu z gotowych sekcji i grafik z AI.', 'Landing de producto con secciones listas y gráficos de IA.'] },
-  { id: 'nextjs-waitlist', kind: 'site', name: 'Next.js + Resend', chips: ['Next.js', 'Resend', 'Supabase', 'Turnstile', 'Vercel'], integrations: ['resend', 'supabase', 'cloudflare', 'vercel', 'github'],
+  { id: 'nextjs-waitlist', kind: 'site', name: 'Next.js + Resend', chips: ['Next.js', 'Resend', 'Supabase', 'Turnstile', 'Vercel', '21st.dev'], integrations: ['resend', 'supabase', 'cloudflare', 'vercel', 'magic', 'github'],
     features: ['signup', 'confirm', 'turnstile', 'vercel'],
     blurb: ['A waitlist page with email confirmation.', 'Lista oczekujących z potwierdzeniem mailem.', 'Una lista de espera con confirmación por correo.'] },
   { id: 'astro-blog', kind: 'site', name: 'Astro + MDX', chips: ['Astro', 'MDX', 'RSS', 'Vercel'], integrations: ['vercel', 'github'],
@@ -391,7 +392,7 @@ export const STARTERS: Starter[] = [
   { id: 'tauri-svelte', kind: 'desktop', name: 'Tauri + SvelteKit', chips: ['Tauri', 'SvelteKit', 'Rust'], integrations: ['github'],
     features: ['installers', 'offline', 'tray', 'disk'],
     blurb: ['A light tool that works without the internet.', 'Lekkie narzędzie, które działa bez internetu.', 'Una herramienta ligera que funciona sin internet.'] },
-  { id: 'electron-react', kind: 'desktop', name: 'Electron + React', chips: ['Electron', 'React', 'Vite'], integrations: ['sentry', 'shadcn', 'github'],
+  { id: 'electron-react', kind: 'desktop', name: 'Electron + React', chips: ['Electron', 'React', 'Vite', '21st.dev'], integrations: ['sentry', 'shadcn', 'magic', 'github'],
     features: ['installers', 'autoupdate', 'ui', 'errors'],
     blurb: ['A desktop app built like Slack or VS Code.', 'Program na komputer zbudowany jak Slack czy VS Code.', 'Un programa de escritorio hecho como Slack o VS Code.'] },
   { id: 'electron-vue', kind: 'desktop', name: 'Electron + Vue', chips: ['Electron', 'Vue', 'Vite', 'Supabase'], integrations: ['supabase', 'sentry', 'github'],
@@ -418,5 +419,34 @@ export const STARTERS: Starter[] = [
     blurb: ['A 2D browser game with AI graphics.', 'Gra 2D w przeglądarce z grafikami z AI.', 'Un juego 2D en el navegador con gráficos de IA.'] },
 ];
 
-/** Startery kategorii albo frameworka; pusty filtr to wszystkie. */
-export const startersOf = (filter: string) => STARTERS.filter((s) => !filter || s.kind === filter || s.chips.includes(filter));
+/** Startery kategorii, frameworka albo technologii; pusty filtr to wszystkie. */
+export const startersOf = (filter: string) => STARTERS.filter((s) => !filter || s.kind === filter || s.chips.includes(filter) || s.integrations.includes(filter as Service));
+
+/** Technologie z menu galerii: usługi, których używa choć jeden starter, od najczęstszej. */
+export const TECHNOLOGIES = [...new Set(STARTERS.flatMap((s) => s.integrations))].sort((a, b) => startersOf(b).length - startersOf(a).length);
+
+/** Funkcje, które bez tej usługi nie mają sensu. */
+export const NEEDS: Partial<Record<Feature, Service>> = { mail: 'resend', contact: 'resend', confirm: 'resend', ordermail: 'resend', errors: 'sentry', turnstile: 'cloudflare', cfpages: 'cloudflare', vercel: 'vercel', netlify: 'netlify', railway: 'railway', subs: 'stripe', checkout: 'stripe', credits: 'stripe', mobilepay: 'stripe', rls: 'supabase', drizzle: 'neon', prisma: 'neon', pgdata: 'neon', sync: 'supabase', firestore: 'firebase', figma: 'figma', ui: 'shadcn', meshy: 'meshy', blender: 'blender', aigraphics: 'higgsfield', cognito: 'amplify', amplifydata: 'amplify', fbhosting: 'firebase' };
+/** Chipy, które są częścią usługi o innej nazwie. */
+const PART_OF: Record<string, Service> = { Turnstile: 'cloudflare', D1: 'cloudflare', Cognito: 'amplify', 'Cloud Run': 'gcloud', Meshy: 'meshy' };
+
+/**
+ * Zlecenie, które po założeniu projektu czeka niewysłane w polu wiadomości: kreator daje sam framework, a resztę dobudowują agenci.
+ * `chosen`: usługi zaznaczone w oknie „Z czego będziesz korzystać?”; bez nich zlecenie opisuje cały starter.
+ */
+export function starterBrief(starter: Starter, chosen: readonly Service[] = starter.integrations): string {
+  const off = starter.integrations.filter((service) => !chosen.includes(service));
+  const titles = (services: readonly Service[]) => services.map((service) => TITLES_OF_SERVICES[service]);
+  const gone = (name: string) => off.some((service) => PART_OF[name] === service || name.startsWith(TITLES_OF_SERVICES[service]));
+  const added = titles(chosen.filter((service) => !starter.integrations.includes(service)));
+  const features = starter.features.filter((key) => !off.includes(NEEDS[key]!));
+  return [
+    `${starter.name.split(' + ').filter((part) => !gone(part)).join(' + ') || starter.chips[0]}: ${t(...starter.blurb)}`,
+    scaffoldOf(starter)
+      ? t('The project skeleton is already in the folder. Build on it, do not create it again.', 'Szkielet projektu jest już w folderze. Rozbuduj go, nie zakładaj od nowa.', 'El esqueleto del proyecto ya está en la carpeta. Amplíalo, no lo crees de nuevo.')
+      : t('The folder is empty: start by setting up the project.', 'Folder jest pusty: zacznij od założenia projektu.', 'La carpeta está vacía: empieza por crear el proyecto.'),
+    `Stack: ${[...starter.chips.filter((chip) => !gone(chip)), ...added].join(', ')}`,
+    features.length > 0 && `${t('Add', 'Dodaj', 'Añade')}:\n${features.map((key) => `- ${t(...FEATURES[key])}`).join('\n')}`,
+    off.length > 0 && `${t('Do not use', 'Nie używaj', 'No uses')}: ${titles(off).join(', ')}. ${t('If something needs a replacement, suggest one before you start.', 'Jeśli coś wymaga zamiennika, zaproponuj go, zanim zaczniesz.', 'Si algo necesita un sustituto, propónlo antes de empezar.')}`,
+  ].filter(Boolean).join('\n\n');
+}

@@ -13,6 +13,8 @@ Object.defineProperty(window, 'sessionStorage', { value: localStorage });
 if (scene.state?.supabase) {
   const user = { id:'11111111-1111-4111-8111-111111111111', aud:'authenticated', email:'studio@example.com', app_metadata:{}, user_metadata:{}, created_at:'2026-01-01T00:00:00Z' };
   store.set('sb-demo-auth-token', JSON.stringify({ access_token:'demo', refresh_token:'demo', token_type:'bearer', expires_in:360000, expires_at:Math.floor(Date.now()/1000)+360000, user }));
+  // the live channel stays silent: a real socket would only fail offline
+  window.WebSocket = class extends EventTarget { readyState = 0; send() {} close() {} };
   window.fetch = async address => {
     const name = new URL(address.url ?? address).pathname.split('/').pop();
     window.preview.calls.push('supabase:' + name);
@@ -131,7 +133,7 @@ async function answer(cmd, args) {
       if (playback?.send(emit)) return;
       setTimeout(() => emit('activity','Czytam pliki projektu'), 250);
       setTimeout(() => emit('activity','Sprawdzam układ'), 1500);
-      setTimeout(() => { emit('text','Gotowe. To przykładowa odpowiedź w podglądzie.'); emit('done'); }, 3600);
+      setTimeout(() => { emit('text', state.answer ?? 'Gotowe. To przykładowa odpowiedź w podglądzie.'); emit('done'); }, 3600);
       return;
     }
     case 'load': return { projects };
