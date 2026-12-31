@@ -1,0 +1,94 @@
+// Rozmowy projektu pod kanałem „Chat”: przełączanie, nowa rozmowa i usuwanie.
+import { useRef } from 'react';
+import { t } from './i18n.ts';
+import { invoke } from './invoke.ts';
+import { askFirst } from './Removals.tsx';
+import * as s from './state.ts';
+import type { WindowLayout } from './useLayout.ts';
+import type { SetState, Update } from './useWork.ts';
+
+export function ProjectChats({ chats, shown, folder, active, select, view, setState, update, forget }: {
+  chats: s.Project[];
+  shown: s.Project[];
+  folder: string;
+  /** Otwarty jest kanał „Chat”, więc bieżąca rozmowa jest zaznaczona. */
+  active: boolean;
+  select: (folder: string) => void;
+  view: WindowLayout;
+  setState: SetState;
+  update: Update;
+  /** Usuwa zapisaną historię rozmowy. */
+  forget: (folder: string) => void;
+}) {
+  const { setFolded, setOrder } = view;
+  const opening = useRef(false);
+  const full = shown.length >= s.MAX_CHATS;
+  const hideFirst = t('Hide a chat first', 'Najpierw schowaj jedną rozmowę', 'Oculta un chat primero');
+  const beside = t('Open beside', 'Otwórz obok', 'Abrir al lado');
+  const problem = (error: unknown) => update(folder, (p) => ({ ...s.say(p, 'koordo', s.RED, String(error), Date.now()), channel: 'general' }));
+  const add = () => {
+    if (opening.current) return;
+    opening.current = true;
+    const from = s.mainOf(folder);
+    invoke<string>('chat_open', { folder: from })
+      .then((dir) => {
+        // numer mógł należeć do usuniętej rozmowy
+        forget(dir);
+        setFolded((all) => all.filter((x) => x !== dir));
+        setState((st) => st && s.addChat(st, from, dir, Date.now()));
+      })
+      .catch(problem)
+      .finally(() => (opening.current = false));
+  };
+  const remove = (dir: string) =>
+    void invoke('chat_remove', { folder: dir })
+      .then(() => {
+        setFolded((all) => all.filter((x) => x !== dir));
+        setOrder((all) => all.filter((x) => x !== dir));
+        setState((st) => {
+          const index = st ? st.projects.findIndex((p) => p.config.folder === dir) : -1;
+          return st && index >= 0 ? s.removeProject(st, index) : st;
+        });
+      })
+      .catch(problem);
+  const ask = (title: string, dir: string) => askFirst({
+    title: t(`Delete the chat “${title}”?`, `Usunąć rozmowę „${title}”?`, `¿Eliminar el chat “${title}”?`),
+    text: <>
+      <p>{t('All its messages will be permanently deleted. This action cannot be undone.', 'Wszystkie jej wiadomości zostaną trwale usunięte. Tej operacji nie można cofnąć.', 'Todos sus mensajes se eliminarán de forma permanente. Esta acción no se puede deshacer.')}</p>
+      <p className="kept">{t('A chat with work that is not merged yet will not be deleted.', 'Rozmowa z niescaloną jeszcze pracą nie zostanie usunięta.', 'Un chat con trabajo aún sin fusionar no se eliminará.')}</p>
+    </>,
+    go: t('Delete chat', 'Usuń rozmowę', 'Eliminar chat'),
+    onGo: () => remove(dir),
+  });
+  return (
+    <div className="project-chats">
+      {chats.map((chat) => {
+        const dir = chat.config.folder;
+        const title = s.chatTitle(chat);
+        const blocked = full && !shown.includes(chat);
+        const { busy } = s.look(chat);
+        const label = busy ? t('An agent is working in this chat', 'W tej rozmowie pracuje agent', 'Un agente trabaja en este chat') : t('Delete chat', 'Usuń rozmowę', 'Eliminar chat');
+        return (
+          <div key={dir} className="project-chat">
+            <button className="channel" aria-current={(active && dir === folder) || undefined} title={title} onClick={() => select(dir)}>
+              <span>{title}</span>
+            </button>
+            {!shown.includes(chat) && (
+              <button className="beside" title={blocked ? hideFirst : beside} aria-label={`${beside}: ${title}`} disabled={blocked} onClick={() => setFolded((all) => all.filter((x) => x !== dir))}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M12 4v16" /></svg>
+              </button>
+            )}
+            {!s.isMain(dir) && (
+              <button className="erase" title={label} aria-label={`${label}: ${title}`} aria-haspopup="dialog" disabled={busy} onClick={() => ask(title, dir)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7" /></svg>
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <button className="channel new-chat" title={full ? hideFirst : undefined} disabled={full} onClick={add}>
+        <span>{t('+ New chat', '+ Nowa rozmowa', '+ Nuevo chat')}</span>
+      </button>
+    </div>
+  );
+}

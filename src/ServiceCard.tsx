@@ -3,6 +3,7 @@ import { Amplify } from './Amplify.tsx';
 import { useObservedCard } from './useObservedCard.ts';
 import { Blender } from './Blender.tsx';
 import { enabledEditor } from './editors.ts';
+import { ComfyUI } from './ComfyUI.tsx';
 import { Cloud } from './Cloud.tsx';
 import { Firebase } from './Firebase.tsx';
 import { GoogleCloud } from './GoogleCloud.tsx';
@@ -18,7 +19,7 @@ import { MergeCard } from './ProjectMerge.tsx';
 import { Update } from './Update.tsx';
 import { Vercel } from './Vercel.tsx';
 
-export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'forgegui', 'higgsfield', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'gcloud', 'amplify', 'firebase', 'merge'] as const;
+export const CARDS = ['cloud', 'vercel', 'netlify', 'update', 'sentry', 'railway', 'resend', 'stripe', 'magic', 'neon', 'meshy', 'forgegui', 'higgsfield', 'supabase', 'gitlab', 'github', 'roblox', 'blender', 'comfyui', 'gcloud', 'amplify', 'firebase', 'merge'] as const;
 export type Card = (typeof CARDS)[number];
 
 export function ServiceCard({ kind, project, openCard, close }: { kind: Card; project: Project; openCard: (kind: Card) => void; close: () => void }) {
@@ -41,6 +42,7 @@ export function ServiceCard({ kind, project, openCard, close }: { kind: Card; pr
     case 'gitlab': return <GitHub site="gitlab" folder={folder} commits={project.commits} busy={busy} close={close} />;
     case 'github': return <GitHub site="github" folder={folder} commits={project.commits} auto={project.auto} busy={busy} close={close} />;
     case 'blender': return <Blender folder={folder} enabled={enabledEditor(mcp, kind)} close={close} />;
+    case 'comfyui': return <ComfyUI folder={folder} enabled={enabledEditor(mcp, kind)} close={close} />;
     case 'roblox': return <Roblox folder={folder} enabled={enabledEditor(mcp, kind)} close={close} />;
     default: return <OAuthCard service={kind} folder={folder} mcpEnabled={!mcp.includes(`!${kind}`) && (kind !== 'higgsfield' || mcp.includes(kind))} close={close} />;
   }

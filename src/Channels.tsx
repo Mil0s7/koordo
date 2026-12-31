@@ -5,17 +5,23 @@ import { ClearChat } from './ClearChat.tsx';
 import { Face } from './Face.tsx';
 import { t } from './i18n.ts';
 import type { Item, MenuState } from './Menu.tsx';
+import { ProjectChats } from './ProjectChats.tsx';
 import { ProjectMemory } from './ProjectMemory.tsx';
 import * as s from './state.ts';
 import { serverState } from './Terminal.tsx';
-import type { Update } from './useWork.ts';
+import type { WindowLayout } from './useLayout.ts';
+import type { SetState, Update } from './useWork.ts';
 import { web } from './web.ts';
 
 /** Kolumna otwartego projektu: jego nazwa, kanały i pamięć. */
-export function Channels({ chats, shown, selectChat, server, state, project, update, width, setWidth, channels, channelOf, logins, openMenu, projectMenu, showChat, host, offline }: {
+export function Channels({ chats, shown, selectChat, view, setState, forget, server, state, project, update, width, setWidth, channels, channelOf, logins, openMenu, projectMenu, showChat, host, offline }: {
   chats: s.Project[];
   shown: s.Project[];
   selectChat: (folder: string) => void;
+  view: WindowLayout;
+  setState: SetState;
+  /** Usuwa zapisaną historię rozmowy. */
+  forget: (folder: string) => void;
   server?: s.Server;
   state: s.State;
   project: s.Project;
@@ -75,19 +81,7 @@ export function Channels({ chats, shown, selectChat, server, state, project, upd
           </button>
           {name === 'general' && !web && <ClearChat paused={!!project.paused} clear={() => update(folder, s.clearChat)} />}
           {name === 'general' && !web && expanded && (
-            <div className="project-chats">
-              {chats.map((chat) => {
-                const dir = chat.config.folder;
-                const current = dir === folder && channelOf(project) === name;
-                const full = !shown.includes(chat) && shown.length >= s.MAX_CHATS;
-                const title = s.chatTitle(chat);
-                return <button key={dir} className="channel" aria-current={current || undefined}
-                  title={full ? t('Hide a chat first', 'Najpierw schowaj jedną rozmowę', 'Oculta un chat primero') : title}
-                  disabled={full} onClick={() => selectChat(dir)}>
-                  <span>{title}</span>
-                </button>;
-              })}
-            </div>
+            <ProjectChats chats={chats} shown={shown} folder={folder} active={channelOf(project) === name} select={selectChat} view={view} setState={setState} update={update} forget={forget} />
           )}
         </div>
       ))}

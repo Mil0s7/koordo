@@ -5,7 +5,7 @@ import { LOST_SESSION } from './accounts.ts';
 import { folderKey } from './folders.ts';
 import { aside, agentColor, mentionedFolders, say } from './posts.ts';
 import { resumeOrder } from './projects.ts';
-import { leads } from './prompts.ts';
+import { leads, mentioned } from './prompts.ts';
 import { reviewed, settle } from './review.ts';
 import { findAgent, guardianOf, isRole } from './team.ts';
 import { type AgentEvent, type Chat, type Commit, type Config, type Job, type Kind, type Note, type Project, RED, type State, type Subagent, YELLOW } from './types.ts';
@@ -159,12 +159,23 @@ function withTokens(project: Project, name: string): Project {
   return tokens && mine ? { ...project, posts: project.posts.map((x) => (x === mine ? { ...x, tokens } : x)) } : project;
 }
 
+/** Obrazy z pracy zostają przy jej ostatniej odpowiedzi, chyba że agent sam pokazał w niej wszystkie. */
+function withPictures(project: Project, name: string, now: number): Project {
+  const { images, started } = project.chats[name];
+  if (!images?.length) return project;
+  const answered = project.posts.some((x) => x.author === name && (x.created ?? 0) >= started);
+  const said = answered ? project : say(project, name, agentColor(project.config, name), '', now);
+  const at = said.posts.map((x) => x.author).lastIndexOf(name);
+  if (said.posts[at].text.split('![').length > images.length) return said;
+  return { ...said, posts: said.posts.map((x, i) => (i === at ? { ...x, images: [...(x.images ?? []), ...images] } : x)) };
+}
+
 /** Zdarzenie z działającego agenta. Nieznany numer (zatrzymany, usunięty) jest ignorowany. */
 export function applyEvent(state: State, event: AgentEvent, now: number): State {
   const projects = state.projects.map((before) => {
     const name = Object.keys(before.chats).find((key) => before.chats[key].run === event.run);
     if (name === undefined) return before;
-    const project = event.kind === 'activity' ? foldAside(before, name) : event.kind === 'done' ? withTokens(unfoldAside(before, name, now), name) : event.kind === 'error' ? unfoldAside(before, name, now) : before;
+    const project = event.kind === 'activity' ? foldAside(before, name) : event.kind === 'done' ? withTokens(withPictures(unfoldAside(before, name, now), name, now), name) : event.kind === 'error' ? unfoldAside(before, name, now) : before;
     const chat = project.chats[name];
     const update = (change: Partial<Chat>) => ({ ...project, chats: { ...project.chats, [name]: {
       ...chat, ...change, lastProgressAt: event.kind === 'worktree' ? chat.lastProgressAt : now,
@@ -184,6 +195,8 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         return update({ steps: [...chat.steps, event.data], ...(chat.live !== undefined && { live: '' }) });
       case 'live':
         return update({ live: event.data });
+      case 'image':
+        return update({ images: [...(chat.images ?? []), event.data] });
       case 'usage':
         return update({ tokens: event.data });
       case 'sub':
@@ -194,7 +207,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
       case 'done': {
         // kto nie zdążył skończyć przed agentem, ten już nie pracuje
         const cut = (chat.subagents ?? []).map((x): Subagent => (x.state === 'working' ? { ...x, state: 'failed', ended: now } : x));
-        let next = keepSubagents(update({ run: undefined, steps: [], subagents: undefined, live: undefined, tokens: undefined, job: undefined, worktree: undefined, orderPost: undefined }), name, cut);
+        let next = keepSubagents(update({ run: undefined, steps: [], images: undefined, subagents: undefined, live: undefined, tokens: undefined, job: undefined, worktree: undefined, orderPost: undefined }), name, cut);
         const { job } = chat;
         const good = !chat.failed;
         const began = job?.since ?? chat.started;
@@ -218,7 +231,7 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
         }
         if (!chat.boss) return settle(next);
         const text = report(name, chat.said || t('Finished without a description.', 'Koniec pracy bez opisu.', 'Terminó sin descripción.'));
-        return settle({ ...next, queue: [...next.queue, { from: name, to: chat.boss, text, left: chat.left ?? 0, report: true }] });
+        return settle({ ...next, queue: [...next.queue, { from: name, to: chat.boss, text, left: chat.left ?? 0, report: true, ...(chat.last?.helps && { solo: chat.last.helps }) }] });
       }
       case 'text':
         // kroki sprzed tej wiadomości są już za nami
@@ -246,7 +259,10 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
           said = { ...said, chats: { ...said.chats, [name]: { ...said.chats[name], subagents: chat.subagents!.filter((x) => x.state === 'working') } } };
         }
         const { config } = said;
-        if (chat.last?.solo || chat.ordered || !leads(config, name)) return said;
+        const solo = chat.last?.solo;
+        // solo zleca tylko osobom oznaczonym w Twojej wiadomości, a raport nie pozwala zlecać dalej
+        const helpers = solo && chat.last?.mine ? mentioned(config, name, chat.last.text) : [];
+        if (chat.ordered || chat.last?.helps || (solo ? !helpers.length : !leads(config, name))) return said;
         // zepsuty blok nie może zatrzymać pracy po cichu: wraca do zlecającego
         if (broken && !orders.length) {
           const warn = t(`The task from ${name} could not be read (broken JSON).`, `Nie udało się odczytać zlecenia od ${name} (zepsuty JSON).`, `No se pudo leer la tarea de ${name} (JSON roto).`);
@@ -255,6 +271,14 @@ export function applyEvent(state: State, event: AgentEvent, now: number): State 
           return say(back, 'koordo', YELLOW, warn, now);
         }
         if (!orders.length) return said;
+        if (solo) {
+          const handed = orders.flatMap((o) => {
+            const to = findAgent(helpers, o.to);
+            return to ? [{ from: name, to: to.name, text: o.text, left: 0, helps: solo, ...(o.title && { title: o.title }) }] : [];
+          });
+          if (!handed.length) return said;
+          return { ...said, queue: [...said.queue, ...handed], chats: { ...said.chats, [name]: { ...said.chats[name], ordered: true } } };
+        }
         const found = orders.map((order) => ({ ...order, target: findAgent(config.agents.filter((a) => a.name !== name), order.to) }));
         const order = found.find((o) => !o.target);
         if (order) {

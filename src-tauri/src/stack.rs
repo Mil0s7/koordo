@@ -73,10 +73,11 @@ fn category(name: &str) -> &'static str {
 
 /// Wersja z `node_modules` (to, co naprawdę zainstalowano), a bez niej z zapisu w `package.json`, o ile to zwykły numer.
 fn version_of(folder: &Path, package: &serde_json::Value, dep: &str) -> Option<String> {
-    // kopia rozmowy nie ma `node_modules`, dopóki nic w niej nie instalowano
-    let home = if folder.join("node_modules").is_dir() { folder } else { crate::worktree::owner(folder) };
-    let installed = std::fs::read_to_string(home.join("node_modules").join(dep).join("package.json")).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    let installed = installed.and_then(|v| v["version"].as_str().map(String::from));
+    // kopia rozmowy może nie mieć tej paczki, nawet gdy ma folder `node_modules`; bierze ją wtedy z projektu
+    let installed = [folder, crate::worktree::owner(folder)].iter().find_map(|home| {
+        let text = std::fs::read_to_string(home.join("node_modules").join(dep).join("package.json")).ok()?;
+        serde_json::from_str::<serde_json::Value>(&text).ok()?["version"].as_str().map(String::from)
+    });
     let declared = ["dependencies", "devDependencies"].iter().find_map(|key| package[*key][dep].as_str()).map(|v| v.trim_start_matches(['^', '~', '=', 'v', ' ']).to_string());
     installed.or(declared).filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
 }
@@ -317,6 +318,20 @@ fn refresh_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Obie rozmowy projektu pokazują tę samą zainstalowaną wersję, także gdy w kopii jest `node_modules` bez tej paczki.
+    #[test]
+    fn chat_copy_reads_versions_from_its_project() {
+        let root = std::env::temp_dir().join(format!("koordo-stack-chat-{}", std::process::id()));
+        let chat = root.join(".koordo/chats/2");
+        std::fs::create_dir_all(root.join("node_modules/react")).unwrap();
+        std::fs::create_dir_all(chat.join("node_modules/film-tools")).unwrap();
+        std::fs::write(root.join("node_modules/react/package.json"), r#"{"version":"19.3.1"}"#).unwrap();
+        std::fs::write(chat.join("package.json"), r#"{"dependencies":{"react":"^19.0.0"}}"#).unwrap();
+        let found = detect(&chat);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found.iter().find(|t| t.name == "React").and_then(|t| t.version.as_deref()), Some("19.3.1"));
+    }
 
     #[test]
     fn finds_technologies_from_files() {

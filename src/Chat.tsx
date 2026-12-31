@@ -650,7 +650,6 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
             {duration(Math.max(0, Math.floor((now - chat.started) / 1000)))}
             {queued > 0 && ` · ${t('queued messages', 'wiadomości w kolejce', 'mensajes en cola')}: ${queued}`}
           </time>
-          {generatingImage && <span className="image-status" role="status">{live.now}</span>}
         </header>
         <div className={chat.job?.review ? 'card work' : 'contents'}>
         {chat.job?.review && <ReviewSteps report={chat.job} />}
@@ -674,8 +673,8 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
             </div>
           )}
           {isSilent(chat, now) && (
-            <div className={stuck === 'command' ? 'silent-agent calm' : 'silent-agent'} role="status">
-              <span>{stuck === 'command' && t('The command may still be running.', 'Polecenie może jeszcze działać.', 'El comando puede seguir en ejecución.') + ' '}{t('No agent updates for', 'Brak wiadomości i kroków od', 'Sin novedades desde hace')} {duration(Math.floor((now - (chat.lastProgressAt ?? chat.started)) / 1000))}</span>
+            <div className={stuck === 'command' || stuck === 'background' ? 'silent-agent calm' : 'silent-agent'} role="status">
+              <span>{stuck === 'command' && t('The command may still be running.', 'Polecenie może jeszcze działać.', 'El comando puede seguir en ejecución.') + ' '}{stuck === 'background' && t('The agent will continue when the task ends.', 'Agent ruszy dalej, gdy zadanie się skończy.', 'El agente seguirá cuando termine la tarea.') + ' '}{t('No agent updates for', 'Brak wiadomości i kroków od', 'Sin novedades desde hace')} {duration(Math.floor((now - (chat.lastProgressAt ?? chat.started)) / 1000))}</span>
               {!web && stuck === 'browser' && chat.last && !chat.ordered && !chat.last.withoutBrowser && (
                 <button className="retry" onClick={() => window.dispatchEvent(new CustomEvent('retry-without-browser', { detail: chat.run }))}>
                   {t('Stop and resume without browser', 'Zatrzymaj i wznów bez przeglądarki', 'Detener y reanudar sin navegador')}
@@ -685,7 +684,14 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
           )}
         </div>
         </div>
-        {generatingImage && <ImageGeneration />}
+        {chat.images?.map((path) => <Attachment key={path} path={path} />)}
+        {/* pod animacją, bo czat trzyma się dołu i nagłówek bywa już poza ekranem */}
+        {generatingImage && (
+          <>
+            <ImageGeneration />
+            <p className="image-status" role="status">{live.now}…{!!chat.images?.length && ` · ${t('ready', 'gotowe', 'listas')}: ${chat.images.length}`}</p>
+          </>
+        )}
       </div>
     </article>
   );
@@ -787,6 +793,9 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
+// załączniki do niewysłanej wiadomości, z tego samego powodu
+const unsentPaths: Record<string, string[]> = {};
+const unsentImages: Record<string, string[]> = {};
 /** Gotowy, niewysłany tekst w polu wiadomości czatu, którego jeszcze nie otwarto. */
 export const prefill = (folder: string, text: string) => void (unsent[folder] = text);
 
@@ -808,10 +817,11 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   const draft = drafts[project.config.folder] ?? unsent[project.config.folder] ?? '';
   useEffect(() => void (unsent[project.config.folder] = draft), [project.config.folder, draft]);
   const [references, setReferences] = useState<Record<string, string[]>>({});
-  const paths = references[project.config.folder] ?? [];
+  const paths = references[project.config.folder] ?? unsentPaths[project.config.folder] ?? [];
+  useEffect(() => void (unsentPaths[project.config.folder] = paths));
   const addPath = (chat: string, ...added: string[]) => {
     setProblem('');
-    setReferences((old) => ({ ...old, [chat]: [...new Set([...(old[chat] ?? []), ...added])] }));
+    setReferences((old) => ({ ...old, [chat]: [...new Set([...(old[chat] ?? unsentPaths[chat] ?? []), ...added])] }));
   };
   useEffect(() => {
     if (web || !active) return;
@@ -825,8 +835,9 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   const dropped = useRef(false);
   const setDraft = (text: string) => setDrafts((d) => ({ ...d, [project.config.folder]: text }));
   const [attached, setAttached] = useState<Record<string, string[]>>({});
-  const images = attached[project.config.folder] ?? [];
-  const setImages = (folder: string, change: (old: string[]) => string[]) => setAttached((a) => ({ ...a, [folder]: change(a[folder] ?? []) }));
+  const images = attached[project.config.folder] ?? unsentImages[project.config.folder] ?? [];
+  useEffect(() => void (unsentImages[project.config.folder] = images));
+  const setImages = (folder: string, change: (old: string[]) => string[]) => setAttached((a) => ({ ...a, [folder]: change(a[folder] ?? unsentImages[folder] ?? []) }));
   const [problem, setProblem] = useState('');
   // podpowiedzi po „@”: wybór agenta, do którego piszesz
   const [at, setAt] = useState<{ start: number; query: string; index: number } | null>(null);
@@ -1098,6 +1109,8 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
       <div
         className="messages"
         ref={scroll}
+        // doczytany obraz wydłuża rozmowę, a czat stojący na dole ma na nim zostać
+        onLoadCapture={() => bottom.current && (scroll.current!.scrollTop = scroll.current!.scrollHeight)}
         onClick={pick}
         onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && pick(e)}
         onScroll={(e) => {

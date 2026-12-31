@@ -29,6 +29,8 @@ export type Role = { name: string; instructions: string };
 export type Agent = { name: string; tool: Tool; model: string; effort: string; role: string; was?: string;
   /** może uruchamiać własnych podagentów */
   subagents?: boolean;
+  /** tylko na czas jednego uruchomienia: program działa jak zwykłe CLI, bez zasad zespołu */
+  solo?: boolean;
   /** czym uruchamiać lokalny model albo model planu OpenCode Go; bez wyboru OpenCode */
   runner?: 'qwen' | null };
 
@@ -61,7 +63,7 @@ export type Account = { loggedIn: boolean; missing?: boolean; models: Model[] };
 export type Accounts = Partial<Record<Tool, Account>>;
 
 /** Programy, których szuka Koordo. Ollama i llama.cpp działają przez OpenCode. */
-export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | 'roblox' | 'blender' | Exclude<Tool, 'ollama' | 'llamacpp'>;
+export type Program = 'git' | 'gh' | 'glab' | 'node' | 'python' | 'rust' | 'roblox' | 'blender' | 'comfyui' | Exclude<Tool, 'ollama' | 'llamacpp'>;
 
 /** Pomocnik, którego agent uruchomił sam w swojej turze. */
 export type Subagent = { id: string; title: string; type?: string; state: 'working' | 'done' | 'failed'; step?: string; started: number; ended?: number };
@@ -105,6 +107,8 @@ export type Chat = { live?: string;
   session?: string;
   run?: number;
   steps: string[];
+  /** obrazy wygenerowane w tej pracy; po niej zostają przy odpowiedzi */
+  images?: string[];
   subagents?: Subagent[];
   started: number;
   /** kto zlecił bieżącą pracę i do kogo wróci raport */
@@ -156,6 +160,8 @@ export type Solo = { choice?: Pick<Agent, 'name' | 'tool' | 'model' | 'effort'> 
 export type Order = { solo?: Solo; from: string; to: string; text: string; left: number; report?: boolean; job?: Job; note?: string; title?: string;
   awaitingMerge?: boolean;
   withoutBrowser?: boolean;
+  /** pomoc, o którą poprosił agent solo: bez sprawdzeń i recenzji, a wynik wraca do niego w tym trybie */
+  helps?: Solo;
   /** Twoja wiadomość czekająca, aż adresat skończy */
   mine?: boolean; images?: string[]; reply?: Reply;
   /** usługi, które najpierw trzeba połączyć na karcie; `linked`: już połączone w trakcie czekania */
@@ -219,7 +225,7 @@ export type History = Record<string, Saved>;
 
 export type AgentEvent =
   | { run: number; kind: 'worktree'; data: Worktree }
-  | { run: number; kind: 'session' | 'text' | 'activity' | 'live' | 'error' | 'note'; data: string }
+  | { run: number; kind: 'session' | 'text' | 'activity' | 'live' | 'error' | 'note' | 'image'; data: string }
   | { run: number; kind: 'sub'; data: Partial<Omit<Subagent, 'started' | 'ended'>> & { id: string } }
   | { run: number; kind: 'usage'; data: Tokens }
   | { run: number; kind: 'done' };

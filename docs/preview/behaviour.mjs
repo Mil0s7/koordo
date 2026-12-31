@@ -19,6 +19,15 @@ const shipCard = (name, status, shown, state) => ['Gotowe do wysłania: ' + name
   ok((await page.innerText('.messages')).includes(SHIP) === shown, shown ? 'karta zniknęła' : 'karta została');
 }];
 
+/** A second chat beside the main one. */
+const second = async page => {
+  await page.evaluate(() => window.preview.ui.setState(all => {
+    const first = all.projects[0];
+    return { ...all, projects: [first, { ...first, chats: {}, queue: [], posts: [], title: 'Druga', config: { ...first.config, folder: first.config.folder + '/.koordo/chats/2' } }, ...all.projects.slice(1)] };
+  }));
+  await settle(page);
+};
+
 /** Escape closes the layer on top and leaves the agent working. */
 const layer = (name, show, selector, state) => ['Escape: ' + name, async open => {
   const page = await ready(open, 'busy', { state });
@@ -69,6 +78,7 @@ const called = (page, cmd) => page.evaluate(cmd => window.preview.calls.filter(x
 /** Opened with Enter: beside its button, focus inside, arrows move, Escape gives the focus back. */
 const byKeys = (name, id, selector, options) => [`Menu z klawiatury: ${name}${options?.size ? ' ' + options.size.join('x') : ''}`, async open => {
   const page = await open(id, options);
+  await options?.setup?.(page);
   await page.waitForSelector(selector);
   await settle(page);
   const opener = page.locator(selector).first();
@@ -154,6 +164,44 @@ export const tests = [
     await page.locator('.pane.active .chat-name', { hasText: 'Druga' }).waitFor();
     await toggle.click();
     await page.waitForSelector('.project-chats', { state: 'detached' });
+  }],
+  ['Rozmowy: wybrana z listy zostaje sama na ekranie, a projekt ją pamięta', async open => {
+    const page = await ready(open, 'chat');
+    await second(page);
+    const names = async () => (await page.locator('.pane .chat-name').allInnerTexts()).join(', ');
+    ok(await names() === 'Główna rozmowa, Druga', 'przygotowanie: ' + await names());
+    await page.locator(draft).first().fill('Szkic');
+    await page.click('.channels .channel[aria-expanded]');
+    const pick = async name => { await page.locator('.project-chat .channel', { hasText: name }).click(); await settle(page); };
+    await pick('Druga');
+    ok(await names() === 'Druga', 'po wyborze drugiej: ' + await names());
+    ok(await page.locator('.channels').isVisible() && await page.locator('.team').isVisible(), 'zniknęły panele');
+    for (const i of [1, 0]) { await page.locator('.server').nth(i).click(); await settle(page); }
+    ok(await names() === 'Druga', 'projekt nie wrócił do wybranej rozmowy: ' + await names());
+    await pick('Główna rozmowa');
+    ok(await names() === 'Główna rozmowa', 'po wyborze głównej: ' + await names());
+    ok(await page.locator(draft).inputValue() === 'Szkic', 'zniknął szkic');
+    await page.locator('[aria-label="Otwórz obok: Druga"]').press('Enter');
+    await settle(page);
+    ok(await names() === 'Główna rozmowa, Druga', 'nie otworzyło obok: ' + await names());
+  }],
+  ['Rozmowy: nowa z listy, a menu okien ma tylko układ', async open => {
+    const page = await ready(open, 'chat', { state: { replies: { chat_open: 'C:/Demo/Pracownia/.koordo/chats/2' } } });
+    ok(!(await has(page, 'button.split:not([class*=side-])')), 'przycisk układu przy jednym oknie');
+    await page.click('.channels .channel[aria-expanded]');
+    await page.locator('.project-chats .new-chat').press('Enter');
+    await settle(page);
+    ok(await page.locator('.project-chat').count() === 2, 'rozmowa nie powstała');
+    await page.click('button.split:not([class*=side-])');
+    const menu = await page.locator('.menu').first().evaluate(el => [el.innerText, ...[...el.querySelectorAll('[aria-label], [title]')].map(x => x.ariaLabel ?? x.title)].join(' | '));
+    ok(menu.includes('Siatka') && !/rozmow/i.test(menu), 'menu: ' + menu);
+  }],
+  ['Rozmowy: pracującej nie da się usunąć', async open => {
+    const page = await ready(open, 'chat');
+    await second(page);
+    await page.evaluate(() => window.preview.ui.setState(all => ({ ...all, projects: all.projects.map((p, i) => i === 1 ? { ...p, chats: { [p.config.roles[0].agents?.[0]?.name ?? 'x']: { run: 99, steps: [], started: Date.now() } } } : p) })));
+    await page.click('.channels .channel[aria-expanded]');
+    ok(await page.locator('.project-chats .erase').isDisabled(), 'przycisk usuwania działa podczas pracy');
   }],
   ['Instagram: połączenie z okna MCP i powrót z ustawień konta', async open => {
     const page = await open('mcp', { size: [900, 500] });
@@ -323,7 +371,7 @@ export const tests = [
   layer('menu plus', click('.composer .add'), '.menu'),
   layer('menu wiadomości', click('.message .text', { button: 'right' }), '.menu'),
   layer('menu kanału', click('main .header button:has-text("Chat")'), '.menu'),
-  layer('menu układu', click('button.split:not([class*=side-])'), '.menu'),
+  layer('menu układu', async page => { await second(page); await page.click('button.split:not([class*=side-])'); }, '.menu'),
   layer('menu zespołu', click('.team .dots-menu'), '.menu'),
   layer('ustawienia, fokus w polu wiadomości', windowed(() => window.preview.ui.setSettings('general')), '.prefs'),
   layer('okno MCP, fokus w polu wiadomości', windowed(() => window.preview.ui.setRole('mcp')), '.prefs'),
@@ -570,7 +618,7 @@ export const tests = [
   byKeys('projekt', 'chat', '.channels .project'),
   byKeys('dodawanie plików', 'chat', '.composer .add'),
   byKeys('adresat', 'chat', '.composer .to'),
-  byKeys('układ rozmów', 'chat', 'button.split:not([class*=side-])'),
+  byKeys('układ rozmów', 'chat', 'button.split:not([class*=side-])', { setup: async page => { await page.waitForSelector('.composer textarea'); await second(page); } }),
   byKeys('kanał', 'chat', 'main .channel-title'),
   byKeys('rola', 'chat', '.team h3 .dots-menu'),
   byKeys('agent', 'chat', '.member-row .dots-menu'),
@@ -578,6 +626,22 @@ export const tests = [
   byKeys('dodawanie plików', 'chat', '.composer .add', { size: [900, 500] }),
   byKeys('notatka', 'ideas', '.note .more'),
 
+  ['Zespół: sekcje zwijają się z klawiatury i zostają zwinięte', async open => {
+    const page = await ready(open, 'chat', { size: [900, 500] });
+    const toggles = page.locator('.team .section-toggle'), count = await toggles.count();
+    ok(count >= 3, 'za mało zwijanych sekcji: ' + count);
+    for (let i = 0; i < count; i++) {
+      const toggle = toggles.nth(i), name = await toggle.innerText(), body = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
+      ok(await body.isVisible(), name + ': nie była rozwinięta');
+      await toggle.focus();
+      await press(page, 'Enter');
+      ok(await toggle.getAttribute('aria-expanded') === 'false' && !(await body.isVisible()), name + ': nie zwinęła się');
+    }
+    ok(await page.evaluate(() => JSON.parse(localStorage.getItem('team-folded')).length) === count, 'wybór się nie zapisał');
+    await press(page, 'Space');
+    ok(await toggles.last().getAttribute('aria-expanded') === 'true', 'spacja nie rozwinęła');
+    ok(await page.evaluate(() => JSON.parse(localStorage.getItem('team-folded')).length) === count - 1, 'rozwinięcie się nie zapisało');
+  }],
   ['Menu: Home, End, zawijanie, litera i spacja', async open => {
     const page = await ready(open, 'chat');
     await page.focus('.composer .to');
@@ -1084,15 +1148,11 @@ export const tests = [
     await page.click(ASK + ' .destroy');
     await settle(page);
     ok(await roles() < count, 'rola została');
-    await page.evaluate(() => window.preview.ui.setState(all => {
-      const first = all.projects[0];
-      return { ...all, projects: [first, { ...first, chats: {}, queue: [], posts: [], title: 'Druga', config: { ...first.config, folder: first.config.folder + '/.koordo/chats/2' } }, ...all.projects.slice(1)] };
-    }));
-    await settle(page);
+    await second(page);
+    await page.click('.channels .channel[aria-expanded]');
+    ok(await page.locator('.project-chats .erase').count() === 1, 'główną rozmowę da się usunąć');
     const erase = async () => {
-      await page.locator('[aria-label="Rozmowy obok siebie"]').first().click();
-      await page.hover('.menu button:has-text("Usuń rozmowę")');
-      await page.locator('.menu.sub button', { hasText: 'Druga' }).click();
+      await page.click('[aria-label="Usuń rozmowę: Druga"]');
       await settle(page);
     };
     await erase();
@@ -1103,6 +1163,7 @@ export const tests = [
     await page.click(ASK + ' .destroy');
     await settle(page);
     ok(await called(page, 'chat_remove') === 1, 'rozmowa została');
+    ok(await page.locator('.project-chats .erase').count() === 0, 'rozmowa została na liście');
   }],
   ['Usuwanie: „Cofnij” samo znika i czeka pod kursorem', async open => {
     const page = await ready(open, 'chat');

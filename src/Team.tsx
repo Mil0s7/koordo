@@ -1,6 +1,6 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
 import { invoke } from './invoke.ts';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import { branchStatus, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import { Avatar, Web } from './Chat.tsx';
 import { MergeButton } from './ProjectMerge.tsx';
@@ -89,6 +89,30 @@ type Props = {
   toggleServer: (running: boolean) => void;
   removeAgent: (name: string) => void;
 };
+
+const FOLDED = 'team-folded';
+const foldedSections = (): string[] => JSON.parse(localStorage.getItem(FOLDED) ?? '[]');
+
+/** Sekcja panelu zwijana kliknięciem w nagłówek; wybór jest wspólny dla wszystkich projektów. `empty`: nie ma czego zwijać. */
+function Section({ id, title, status, actions, empty, children, ...rest }: { id: string; title: ReactNode; /** widoczne tylko po zwinięciu */ status?: ReactNode; actions?: ReactNode; empty?: boolean; children?: ReactNode } & Omit<HTMLAttributes<HTMLElement>, 'id' | 'title'>) {
+  const [folded, setFolded] = useState(() => foldedSections().includes(id));
+  const body = useId();
+  const toggle = () => {
+    const others = foldedSections().filter((x) => x !== id);
+    localStorage.setItem(FOLDED, JSON.stringify(folded ? others : [...others, id]));
+    setFolded(!folded);
+  };
+  return (
+    <section {...rest}>
+      <h3 onContextMenu={(e) => e.preventDefault()}>
+        {empty ? <span>{title}</span> : <button type="button" className="section-toggle" aria-expanded={!folded} aria-controls={body} onClick={toggle}>{title}{folded && status}</button>}
+        {actions}
+      </h3>
+      {/* schowane, nie odmontowane: wiersze trzymają stan, np. trwające logowanie */}
+      <div id={body} hidden={folded && !empty}>{children}</div>
+    </section>
+  );
+}
 
 export function Team({ chat, chats, showPost, openAccount, width, project, accounts, change, removeAgent, select, openMenu, editRole, openPage, server, toggleServer, openCard }: Props) {
   const { config } = project;
@@ -302,6 +326,11 @@ export function Team({ chat, chats, showPost, openAccount, width, project, accou
     );
   };
 
+  // zwinięta rola nadal pokazuje, że ktoś w niej pracuje
+  const busy = (agents: s.Agent[]) => {
+    const label = t('Working', 'Pracuje', 'Trabajando');
+    return agents.some((a) => project.chats[a.name]?.run !== undefined) && <i className="dot busy" role="img" title={label} aria-label={label} />;
+  };
   const free = config.agents.filter((a) => !config.roles.some((r) => r.name === a.role));
   const [standard, setStandard] = useState<s.Role[]>([]);
   // na telefonie zespołu się nie zmienia
@@ -318,20 +347,15 @@ export function Team({ chat, chats, showPost, openAccount, width, project, accou
       {config.roles.map((role, i) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
-          <section key={role.name} className={roleClass(role.name)} {...drop(role.name)}>
-            <h3 onContextMenu={(e) => e.preventDefault()}>
-              {s.roleLabel(role.name)} — {members.length}
-              {dots(s.roleLabel(role.name), roleMenu(role), `role-${i}-options`)}
-            </h3>
+          <Section key={role.name} id={`role:${role.name}`} className={roleClass(role.name)} {...drop(role.name)} empty={!members.length} title={<>{s.roleLabel(role.name)} — {members.length}</>} status={busy(members)} actions={dots(s.roleLabel(role.name), roleMenu(role), `role-${i}-options`)}>
             {members.map(member)}
-          </section>
+          </Section>
         );
       })}
       {free.length > 0 && (
-        <section className={roleClass('')} {...drop('')}>
-          <h3>{t('No role', 'Bez roli', 'Sin rol')} — {free.length}</h3>
+        <Section id="role:" className={roleClass('')} {...drop('')} title={<>{t('No role', 'Bez roli', 'Sin rol')} — {free.length}</>} status={busy(free)}>
           {free.map(member)}
-        </section>
+        </Section>
       )}
       {s.missingRoles(config, standard).map((role) => (
         <button key={role.name} className="restore" onClick={() => change(s.restoreRole(config, standard, role))}>
@@ -462,9 +486,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
   const googleProject = all.find(server => server.name === 'gcloud' && server.cloud_project)?.cloud_project;
   // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
   const project = (
-    <section className="services">
-      <h3>
-        {t('Project', 'Projekt', 'Proyecto')}
+    <Section id="project" className="services" title={t('Project', 'Projekt', 'Proyecto')} actions={
         <button type="button" className="dots-menu" title={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-label={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-haspopup="dialog" onClick={() => openPage('workflow')}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="5" cy="12" r="1.8" />
@@ -472,7 +494,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
             <circle cx="19" cy="12" r="1.8" />
           </svg>
         </button>
-      </h3>
+    }>
       {server && (
         <div className="mcp repo" title={server.error ?? server.script}>
           <span className="service">
@@ -683,27 +705,23 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
           <Act label={state.connected ? t('Manage', 'Zarządzaj', 'Gestionar') : t('Connect', 'Połącz', 'Conectar')} onClick={() => openCard(kind)} />
         </div>
       ))}
-    </section>
+    </Section>
   );
   const tech = techs.stack.length ? (
-    <section className="services">
-      <h3>
-        <span>
+    <Section id="tech" className="services" title={
+        <>
           {t('Technologies', 'Technologie', 'Tecnologías')}
           {techs.outdated.length > 0 && <span className="outdated" title={t('Technologies with a newer version', 'Technologie z nowszą wersją', 'Tecnologías con una versión más nueva')}>{techs.outdated.length}</span>}
-        </span>
-        {dots(t('Technologies', 'Technologie', 'Tecnologías'), () => [
+        </>
+      } actions={dots(t('Technologies', 'Technologie', 'Tecnologías'), () => [
           { label: updateAllLabel(techs.outdated.length), disabled: !techs.outdated.length || !!techs.updating, onClick: () => techs.update(techs.outdated) },
-        ])}
-      </h3>
+        ])}>
       <TechRows tech={techs} />
-    </section>
+    </Section>
   ) : null;
   const row = mcpRow({ config, change });
   const mcp = servers.length > 0 || !web ? (
-    <section className="services">
-      <h3>
-        MCP
+    <Section id="mcp" className="services" title="MCP" empty={servers.every((m) => m.builtin)} actions={
         <button type="button" className="dots-menu" title="MCP" aria-label="MCP" aria-haspopup="dialog" onClick={() => openPage('mcp')}>
           <svg viewBox="0 0 24 24">
             <circle cx="5" cy="12" r="2" />
@@ -711,9 +729,9 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
             <circle cx="19" cy="12" r="2" />
           </svg>
         </button>
-      </h3>
+    }>
       {servers.filter((m) => !m.builtin).map(row)}
-    </section>
+    </Section>
   ) : null;
   return (
     <>
@@ -739,8 +757,7 @@ function Folders({ project: { config, posts }, change }: { project: s.Project; c
   if (!dirs.length) return null;
   const closed = config.closed ?? [];
   return (
-    <section className="services">
-      <h3>{t('Shared folders', 'Udostępnione foldery', 'Carpetas compartidas')}</h3>
+    <Section id="folders" className="services" title={t('Shared folders', 'Udostępnione foldery', 'Carpetas compartidas')}>
       {dirs.map((dir) => {
         const key = s.folderKey(dir);
         const on = !closed.includes(key);
@@ -757,7 +774,7 @@ function Folders({ project: { config, posts }, change }: { project: s.Project; c
           </label>
         );
       })}
-    </section>
+    </Section>
   );
 }
 
@@ -786,17 +803,16 @@ function Skills({ folder }: { folder: string }) {
       </details>
     );
   return (
-    <section className="services">
-      <h3>{t('Skills', 'Skille', 'Skills')}</h3>
+    <Section id="skills" className="services" title={t('Skills', 'Skille', 'Skills')}>
       {group(t('In the project', 'W projekcie', 'En el proyecto'), skills.filter((x) => x.project))}
       {group(t('Global', 'Globalne', 'Globales'), skills.filter((x) => !x.project))}
-    </section>
+    </Section>
   );
 }
 
 type McpProps = { config: s.Config; change: (c: s.Config) => void };
 // kafel „Do podłączenia” otwiera kartę usługi w czacie
-const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender', firebase: 'firebase', amplify: 'amplify' };
+const CARD: Partial<Record<s.Service, Card>> = { cloudflare: 'cloud', github: 'github', gitlab: 'gitlab', supabase: 'supabase', vercel: 'vercel', netlify: 'netlify', railway: 'railway', sentry: 'sentry', resend: 'resend', stripe: 'stripe', magic: 'magic', neon: 'neon', meshy: 'meshy', forgegui: 'forgegui', higgsfield: 'higgsfield', roblox: 'roblox', blender: 'blender', comfyui: 'comfyui', firebase: 'firebase', amplify: 'amplify' };
 
 /** Karta, którą podłączymy usługę; gcloud nie ma wpisu w CARD, ale ma własną kartę. */
 export const cardOf = (k: s.Service): Card | undefined => (k === 'gcloud' ? 'gcloud' : CARD[k]);
@@ -871,13 +887,14 @@ function McpPage({ config, change, project, start, picked, openCard, openAccount
   );
   // wszystkie usługi, które Koordo umie podłączyć; te bez serwera czekają na podłączenie w swojej karcie.
   const missing = (Object.keys(s.SERVICES) as s.Service[]).filter((k) => servers && !servers.some((m) => !m.found && s.serviceOf(m) === k));
-  // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Blender i Roblox Studio obywają się bez logowania w Koordo, więc działają też z cudzych
-  const found = servers?.filter((m) => m.found && (['blender', 'roblox'].includes(s.serviceOf(m)!) || !CARD[s.serviceOf(m)!])) ?? [];
+  // usługa z własną kartą podłącza się przez nią, bo cudze ustawienia nie niosą logowania; Blender, ComfyUI i Roblox Studio obywają się bez logowania w Koordo, więc działają też z cudzych
+  const found = servers?.filter((m) => m.found && (['blender', 'comfyui', 'roblox'].includes(s.serviceOf(m)!) || !CARD[s.serviceOf(m)!])) ?? [];
   const apps = !start && project && !web && servers ? projectEditors(servers, []) : [];
   const waiting = servers?.filter((m) => !apps.some((a) => a === m.name) && s.isWaiting(m, start ? [] : config.mcp)) ?? []; // na starcie włączony kafel zostaje na swoim miejscu
   const hint = (k: s.Service) => {
     if (k === 'gcloud') return t('Choose a project', 'Wybierz projekt', 'Elige un proyecto');
     if (k === 'blender') return t('needs Blender', 'wymaga Blendera', 'requiere Blender');
+    if (k === 'comfyui') return t('needs ComfyUI', 'wymaga ComfyUI', 'requiere ComfyUI');
     if (k === 'roblox') return t('needs Studio', 'wymaga Studio', 'requiere Studio');
     if (k === 'figma') return t('needs the Figma app', 'wymaga aplikacji Figma', 'requiere la app de Figma');
     if (!CARD[k]) return t('detected in the project', 'wykrywane w projekcie', 'se detecta en el proyecto');

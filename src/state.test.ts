@@ -151,6 +151,7 @@ test('po pięciu minutach ciszy można wznowić tylko jednego agenta bez przegl�
 test('wznowienie bez przeglądarki dotyczy tylko kroków w przeglądarce', () => {
   for (const step of ['browser: browser_click', 'koordo_browser: browser_navigate', 'claude-in-chrome: navigate', 'Uruchamia: npx playwright test']) assert.equal(s.waitsOn(step), 'browser', step);
   for (const step of ['Uruchamia: timeout 600 blender -b', 'Runs: npm test', 'Ejecuta: npm test']) assert.equal(s.waitsOn(step), 'command', step);
+  for (const step of ['Waits for a background task', 'Czeka na zadanie w tle', 'Espera una tarea en segundo plano']) assert.equal(s.waitsOn(step), 'background', step);
   for (const step of ['blender: get_objects_summary', 'Czyta: browser.ts', 'Myśli…']) assert.equal(s.waitsOn(step), undefined, step);
 });
 

@@ -101,7 +101,9 @@ export const isSilent = (chat: Chat, now: number) =>
   chat.run !== undefined && now - (chat.lastProgressAt ?? chat.started) >= 300_000;
 
 /** Na czym agent mógł stanąć, sądząc po bieżącym kroku. Końca polecenia programy nie zgłaszają, więc `command` nie znaczy, że ono nadal działa. */
-export const waitsOn = (step: string): 'browser' | 'command' | undefined => {
+export const waitsOn = (step: string): 'browser' | 'command' | 'background' | undefined => {
+  // napisy z `step` w engine.rs
+  if (/^(?:Waits for a background task|Czeka na zadanie w tle|Espera una tarea en segundo plano)$/.test(step)) return 'background';
   const command = /^(?:Runs|Uruchamia|Ejecuta): /.test(step);
   if (command ? /\b(?:playwright|agent-browser)\b/.test(step) : /^(?:koordo_)?(?:browser|playwright|claude-in-chrome): /.test(step)) return 'browser';
   return command ? 'command' : undefined;

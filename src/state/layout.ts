@@ -11,6 +11,9 @@ export const placeChats = (order: string[], chats: string[]) => {
   return [...chats].sort((a, b) => rank(a) - rank(b));
 };
 
+/** Zostawia na ekranie jedną rozmowę projektu, a resztę chowa; schowane w innych projektach się nie zmieniają. */
+export const onlyChat = (folded: string[], chats: string[], open: string) => [...folded.filter((dir) => !chats.includes(dir)), ...chats.filter((dir) => dir !== open)];
+
 /** Zamienia miejscami dwie rozmowy projektu; kolejność w innych projektach zostaje. */
 export const swapChats = (order: string[], chats: string[], a: string, b: string) => [
   ...order.filter((dir) => !chats.includes(dir)),

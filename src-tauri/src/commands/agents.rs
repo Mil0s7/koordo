@@ -140,6 +140,21 @@ pub(crate) fn blender_open() -> Result<(), String> {
     mcp::blender_open()
 }
 
+#[tauri::command(async)]
+pub(crate) fn comfyui_status() -> Value {
+    mcp::comfyui_status()
+}
+
+#[tauri::command(async)]
+pub(crate) fn comfyui_connect() -> Result<(), String> {
+    mcp::comfyui_connect()
+}
+
+#[tauri::command(async)]
+pub(crate) fn comfyui_open() -> Result<(), String> {
+    mcp::comfyui_open()
+}
+
 #[tauri::command]
 pub(crate) fn roblox_status() -> Value {
     mcp::roblox_status()

@@ -192,7 +192,9 @@ pub(crate) fn send(
     let tree = worktree::watch(&folder, app.clone(), run);
     // blokada na czas startu, żeby „Done” nie wyprzedziło wpisania procesu na listę
     // z włączoną przeglądarką agent musi znać adres strony i wiedzieć, że wolno mu ją otworzyć
-    let instructions = if mcp::enabled(&mcp::servers(&folder), &mcp).iter().any(|name| name == mcp::BROWSER) {
+    let instructions = if agent.solo {
+        instructions
+    } else if mcp::enabled(&mcp::servers(&folder), &mcp).iter().any(|name| name == mcp::BROWSER) {
         let site = match servers.status(vec![folder.clone()]).pop().and_then(|status| status.url) {
             Some(url) => format!("{} {url}.", engine::tr("The site is running at", "Strona działa pod adresem", "El sitio está en marcha en")),
             None => engine::tr("The site is not running; ask the app to start it with the uruchom block.", "Strona nie działa; poproś program o włączenie blokiem uruchom.", "El sitio no está en marcha; pide a la app que lo arranque con el bloque uruchom.").into(),
@@ -205,7 +207,7 @@ pub(crate) fn send(
     } else {
         instructions
     };
-    let instructions = instructions + &engine::absent() + &server::hint(&folder);
+    let instructions = if agent.solo { instructions } else { instructions + &engine::absent() + &server::hint(&folder) };
     let mut running = runs.0.lock().map_err(|e| e.to_string())?;
     let handle = app.clone();
     let project = folder.clone();

@@ -26,6 +26,7 @@ export const SERVICES = {
   neon: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#00e599' },
   forgegui: { category: ['Game graphics', 'Grafika do gier', 'Gráficos para juegos'], color: 'var(--text)' },
   higgsfield: { category: ['Images and video', 'Zdjęcia i wideo', 'Imágenes y vídeo'], color: 'var(--text)' },
+  comfyui: { category: ['Images and video', 'Zdjęcia i wideo', 'Imágenes y vídeo'], color: 'var(--text)' },
   firebase: { category: ['Database', 'Baza danych', 'Base de datos'], color: '#ff9100' },
   blender: { category: ['Modeling', 'Modelowanie', 'Modelado'], color: '#e87d0d' },
   roblox: { category: ['Games', 'Gry', 'Juegos'], color: '#00a2ff' },
@@ -45,7 +46,7 @@ export const serviceOf = ({ name, target }: McpServer): Service | undefined => {
 };
 
 /** Dostępny w każdym projekcie, ale jeszcze niewłączony: czeka w oknie MCP w „Do podłączenia”, a nie w panelu projektu. */
-export const isWaiting = (m: McpServer, on: string[]) => !m.auto && !m.found && ['shadcn', 'blender', 'roblox', 'polyhaven'].includes(m.name) && !on.includes(m.name);
+export const isWaiting = (m: McpServer, on: string[]) => !m.auto && !m.found && ['shadcn', 'blender', 'comfyui', 'roblox', 'polyhaven'].includes(m.name) && !on.includes(m.name);
 
 /** Wbudowana przeglądarka (mcp.rs): Claude in Chrome dla Claude, Playwright dla pozostałych. */
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
@@ -54,7 +55,7 @@ export const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
   amplify: 'AWS Amplify',
   instagram: 'Instagram', context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
-  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
+  supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield', comfyui: 'ComfyUI', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 
 /** Serwer nazwany jak usługa dostaje jej pisownię; własne nazwy zostają. */

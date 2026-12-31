@@ -87,6 +87,7 @@ Do użytkownika trafiają aplikacja i osobna kompilacja przeglądarkowa. Testy, 
 - input: konfiguracja serwera, adres, polecenie, wybrane integracje i sesje CLI
 - invariants:
   - I11 Token Supabase trafia tylko do konfiguracji rozpoznanej przez official_supabase. Enforced: `src-tauri/src/mcp.rs` `secrets`.
+  - I21 Klucze serwerów MCP nie trafiają do parametrów uruchamianych agentów, bo te widać na liście procesów. Idą plikiem w prywatnym folderze tymczasowym albo zmienną środowiskową. Folder znika po pracy, a po przerwanej przy następnym starcie. Inny program na tym samym koncie nadal może je odczytać. Enforced: `src-tauri/src/mcp.rs` `config_to_file`, `codex_servers`, `codex_env`, `clean`.
   - I12 Dodanie nagłówka autoryzacji wymaga zgodności nazwy i adresu oraz braku własnych nagłówków. Enforced: `src-tauri/src/mcp.rs` `authorize`.
   - I19 Na Windows nowe zapisy stanu Resend i Stripe oraz sesji Supabase aplikacji desktopowej wymagają ochrony DPAPI z osobnymi wpisami w Menedżerze poświadczeń. Enforced: `src-tauri/src/vault.rs` `seal`, `src-tauri/src/oauth.rs` `write_store`, `src/remotePolicy.ts` `protectedStorage`.
 - sinks: poświadczenia udostępniane narzędziom i operacje na usługach

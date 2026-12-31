@@ -18,8 +18,10 @@ import type { SetState, Update } from './useWork.ts';
 import { web } from './web.ts';
 
 /** Pasek projektów po lewej: ikony ze stanem pracy, telefon, ustawienia i konto. */
-export function Rail({ state, project, setState, update, servers, menu, openMenu, projectMenu, move, fresh, setFresh, addProject, lan, setLan, phone, setPhone, setSettings, clis, updating, waiting, updateCli, account, host, showChat }: {
+export function Rail({ state, folded, project, setState, update, servers, menu, openMenu, projectMenu, move, fresh, setFresh, addProject, lan, setLan, phone, setPhone, setSettings, clis, updating, waiting, updateCli, account, host, showChat }: {
   state: s.State;
+  /** schowane rozmowy: projekt otwiera się na tej, która została na ekranie */
+  folded: string[];
   project?: s.Project;
   setState: SetState;
   update: Update;
@@ -89,7 +91,7 @@ export function Rail({ state, project, setState, update, servers, menu, openMenu
           onDragStart={() => { dragged.current = i; setTip(undefined); }}
           onDragOver={(e) => dragged.current !== undefined && e.preventDefault()}
           onDrop={() => { const from = dragged.current; dragged.current = undefined; if (from !== undefined) move(from, i); }}
-          onClick={() => !here(all) && setState({ ...state, current: i })}
+          onClick={() => !here(all) && setState({ ...state, current: state.projects.indexOf(all.find((x) => !folded.includes(x.config.folder)) ?? p) })}
           onContextMenu={(e) => { if (web) return; setTip(undefined); openMenu(e, projectMenu(i)); }}
         >
           <span><Face folder={p.config.folder} /></span>

@@ -29,7 +29,7 @@ export function WorkMode({ project, accounts, recipient, openMenu, changeMode, h
     <div className="work-mode">
       <div role="group" aria-label={t('Work mode', 'Tryb pracy', 'Modo de trabajo')}>
         <button type="button" aria-label="Solo" aria-pressed={!!solo} onClick={() => !solo && changeMode({}, recipient)}
-          title={t('Solo · One agent edits and tests directly', 'Solo · Jeden agent edytuje i testuje bez recenzji', 'Solo · Un agente edita y prueba sin revisión')}>
+          title={t('Solo · Works like the CLI itself. Mention @someone to get their help', 'Solo · Działa jak samo CLI. Oznacz @kogoś, żeby pomógł', 'Solo · Funciona como la propia CLI. Menciona a @alguien para que ayude')}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 1 3 9h4l-1 6 7-9H9z" /></svg><span>Solo</span>
         </button>
         <button type="button" aria-label={team} aria-pressed={!solo} onClick={() => solo && changeMode(undefined, s.starter(config))}

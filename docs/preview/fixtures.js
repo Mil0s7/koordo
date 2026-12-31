@@ -231,7 +231,7 @@ async function answer(cmd, args) {
     case 'sentry_status': return { loggedIn:false, project:null, error:null, readOnly:false, loginMethods:[] };
     case 'roblox_status': return { supported:true, installed:false, ready:false, running:false, account:null };
     case 'roblox_assets': return { path:args.folder + '/assets', exists:false, games:[] };
-    case 'blender_status': return { installed:false, ready:false };
+    case 'blender_status': case 'comfyui_status': return { installed:false, ready:false };
     case 'oauth_login_start': return 'https://example.com/login';
     case 'vercel_logged_in': case 'reports_ready': case 'netlify_auto': case 'cloud_fetching': return false;
     case 'plugin:window|is_focused': return true;

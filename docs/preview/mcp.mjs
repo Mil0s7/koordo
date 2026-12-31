@@ -450,6 +450,22 @@ export const mcp = [
     ],
   }),
   service({
+    key: 'comfyui', title: 'ComfyUI', card: 'comfyui', found: true, server: { name: 'comfyui', target: 'comfy-mcp', editor: true },
+    base: { comfyui_status: { installed: true, ready: false }, editor_check: [], install_plan: 'winget install Comfy.ComfyUI-Desktop' },
+    after: { install_program: { comfyui_status: { installed: true, ready: false } }, comfyui_connect: { comfyui_status: { installed: true, ready: true } } },
+    states: [
+      state('Brak ComfyUI', ['Zainstaluj ComfyUI', 'mocnej karty graficznej'], { can: ['Zainstaluj'], replies: { comfyui_status: { installed: false, ready: false } } }),
+      state('Instalowanie', 'Instaluję', { has: working, replies: { comfyui_status: { installed: false, ready: false }, install_program: wait }, steps: ['Zainstaluj'] }),
+      state('Do połączenia', 'Serwer MCP', { can: ['Zainstaluj i połącz'] }),
+      state('Łączenie', 'Łączę', { has: working, replies: { comfyui_connect: wait }, steps: ['Zainstaluj i połącz'] }),
+      state('Błąd łączenia', offline, { can: ['Zainstaluj i połącz'], replies: { comfyui_connect: fail(offline) }, after: { comfyui_connect: {} }, steps: ['Zainstaluj i połącz'] }),
+      state('Połączono po instalacji', 'ComfyUI nie działa', { can: ['Otwórz ComfyUI'], linked: true, replies: { comfyui_connect: null }, steps: ['Zainstaluj i połącz'] }),
+      state('Po otwarciu', 'Uruchom ComfyUI w jego oknie', { linked: true, mcp: ['comfyui'], replies: { comfyui_status: { installed: true, ready: true }, comfyui_open: null }, steps: ['Otwórz ComfyUI'] }),
+      state('Błąd otwierania', 'Nie ma Comfy Desktop', { can: ['Otwórz ComfyUI'], linked: true, mcp: ['comfyui'], replies: { comfyui_status: { installed: true, ready: true }, comfyui_open: fail('Nie ma Comfy Desktop.') }, steps: ['Otwórz ComfyUI'] }),
+      ...editing('comfyui', { comfyui_status: { installed: true, ready: true } }, 'ComfyUI 0.50.0', 'ComfyUI nie działa'),
+    ],
+  }),
+  service({
     key: 'roblox', title: 'Roblox Studio', card: 'roblox', found: true, server: { name: 'roblox', target: 'StudioMCP --stdio', editor: true },
     base: { rojo: { installed: false, projects: [] }, roblox_status: { supported: true, installed: true, ready: false }, editor_check: [], install_plan: 'winget install Roblox.RobloxStudio' },
     after: { install_program: { roblox_status: { supported: true, installed: true, ready: false } } },

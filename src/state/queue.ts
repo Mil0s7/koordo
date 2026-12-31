@@ -8,7 +8,7 @@ import { type Agent, type Config, HANDOFFS, type Job, type Login, ME, type Order
 import { addressee, withLogins } from './wants.ts';
 
 export function teamJob(p: Project, agent: Agent, text: string, extra: Pick<Job, 'boss'> & { left?: number; note?: string }, order?: Order): Job | undefined {
-  if (runMode(p, order)) return;
+  if (runMode(p, order) || order?.helps) return;
   if (order?.job) return order.job;
   if (!isRole(agent.role, 'programmer') || order?.report) return;
   if (!order || order.mine) {
@@ -143,7 +143,7 @@ export function heldBy(project: Project, order: Order): string | undefined {
   if (project.mergePreview) return 'merge_preview';
   if (order.awaitingMerge && project.merge !== undefined) return 'merge';
   const running = Object.values(project.chats).filter(c => c.run !== undefined);
-  if (order.solo) return running.length || project.checking || project.asking || project.batch || project.merge !== undefined || project.queue.some(o => o !== order && !o.mine) ? 'solo_needs_idle_team' : undefined;
+  if (order.solo) return running.length || project.checking || project.asking || project.batch || project.merge !== undefined || project.queue.some(o => o !== order && !o.mine && !o.solo) ? 'solo_needs_idle_team' : undefined;
   if (running.some(c => c.last?.solo)) return 'solo_running';
   const role = project.config.agents.find((a) => a.name === order.to)?.role;
   if (order.job || order.report || !role || !isRole(role, 'programmer')) return;

@@ -94,6 +94,7 @@ pub(crate) fn command(program: &str, os: &str, tool: Option<&Path>, linux: Optio
                 "rust" => "Rustlang.Rustup",
                 "roblox" => "Roblox.RobloxStudio",
                 "blender" => "BlenderFoundation.Blender",
+                "comfyui" => "Comfy.ComfyUI-Desktop",
                 "ollama" => "Ollama.Ollama",
                 "llamacpp" => "ggml.llamacpp",
                 _ => return None,
@@ -545,6 +546,8 @@ mod tests {
         let blender = command("blender", "windows", Some(Path::new("winget.exe")), None).unwrap();
         assert!(blender.contains(&"BlenderFoundation.Blender".to_string()) && !blender.contains(&"--no-upgrade".to_string()));
         assert_eq!(command("blender", "macos", Some(brew), None).unwrap()[1..], ["install", "--cask", "blender"]);
+        assert!(command("comfyui", "windows", Some(Path::new("winget.exe")), None).unwrap().contains(&"Comfy.ComfyUI-Desktop".to_string()));
+        assert!(command("comfyui", "macos", Some(brew), None).is_none() && command("comfyui", "linux", None, Some("apt-get")).is_none());
         // paczki dystrybucji mają za starego Blendera, więc zostaje jego strona
         assert!(command("blender", "linux", None, Some("apt-get")).is_none());
         // agentów instalują ich własne skrypty, także bez menedżera pakietów; OpenCode na Windowsie własną paczką

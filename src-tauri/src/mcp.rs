@@ -42,6 +42,7 @@ impl Server {
         match self.name.as_str() {
             "roblox" => roblox().as_ref() == Some(self),
             BLENDER => *self == blender(),
+            COMFYUI => *self == comfyui(),
             _ => false,
         }
     }
@@ -165,6 +166,10 @@ pub fn servers(folder: &Path) -> Vec<Server> {
     // Blender: oficjalny serwer Blender Lab, gdy zainstalowała go karta; włączasz go sam, bo agent uruchamia w Blenderze skrypty Pythona
     if !cfg!(test) && blender_ready() && found.iter().all(|s| s.name != BLENDER) {
         found.push(blender());
+    }
+    // ComfyUI: oficjalny serwer Comfy Org, gdy zainstalowała go karta; włączasz go sam, bo agent zajmuje kartę graficzną i może pobierać modele
+    if !cfg!(test) && comfyui_ready() && found.iter().all(|s| s.name != COMFYUI) {
+        found.push(comfyui());
     }
     if found.iter().all(|s| s.name != "gcloud") {
         if let Some(project) = crate::gcloud::linked(folder) {
@@ -313,17 +318,7 @@ pub fn blender_status() -> Value {
 /// Dodatek do Blendera, a po nim serwer: jego plik znaczy, że gotowe jest jedno i drugie.
 pub fn blender_connect() -> Result<(), String> {
     let app = blender_app().ok_or_else(no_blender)?;
-    let run = |command: &mut std::process::Command| -> Result<String, String> {
-        let output = crate::check::output(command, 600).map_err(|e| e.to_string())?;
-        let text = [output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n");
-        if output.status.success() {
-            return Ok(text);
-        }
-        let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(3).collect();
-        lines.reverse();
-        Err(lines.join("\n"))
-    };
-    let extension = |args: &[&str]| run(crate::engine::hidden(&app.to_string_lossy()).args(["--background", "--online-mode", "--command", "extension"]).args(args));
+    let extension = |args: &[&str]| run_setup(crate::engine::hidden(&app.to_string_lossy()).args(["--background", "--online-mode", "--command", "extension"]).args(args));
     // ponowne repo-add dubluje repozytorium, a install zainstalowanego dodatku kończy się błędem
     let (repo, addon) = blender_has(&extension(&["list"])?);
     if !repo && !addon {
@@ -332,12 +327,109 @@ pub fn blender_connect() -> Result<(), String> {
     if !addon {
         extension(&["install", "--sync", "--enable", "blender_lab.mcp"])?;
     }
+    let dir = blender_home();
+    blender_english(&dir)?;
+    uv_tools(&dir, &[BLENDER_SOURCE])
+}
+
+/// Wynik polecenia, a przy błędzie trzy ostatnie linie.
+fn run_setup(command: &mut std::process::Command) -> Result<String, String> {
+    let output = crate::check::output(command, 600).map_err(|e| e.to_string())?;
+    let text = [output.stdout, output.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).join("\n");
+    if output.status.success() {
+        return Ok(text);
+    }
+    let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(3).collect();
+    lines.reverse();
+    Err(lines.join("\n"))
+}
+
+/// Programy w Pythonie do osobnego folderu, poza tymi, które użytkownik ma z uv.
+fn uv_tools(dir: &Path, packages: &[&str]) -> Result<(), String> {
     if crate::install::on_path("uv").is_none() {
         crate::install::run("uv", false)?;
     }
-    let dir = blender_home();
-    blender_english(&dir)?;
-    run(crate::engine::hidden("uv").args(["tool", "install", "--force", BLENDER_SOURCE]).env("UV_TOOL_DIR", dir.join("tools")).env("UV_TOOL_BIN_DIR", dir.join("bin"))).map(drop)
+    for package in packages {
+        run_setup(crate::engine::hidden("uv").args(["tool", "install", "--force", package]).env("UV_TOOL_DIR", dir.join("tools")).env("UV_TOOL_BIN_DIR", dir.join("bin")))?;
+    }
+    Ok(())
+}
+
+pub const COMFYUI: &str = "comfyui";
+/// Serwer uruchamia `comfy` z drugiej paczki, więc potrzebne są obie. Serwer jest ostatni: jego plik znaczy, że gotowe jest jedno i drugie.
+const COMFYUI_PACKAGES: &[&str] = &["comfy-cli==1.33.0", "comfy-mcp==0.14.0"];
+
+fn comfyui_home() -> PathBuf {
+    crate::engine::home(".local/share/koordo/comfyui")
+}
+
+fn comfyui_tool(name: &str) -> PathBuf {
+    comfyui_home().join("bin").join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn comfyui() -> Server {
+    let mut env = own_env();
+    env.insert("COMFY_BIN".into(), json!(comfyui_tool("comfy").to_string_lossy()));
+    // statystyk do Comfy nie wysyłamy
+    env.insert("DO_NOT_TRACK".into(), json!("1"));
+    Server { name: COMFYUI.into(), url: None, command: vec![comfyui_tool("comfy-mcp").to_string_lossy().into_owned()], headers: Map::new(), env, auto: false }
+}
+
+fn comfyui_ready() -> bool {
+    comfyui_tool("comfy-mcp").is_file()
+}
+
+/// Comfy Desktop na tym komputerze.
+fn comfyui_app() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Programs/Comfy Desktop/Comfy Desktop.exe")).filter(|app| app.is_file());
+    }
+    ["/Applications/Comfy Desktop.app", "/Applications/ComfyUI.app"].map(PathBuf::from).into_iter().find(|app| cfg!(target_os = "macos") && app.is_dir())
+}
+
+/// Uruchomione ComfyUI liczy się jako zainstalowane także wtedy, gdy nie jest to Comfy Desktop.
+pub fn comfyui_status() -> Value {
+    json!({ "installed": comfyui_app().is_some() || comfyui_running().is_ok_and(|version| version.is_some()), "ready": comfyui_ready() })
+}
+
+pub fn comfyui_connect() -> Result<(), String> {
+    uv_tools(&comfyui_home(), COMFYUI_PACKAGES)
+}
+
+/// Wersja działającego ComfyUI. Sam otwarty port nie wystarcza, bo 8188 może zająć inny program.
+fn comfyui_probe(mut socket: std::net::TcpStream) -> std::io::Result<Option<String>> {
+    use std::io::{Read, Write};
+    let timeout = Some(Duration::from_secs(5));
+    socket.set_read_timeout(timeout)?;
+    socket.set_write_timeout(timeout)?;
+    write!(socket, "GET /system_stats HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")?;
+    let mut reply = Vec::new();
+    socket.take(65536).read_to_end(&mut reply)?;
+    let reply = String::from_utf8_lossy(&reply);
+    let stats: Value = reply.split_once("\r\n\r\n").and_then(|(_, body)| serde_json::from_str(body).ok()).unwrap_or_default();
+    Ok(stats["system"]["comfyui_version"].as_str().map(|version| format!("ComfyUI {version}")))
+}
+
+/// ponytail: tylko domyślny port, ten sam, którego używa serwer MCP; inny wymagałby pola na karcie i COMFYUI_URL
+fn comfyui_running() -> Result<Option<String>, String> {
+    match std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 8188).into(), Duration::from_millis(250)) {
+        Ok(socket) => match comfyui_probe(socket) {
+            Ok(Some(version)) => Ok(Some(version)),
+            _ => Err(crate::engine::tr("The program on port 8188 does not answer like ComfyUI.", "Program na porcie 8188 nie odpowiada jak ComfyUI.", "El programa del puerto 8188 no responde como ComfyUI.").into()),
+        },
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Otwiera Comfy Desktop. Na Windowsie przez Eksplorator, żeby nie zamknął się razem z Koordo w trakcie generowania.
+pub fn comfyui_open() -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let app = comfyui_app().ok_or_else(|| crate::engine::tr("Comfy Desktop is not on this computer. Start ComfyUI the way you installed it.", "Na tym komputerze nie ma Comfy Desktop. Uruchom ComfyUI tak, jak je instalowałeś.", "Comfy Desktop no está en este equipo. Inicia ComfyUI como lo instalaste."))?;
+    let mut command = if cfg!(windows) { Command::new("explorer.exe") } else { Command::new("open") };
+    // Eksplorator nie rozumie ukośników w drugą stronę
+    command.arg(if cfg!(windows) { app.to_string_lossy().replace('/', "\\") } else { app.to_string_lossy().into_owned() });
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 /// Z `blender --command extension list`: czy jest repozytorium Blender Lab i czy jest z niego (albo z innego) zainstalowany dodatek MCP.
@@ -900,6 +992,7 @@ static EDITORS: std::sync::Mutex<std::collections::BTreeMap<String, Snapshot>> =
 pub fn editor_check(editor: &str) -> Sessions {
     let result = match editor {
         BLENDER => blender_scene().map(|scene| scene.into_iter().collect()),
+        COMFYUI => comfyui_running().map(|version| version.into_iter().collect()),
         "roblox" => roblox_check(),
         _ => return Err("Unknown editor".into()),
     };
@@ -1128,7 +1221,7 @@ pub fn read_only(all: &mut Vec<Server>, picked: &[String]) -> Vec<String> {
             s.command.push(PREVIEW.into());
             return true;
         }
-        let editor = s.name.eq_ignore_ascii_case(BLENDER) || s.name.eq_ignore_ascii_case("roblox")
+        let editor = s.name.eq_ignore_ascii_case(BLENDER) || s.name.eq_ignore_ascii_case(COMFYUI) || s.name.eq_ignore_ascii_case("roblox")
             || s.name.eq_ignore_ascii_case("gcloud") || s.command.iter().any(|arg| arg.starts_with("@google-cloud/gcloud-mcp"))
             || s.name.eq_ignore_ascii_case("amplify") || s.command.iter().any(|arg| arg.starts_with("mcp-proxy-for-aws"))
             || s.command.iter().any(|arg| arg == "--blender-mcp");
@@ -1340,18 +1433,19 @@ pub fn qwen_args(on: &[Server]) -> Vec<String> {
     vec!["--mcp-config".into(), json!({ "mcpServers": list }).to_string(), "--allowed-tools".into(), allowed.join(",")]
 }
 
-/// Folder z serwerami dla Antigravity; znika razem z kluczami, które są w środku.
-pub struct AgyDir(pub PathBuf);
+/// Folder z serwerami dla agenta; znika razem z kluczami, które są w środku.
+/// Blokada pliku trwa, dopóki działa to Koordo, więc po niej `clean` poznaje foldery po przerwanej pracy.
+pub struct AgyDir(pub PathBuf, Option<std::fs::File>);
 
 impl Drop for AgyDir {
     fn drop(&mut self) {
+        drop(self.1.take());
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
 /// Antigravity nie ma parametru na serwery MCP: czyta `.agents/mcp_config.json` z folderów roboczych,
 /// więc dostaje przez `--add-dir` własny folder tymczasowy, a pliki projektu zostają nietknięte.
-/// ponytail: po ubiciu programu w trakcie pracy folder zostaje w katalogu tymczasowym; sprzątać przy starcie, gdyby to przeszkadzało
 pub fn agy_dir(on: &[Server]) -> std::io::Result<Option<AgyDir>> {
     config_dir(on, ".agents/mcp_config.json", "serverUrl")
 }
@@ -1377,8 +1471,18 @@ fn config_dir(on: &[Server], file: &str, url_key: &str) -> std::io::Result<Optio
             (format!("koordo_{}", s.name), v)
         })
         .collect();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let dir = std::env::temp_dir().join(format!("koordo-mcp-{}-{now}", std::process::id()));
+    let dir = private_dir()?;
+    let path = dir.0.join(file);
+    std::fs::create_dir_all(path.parent().expect("plik w podfolderze"))?;
+    std::fs::write(path, json!({ "mcpServers": list }).to_string())?;
+    Ok(Some(dir))
+}
+
+const DIR_PREFIX: &str = "koordo-mcp-";
+const LOCK: &str = "lock";
+
+fn private_dir() -> std::io::Result<AgyDir> {
+    let dir = std::env::temp_dir().join(format!("{DIR_PREFIX}{}-{:x}", std::process::id(), getrandom::u64().map_err(|e| std::io::Error::other(e.to_string()))?));
     let builder = std::fs::DirBuilder::new();
     // na Linuksie katalog tymczasowy jest wspólny dla wszystkich kont
     #[cfg(unix)]
@@ -1386,11 +1490,106 @@ fn config_dir(on: &[Server], file: &str, url_key: &str) -> std::io::Result<Optio
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&dir)?;
-    let dir = AgyDir(dir);
-    let path = dir.0.join(file);
-    std::fs::create_dir_all(path.parent().expect("plik w podfolderze"))?;
-    std::fs::write(path, json!({ "mcpServers": list }).to_string())?;
+    let mut dir = AgyDir(dir, None);
+    let lock = std::fs::File::create(dir.0.join(LOCK))?;
+    lock.lock()?;
+    dir.1 = Some(lock);
+    Ok(dir)
+}
+
+/// Usuwa foldery z kluczami, które zostały po ubiciu Koordo w trakcie pracy agenta. Działające trzymają blokadę.
+pub fn clean(temp: &Path) {
+    for entry in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(DIR_PREFIX) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let abandoned = match std::fs::File::open(entry.path().join(LOCK)) {
+            Ok(lock) => lock.try_lock().is_ok(),
+            // folder bez blokady zrobiła starsza wersja albo właśnie powstaje
+            Err(_) => entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > Duration::from_secs(24 * 60 * 60))),
+        };
+        if abandoned {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Claude i Qwen przyjmują po `--mcp-config` także ścieżkę. Klucze idą plikiem, bo parametry widać na liście procesów.
+pub fn config_to_file(args: &mut [String]) -> std::io::Result<Option<AgyDir>> {
+    let Some(at) = args.iter().rposition(|a| a == "--mcp-config") else { return Ok(None) };
+    let dir = private_dir()?;
+    let path = dir.0.join("mcp.json");
+    std::fs::write(&path, &args[at + 1])?;
+    args[at + 1] = path.to_string_lossy().into_owned();
     Ok(Some(dir))
+}
+
+pub const WITH_ENV: &str = "--mcp-env";
+
+/// Codex nie ma parametru na plik z serwerami, a jego `env` byłoby widać na liście procesów. Serwer ze zmiennymi
+/// uruchamia więc to samo Koordo (`with_env`), które bierze je z pliku. Zmienne w samym Codeksie by nie wystarczyły:
+/// serwer z `OPENAI_API_KEY` przestawiłby jego logowanie.
+pub fn codex_servers(on: &[Server]) -> std::io::Result<(Vec<Server>, Option<AgyDir>)> {
+    let hides = |s: &Server| s.url.is_none() && s.env.keys().any(|key| key != crate::engine::NO_CWD);
+    if !on.iter().any(hides) {
+        return Ok((on.to_vec(), None));
+    }
+    let dir = private_dir()?;
+    let file = dir.0.join("env.json");
+    let env: Map<String, Value> = on.iter().filter(|s| hides(s)).map(|s| (s.name.clone(), json!(s.env))).collect();
+    std::fs::write(&file, json!(env).to_string())?;
+    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+    let servers = on.iter().cloned().map(|mut s| {
+        if hides(&s) {
+            s.command.splice(..0, [exe.clone(), WITH_ENV.into(), file.to_string_lossy().into_owned(), s.name.clone()]);
+            s.env = own_env();
+        }
+        s
+    });
+    Ok((servers.collect(), Some(dir)))
+}
+
+/// `koordo --mcp-env plik serwer program argumenty…`: uruchamia serwer MCP ze zmiennymi z pliku.
+pub fn with_env(args: &[String]) -> i32 {
+    let run = || -> Result<i32, String> {
+        let [file, server, program, rest @ ..] = args else { return Err("missing arguments".into()) };
+        let all: Value = serde_json::from_slice(&std::fs::read(file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let env = all[server].as_object().ok_or("unknown server")?;
+        let status = crate::engine::hidden(&launcher(program)).args(rest).envs(env.iter().map(|(key, v)| (key, plain(v)))).status();
+        Ok(status.map_err(|e| format!("{program}: {e}"))?.code().unwrap_or(1))
+    };
+    run().unwrap_or_else(|e| {
+        eprintln!("MCP: {e}");
+        1
+    })
+}
+
+/// `Command` sam znajduje na Windowsie tylko `.exe`, a `npx` to `npx.cmd`.
+fn launcher(program: &str) -> String {
+    let path = Path::new(program);
+    if !cfg!(windows) || path.extension().is_some() || path.components().count() > 1 {
+        return program.into();
+    }
+    let dirs = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&dirs)
+        .flat_map(|dir| ["exe", "cmd", "bat"].map(|kind| dir.join(format!("{program}.{kind}"))))
+        .find(|file| file.symlink_metadata().is_ok())
+        .map_or_else(|| program.into(), |file| file.to_string_lossy().into_owned())
+}
+
+fn plain(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), String::from)
+}
+
+/// Zmienna z nagłówkiem serwera; numer zamiast nazwy, bo `a-b` i `a_b` dałyby tę samą.
+fn header_env(server: usize, header: usize) -> String {
+    format!("KOORDO_MCP_{server}_{header}")
+}
+
+/// Nagłówki serwerów dla Codex. `codex_args` podaje tylko nazwy tych zmiennych, więc lista serwerów musi być ta sama.
+pub fn codex_env(on: &[Server]) -> Vec<(String, String)> {
+    let headers = |(i, s): (usize, &Server)| s.headers.values().enumerate().map(|(n, v)| (header_env(i, n), plain(v))).collect::<Vec<_>>();
+    on.iter().enumerate().filter(|(_, s)| s.url.is_some()).flat_map(headers).collect()
 }
 
 /// Nadpisania `-c` dla Codex. Napisy i tablice z JSON są też poprawnym TOML.
@@ -1400,14 +1599,15 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
         format!("{{{}}}", pairs.join(","))
     };
     let mut args = Vec::new();
-    for s in on {
+    for (i, s) in on.iter().enumerate() {
         // własny przedrostek, bo globalny config.toml użytkownika może mieć serwer o tej samej nazwie (np. zdalny url), a Codex scala wpisy i odrzuca url razem z command
         let mut set = |key: &str, value: String| args.extend(["-c".to_string(), format!("mcp_servers.koordo_{}.{key}={value}", s.name)]);
         match &s.url {
             Some(url) => {
                 set("url", json!(url).to_string());
                 if !s.headers.is_empty() {
-                    set("http_headers", table(&s.headers));
+                    let names = s.headers.keys().enumerate().map(|(n, key)| (key.clone(), json!(header_env(i, n)))).collect();
+                    set("env_http_headers", table(&names));
                 }
             }
             None => {
@@ -1427,6 +1627,8 @@ pub fn codex_args(on: &[Server]) -> Vec<String> {
             set("tool_timeout_sec", "600".into());
         }
     }
+    // polecenia, które Codex uruchamia w projekcie, dostają te zmienne puste
+    args.extend(codex_env(on).iter().flat_map(|(name, _)| ["-c".to_string(), format!("shell_environment_policy.set.{name}=\"\"")]));
     args
 }
 
@@ -1598,6 +1800,56 @@ mod tests {
         std::fs::write(dir.join("opencode.json"), r#"{"mcp":{"21st":{"type":"remote","url":"https://21st.dev/api/mcp"}}}"#).unwrap();
         assert!(uses_21st(&dir));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keys_stay_out_of_process_arguments() {
+        let remote = Server::from_value("db", &json!({ "url": "https://x/mcp", "headers": { "Authorization": "Bearer tajne1" } })).unwrap();
+        let local = Server::from_value("cli", &json!({ "command": "npx", "args": ["srv"], "env": { "KEY": "tajne2" } })).unwrap();
+        let plain = Server::from_value("zwykly", &json!({ "command": "npx", "args": ["inny"] })).unwrap();
+        let on = [plain, remote, local];
+        for mut args in [claude_args(&on), qwen_args(&on)] {
+            let dir = config_to_file(&mut args).unwrap().unwrap();
+            assert!(!args.join(" ").contains("tajne"));
+            let file = args[args.iter().position(|a| a == "--mcp-config").unwrap() + 1].clone();
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.contains("Bearer tajne1") && text.contains("tajne2"));
+            drop(dir);
+            assert!(!Path::new(&file).exists());
+        }
+        assert!(config_to_file(&mut claude_args(&[])).unwrap().is_none());
+
+        let (servers, dir) = codex_servers(&on).unwrap();
+        let args = codex_args(&servers);
+        assert!(!args.join(" ").contains("tajne"));
+        assert!(args.contains(&r#"mcp_servers.koordo_db.env_http_headers={"Authorization"="KOORDO_MCP_1_0"}"#.to_string()));
+        assert!(args.contains(&r#"shell_environment_policy.set.KOORDO_MCP_1_0="""#.to_string()));
+        assert_eq!(codex_env(&servers), [("KOORDO_MCP_1_0".to_string(), "Bearer tajne1".to_string())]);
+        assert_eq!(servers[0].command, ["npx", "inny"]);
+        let [_, flag, file, name, program, arg] = servers[2].command.as_slice() else { panic!("{:?}", servers[2].command) };
+        assert_eq!([flag, name, program, arg], [WITH_ENV, "cli", "npx", "srv"]);
+        let env: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(env, json!({ "cli": { "KEY": "tajne2" } }));
+        drop(dir);
+        assert!(!Path::new(file).exists() && codex_servers(&on[..2]).unwrap().1.is_none());
+    }
+
+    #[test]
+    fn clean_removes_only_abandoned_folders() {
+        let temp = std::env::temp_dir().join(format!("koordo-clean-{}", std::process::id()));
+        for name in ["koordo-mcp-stary", "koordo-mcp-zywy", "koordo-mcp-nowy", "cudzy"] {
+            std::fs::create_dir_all(temp.join(name)).unwrap();
+        }
+        for name in ["koordo-mcp-stary", "cudzy"] {
+            std::fs::write(temp.join(name).join(LOCK), "").unwrap();
+        }
+        let live = std::fs::File::create(temp.join("koordo-mcp-zywy").join(LOCK)).unwrap();
+        live.lock().unwrap();
+        clean(&temp);
+        let left = |name: &str| temp.join(name).exists();
+        assert!(!left("koordo-mcp-stary") && left("koordo-mcp-zywy") && left("koordo-mcp-nowy") && left("cudzy"));
+        drop(live);
+        std::fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]
@@ -1961,6 +2213,45 @@ mod integrations {
         assert!(custom.is_empty());
         assert!(read_only(&mut vec![blender()], &[]).is_empty());
         assert!(read_only(&mut vec![blender()], &["blender".into(), "!blender".into()]).is_empty());
+    }
+
+    #[test]
+    fn comfyui_waits_for_you_and_skips_read_only_roles() {
+        let picked = [COMFYUI.to_string()];
+        let mut all = vec![comfyui()];
+        assert!(all[0].editor() && enabled(&all, &[]).is_empty());
+        assert_eq!(enabled(&all, &picked), picked);
+        assert_eq!(read_only(&mut all, &picked), picked);
+        assert!(all.is_empty());
+        assert!(!npx(COMFYUI, &["other"]).editor());
+    }
+
+    #[test]
+    fn comfyui_requires_its_own_response() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::{TcpListener, TcpStream};
+        for (body, expected) in [(r#"{"system":{"comfyui_version":"0.50.0"}}"#, Some("ComfyUI 0.50.0")), (r#"{"system":{}}"#, None), ("<html>", None)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let request: Vec<String> = BufReader::new(&socket).lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
+                assert!(request[0].starts_with("GET /system_stats "));
+                write!(socket, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{body}").unwrap();
+            });
+            assert_eq!(comfyui_probe(client).unwrap().as_deref(), expected);
+            server.join().unwrap();
+        }
+    }
+
+    /// Pobiera serwer do folderu z USERPROFILE (albo HOME) i pyta działające ComfyUI: `cargo test -- --ignored live_comfyui`
+    #[test]
+    #[ignore]
+    fn live_comfyui_connects() {
+        assert!(std::env::var_os("KOORDO_LIVE_HOME").is_some(), "ustaw USERPROFILE na pusty folder i KOORDO_LIVE_HOME=1");
+        assert!(comfyui_running().unwrap().unwrap().starts_with("ComfyUI "));
+        comfyui_connect().unwrap();
+        assert!(comfyui_ready() && comfyui_tool("comfy").is_file());
     }
 
     #[test]

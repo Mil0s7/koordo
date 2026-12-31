@@ -226,14 +226,29 @@ export function soloAgent(agent: Agent, solo: Project['solo']): Agent {
   if (!solo) return agent;
   const pick = solo.choice;
   const model = pick && pick.name === agent.name && pick.tool === agent.tool ? pick : undefined;
-  return { ...agent, model: model?.model ?? agent.model, effort: model?.effort ?? agent.effort, role: '', subagents: false };
+  return { ...agent, model: model?.model ?? agent.model, effort: model?.effort ?? agent.effort, role: '', subagents: true, solo: true };
 }
 
-const soloInstructions = () => t(
-  'Work alone. Carry out the request directly and verify your changes. Do not delegate or start subagents. Report what you checked.',
-  'Pracujesz solo. Wykonaj zadanie samodzielnie i sprawdź swoje zmiany. Nie deleguj pracy i nie uruchamiaj podagentów. Napisz, co udało się sprawdzić.',
-  'Trabaja en solitario. Realiza la tarea directamente y verifica los cambios. No delegues ni inicies subagentes. Explica qué comprobaste.',
-);
+/** Kogo z zespołu wiadomość oznacza przez @; strażnik danych i sam adresat nie pomagają. */
+export function mentioned(config: Config, name: string, text: string): Agent[] {
+  const agents = [...config.agents].sort((a, b) => b.name.length - a.name.length);
+  if (!agents.length) return [];
+  const names = agents.map((a) => a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const found = new Set([...text.matchAll(new RegExp(`(?<=^|\\s)@(${names})(?![\\p{L}\\p{N}])`, 'giu'))].map((m) => m[1].toLowerCase()));
+  return config.agents.filter((a) => a.name !== name && a !== guardianOf(config) && found.has(a.name.toLowerCase()));
+}
+
+/** W solo zespół pomaga tylko wtedy, gdy użytkownik kogoś oznaczy. */
+function helpNote(config: Config, name: string, text: string): string {
+  const team = mentioned(config, name, text);
+  if (!team.length) return '';
+  const list = team.map((a) => `${a.name} (${a.role || a.tool})`).join(', ');
+  return `\n\n[koordo: ${t(
+    `The user mentioned ${list}. If they want that agent's help, do your part first, then write one sentence and end with the block below, copied with its opening and closing \`\`\` lines, or the app will not see it. The result comes back to you and you finish the task. If it is only a question about the agent, just answer.`,
+    `Użytkownik oznaczył: ${list}. Jeśli chce pomocy tego agenta, zrób najpierw swoją część, a potem napisz jedno zdanie i zakończ blokiem poniżej, razem z jego pierwszą i ostatnią linią \`\`\`, bo bez nich program go nie zobaczy. Wynik wróci do Ciebie i to Ty dokończysz zadanie. Jeśli to tylko pytanie o tego agenta, po prostu odpowiedz.`,
+    `El usuario mencionó a ${list}. Si quiere la ayuda de ese agente, haz primero tu parte, luego escribe una frase y termina con el bloque de abajo, con sus líneas \`\`\` inicial y final, o la app no lo verá. El resultado vuelve a ti y tú terminas la tarea. Si solo es una pregunta sobre el agente, responde sin más.`,
+  )}\n${team.length > 1 ? manyBlock(team.map((a) => a.name)) : orderBlock(team[0].name)}]`;
+}
 
 /** Wszystko, co polecenie `send` w commands/run.rs dostaje o jednym uruchomieniu agenta. */
 export function sendArgs(p: Project, agent: Agent, text: string, { run, session, job, order, images = [], reply }: { run: number; session?: string; job?: Job; order?: Order; images?: string[]; reply?: Reply }) {
@@ -242,6 +257,7 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
   const mine = !order || !!order.mine;
   const solo = runMode(p, order);
   agent = soloAgent(agent, solo);
+  const helps = !!order?.helps;
   const withoutBrowser = order?.withoutBrowser;
   const recovery = withoutBrowser ? t(
     ' Continue without a browser. Do not retry the blocked operation. Check files statically and report any unverified behavior.',
@@ -251,8 +267,8 @@ export function sendArgs(p: Project, agent: Agent, text: string, { run, session,
   return {
     run, folder: config.folder, agent, session,
     readOnly: !solo && readOnly(config, agent.name, job),
-    instructions: (solo ? soloInstructions() + ' ' + publicValues() : (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + briefing(config, agent.name)) + recovery,
-    prompt: withReply(withImages(mine ? forAgent(text) : text, images), reply) + (solo ? '' : remind(config, agent.name)),
+    instructions: (solo ? '' : (config.roles.find((r) => r.name === agent.role)?.instructions ?? '') + (helps ? '' : briefing(config, agent.name))) + recovery,
+    prompt: withReply(withImages(mine && !solo ? forAgent(text) : text, images), reply) + (solo ? (mine ? helpNote(config, agent.name, text) : '') : helps ? '' : remind(config, agent.name)),
     mcp: [...config.mcp, ...(withoutBrowser ? ['!browser'] : []), ...guardianMark(config, agent.name)],
     dirs: mentionedFolders(p.posts, mine ? text : '').filter((dir) => !(mine ? reopened(config, text) : config).closed?.includes(folderKey(dir))),
   };

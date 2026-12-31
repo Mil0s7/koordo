@@ -1,8 +1,8 @@
 import type { McpServer } from './state/types.ts';
 
-export const editors = ['roblox', 'blender'] as const;
+export const editors = ['roblox', 'blender', 'comfyui'] as const;
 export type Editor = typeof editors[number];
-export const editorTitle = { roblox: 'Roblox Studio', blender: 'Blender' };
+export const editorTitle = { roblox: 'Roblox Studio', blender: 'Blender', comfyui: 'ComfyUI' };
 export const enabledEditor = (picked: string[], editor: Editor) => picked.includes(editor) && !picked.includes('!' + editor);
 export const setEditor = (picked: string[], editor: Editor, enabled: boolean) => [
   ...picked.filter((entry) => entry !== editor && entry !== '!' + editor),

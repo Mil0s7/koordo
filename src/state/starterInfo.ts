@@ -286,6 +286,7 @@ export const SERVICE_NOTES: Record<Exclude<Service, 'context7'>, Text> = {
   magic: ['Ready-made page sections from 21st.dev.', 'Gotowe sekcje stron z 21st.dev.', 'Secciones de página listas de 21st.dev.'],
   instagram: ['Links a professional Instagram account.', '??czy profesjonalne konto na Instagramie.', 'Vincula una cuenta profesional de Instagram.'],
   higgsfield: ['Creates images and video with AI.', 'Tworzy obrazy i wideo przez AI.', 'Crea imágenes y vídeo con IA.'],
+  comfyui: ['Creates images and video on your graphics card, for free.', 'Tworzy obrazy i wideo na Twojej karcie graficznej, za darmo.', 'Crea imágenes y vídeo en tu tarjeta gráfica, gratis.'],
   forgegui: ['Creates graphics for game interfaces.', 'Tworzy grafiki do interfejsów gier.', 'Crea gráficos para interfaces de juegos.'],
   meshy: ['Creates 3D models from text or a picture.', 'Tworzy modele 3D z tekstu lub zdjęcia.', 'Crea modelos 3D a partir de texto o imagen.'],
   blender: ['Edits and exports 3D models on your computer.', 'Poprawia i eksportuje modele 3D na Twoim komputerze.', 'Edita y exporta modelos 3D en tu equipo.'],

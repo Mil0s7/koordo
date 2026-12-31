@@ -18,6 +18,7 @@ const PROGRAMS: Record<Program, { name: string; url: string }> = {
   rust: { name: 'Rust', url: 'https://rustup.rs/' },
   roblox: { name: 'Roblox Studio', url: 'https://create.roblox.com/' },
   blender: { name: 'Blender', url: 'https://www.blender.org/download/' },
+  comfyui: { name: 'ComfyUI', url: 'https://www.comfy.org/download' },
   claude: { name: 'Claude Code', url: 'https://code.claude.com/docs/en/setup' },
   codex: { name: 'Codex (ChatGPT)', url: 'https://developers.openai.com/codex/cli' },
   opencode: { name: 'OpenCode', url: 'https://opencode.ai/docs/' },
@@ -58,7 +59,7 @@ export function Get({ program, done }: { program: Program; done: () => void }) {
 /** Logo i nazwa, jak na liście domen: logo po lewej. */
 const label = (program: Program) => (
   <>
-    {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' || program === 'roblox' || program === 'blender' ? <Mark service={program === 'gh' ? 'github' : program === 'glab' ? 'gitlab' : program} /> : <Avatar name={program} color="" tool={program} size={14} />}
+    {program === 'git' || program === 'python' || program === 'rust' ? <TechMark name={program === 'git' ? 'Git' : program === 'rust' ? 'Rust' : 'Python'} /> : program === 'node' ? <TechMark name="Node.js" /> : program === 'gh' || program === 'glab' || program === 'roblox' || program === 'blender' || program === 'comfyui' ? <Mark service={program === 'gh' ? 'github' : program === 'glab' ? 'gitlab' : program} /> : <Avatar name={program} color="" tool={program} size={14} />}
     {PROGRAMS[program].name}
   </>
 );

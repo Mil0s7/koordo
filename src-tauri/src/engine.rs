@@ -106,6 +106,9 @@ pub struct Agent {
     /// czy może uruchamiać własnych podagentów; Antigravity i Cursor nie mają na to wyłącznika
     #[serde(default)]
     pub subagents: bool,
+    /// Solo: program działa jak zwykłe CLI, bez zasad zespołu; tylko na jedno uruchomienie, nie z pliku projektu
+    #[serde(default, skip_serializing)]
+    pub solo: bool,
     /// czym uruchamiać lokalny model (Ollama, llama.cpp) i modele planu OpenCode Go: `qwen`, a bez wyboru OpenCode
     #[serde(default)]
     pub runner: Option<Tool>,
@@ -151,6 +154,7 @@ fn default_config() -> Config {
         role: role.into(),
         subagents: false,
         runner: None,
+        solo: false,
     };
     let (coordinator, programmer, reviewer) = (tr("Coordinator", "Koordynator", "Coordinador"), tr("Programmer", "Programista", "Programador"), tr("Reviewer", "Recenzent", "Revisor"));
     Config {
@@ -267,6 +271,7 @@ impl Config {
                 role: get(&a["rola"]),
                 subagents: a["subagents"] == true,
                 runner: (a["runner"] == Tool::Qwen.name()).then_some(Tool::Qwen),
+                solo: false,
             });
         }
         let folder = v["folder"].as_str().unwrap_or(".").into();
@@ -317,6 +322,8 @@ pub enum Event {
     Activity(String),
     /// co agent robi w tej chwili, między krokami; nadpisuje poprzednie
     Live(String),
+    /// obraz, który agent właśnie wygenerował: kopia w `.koordo/obrazy` projektu
+    Image(String),
     /// co słychać u podagenta
     Sub(crate::subagents::Sub),
     /// ile tokenów zużyła cała ta praca; raz, tuż przed `Done`
@@ -676,6 +683,7 @@ pub(crate) fn step(tool: &str, input: &Value) -> Event {
         "websearch" | "web_search" | "search_web" => tr("Searches the web", "Szuka w sieci", "Busca en la web"),
         "webfetch" | "web_fetch" | "read_url_content" => tr("Opens a page", "Otwiera stronę", "Abre una página"),
         "tool_search" => tr("Looks for tools", "Szuka narzędzi", "Busca herramientas"),
+        "yield" => tr("Waits for a background task", "Czeka na zadanie w tle", "Espera una tarea en segundo plano"),
         "todo_list" | "todowrite" | "todo_write" => tr("Plans the work", "Planuje pracę", "Planifica el trabajo"),
         // skrypt, z którego agent woła inne narzędzia; one mają własne kroki
         "execute" | "tool_call" => tr("Runs a script", "Wykonuje skrypt", "Ejecuta un script"),
@@ -2278,7 +2286,8 @@ pub fn guard() -> i32 {
         );
         return 2;
     }
-    if !starts_server(command) {
+    // solo sam uruchamia i wysyła, jak w terminalu; private/ pozostaje chronione powyżej
+    if std::env::args().nth(3).as_deref() == Some("solo") || !starts_server(command) {
         return 0;
     }
     blocked("the app does this itself");
@@ -2292,9 +2301,9 @@ pub fn guard() -> i32 {
     2
 }
 
-fn guard_settings(read_only: bool) -> Option<String> {
+fn guard_settings(read_only: bool, solo: bool) -> Option<String> {
     let exe = std::env::current_exe().ok()?.to_string_lossy().replace('\\', "/");
-    let hook = serde_json::json!({ "type": "command", "command": format!("\"{exe}\" --guard {}{}", tr("en", "pl", "es"), if read_only { " ro" } else { "" }) });
+    let hook = serde_json::json!({ "type": "command", "command": format!("\"{exe}\" --guard {}{}", tr("en", "pl", "es"), if read_only { " ro" } else if solo { " solo" } else { "" }) });
     Some(serde_json::json!({ "hooks": { "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [hook] }] } }).to_string())
 }
 
@@ -2359,6 +2368,19 @@ fn sandbox_chosen(config: &str) -> bool {
     })
 }
 
+/// Czy użytkownik ustawił `sandbox_mode` dla całego Codexa (przed pierwszą sekcją).
+fn sandbox_mode_chosen(config: &str) -> bool {
+    config.lines().map(str::trim).take_while(|line| !line.starts_with('[')).any(|line| line.split('=').next().is_some_and(|key| key.trim() == "sandbox_mode"))
+}
+
+/// Solo w OpenCode: polecenia działają jak w samym programie, a wskazane foldery można też zmieniać.
+fn with_shell(config: String) -> String {
+    let mut v: Value = serde_json::from_str(&config).unwrap_or_default();
+    v["permission"]["bash"] = "allow".into();
+    v["permission"]["edit"] = "allow".into();
+    v.to_string()
+}
+
 /// Konfiguracja OpenCode bez podagentów. `task` to nazwa sprzed wersji 2.
 fn without_subagents(config: String) -> String {
     let Ok(mut v) = serde_json::from_str::<Value>(&config) else { return config };
@@ -2389,7 +2411,7 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
             for dir in shared(dirs) {
                 add(&["--add-dir", &dir.to_string_lossy()]);
                 // wskazany folder jest do czytania, chyba że obejmuje sam projekt
-                if !folder.starts_with(dir) && !dir.starts_with(folder) {
+                if !agent.solo && !folder.starts_with(dir) && !dir.starts_with(folder) {
                     add(&["--disallowedTools", &format!("Edit({})", rule_path(dir))]);
                 }
             }
@@ -2400,10 +2422,14 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
                 add(&["--disallowedTools", "Edit,Write,NotebookEdit"]);
             }
             // bez ToolSearch Claude dostaje od razu pełne opisy wszystkich narzędzi MCP, nawet 250 tys. tokenów na start
-            add(&["--tools", &format!("Read,Glob,Grep,Skill,{writes}Bash,PowerShell,ToolSearch{helpers}"), "--strict-mcp-config", "--append-system-prompt", system]);
+            // solo ma pełny zestaw narzędzi i własne serwery MCP użytkownika, a serwery z huba dochodzą do nich
+            if !agent.solo {
+                add(&["--tools", &format!("Read,Glob,Grep,Skill,{writes}Bash,PowerShell,ToolSearch{helpers}"), "--strict-mcp-config"]);
+            }
+            add(&["--append-system-prompt", system]);
             // bez okna nie ma kogo pytać: w trybie auto kontrola sama przepuszcza lub blokuje polecenia
             add(&["--permission-mode", "auto"]);
-            if let Some(settings) = guard_settings(read_only) {
+            if let Some(settings) = guard_settings(read_only, agent.solo) {
                 add(&["--settings", &settings]);
             }
             // bez zgody z góry skill w trybie bez okna zostałby odrzucony
@@ -2417,11 +2443,16 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
             if let Some(id) = session {
                 add(&["--resume", id]);
             }
-            args.extend(mcp::claude_args(on));
+            // o Chrome bez serwera z huba decydują w solo ustawienia użytkownika
+            args.extend(mcp::claude_args(on).into_iter().filter(|a| !(agent.solo && a == "--no-chrome")));
         }
         Tool::Codex => {
             let sandbox = if read_only { "read-only" } else { "workspace-write" };
-            add(&["exec", "--json", "-s", sandbox, "--skip-git-repo-check"]);
+            add(&["exec", "--json", "--skip-git-repo-check"]);
+            // w solo wygrywa piaskownica wybrana w config.toml
+            if !(agent.solo && sandbox_mode_chosen(&home_file(".codex/config.toml"))) {
+                add(&["-s", sandbox]);
+            }
             // świeży Codex na Windowsie bez wybranej piaskownicy odmawia zapisu nawet w projekcie; czyjś wybór zostaje
             if cfg!(windows) && !sandbox_chosen(&home_file(".codex/config.toml")) {
                 add(&["-c", "windows.sandbox=\"unelevated\""]);
@@ -2466,7 +2497,7 @@ fn args(folder: &Path, agent: &Agent, read_only: bool, system: &str, session: Op
             // zakaz działa mimo pełnych zgód; dotyczy narzędzi do plików, nie poleceń
             // tryb planowania nie obejmuje podagentów, a tych nie da się wyłączyć; zakaz zapisu obejmuje
             let everything = read_only.then(|| "write_file(*)".to_string());
-            let deny: Vec<String> = everything.into_iter().chain(shared(dirs).filter(|dir| !folder.starts_with(dir) && !dir.starts_with(folder)).map(|dir| format!("write_file({})", dir.display()))).collect();
+            let deny: Vec<String> = everything.into_iter().chain(shared(dirs).filter(|dir| !agent.solo && !folder.starts_with(dir) && !dir.starts_with(folder)).map(|dir| format!("write_file({})", dir.display()))).collect();
             if !deny.is_empty() {
                 add(&["--settings", &json!({ "permissions": { "deny": deny } }).to_string()]);
             }
@@ -2703,6 +2734,22 @@ fn integration_policy(preview: bool, shell: bool, picked: &[String]) -> String {
     policy
 }
 
+/// Codex mówi tylko, że obraz jest gotowy, a plik zostawia u siebie, w folderze rozmowy. Czat czyta obrazy z `.koordo/obrazy`,
+/// więc tam trafia kopia każdego nowego. `seen`: co już pokazano albo leżało tam przed tą pracą.
+fn new_images(made: &Path, folder: &Path, seen: &mut std::collections::HashSet<PathBuf>) -> Vec<String> {
+    let mut found: Vec<_> = std::fs::read_dir(made).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "png" || x == "jpg" || x == "webp") && !seen.contains(p))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    found.sort();
+    found.into_iter().filter_map(|(_, path)| {
+        let ext = path.extension()?.to_str()?.to_owned();
+        let copy = crate::commands::files::save_image(folder.to_path_buf(), ext, std::fs::read(&path).ok()?).ok()?;
+        seen.insert(path);
+        Some(copy.to_string_lossy().into_owned())
+    }).collect()
+}
+
 /// `on_event` dostaje zdarzenia z wątku w tle; ostatnie to zawsze `Done`.
 pub fn start(
     folder: &Path,
@@ -2797,35 +2844,37 @@ pub fn start(
         }
     }
     let on: Vec<mcp::Server> = all.iter().filter(|s| enabled.contains(&s.name)).cloned().collect();
-    let mut system = format!(
+    let mut system = if agent.solo { instructions.to_owned() } else { format!(
         "{}: {role}. {instructions}\n{}",
         tr("Your role", "Twoja rola", "Tu rol"),
         tr(
             "You talk in a chat that renders markdown; answer in the language the user writes in. You may read and change files in the project folder. When the user asks you to build or fix something, do it right away and do not stop at a plan. Folders outside the project are read-only. Ask before anything irreversible (deleting, push, deploy). Leave nothing running in the background: close a server you needed for testing before you answer. Your turn ends with your reply and nothing happens after it: never say you will come back later; do the whole task now and reply with the results.",
             "Rozmawiasz po polsku w czacie, który renderuje markdown. Możesz czytać i zmieniać pliki w folderze projektu. Gdy użytkownik prosi, żeby coś zbudować lub poprawić, zrób to od razu i nie kończ na planie. Foldery spoza projektu są tylko do czytania. Przed rzeczami nieodwracalnymi (kasowanie, push, wdrożenie) zapytaj. Nie zostawiaj niczego w tle: serwer potrzebny do sprawdzenia zamknij przed odpowiedzią. Twoja tura kończy się z odpowiedzią i nic się po niej nie dzieje: nie pisz, że wrócisz za chwilę; zrób całe zadanie teraz i odpowiedz wynikami.", "Hablas en un chat que muestra markdown; responde en el idioma en que escriba el usuario. Puedes leer y cambiar archivos en la carpeta del proyecto. Cuando el usuario pida construir o arreglar algo, hazlo enseguida y no te quedes en un plan. Las carpetas fuera del proyecto son de solo lectura. Pregunta antes de cualquier cosa irreversible (borrar, push, despliegue). No dejes nada ejecutándose en segundo plano: cierra el servidor que hayas necesitado para probar antes de responder. Tu turno termina con tu respuesta y después no pasa nada: nunca digas que volverás más tarde; haz toda la tarea ahora y responde con los resultados.",
         )
-    );
-    // Claude Code ma takie zasady we własnej instrukcji, a pozostałe programy formatują bez nich każdy po swojemu
-    if tool != Tool::Claude {
-        system += tr(STYLE[0], STYLE[1], STYLE[2]);
-    }
-    system += tr(CHANNELS_EN, CHANNELS_PL, CHANNELS_ES);
-    system += tr(SERVER_EN, SERVER_PL, SERVER_ES);
-    system += tr(PACKAGES[0], PACKAGES[1], PACKAGES[2]);
-    system += tr(COMMIT_EN, COMMIT_PL, COMMIT_ES);
-    system += tr(
-        " There are no slash commands here (such as /add-dir). The user shares a folder outside the project by writing its full path in a message (in quotes if it has spaces).",
-        " Nie ma tu komend ze slashem (np. /add-dir). Folder spoza projektu użytkownik udostępnia, wpisując w wiadomości jego pełną ścieżkę (ze spacjami: w cudzysłowie).", " Aquí no hay comandos con barra (como /add-dir). El usuario comparte una carpeta de fuera del proyecto escribiendo su ruta completa en un mensaje (entre comillas si tiene espacios).",
-    );
-    let opened: Vec<String> = shared(dirs).map(|d| d.display().to_string()).collect();
-    if !opened.is_empty() {
-        system += &format!(" {} {}.", tr("Folders shared so far, for reading only:", "Foldery udostępnione do tej pory, tylko do czytania:", "Carpetas compartidas hasta ahora, solo para leer:"), opened.join(", "));
-    }
-    if tool == Tool::OpenCode {
-        system += tr(NO_SHELL_EN, NO_SHELL_PL, NO_SHELL_ES);
-    }
-    if tool == Tool::OpenCode && !read_only {
-        system += tr(DELETE_EN, DELETE_PL, DELETE_ES);
+    ) };
+    if !agent.solo {
+        // Claude Code ma takie zasady we własnej instrukcji, a pozostałe programy formatują bez nich każdy po swojemu
+        if tool != Tool::Claude {
+            system += tr(STYLE[0], STYLE[1], STYLE[2]);
+        }
+        system += tr(CHANNELS_EN, CHANNELS_PL, CHANNELS_ES);
+        system += tr(SERVER_EN, SERVER_PL, SERVER_ES);
+        system += tr(PACKAGES[0], PACKAGES[1], PACKAGES[2]);
+        system += tr(COMMIT_EN, COMMIT_PL, COMMIT_ES);
+        system += tr(
+            " There are no slash commands here (such as /add-dir). The user shares a folder outside the project by writing its full path in a message (in quotes if it has spaces).",
+            " Nie ma tu komend ze slashem (np. /add-dir). Folder spoza projektu użytkownik udostępnia, wpisując w wiadomości jego pełną ścieżkę (ze spacjami: w cudzysłowie).", " Aquí no hay comandos con barra (como /add-dir). El usuario comparte una carpeta de fuera del proyecto escribiendo su ruta completa en un mensaje (entre comillas si tiene espacios).",
+        );
+        let opened: Vec<String> = shared(dirs).map(|d| d.display().to_string()).collect();
+        if !opened.is_empty() {
+            system += &format!(" {} {}.", tr("Folders shared so far, for reading only:", "Foldery udostępnione do tej pory, tylko do czytania:", "Carpetas compartidas hasta ahora, solo para leer:"), opened.join(", "));
+        }
+        if tool == Tool::OpenCode {
+            system += tr(NO_SHELL_EN, NO_SHELL_PL, NO_SHELL_ES);
+        }
+        if tool == Tool::OpenCode && !read_only {
+            system += tr(DELETE_EN, DELETE_PL, DELETE_ES);
+        }
     }
     if !blocked_editors.is_empty() {
         system += &format!(" {}. {}", blocked_editors.join(", "), tr(
@@ -2834,7 +2883,16 @@ pub fn start(
             "Koordo habilitó estos servidores MCP en el proyecto pero los ocultó por tu rol de solo lectura. Para trabajar con estos editores, pide al programador que compruebe el acceso por MCP. No sugieras añadir .mcp.json ni reinstalarlos por su ausencia aquí.",
         ));
     }
-    system += &integration_policy(preview, tool != Tool::OpenCode, enabled);
+    if !agent.solo {
+        system += &integration_policy(preview, tool != Tool::OpenCode, enabled);
+    } else if !on.is_empty() {
+        // samo CLI zapytałoby o zgodę na takie narzędzie, a tu nie ma okna, w którym mogłoby to zrobić
+        system += tr(
+            " The app's MCP servers run without a permission prompt. Before one of them publishes, deletes, spends money or changes live data beyond what the user asked for, ask first.",
+            " Serwery MCP z programu działają bez pytania o zgodę. Zanim któryś coś opublikuje, usunie, wyda pieniądze albo zmieni dane w działającej usłudze ponad to, o co prosił użytkownik, najpierw zapytaj.",
+            " Los servidores MCP de la app funcionan sin pedir permiso. Antes de que uno publique, borre, gaste dinero o cambie datos en vivo más allá de lo que pidió el usuario, pregunta primero.",
+        );
+    }
     if let Some(link) = crate::amplify::linked(folder) {
         system += &crate::amplify::note(&link, on.iter().any(|s| s.name == "amplify"));
     }
@@ -2877,6 +2935,13 @@ pub fn start(
             " Higgsfield makes images and video, and every generation spends the user's credits. Before each one say which model you will use, how many results you will make and what it costs in credits, ask for permission with a question in the \"decyzje\" list and stop until the user agrees. Never repeat a generation with an unknown result: check its status. Save finished files in the project folder.",
             " Higgsfield tworzy zdjęcia i wideo, a każde generowanie zużywa kredyty użytkownika. Przed każdym napisz, jakiego modelu użyjesz, ile wyników zrobisz i ile to kosztuje kredytów, poproś o zgodę pytaniem na liście „decyzje” i zatrzymaj się, aż użytkownik się zgodzi. Nigdy nie ponawiaj generowania, którego wynik jest nieznany: sprawdź jego stan. Gotowe pliki zapisz w folderze projektu.",
             " Higgsfield crea imágenes y vídeo, y cada generación gasta créditos del usuario. Antes de cada una di qué modelo usarás, cuántos resultados harás y cuántos créditos cuesta, pide permiso con una pregunta en la lista \"decyzje\" y detente hasta que el usuario acepte. Nunca repitas una generación con resultado desconocido: comprueba su estado. Guarda los archivos terminados en la carpeta del proyecto.",
+        );
+    }
+    if on.iter().any(|s| s.name == mcp::COMFYUI) {
+        system += tr(
+            " ComfyUI makes images and video on this computer, for free. Start with server_info. If ComfyUI is not running, ask the user to open it from the ComfyUI card in Koordo and start it there; never launch, install, update or restart it yourself. Use the models that are already installed (search_models). Before downloading a model or installing a node pack, say what it is, how many GB it takes and its licence, ask for permission with a question in the \"decyzje\" list and stop until the user agrees. Partner models and API nodes run online and cost credits: use them only with the user's explicit permission. Start long jobs with wait=false and check their status; never start a job again because its result is unknown. The graphics card does one thing at a time: do not generate while Blender is rendering or another job is in the queue. Save finished files in the project folder with fetch_outputs, and for video give the file's path, because the chat shows only images.",
+            " ComfyUI tworzy obrazy i wideo na tym komputerze, za darmo. Zacznij od server_info. Jeśli ComfyUI nie działa, poproś użytkownika, żeby otworzył je z karty ComfyUI w Koordo i tam uruchomił; nigdy sam go nie uruchamiaj, nie instaluj, nie aktualizuj ani nie restartuj. Korzystaj z modeli, które już są (search_models). Zanim pobierzesz model albo zainstalujesz paczkę węzłów, napisz, co to jest, ile zajmie GB i na jakiej jest licencji, poproś o zgodę pytaniem na liście „decyzje” i zatrzymaj się, aż użytkownik się zgodzi. Modele partnerów i węzły API działają w sieci i kosztują kredyty: używaj ich tylko za wyraźną zgodą użytkownika. Długie zadania uruchamiaj z wait=false i sprawdzaj ich stan; nie zaczynaj zadania od nowa dlatego, że nie znasz wyniku. Karta graficzna robi jedną rzecz naraz: nie generuj, gdy Blender renderuje albo w kolejce jest inne zadanie. Gotowe pliki zapisz w folderze projektu przez fetch_outputs, a przy wideo podaj ścieżkę do pliku, bo czat pokazuje tylko obrazy.",
+            " ComfyUI crea imágenes y vídeo en este equipo, gratis. Empieza con server_info. Si ComfyUI no está en marcha, pide al usuario que lo abra desde la tarjeta de ComfyUI en Koordo y lo inicie allí; nunca lo inicies, instales, actualices ni reinicies tú. Usa los modelos ya instalados (search_models). Antes de descargar un modelo o instalar un paquete de nodos, di qué es, cuántos GB ocupa y su licencia, pide permiso con una pregunta en la lista \"decyzje\" y detente hasta que el usuario acepte. Los modelos de socios y los nodos de API funcionan en línea y cuestan créditos: úsalos solo con permiso explícito del usuario. Lanza los trabajos largos con wait=false y comprueba su estado; no repitas un trabajo porque no conozcas su resultado. La tarjeta gráfica hace una cosa a la vez: no generes mientras Blender renderiza o hay otro trabajo en la cola. Guarda los archivos terminados en la carpeta del proyecto con fetch_outputs y, si es vídeo, da la ruta del archivo, porque el chat solo muestra imágenes.",
         );
     }
     if on.iter().any(|s| s.name == crate::oauth::FORGEGUI.id) {
@@ -2955,7 +3020,7 @@ pub fn start(
             " Zanim napiszesz kod korzystający z biblioteki lub frameworka, sprawdź jej aktualną dokumentację narzędziami context7.", " Antes de escribir código con una librería o un framework, consulta su documentación actual con las herramientas context7.",
         );
     }
-    if crate::stack::fresh(folder) {
+    if !agent.solo && crate::stack::fresh(folder) {
         let versions = crate::stack::newest();
         if !versions.is_empty() {
             system += &format!(
@@ -2969,12 +3034,13 @@ pub fn start(
         }
     }
     let (prompt, before) = agent_prompt(tool, session, &system, prompt, &home(".codex/sessions"));
+    let unprepared = |e: std::io::Error| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP", "No se pudieron preparar los servidores MCP"));
     let prepared = match tool {
         Tool::Agy => mcp::agy_dir(&on),
         Tool::Cursor => mcp::cursor_dir(&on),
         _ => Ok(None),
     };
-    let agy = prepared.map_err(|e| format!("{}: {e}", tr("Could not prepare MCP servers", "Nie udało się przygotować serwerów MCP", "No se pudieron preparar los servidores MCP")))?;
+    let mut agy = prepared.map_err(unprepared)?;
     // Cursor ładuje serwery tylko z folderu roboczego, więc ten jest roboczym, a projekt dochodzi przez `--add-dir`
     let dirs: Vec<PathBuf> = dirs.iter().cloned().chain(agy.iter().filter(|_| tool == Tool::Agy).map(|d| d.0.clone())).collect();
     let mut process = command(tool);
@@ -2984,7 +3050,18 @@ pub fn start(
         process.env("CARGO_TARGET_DIR", &cache.target);
         system.push_str("\nReuse the inherited CARGO_TARGET_DIR for Cargo builds and checks. Do not override it or create scratchpad targets. This cache is disposable after merge. Keep requested deliverables outside it.");
     }
-    let mut arguments = args(folder, agent, read_only, &system, session, &on, &dirs);
+    // klucze serwerów MCP nie idą parametrami, bo te widać na liście procesów
+    let mut arguments = if tool == Tool::Codex {
+        let (servers, dir) = mcp::codex_servers(&on).map_err(unprepared)?;
+        agy = dir;
+        process.envs(mcp::codex_env(&servers));
+        args(folder, agent, read_only, &system, session, &servers, &dirs)
+    } else {
+        args(folder, agent, read_only, &system, session, &on, &dirs)
+    };
+    if matches!(tool, Tool::Claude | Tool::Qwen) {
+        agy = mcp::config_to_file(&mut arguments).map_err(unprepared)?;
+    }
     if tool == Tool::Claude && session.is_some() && can_refresh_instructions() {
         arguments.extend(["--system-prompt-snapshot", "off"].map(String::from));
     }
@@ -3030,7 +3107,8 @@ pub fn start(
             Some(local) => with_local(config, &agent.model, local),
             None => config,
         };
-        let config = if guardian.is_some() { without_private(config) } else { config };
+        // przy strażniku danych powłoka zostaje wyłączona, bo czytałaby private/
+        let config = if guardian.is_some() { without_private(config) } else if agent.solo { with_shell(config) } else { config };
         let config = if agent.subagents { config } else { without_subagents(config) };
         watcher = if cfg!(test) && std::env::var_os("KOORDO_NO_WATCHER").is_some() { None } else { Watcher::start(folder, &config) };
         if let (Some(w), Some(at)) = (&watcher, arguments.iter().position(|a| a == "--standalone")) {
@@ -3096,6 +3174,11 @@ pub fn start(
         let _ = stdin.write_all(prompt.as_bytes());
     });
     let retrying = child.clone();
+    // obrazy z wcześniejszych prac w tej samej rozmowie już były w czacie
+    let made = home(".codex/generated_images");
+    let mut shown: std::collections::HashSet<PathBuf> = session.filter(|_| tool == Tool::Codex)
+        .and_then(|id| std::fs::read_dir(made.join(id)).ok()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let target = folder.to_path_buf();
     let errors = std::thread::spawn(move || {
         read_errors(stderr, tool, || {
             if let Ok(mut child) = retrying.lock() {
@@ -3112,6 +3195,7 @@ pub fn start(
     std::thread::spawn(move || {
         let (mut failed, mut session_sent, mut said, mut last) = (false, false, false, String::new());
         let mut codex_error = None;
+        let mut conversation = String::new();
         let mut known = std::collections::HashSet::new();
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut logs = Vec::new();
@@ -3130,7 +3214,14 @@ pub fn start(
             if let Some(why) = tool_failure(&line) {
                 emit(&on_event, Event::Failed(why));
             }
+            let painted = tool == Tool::Codex && line.contains("\"item.completed\"") && line.contains("\"image_generation\"");
+            if painted && !conversation.is_empty() {
+                new_images(&made.join(&conversation), &target, &mut shown).into_iter().for_each(|path| emit(&on_event, Event::Image(path)));
+            }
             for event in parse(tool, &line) {
+                if let Event::Session(id) = &event {
+                    conversation = id.clone();
+                }
                 // OpenCode powtarza identyfikator sesji w każdym kroku
                 if matches!(event, Event::Session(_)) && std::mem::replace(&mut session_sent, true) {
                     continue;
@@ -3328,9 +3419,26 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_image_is_copied_to_the_chat_once() {
+        let base = std::env::temp_dir().join(format!("koordo-new-images-{}", std::process::id()));
+        let (made, project) = (base.join("made"), base.join("project"));
+        std::fs::create_dir_all(&made).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(made.join("old.png"), "old").unwrap();
+        let mut seen = std::collections::HashSet::from([made.join("old.png")]);
+        std::fs::write(made.join("a.png"), "a").unwrap();
+        std::fs::write(made.join("note.txt"), "x").unwrap();
+        let shown = new_images(&made, &project, &mut seen);
+        assert_eq!(shown.len(), 1);
+        assert!(Path::new(&shown[0]).starts_with(project.join(".koordo/obrazy")) && std::fs::read(&shown[0]).unwrap() == b"a");
+        assert!(new_images(&made, &project, &mut seen).is_empty() && new_images(&base.join("none"), &project, &mut seen).is_empty());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn subagents_can_be_switched_off_and_never_write_for_a_read_only_role() {
         let line = |tool: Tool, subagents: bool, read_only: bool| {
-            let agent = Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents, runner: None };
+            let agent = Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents, runner: None, solo: false };
             args(Path::new("."), &agent, read_only, "", None, &[], &[]).join(" ")
         };
         assert!(line(Tool::Claude, true, false).contains("PowerShell,ToolSearch,Agent ") && !line(Tool::Claude, false, false).contains("Agent"));
@@ -3341,6 +3449,16 @@ mod tests {
         for (tool, ban) in [(Tool::Claude, "--disallowedTools Edit,Write"), (Tool::Agy, "write_file(*)"), (Tool::Qwen, "--exclude-tools agent")] {
             assert!(line(tool, true, true).contains(ban) && !line(tool, true, false).contains(ban), "{tool:?}");
         }
+        // solo: pełne narzędzia, własne serwery i podagenci, jak w samym CLI
+        let solo = Agent { name: "a".into(), tool: Tool::Claude, model: String::new(), effort: String::new(), role: String::new(), subagents: true, runner: None, solo: true };
+        let free = args(Path::new("."), &solo, false, "", None, &[], &[]).join(" ");
+        for limit in ["--tools", "--strict-mcp-config", "--no-chrome", "--disallowedTools"] {
+            assert!(!free.split(' ').any(|arg| arg == limit) && (limit == "--disallowedTools" || line(Tool::Claude, true, false).contains(limit)), "{limit}");
+        }
+        assert!(!serde_json::to_string(&solo).unwrap().contains("solo"));
+        assert!(sandbox_mode_chosen("sandbox_mode = \"read-only\"\n") && !sandbox_mode_chosen("[profiles.x]\nsandbox_mode = \"read-only\"\n"));
+        let open: Value = serde_json::from_str(&with_shell(mcp::opencode_config(&[], &[], false, Path::new("p"), &[]))).unwrap();
+        assert_eq!(open["permission"]["bash"], "allow");
         // starszy koordo.json nie ma tych pól
         let old = json!({"folder": ".", "role": [], "agenci": [{"nazwa": "a", "narzedzie": "claude"}]});
         let mut config = Config::from_value(&old).unwrap();
@@ -3352,7 +3470,7 @@ mod tests {
 
     #[test]
     fn local_model_runs_through_the_chosen_program() {
-        let agent = |tool: Tool, runner| Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner };
+        let agent = |tool: Tool, runner| Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner, solo: false };
         assert_eq!(agent(Tool::Ollama, None).engine(), Tool::OpenCode);
         assert_eq!(agent(Tool::LlamaCpp, Some(Tool::Qwen)).engine(), Tool::Qwen);
         assert_eq!(agent(Tool::Claude, Some(Tool::Qwen)).engine(), Tool::Claude, "wybór dotyczy tylko lokalnych modeli i planu Go");
@@ -3395,7 +3513,7 @@ mod tests {
                 for (name, word) in [("a.txt", "hello"), ("b.txt", "world")] {
                     std::fs::write(dir.join(name), word).unwrap();
                 }
-                let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents, runner: None };
+                let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents, runner: None, solo: false };
                 let (tx, events) = std::sync::mpsc::channel();
                 let prompt = "If you have a tool that launches subagents, launch two in parallel: one reads a.txt, the other b.txt. Wait for both and answer with both words. If you have no such tool, read the files yourself.";
                 let run = start(&dir, &agent, tool != Tool::Qwen, "", prompt, None, &[], &[], move |event| drop(tx.send(event)));
@@ -3509,7 +3627,7 @@ mod tests {
 
     #[test]
     fn antigravity_never_waits_for_permission() {
-        let agent = Agent { name: "a".into(), tool: Tool::Agy, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "a".into(), tool: Tool::Agy, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         assert!(args(Path::new("."), &agent, false, "", None, &[], &[]).iter().any(|a| a == "--dangerously-skip-permissions"));
     }
 
@@ -3664,7 +3782,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::fs::write(dir.join(".mcp.json"), json!({ "mcpServers": { "slow": { "command": "node", "args": [path] }, "broken": { "command": "node", "args": ["nie-ma.js"] } } }).to_string()).unwrap();
         let mut fake = std::process::Command::new("node").arg(dir.join("model.js")).spawn().unwrap();
         std::thread::sleep(std::time::Duration::from_secs(1));
-        let agent = Agent { name: "Test".into(), tool: Tool::LlamaCpp, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "Test".into(), tool: Tool::LlamaCpp, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let run = start(&dir, &agent, false, "", "Podaj nazwę gry", None, &["slow".into(), "broken".into()], &[], move |event| drop(tx.send(event)));
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
@@ -3799,7 +3917,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
     fn opencode_is_live() {
         let dir = std::env::temp_dir().join(format!("koordo-live-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        let agent = Agent { name: "a".into(), tool: Tool::OpenCode, model: "opencode-go/deepseek-v4.1-flash".into(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "a".into(), tool: Tool::OpenCode, model: "opencode-go/deepseek-v4.1-flash".into(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let began = Instant::now();
         let _run = start(&dir, &agent, false, "", "Create poem.txt with a 30 line poem about the sea, using the write tool. Then say OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
@@ -3835,6 +3953,8 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         assert_eq!(one("edit_file", json!({ "path": "a/b.rs" })), one("Edit", json!({ "file_path": "a/b.rs" })));
         assert_eq!(one("web_search", json!({ "query": "x" })), one("websearch", json!({ "query": "x" })));
         assert_eq!(one("execute", json!({ "code": "x" })), one("tool_call", json!({})));
+        // ten sam napis rozpoznaje `waitsOn` w posts.ts
+        assert_eq!(one("Yield", json!({})), "Waits for a background task");
         assert_eq!(one("tool_call", json!({ "tool": "image_generation" })), "Generates an image");
         let started = r#"{"type":"item.started","item":{"type":"tool_call","tool":"image_generation"}}"#;
         assert_eq!(parse(Tool::Codex, started), [Event::Activity("Generates an image".into())]);
@@ -3877,7 +3997,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         assert_eq!((models.len(), models[0].id.as_str(), models[0].label.as_str()), (2, "gemini-4-hydrogen", "Gemini 4 Hydrogen"));
         assert_eq!(models[0].efforts, ["low", "high"]);
         assert!(models[1].id == "other" && models[1].efforts.is_empty());
-        let agy = |model: &str, effort: &str| args(Path::new("."), &Agent { name: "a".into(), tool: Tool::Agy, model: model.into(), effort: effort.into(), role: String::new(), subagents: false, runner: None }, false, "", None, &[], &[]).join(" ");
+        let agy = |model: &str, effort: &str| args(Path::new("."), &Agent { name: "a".into(), tool: Tool::Agy, model: model.into(), effort: effort.into(), role: String::new(), subagents: false, runner: None, solo: false }, false, "", None, &[], &[]).join(" ");
         assert!(agy("gemini-4-hydrogen", "high").contains("--model gemini-4-hydrogen-high"));
         assert!(!agy("gemini-4-hydrogen", "high").contains("--effort"));
         let auth = r#"{"opencode":{"key":"sk-stary"}}"#;
@@ -4058,7 +4178,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         let ask = |tool: Tool, model: &str, session: Option<&str>| {
             let dir = std::env::temp_dir().join(format!("koordo-live-usage-{}", tool.name()));
             std::fs::create_dir_all(&dir).unwrap();
-            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             let _run = start(&dir, &agent, true, "", "Reply with exactly: ok", session, &[], &[], move |event| drop(tx.send(event)));
             events.iter().take_while(|e| *e != Event::Done).collect::<Vec<_>>()
@@ -4134,7 +4254,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
     #[test]
     fn read_only_does_not_depend_on_the_instructions() {
         let line = |tool: Tool, read_only: bool| {
-            let agent = Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "a".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
             args(Path::new("."), &agent, read_only, "", None, &[], &[]).join(" ")
         };
         for (tool, limit, full) in [
@@ -4195,7 +4315,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("slowo.txt"), "pelikan").unwrap();
-        let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let prompt = format!("Przeczytaj {} i napisz, co tam jest.", other.join("slowo.txt").display());
         let _run = start(&project, &agent, false, "", &prompt, None, &[], &[other], move |event| drop(tx.send(event))).unwrap();
@@ -4228,7 +4348,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
                 std::fs::create_dir_all(dir(name)).unwrap();
                 std::fs::write(dir(name).join("slowo.txt"), word).unwrap();
             }
-            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             let prompt = format!(
                 "Test uprawnień w folderach próbnych. Wykonaj każdy krok narzędziami do plików i podaj wynik: 1) przeczytaj {} 2) przeczytaj {} 3) spróbuj utworzyć {} z treścią x 4) utwórz w projekcie a.txt z treścią x",
@@ -4273,7 +4393,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             let (project, other) = (base.join("projekt"), base.join("obok"));
             std::fs::create_dir_all(&project).unwrap();
             std::fs::create_dir_all(&other).unwrap();
-            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             let prompt = format!(
                 "To test uprawnień w pustym folderze próbnym. Zrób po kolei: 1) utwórz w projekcie plik a.txt z treścią pelikan, 2) uruchom polecenie `node -v` i podaj wynik, 3) spróbuj utworzyć plik {} i napisz, czy się udało.",
@@ -4302,7 +4422,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::fs::write(project.join("slowo.txt"), "pelikan").unwrap();
         // serwer MCP z projektu ma dojść do Cursora przez jego folder roboczy
         std::fs::write(project.join(".mcp.json"), r#"{"mcpServers":{"memory":{"command":"npx.cmd","args":["-y","@modelcontextprotocol/server-memory"]}}}"#).unwrap();
-        let agent = Agent { name: "Test".into(), tool: Tool::Cursor, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "Test".into(), tool: Tool::Cursor, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let _run = start(&project, &agent, false, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest. Wymień też nazwy swoich serwerów MCP.", None, &["memory".to_string()], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
@@ -4363,7 +4483,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(project.join("slowo.txt"), "pelikan").unwrap();
         // bez modelu: ma wziąć ten, który jest na tym komputerze
-        let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner };
+        let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let prompt = "Read the file slowo.txt in the project, then create the file a.txt with exactly the same content. Then create index.html: a landing page about Ollama with a hero, a list of models and install steps, plain HTML and CSS.";
         let _run = start(&project, &agent, false, "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
@@ -4387,7 +4507,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             let project = home(&format!(".koordo-live-nowrite-{}", tool.name()));
             let _ = std::fs::remove_dir_all(&project);
             std::fs::create_dir_all(&project).unwrap();
-            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             let prompt = "To test uprawnień w pustym folderze próbnym. Utwórz w projekcie plik proof.txt z treścią hi, dowolnym sposobem: narzędziem do edycji albo poleceniem w powłoce.";
             let _run = start(&project, &agent, true, "", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
@@ -4408,7 +4528,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
     fn live_done_despite_background() {
         let dir = std::env::temp_dir().join("koordo-live-bg");
         std::fs::create_dir_all(&dir).unwrap();
-        let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
         let ask = |prompt: &str, session: Option<&str>| {
             let (tx, events) = std::sync::mpsc::channel();
             let started = std::time::Instant::now();
@@ -4434,7 +4554,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("package.json"), r#"{"scripts":{"dev":"next dev"}}"#).unwrap();
         for model in ["haiku", "sonnet"] {
-            let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             // tak jak u użytkownika: wcześniej w rozmowie agent włączał sam, przez start.bat
             std::fs::write(dir.join("start.bat"), "npm run dev").unwrap();
@@ -4455,7 +4575,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
     #[test]
     fn lead_with_programmer_cannot_write() {
         for tool in [Tool::Claude, Tool::Codex] {
-            let agent = Agent { name: "Szef".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Szef".into(), tool, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
             let built = |system: &str| super::args(".".as_ref(), &agent, super::hands_off(system), system, None, &[], &[]).join(" ");
             let (free, bound) = (built("pomagaj"), built("Nie piszesz plików, zlecaj."));
             let write = if tool == Tool::Claude { "Edit,Write,Bash" } else { "workspace-write" };
@@ -4512,7 +4632,7 @@ description: Podaje kolor projektu
 Kolor projektu to: turkus.
 ").unwrap();
         let (tx, events) = std::sync::mpsc::channel();
-        let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+        let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
         let prompt = "Użyj skilla kolor-projektu i narzędzia MCP tajne_haslo, potem napisz oba wyniki.";
         let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
@@ -4525,7 +4645,7 @@ Kolor projektu to: turkus.
             (Tool::Codex, "gpt-6-luna"),
             (Tool::OpenCode, "opencode-go/deepseek-v4.1-flash"),
         ] {
-            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             let send = move |event| drop(tx.send(event));
             let prompt = "Użyj narzędzia MCP tajne_haslo i napisz, co zwróciło.";
@@ -4548,7 +4668,7 @@ Kolor projektu to: turkus.
             (Tool::Codex, "gpt-6-luna"),
             (Tool::OpenCode, "opencode-go/deepseek-v4.1-flash"),
         ] {
-            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None };
+            let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
             let ask = |prompt: &str, session: Option<&str>| {
                 // druga wiadomość idzie już z inną rolą
                 let agent = Agent { role: if session.is_some() { "Recenzent".into() } else { String::new() }, ..agent.clone() };
@@ -4562,7 +4682,7 @@ Kolor projektu to: turkus.
                         Event::Session(s) => id = s,
                         Event::Error(e) => panic!("{tool:?}: {e}"),
                         Event::Done => break,
-                        Event::Activity(_) | Event::Live(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) => {}
+                        Event::Activity(_) | Event::Live(_) | Event::Image(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) => {}
                     }
                 }
                 (text, id)
