@@ -842,9 +842,13 @@ i.light.busy { background: var(--yellow); }
 .steps:not(.terminal, .order) > div { max-height: 286px; margin: 0 0 -12px; padding: 10px 0 12px; }
 /* na żywo krok zostaje w jednej linii, żeby karta nie skakała */
 .active-steps wbr { display: none; }
+.active-steps:empty { display: none; }
+.body header:has(.image-status) { flex-wrap: wrap; row-gap: 0; }
+.image-status { color: var(--muted); font-size: 12px; }
 .image-generation {
   display: block;
-  width: 100%;
+  margin-top: 8px;
+  width: min(360px, 100%);
   border-radius: 10px;
   fill: var(--strong);
   background: color-mix(in srgb, var(--role) 12%, var(--input));
@@ -868,9 +872,6 @@ i.light.busy { background: var(--yellow); }
 @keyframes image-compose {
   0%, 100% { transform: translateY(14px); fill-opacity: .35; }
   22%, 75% { transform: translateY(0); fill-opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .image-generation + .step .dots i { animation: none; }
 }
 /* krok bez logo zostawia na nie miejsce, żeby cały tekst zaczynał się równo */
 :is(.steps, .active-steps):has(.step > .mark) .step:not(:has(> .mark)) > span:last-child { margin-left: 24px; }

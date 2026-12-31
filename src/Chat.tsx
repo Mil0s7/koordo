@@ -568,6 +568,7 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
     return () => clearInterval(timer);
   }, []);
   const live = liveSteps(engine, chat.steps, chat.live);
+  const generatingImage = ['Generates an image', 'Generuje obraz', 'Genera una imagen'].includes(live.now);
   // wcześniejsze kroki czekają zwinięte pod swoim zdaniem, a otwarta karta pokazuje tylko ostatnie
   const last = live.done.map((step) => step.startsWith('\n')).lastIndexOf(true) + 1;
   const done = live.done.slice(last).slice(-8);
@@ -602,6 +603,7 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
             {duration(Math.max(0, Math.floor((now - chat.started) / 1000)))}
             {queued > 0 && ` · ${t('queued messages', 'wiadomości w kolejce', 'mensajes en cola')}: ${queued}`}
           </time>
+          {generatingImage && <span className="image-status" role="status">{live.now}</span>}
         </header>
         <div className={chat.job?.review ? 'card work' : 'contents'}>
         {chat.job?.review && <ReviewSteps report={chat.job} />}
@@ -610,8 +612,7 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
           {done.map((step, i) => (
             <Step key={live.done.length - done.length + i} step={step} done />
           ))}
-          {['Generates an image', 'Generuje obraz', 'Genera una imagen'].includes(live.now) && <ImageGeneration />}
-          {mind === undefined ? <Step step={live.now} /> : (
+          {generatingImage ? null : mind === undefined ? <Step step={live.now} /> : (
             <details className="mind">
               <summary title={t('Show the thoughts', 'Pokaż treść myśli', 'Mostrar lo que piensa')}>
                 <Step step={`${t('Thinking…', 'Myśli…', 'Pensando…')} ${duration(Math.max(0, Math.floor((now - thinking.current.at) / 1000)))}`} />
@@ -637,6 +638,7 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
           )}
         </div>
         </div>
+        {generatingImage && <ImageGeneration />}
       </div>
     </article>
   );
