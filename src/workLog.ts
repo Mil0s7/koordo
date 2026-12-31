@@ -100,7 +100,8 @@ export async function convert(place: Place, lines: Line[], about: Pick<Run, 'ver
     if (number && open[number] && inner?.kind === 'error') open[number].row.status = 'failed';
     if (number && inner?.kind === 'done') close(number, open[number]?.row.status === 'failed' ? 'failed' : 'done', at);
     if (number && type === 'start_failed') close(number, 'failed', at);
-    if (type === 'stopped') for (const each of Object.keys(open)) close(each, 'stopped', at);
+    // stopping the chat names no run and ends them all
+    if (type === 'stopped') for (const each of number ? [number] : Object.keys(open)) close(each, 'stopped', at);
     const part = sent(type, data ?? {});
     if (part) events.push({ id: await uuid(place.id + JSON.stringify(line)), project_id: place.id, run_id, at, kind: part.kind, data: fit(part.data) });
   }

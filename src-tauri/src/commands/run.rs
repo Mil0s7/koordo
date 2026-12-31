@@ -168,11 +168,9 @@ pub(crate) fn serve_unchanged(accepted: &serde_json::Value, folder: &Path, start
     }
 }
 
-/// Zatrzymany agent znika z listy, zanim zgłosi błąd, więc jego błędu nie raportujemy.
-fn while_running<T>(runs: &Mutex<HashMap<u64, T>>, run: u64, report: impl FnOnce()) {
-    if runs.lock().is_ok_and(|runs| runs.contains_key(&run)) {
-        report();
-    }
+/// Zatrzymany agent znika z listy, zanim zgłosi błąd: to skutek ubicia procesu, a nie awaria.
+fn stopped<T>(runs: &Mutex<HashMap<u64, T>>, run: u64, event: &Event) -> bool {
+    matches!(event, Event::Error(_)) && runs.lock().is_ok_and(|runs| !runs.contains_key(&run))
 }
 
 #[tauri::command(async)]
@@ -220,6 +218,9 @@ pub(crate) fn send(
         if let Event::Failed(why) = &event {
             return trace::write(&project, "tool_failed", serde_json::json!({ "run": run, "why": why }));
         }
+        if stopped(&handle.state::<Runs>().0, run, &event) {
+            return trace::write(&project, "stopped", serde_json::json!({ "run": run }));
+        }
         if matches!(event, Event::Text(_) | Event::Done) {
             tree.refresh();
         }
@@ -228,9 +229,9 @@ pub(crate) fn send(
             trace::write(&project, "event", serde_json::json!({ "run": run, "event": AgentEvent { run, event: &event } }));
         }
         if matches!(&event, Event::Text(s) | Event::Error(s) if s.contains("ROBLOX_LOCAL_FILE_DENIED") || s.contains("is not a file or inside a directory shared with the Assistant")) {
-            while_running(&handle.state::<Runs>().0, run, || reports::send("integration", &["roblox", "local-file-denied"]));
+            reports::send("integration", &["roblox", "local-file-denied"]);
         } else if let Event::Error(error) = &event {
-            while_running(&handle.state::<Runs>().0, run, || reports::agent(tool, error));
+            reports::agent(tool, error);
         }
         if let Event::Text(text) = &event {
             if let Some(note) = removes.then(|| remove::apply(&project, text)).flatten() {
@@ -273,13 +274,14 @@ pub(crate) fn stop(runs: State<Runs>, ids: Vec<u64>) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_stopped_agent_is_not_reported() {
+    fn an_error_after_stopping_is_not_a_failure() {
+        use crate::engine::Event;
         let runs = std::sync::Mutex::new(std::collections::HashMap::from([(1u64, ())]));
-        let mut reported = Vec::new();
-        super::while_running(&runs, 1, || reported.push("working"));
+        let error = Event::Error("exit code 1".into());
+        assert!(!super::stopped(&runs, 1, &error));
         runs.lock().unwrap().remove(&1);
-        super::while_running(&runs, 1, || reported.push("stopped"));
-        assert_eq!(reported, ["working"]);
+        assert!(super::stopped(&runs, 1, &error));
+        assert!(!super::stopped(&runs, 1, &Event::Done));
     }
 
     #[test]

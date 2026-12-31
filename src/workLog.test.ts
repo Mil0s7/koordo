@@ -62,6 +62,11 @@ test('sends only with consent, repeats an unconfirmed batch and stops at once', 
     await pump(['C:/a'], page);
     const batches = calls.filter(([name]) => name === 'submit_work').map(([, args]) => args);
     assert.deepEqual(batches[0], batches[1]);
+    const stopped = await convert({ id: 'p', from: 0, open: {} } as never, [
+      line(1, 'launch', { run: 1, tool: 'codex' }), line(2, 'launch', { run: 2, tool: 'claude' }),
+      line(3, 'stopped', { run: 1 }), line(4, 'event', { run: 1, event: { kind: 'done' } }),
+    ], {} as never);
+    assert.deepEqual(stopped.runs.values().map((r) => r.status).toArray(), ['stopped', 'running'], 'stopping one agent leaves the other working');
     // run 1 is older than this window, so the task cannot be running any more
     assert.deepEqual(batches.slice(1).map((b) => b.runs[0]?.status), ['running', 'stopped']);
     assert.deepEqual([snapshot().failed, snapshot().skipped], [false, 2]);
