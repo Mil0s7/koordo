@@ -141,6 +141,47 @@ const leave = {
 };
 
 export const tests = [
+  ['Chat w panelu projektu rozwija rozmowy i zmienia aktywne okno', async open => {
+    const page = await open('chat');
+    const toggle = page.locator('.channels .channel[aria-expanded]');
+    await toggle.press('Enter');
+    await page.evaluate(() => window.preview.ui.setState(all => {
+      const first = all.projects[0];
+      const chat = { ...first, title: 'Druga', chats: {}, queue: [], posts: [], config: { ...first.config, folder: first.config.folder + '/.koordo/chats/2' } };
+      return { ...all, projects: [first, chat, ...all.projects.slice(1)] };
+    }));
+    await page.locator('.project-chats button', { hasText: 'Druga' }).press('Space');
+    await page.locator('.pane.active .chat-name', { hasText: 'Druga' }).waitFor();
+    await toggle.click();
+    await page.waitForSelector('.project-chats', { state: 'detached' });
+  }],
+  ['Instagram: połączenie z okna MCP i powrót z ustawień konta', async open => {
+    const page = await open('mcp', { size: [900, 500] });
+    const tile = page.locator('#mcp-more .mcp-tile').filter({ hasText: 'Instagram' });
+    await tile.focus();
+    await page.keyboard.press('Space');
+    await page.click('.instagram-dialog[open] .primary');
+    await page.waitForSelector('.prefs:not(.roles)');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.prefs:not(.roles)', { state: 'detached' });
+    await tile.click();
+    await page.waitForSelector('.instagram-dialog[open]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.instagram-dialog[open]', { state: 'detached' });
+    ok(await tile.isVisible(), 'zamknięcie logowania zamknęło też katalog MCP');
+  }],
+  ['Kopiowanie samego cytatu z akapitami, emoji i hashtagami', async open => {
+    const text = 'Opis posta:\n\n> Connect once. Use it with **every agent**. ⚡\n>\n> Built into Koordo.\n>\n> #codex #aiagents\n\nInna propozycja:\n\n> Druga wersja';
+    const page = await ready(open, 'chat', { state: { posts: [{ author: 'Maja', time: '10:29', color: '#c27c0e', text }] } });
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } }));
+    const buttons = page.locator('.quote-box > .copy');
+    await buttons.first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.quote-box > [aria-label="Skopiowano"]');
+    ok(await page.evaluate(() => window.copied) === 'Connect once. Use it with every agent. ⚡\n\nBuilt into Koordo.\n\n#codex #aiagents', 'schowek zawiera zły fragment lub formatowanie');
+    await buttons.last().click();
+    ok(await page.evaluate(() => window.copied) === 'Druga wersja', 'drugi cytat kopiuje pierwszy');
+  }],
   ['Roblox: dostęp przyznany, wyłączony MCP i kilka gier', async open => {
     const replies = {
       mcp_servers: [{ name: 'roblox', editor: true, target: 'StudioMCP' }], editor_check: ['Farma'],
@@ -281,7 +322,7 @@ export const tests = [
   layer('menu adresata', click('.composer .to'), '.menu'),
   layer('menu plus', click('.composer .add'), '.menu'),
   layer('menu wiadomości', click('.message .text', { button: 'right' }), '.menu'),
-  layer('menu kanału', click('main .header button:has-text("ogólny")'), '.menu'),
+  layer('menu kanału', click('main .header button:has-text("Chat")'), '.menu'),
   layer('menu układu', click('button.split:not([class*=side-])'), '.menu'),
   layer('menu zespołu', click('.team .dots-menu'), '.menu'),
   layer('ustawienia, fokus w polu wiadomości', windowed(() => window.preview.ui.setSettings('general')), '.prefs'),
@@ -290,6 +331,27 @@ export const tests = [
   layer('nowy projekt, fokus w polu wiadomości', windowed(() => window.preview.ui.setAdding(true)), '.add-project'),
   layer('karta telefonu, fokus w polu wiadomości', windowed(() => window.preview.ui.setPhone(84)), '.pop'),
   layer('powiększony obraz', click('.shot'), 'dialog.full[open]', { posts: [picture], replies: { read_image: [137, 80, 78, 71] } }),
+  layer('podgląd w galerii', async page => {
+    await page.click('.team-switch button:has-text("Obrazy")');
+    await page.click('.images-grid button');
+  }, 'dialog.picture-view[open]', { posts: [{ ...picture, images: [], text: '![Kot](public/kot.png)' }] }),
+  ['Obrazy: przejście do starszej wiadomości w schowanej rozmowie', async open => {
+    const page = await ready(open, 'chat');
+    await page.evaluate(() => window.preview.ui.setState(state => {
+      const folder = state.projects[0].config.folder;
+      const next = window.preview.s.addChat(state, folder, folder + '/.koordo/chats/2', Date.now());
+      const post = { author: 'Maja', time: '10:29', color: '#c27c0e', text: '![Kot](public/kot.png)' };
+      next.projects[next.current].posts = [post, ...Array.from({ length: 105 }, () => ({ ...post, text: 'Dalej' }))];
+      return next;
+    }));
+    await page.click('button[aria-label^="Schowaj:"]');
+    await page.click('.team-switch button:has-text("Obrazy")');
+    await page.waitForSelector('.images-grid img');
+    await page.click('.images-grid button');
+    await page.click('.picture-source');
+    await page.waitForSelector('.message:focus .shot img[alt="Kot"]');
+    ok(await page.locator('.pane').count() === 2, 'źródłowa rozmowa nadal jest schowana');
+  }],
   layer('czyszczenie czatu', page => page.evaluate(() => { const button = document.querySelector('.wipe'); button.disabled = false; button.click(); }), 'dialog[open]'),
   layer('lista wzmianek', async page => { await page.click(draft); await page.keyboard.type('@'); }, '.mention-list'),
   ['Starter: kreator dostaje nazwę z listy, a zlecenie czeka niewysłane', async open => {

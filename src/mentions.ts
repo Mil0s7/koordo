@@ -8,7 +8,7 @@ export type Known = { agents: Look[]; projects: { folder: string; color: string 
 export type Hit = { kind: 'agent' | 'project' | 'program' | 'tech' | 'sign'; key: string };
 type Node = { type: string; value?: string; children?: Node[]; data?: object };
 
-const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', '21st.dev', 'context7', 'firebase', 'blender', 'roblox', 'rojo', 'forgegui', 'higgsfield', 'koordo'];
+const PROGRAMS = ['claude', 'chatgpt', 'codex', 'opencode', 'antigravity', 'qwen code', 'cursor cli', 'ollama', 'llama.cpp', 'supabase', 'railway', 'vercel', 'netlify', 'cloudflare', 'github', 'gitlab', 'instagram', 'figma', 'sentry', 'resend', 'shopify', 'stripe', 'neon', '21st.dev', 'context7', 'firebase', 'blender', 'roblox', 'rojo', 'forgegui', 'higgsfield', 'koordo'];
 
 /** Pisownia z tekstu → klucz ikony, gdy się różnią. Że żadnej integracji nie brakuje, pilnuje mentions.test.ts. */
 const SPELLINGS: Record<string, string> = { 'google cloud': 'gcloud', gcloud: 'gcloud', 'aws amplify': 'amplify', amplify: 'amplify', 'shadcn/ui': 'shadcn', shadcn: 'shadcn', 'poly haven': 'polyhaven', polyhaven: 'polyhaven', 'meshy ai': 'meshy', meshy: 'meshy', cursor: 'cursor cli' };

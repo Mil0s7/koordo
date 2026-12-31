@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import instagram from './logos/instagram.svg';
 import amplify from './logos/amplify.svg';
 import blender from './logos/blender.svg';
 import cloudflare from './logos/cloudflare.svg';
@@ -36,7 +37,7 @@ import shopifyColor from './logos/shopify-color.svg';
 import supabaseColor from './logos/supabase-color.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { amplify, meshy, polyhaven, blender, cloudflare, context7, figma, gcloud, github, gitlab, netlify, railway, resend, roblox, sentry, shadcn, shopify, stripe, supabase, vercel, magic, neon, forgegui, higgsfield, firebase };
+const ICONS: Record<Service, string> = { instagram, amplify, meshy, polyhaven, blender, cloudflare, context7, figma, gcloud, github, gitlab, netlify, railway, resend, roblox, sentry, shadcn, shopify, stripe, supabase, vercel, magic, neon, forgegui, higgsfield, firebase };
 
 // oryginalne kolorowe logo, w płomieniu Firebase maska zostawiłaby jeden kształt; na kolorowym kaflu (white) zostaje biały kształt
 const COLOR: Partial<Record<Service, string>> = { figma: figmaColor, neon: neonColor, firebase };
@@ -53,14 +54,14 @@ export const Mark = ({ service, white }: { service: Service; white?: boolean | s
 ) : COLOR[service] && !white ? (
   <img className="mark" src={COLOR[service]} alt="" title={service} />
 ) : (
-  <i className="mark" title={service} style={{ background: white ? (white === true ? '#fff' : white) : SERVICES[service].color, maskImage: `url("${ICONS[service]}")` }} />
+  <i className={service === 'instagram' ? 'mark instagram-mark' : 'mark'} title={service} style={{ background: white ? (white === true ? '#fff' : white) : SERVICES[service].color, maskImage: `url("${ICONS[service]}")` }} />
 );
 
 /** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, a na nim ikona z logo. */
 export const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', forgegui: '#24272c', higgsfield: '#0a0a0a', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00', amplify: '#dd344c' };
-export const ART: Partial<Record<Service, string>> = { firebase: 'linear-gradient(135deg, #ffc400 0%, #ff9100 30%, #dd2c00 100%)' };
+export const ART: Partial<Record<Service, string>> = { instagram: 'linear-gradient(135deg, #442071, #97195f 62%, #b72b51)', firebase: 'linear-gradient(135deg, #ffc400 0%, #ff9100 30%, #dd2c00 100%)' };
 /** Tło ikony, gdy nie jest białe (kolorowe logo) ani w kolorze kafla (białe logo). */
-export const ICON: Partial<Record<Service, string>> = { context7: '#059669', github: '#0a0a0a', railway: '#13111c', netlify: 'linear-gradient(105deg, #b9a5f5 0%, #1a55ff 34%, #0040f0 72%, #12cfd0 100%)' };
+export const ICON: Partial<Record<Service, string>> = { roblox: '#000', instagram: 'radial-gradient(circle at 27% 108%, #ffdf71 0 10%, #ff7630 29%, #ff164b 49%, transparent 69%), linear-gradient(145deg, #405de6, #a600ed 39%, #fa0083 80%)', context7: '#059669', github: '#0a0a0a', higgsfield: '#d1fe17', railway: '#13111c', netlify: 'linear-gradient(105deg, #b9a5f5 0%, #1a55ff 34%, #0040f0 72%, #12cfd0 100%)' };
 
 /** Ikona usługi jak w oknie MCP: logo na kaflu w kolorze marki. */
 export const ServiceIcon = ({ service }: { service: Service }) => (

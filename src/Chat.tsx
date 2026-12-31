@@ -1,6 +1,6 @@
 import { invoke } from './invoke.ts';
 import { listen } from '@tauri-apps/api/event';
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BranchStep } from './BranchStep.tsx';
 import { branchView, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
@@ -107,6 +107,7 @@ export function Nick({ name, known, at }: { name: string; known: Known; at?: boo
 }
 
 /** Tyle ostatnich wiadomości jest w oknie; starsze dochodzą na żądanie. */
+export const GallerySource = createContext<Post | undefined>(undefined);
 const PAGE = 100;
 
 /** Nick w kolorze agenta, a przy projekcie i programie ich znak. */
@@ -140,7 +141,7 @@ function Mention({ kind, name, known, children }: { kind: string; name: string; 
 }
 
 /** Ikona „kopiuj”; ptaszek dopiero wtedy, gdy tekst naprawdę jest w schowku. */
-function CopyButton({ text, className = 'copy' }: { text: () => string; className?: string }) {
+function CopyButton({ text, className = 'copy', label: action }: { text: () => string; className?: string; label?: string }) {
   const [done, setDone] = useState(false);
   const copy = () => {
     // po HTTP w sieci lokalnej przeglądarka nie daje schowka
@@ -149,7 +150,7 @@ function CopyButton({ text, className = 'copy' }: { text: () => string; classNam
       setTimeout(() => setDone(false), 1500);
     }, () => {});
   };
-  const label = done ? t('Copied', 'Skopiowano', 'Copiado') : t('Copy', 'Kopiuj', 'Copiar');
+  const label = done ? t('Copied', 'Skopiowano', 'Copiado') : action ?? t('Copy', 'Kopiuj', 'Copiar');
   return (
     <button className={className} onClick={copy} title={label} aria-label={label}>
       {done ? (
@@ -158,6 +159,16 @@ function CopyButton({ text, className = 'copy' }: { text: () => string; classNam
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5h1.5" /></svg>
       )}
     </button>
+  );
+}
+
+function QuoteBlock({ children }: { children: React.ReactNode }) {
+  const quote = useRef<HTMLQuoteElement>(null);
+  return (
+    <div className="quote-box">
+      <blockquote ref={quote}>{children}</blockquote>
+      <CopyButton label={t('Copy quote', 'Kopiuj cytat', 'Copiar cita')} text={() => quote.current?.innerText.trim() ?? ''} />
+    </div>
   );
 }
 
@@ -352,6 +363,7 @@ const Prose = memo(function Prose({ folder, known, children }: { folder?: string
         // „C:/…” wygląda jak nieznany protokół; adresu obrazka i tak nikt nie otwiera, patrz `img`
         urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
         components={{
+          blockquote: ({ children }) => <QuoteBlock>{children}</QuoteBlock>,
           span: ({ node: _, children, ...props }) => {
             const data = props as { 'data-kind'?: string; 'data-key'?: string };
             if (!data['data-kind']) return <span {...props}>{children}</span>;
@@ -409,7 +421,7 @@ function Steps({ steps, folder, known }: { steps: string[]; folder?: string; kno
   ));
 }
 
-export const Message = memo(function Message({ game, folder, post, known, hide, again, openMenu, after, swap, login }: { game?: string; /** projekt, z którego można pokazać obrazy agenta */ folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
+export const Message = memo(function Message({ sourceRef, game, folder, post, known, hide, again, openMenu, after, swap, login }: { sourceRef?: React.Ref<HTMLElement>; game?: string; /** projekt, z którego można pokazać obrazy agenta */ folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
   // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
   const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
@@ -445,7 +457,7 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
     ]);
   };
   return (
-    <article className={joined ? 'message joined' : 'message'} onContextMenu={menu}>
+    <article ref={sourceRef} className={joined ? 'message joined' : 'message'} onContextMenu={menu}>
       {joined ? <span className="indent" /> : <Avatar name={post.author} color={post.color} tool={post.tool && logoOf({ tool: post.tool, model: post.model })} />}
       <div className="body">
         {!joined && <header>
@@ -882,7 +894,11 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   };
   const [limits, setLimits] = useState<Record<string, number>>({});
   const limit = limits[project.config.folder] ?? PAGE;
-  const hidden = Math.max(0, project.posts.length - limit);
+  const source = useContext(GallerySource);
+  const sourceRef = useRef<HTMLElement>(null);
+  const sourceIndex = source ? project.posts.indexOf(source) : -1;
+  const visibleCount = sourceIndex < 0 ? limit : Math.max(limit, project.posts.length - sourceIndex);
+  const hidden = Math.max(0, project.posts.length - visibleCount);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef(true);
@@ -989,6 +1005,16 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   useLayoutEffect(() => {
     if (bottom.current) scroll.current!.scrollTop = scroll.current!.scrollHeight;
   });
+  useLayoutEffect(() => {
+    const message = sourceRef.current;
+    if (!source || !message) return;
+    if (visibleCount > limit) setLimits(old => ({ ...old, [project.config.folder]: visibleCount }));
+    bottom.current = false;
+    message.tabIndex = -1;
+    message.addEventListener('blur', () => message.removeAttribute('tabindex'), { once: true });
+    message.focus({ preventScroll: true });
+    message.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [source]);
   const mirror = useRef<HTMLDivElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
   const fit = () => {
@@ -1013,7 +1039,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
     return () => watch.disconnect();
   }, []);
   // na telefonie samo skupienie wysuwa klawiaturę
-  useEffect(() => void (active && matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder, active]);
+  useEffect(() => void (!source && active && matchMedia('(pointer: fine)').matches && input.current?.focus()), [to, project.config.folder, active]);
   const submit = () => {
     bottom.current = true;
     if (!send(withPaths(draft, paths), images, replying)) return;
@@ -1104,7 +1130,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
             return (
               // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
               <Fragment key={hidden + i}>
-                <Message game={!web && game && !running && !project.queue.length && i === shown.length - 1 && post.took !== undefined && !post.asked?.length && !post.retry && !post.resume && !isFailure(post) ? game : undefined} folder={project.config.folder} post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
+                <Message sourceRef={source === post ? sourceRef : undefined} game={!web && game && !running && !project.queue.length && i === shown.length - 1 && post.took !== undefined && !post.asked?.length && !post.retry && !post.resume && !isFailure(post) ? game : undefined} folder={project.config.folder} post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
                 {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
                 {questions(post).map((note) => (
                   <div className="ask" key={note.id}>

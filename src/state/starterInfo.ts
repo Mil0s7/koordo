@@ -284,6 +284,7 @@ export const SERVICE_NOTES: Record<Exclude<Service, 'context7'>, Text> = {
   figma: ['The source of the look: agents read colours and layout.', 'Źródło wyglądu: agenci odczytują kolory i układ.', 'La fuente del diseño: los agentes leen colores y distribución.'],
   shadcn: ['Ready-made interface components that you can change.', 'Gotowe komponenty interfejsu, które możesz zmieniać.', 'Componentes de interfaz listos y modificables.'],
   magic: ['Ready-made page sections from 21st.dev.', 'Gotowe sekcje stron z 21st.dev.', 'Secciones de página listas de 21st.dev.'],
+  instagram: ['Links a professional Instagram account.', '??czy profesjonalne konto na Instagramie.', 'Vincula una cuenta profesional de Instagram.'],
   higgsfield: ['Creates images and video with AI.', 'Tworzy obrazy i wideo przez AI.', 'Crea imágenes y vídeo con IA.'],
   forgegui: ['Creates graphics for game interfaces.', 'Tworzy grafiki do interfejsów gier.', 'Crea gráficos para interfaces de juegos.'],
   meshy: ['Creates 3D models from text or a picture.', 'Tworzy modele 3D z tekstu lub zdjęcia.', 'Crea modelos 3D a partir de texto o imagen.'],

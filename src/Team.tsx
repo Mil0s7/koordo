@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSPro
 import { branchStatus, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import { Avatar, Web } from './Chat.tsx';
 import { MergeButton } from './ProjectMerge.tsx';
+import { ProjectGallery } from './ProjectGallery.tsx';
+import { Instagram } from './Instagram.tsx';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
 import { Confirm, Modal } from './Modal.tsx';
@@ -70,6 +72,9 @@ export const toolItems = (config: s.Config, accounts: s.Accounts, agent: s.Agent
 type Props = {
   /** nazwa rozmowy, gdy obok siebie jest ich kilka */
   chat?: string;
+  openAccount: () => void;
+  chats: s.Project[];
+  showPost: (folder: string, post: s.Post) => void;
   /** szerokość ustawiona przeciąganiem */
   width?: number;
   project: s.Project;
@@ -85,8 +90,11 @@ type Props = {
   removeAgent: (name: string) => void;
 };
 
-export function Team({ chat, width, project, accounts, change, removeAgent, select, openMenu, editRole, openPage, server, toggleServer, openCard }: Props) {
+export function Team({ chat, chats, showPost, openAccount, width, project, accounts, change, removeAgent, select, openMenu, editRole, openPage, server, toggleServer, openCard }: Props) {
   const { config } = project;
+  const [imagesFor, setImagesFor] = useState<string>();
+  const root = s.mainOf(config.folder);
+  const gallery = !web && imagesFor === root;
   // menu zostaje otwarte po wyborze, więc jego pozycje czytają stan bieżący, a nie z chwili otwarcia
   const live = useRef({ project, accounts, change });
   live.current = { project, accounts, change };
@@ -300,10 +308,13 @@ export function Team({ chat, width, project, accounts, change, removeAgent, sele
   useEffect(() => void (web || invoke<s.Role[]>('default_roles').then(setStandard, () => {})), []);
   return (
     <aside className="team" style={{ width }}>
-      <div className="header">
-        <span>{t('Team', 'Zespół', 'Equipo')}</span>
-        {chat && <small>{chat}</small>}
+      <div className="header team-switch">
+        <button aria-pressed={!gallery} onClick={() => setImagesFor(undefined)}>{t('Team', 'Zespół', 'Equipo')}</button>
+        {!web && <button aria-pressed={gallery} onClick={() => setImagesFor(root)}>{t('Images', 'Obrazy', 'Imágenes')}</button>}
+        {!gallery && chat && <small title={chat}>{chat}</small>}
       </div>
+      {gallery && <ProjectGallery key={root} chats={chats} showPost={showPost} />}
+      <div hidden={gallery}>
       {config.roles.map((role, i) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
@@ -328,9 +339,10 @@ export function Team({ chat, width, project, accounts, change, removeAgent, sele
         </button>
       ))}
       {/* klucz to projekt, nie rozmowa: przy zmianie rozmowy wiersze zostają, a świeże dane je podmieniają */}
-      <Mcp key={`mcp ${s.mainOf(config.folder)}`} config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openPage={openPage} dots={dots} />
+      <Mcp key={`mcp ${s.mainOf(config.folder)}`} openAccount={openAccount} config={config} change={change} server={server} toggleServer={toggleServer} openCard={openCard} openPage={openPage} dots={dots} />
       <Folders project={project} change={change} />
       <Skills key={`skills ${s.mainOf(config.folder)}`} folder={config.folder} />
+      </div>
     </aside>
   );
 }
@@ -350,7 +362,7 @@ function Act({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 /** Hub MCP: serwery z plików projektu, wspólne dla całego zespołu. Domyślnie wyłączone. */
-function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openPage'>) {
+function Mcp({ config, change, server, toggleServer, openCard, openPage, openAccount, dots }: { config: s.Config; change: (c: s.Config) => void; dots: (name: string, items: () => Item[]) => React.ReactNode } & Pick<Props, 'server' | 'toggleServer' | 'openCard' | 'openPage' | 'openAccount'>) {
   const [all, setServers] = useState<s.McpServer[]>([]);
   // z innych programów na tym komputerze i z dostępnych wszędzie tylko te, które tu włączono; resztę pokazuje okno MCP
   const servers = all.filter((m) => (!m.found || config.mcp.includes(m.name)) && !s.isWaiting(m, config.mcp));
@@ -525,6 +537,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, dots }:
           <Act label={t('Send', 'Wyślij', 'Enviar')} onClick={() => openCard('github')} />
         </div>
       )}
+      {!web && <Instagram folder={s.mainOf(config.folder)} openAccount={openAccount} />}
       {apps.map((editor) => (
         <EditorRow key={editor} editor={editor} enabled={enabledEditor(config.mcp, editor)} open={() => openCard(editor)} />
       ))}
@@ -837,7 +850,7 @@ const MCP_SECTIONS = () => [
 ];
 
 /** `start`: krok po utworzeniu projektu, z najczęstszymi usługami na początku. Tam kafle się zaznacza (`picked`), a `openCard` przełącza wybór; poza nim otwiera kartę usługi w czacie. */
-function McpPage({ config, change, project, start, picked, openCard }: McpProps & { project?: s.Project; start?: boolean; picked?: Card[]; openCard: (kind: Card) => void }) {
+function McpPage({ config, change, project, start, picked, openCard, openAccount }: McpProps & { openAccount: () => void; project?: s.Project; start?: boolean; picked?: Card[]; openCard: (kind: Card) => void }) {
   const [logged, setLogged] = useState<Partial<Record<Card, boolean>>>({});
   const [servers, setServers] = useState<s.McpServer[] | null>();
   useEffect(() => {
@@ -882,7 +895,10 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
       </label>
     );
   };
-  const tile = (k: s.Service) => k === 'gcloud' ? (
+  const tile = (k: s.Service) => k === 'instagram' ? (
+    project && !web && <Instagram key={k} folder={s.mainOf(config.folder)} openAccount={openAccount}
+      trigger={(open, hint) => <Tile service={k} title="Instagram" hint={hint} onClick={open} />} />
+  ) : k === 'gcloud' ? (
     <Tile key={k} service={k} title="Google Cloud" hint={hint(k)} onClick={() => openCard('gcloud')} />
   ) : (
     <Tile key={k} service={k} title={s.serverTitle({ name: k, target: '' })} hint={hint(k)} onClick={GUIDE[k] ? () => void invoke('open_url', { url: GUIDE[k] }).catch(() => {}) : CARD[k] && project && (() => openCard(CARD[k]!))} />
@@ -925,7 +941,7 @@ function McpPage({ config, change, project, start, picked, openCard }: McpProps 
 
 /** Kafel w stylu strony: kolor marki, ikona z logo, nazwa i kategoria pod spodem. */
 function Tile({ service, browser, title, hint, children, onClick }: { service?: s.Service; browser?: boolean; title: string; hint: string; children?: ReactNode; onClick?: () => void }) {
-  const click = onClick && { role: 'button', tabIndex: 0, title: service && GUIDE[service] ? t('Open the instructions', 'Otwórz instrukcję', 'Abrir las instrucciones') : t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onClick() };
+  const click = onClick && { role: 'button', tabIndex: 0, title: service && GUIDE[service] ? t('Open the instructions', 'Otwórz instrukcję', 'Abrir las instrucciones') : t('Connect', 'Podłącz', 'Conectar'), onClick, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } };
   return (
     <div className={onClick ? 'mcp-tile link' : 'mcp-tile'} style={{ '--brand': (service && (BRAND[service] || s.SERVICES[service].color)) || '#2a2a2e', '--art': service && ART[service] } as CSSProperties} {...click}>
       <span className="art">
@@ -977,7 +993,7 @@ function mcpRow({ config, change }: McpProps, tile = false) {
 }
 
 /** Krok po utworzeniu projektu: zaznaczasz usługi, a „Zacznij budować” otwiera ich karty w czacie. Wszystko można pominąć i podłączyć później w oknie MCP. */
-export function StartWindow({ project, change, close, openCard, preset, decided }: { /** „Zacznij budować” z tymi usługami */ decided?: (picked: Card[]) => void; openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void; preset?: Card[] }) {
+export function StartWindow({ project, change, close, openCard, openAccount, preset, decided }: { openAccount: () => void; /** „Zacznij budować” z tymi usługami */ decided?: (picked: Card[]) => void; openCard: (kind: Card) => void; project: s.Project; change: (c: s.Config) => void; close: () => void; preset?: Card[] }) {
   useLayer(close);
   const [picked, setPicked] = useState<Card[]>(preset ?? []);
   const title = t('What will this project use?', 'Z czego będziesz korzystać?', '¿Qué va a usar este proyecto?');
@@ -986,7 +1002,7 @@ export function StartWindow({ project, change, close, openCard, preset, decided 
       <div className="window prefs roles start" role="dialog" aria-modal="true" aria-label={title}>
         <div className="page">
           <header><span>{title}</span></header>
-          <McpPage start picked={picked} openCard={(kind) => setPicked((all) => all.includes(kind) ? all.filter((k) => k !== kind) : [...all, kind])} config={project.config} change={change} project={project} />
+          <McpPage start openAccount={openAccount} picked={picked} openCard={(kind) => setPicked((all) => all.includes(kind) ? all.filter((k) => k !== kind) : [...all, kind])} config={project.config} change={change} project={project} />
           <div className="buttons">
             <button type="button" onClick={close}>{t('Skip', 'Pomiń', 'Omitir')}</button>
             <button type="button" autoFocus className="primary" onClick={() => { decided?.(picked); close(); picked.forEach(openCard); }}>{t('Start building', 'Zacznij budować', 'Empezar a construir')}</button>
@@ -998,7 +1014,7 @@ export function StartWindow({ project, change, close, openCard, preset, decided 
 }
 
 /** Wszystkie role z lewej, nazwa i instrukcja wybranej z prawej; „Zapisz” zapisuje wszystkie naraz. */
-export function RoleWindow({ open, config, host, change, save, close, project, openCard }: { /** odrzucone, gdy zapis się nie udał */ save: (c: s.Config) => Promise<void>; openCard: (kind: Card) => void; open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
+export function RoleWindow({ open, config, host, change, save, close, project, openCard, openAccount }: { openAccount: () => void; /** odrzucone, gdy zapis się nie udał */ save: (c: s.Config) => Promise<void>; openCard: (kind: Card) => void; open: RoleDraft | 'workflow' | 'mcp'; config: s.Config; host?: s.Host; change: (c: s.Config) => void; close: () => void; project?: s.Project }) {
   const draft = typeof open === 'string' ? undefined : open;
   const tech = useTech(config.folder);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -1077,7 +1093,7 @@ export function RoleWindow({ open, config, host, change, save, close, project, o
               </svg>
             </button>
           </header>
-          {page === 'mcp' ? <McpPage config={config} change={change} project={project} openCard={(kind) => leave(() => (close(), openCard(kind)))} /> : page === 'tech' ? <TechPage folder={config.folder} close={leave} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
+          {page === 'mcp' ? <McpPage openAccount={openAccount} config={config} change={change} project={project} openCard={(kind) => leave(() => (close(), openCard(kind)))} /> : page === 'tech' ? <TechPage folder={config.folder} close={leave} /> : page === 'workflow' ? <Workflow config={config} host={host} /> : <div className="scroll">
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
               <input autoFocus key={at} placeholder={t('Name, e.g. Tester', 'Nazwa, np. Tester', 'Nombre, p. ej. Tester')} value={role.name} onChange={(e) => edit({ name: e.target.value })} />

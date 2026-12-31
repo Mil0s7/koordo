@@ -14,6 +14,7 @@ export const SERVICES = {
   netlify: { category: ['Hosting', 'Hosting', 'Hosting'], color: '#00c7b7' },
   cloudflare: { category: ['Whole account', 'Całe konto', 'Toda la cuenta'], color: '#f38020' },
   github: { category: ['Code', 'Kod', 'Código'], color: 'var(--text)' },
+  instagram: { category: ['Professional account', 'Konto profesjonalne', 'Cuenta profesional'], color: '#d52c77' },
   gitlab: { category: ['Code', 'Kod', 'Código'], color: '#fc6d26' },
   figma: { category: ['Design', 'Projektowanie', 'Diseño'], color: '#f24e1e' },
   sentry: { category: ['Errors', 'Błędy', 'Errores'], color: '#a78bfa' },
@@ -52,7 +53,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 export const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
   amplify: 'AWS Amplify',
-  context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
+  instagram: 'Instagram', context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 

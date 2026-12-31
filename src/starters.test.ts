@@ -29,8 +29,9 @@ test('starter ma najwyżej jedną bazę i jeden hosting, a usługi się nie powt
 
 test('każda integracja, kategoria i framework ma swój starter', () => {
   const used = new Set(STARTERS.flatMap((s) => s.integrations));
-  // Context7 jest w każdym projekcie, więc startery go nie wymieniają
-  for (const k of Object.keys(SERVICES) as Service[]) assert.equal(used.has(k), k !== 'context7', k);
+  // Context7 jest domyślny, a Instagram łączy konto dopiero w istniejącym projekcie.
+  const outsideStarters: Service[] = ['context7', 'instagram'];
+  for (const k of Object.keys(SERVICES) as Service[]) assert.equal(used.has(k), !outsideStarters.includes(k), k);
   for (const kind of Object.keys(KINDS)) assert.ok(STARTERS.some((s) => s.kind === kind), kind);
   for (const name of FRAMEWORKS) assert.ok(STARTERS.some((s) => s.chips.includes(name)), name);
 });

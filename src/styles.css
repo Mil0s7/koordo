@@ -122,6 +122,14 @@ button:disabled { opacity: 0.45; cursor: default; }
 .channel.active { background: var(--active); color: var(--strong); outline: 0; }
 .channel:not(.active):focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .channel-row { position: relative; display: flex; flex-direction: column; }
+.chat-chevron { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.channel[aria-expanded=true] .chat-chevron { transform: rotate(90deg); }
+.channel[aria-expanded=true].active { background: transparent; }
+.channel[aria-expanded]:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
+.project-chats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: min(28vh, 240px); overflow-y: auto; padding-left: 26px; }
+.project-chats span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-chats [aria-current] { color: var(--strong); background: var(--active); }
+
 .wipe { position: absolute; right: 12px; top: 2px; width: 24px; height: 24px; padding: 4px; border-radius: 6px; color: var(--muted); opacity: .6; }
 .wipe svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .wipe:hover, .wipe:focus-visible { opacity: 1; }
@@ -210,12 +218,12 @@ time { font-size: 12px; color: var(--muted); }
 .text pre code { background: none; padding: 0; font-size: 13px; line-height: 1.5; }
 .codebox { position: relative; }
 .codebox pre { margin: 0; background: var(--bar); padding: 12px 44px 12px 14px; }
-:is(.codebox, .order) > .copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
-.codebox:hover .copy, .copy:focus-visible, .order > .copy { opacity: 1; }
-:is(.codebox, .order) > .copy:hover { color: var(--text); }
+:is(.codebox, .order, .quote-box) > .copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
+.codebox:hover .copy, .copy:focus-visible, :is(.order, .quote-box) > .copy { opacity: 1; }
+:is(.codebox, .order, .quote-box) > .copy:hover { color: var(--text); }
 .order { position: relative; }
 .order > .copy { top: 10px; right: 14px; }
-:is(.codebox, .order) > .copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:is(.codebox, .order, .quote-box) > .copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .text a { color: var(--link); }
 .card.sheet { display: block; width: fit-content; max-width: 100%; margin: 8px 0; padding: 0; border-radius: 14px; overflow-x: auto; animation: none; }
 /* nagłówek ma własne tło, a kolumny dzielą pionowe kreski */
@@ -228,7 +236,14 @@ time { font-size: 12px; color: var(--muted); }
 .sheet th { white-space: nowrap; padding-block: 10px; font-weight: 600; color: var(--strong); background: var(--active); }
 .sheet tr:first-child td { padding-top: 10px; }
 .sheet tr:last-child td { padding-bottom: 12px; }
-.text blockquote { border-left: 4px solid var(--active); padding-left: 12px; margin-left: 0; color: var(--muted); }
+.text .quote-box { position: relative; width: fit-content; max-width: min(680px, 100%); padding: 12px 44px 12px 14px; background: var(--input); border: 1px solid var(--line); border-radius: 10px; }
+.quote-box blockquote { margin: 0; }
+.quote-box blockquote > * { margin: 0 0 10px; }
+.quote-box blockquote > :last-child { margin-bottom: 0; }
+.quote-box blockquote > p { white-space: pre-line; }
+.quote-box .mention > :is(.avatar, .mark, .tile) { display: none; }
+.quote-box > .copy:focus-visible { outline: 2px solid var(--link); }
+.quote-box > .copy:hover { background: var(--active); }
 
 .avatar { flex: none; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: #2f3340; }
 .avatar.claude { background: #d97757; }
@@ -414,6 +429,10 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .split.side-right { right: 12px; }
 .app.no-left .channels, .app.no-right .team { display: none; }
 .app.no-left .pane.at-left main { border-left: 1px solid var(--line); }
+.pane .header { container-type: inline-size; }
+@container (max-width: 130px) {
+  .grip .channel-title { font-size: 0; gap: 2px; }
+}
 .app.no-left .pane.first main { border-top-left-radius: 12px; }
 .app.no-left .pane.bottom-left main { border-bottom-left-radius: 12px; }
 .app.no-left .pane.first.target::after { border-top-left-radius: 12px; }
@@ -506,6 +525,37 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .team > .header { position: sticky; top: 0; z-index: 2; margin: 0 -8px; padding: 0 20px; justify-content: space-between; background: inherit; }
 .team > .header small { min-width: 0; margin-left: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 400; color: var(--muted); }
 .phone-view .team > .header { display: none; }
+.team > .header.team-switch { justify-content: flex-start; gap: 14px; padding: 0 12px; }
+.team-switch button { height: 100%; color: var(--muted); font-weight: 600; }
+.team-switch button:hover, .team-switch button[aria-pressed=true] { color: var(--strong); }
+.team-switch button[aria-pressed=true] { box-shadow: inset 0 -2px var(--blue); }
+.team > .team-switch small { margin-left: auto; }
+.team-switch button:focus-visible, .project-images :focus-visible, .picture-view :focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.project-images { padding: 12px 4px; }
+.project-images select { width: 100%; padding: 6px; margin-bottom: 12px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--line); font: inherit; }
+.images-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; }
+.images-grid button { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; aspect-ratio: 1; background: var(--input); border-radius: 7px; overflow: hidden; min-width: 0; cursor: zoom-in; }
+.images-grid button:hover { outline: 1px solid var(--muted); outline-offset: -1px; }
+.images-grid img { width: 100%; height: 100%; object-fit: cover; min-width: 0; min-height: 0; }
+.images-grid small { overflow-wrap: anywhere; padding: 4px; text-align: center; color: var(--muted); }
+.images-empty { padding: 36px 8px; display: grid; gap: 6px; justify-items: center; text-align: center; font-size: 13px; color: var(--muted); }
+.images-empty strong { color: var(--text); margin-top: 6px; }
+.picture-view { width: min(94vw, 1100px); max-width: 96vw; margin: auto; padding: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--chat); color: var(--text); }
+.picture-view::backdrop { background: rgb(0 0 0 / 72%); }
+.picture-bar, .picture-actions { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }
+.picture-bar > div { flex: 1; min-width: 0; }
+.picture-bar strong, .picture-bar small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picture-view small { font-size: 12px; color: var(--muted); }
+.picture-stage { display: grid; place-items: center; height: min(70vh, calc(90vh - 130px)); background: var(--rail); }
+.picture-stage img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+.picture-view :is(button, a) { border-radius: 6px; padding: 7px 10px; text-decoration: none; color: var(--text); font-size: 13px; }
+.picture-bar button { min-width: 32px; text-align: center; font-size: 20px; line-height: 20px; }
+.picture-bar button:last-child { font-size: 14px; }
+.picture-view :is(button, a):hover { background: var(--active); }
+.picture-actions { float: right; }
+.picture-actions a { background: var(--input); }
+.picture-view .picture-source { margin: 10px 4px; color: var(--link); }
+.message:focus { outline: 1px solid var(--muted); outline-offset: -2px; }
 .team h3 { margin: 0; padding: 14px 12px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .member { width: 100%; display: flex; align-items: center; gap: 10px; padding: 4px 12px; border-radius: 8px; }
 .member:hover { background: var(--hover); }
@@ -536,6 +586,12 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .services { margin-top: 18px; border-top: 1px solid var(--line); }
 .mcp { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-radius: 8px; cursor: pointer; }
 .mcp:hover { background: var(--hover); }
+.mcp.instagram { width: 100%; }
+.mcp.instagram .instagram-mark { width: 17px; height: 17px; }
+.mcp.instagram:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.instagram-dialog h2 { overflow-wrap: anywhere; }
+.instagram-dialog .buttons button.primary { background: var(--strong); color: var(--chat); }
+.instagram-dialog .buttons button.primary:hover { background: var(--text); }
 .mcp .who { flex: 1; }
 .mcp b { font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mcp.repo.amplify { gap: 6px; }
@@ -557,6 +613,7 @@ img.mark { object-fit: contain; }
 .mcp-tile .icon { position: relative; z-index: 1; display: grid; place-items: center; width: min(80px, 40%); aspect-ratio: 1; border-radius: 25%; background: var(--art, var(--brand)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 12px 28px -8px rgba(0,0,0,.45); }
 .mcp-tile .icon:has(> img) { background: #fff; }
 .mcp-tile .icon > :is(.mark, .globe) { width: 55%; height: 55%; }
+.mcp-tile .icon > .instagram-mark { width: 64%; height: 64%; }
 .mcp-tile .icon > b { font-size: 30px; color: #fff; }
 /* ogromna, ucięta kopia logo w tle */
 .mcp-tile .watermark { position: absolute; right: -55%; bottom: -80%; height: 180%; aspect-ratio: 1; rotate: -14deg; opacity: .08; pointer-events: none; }

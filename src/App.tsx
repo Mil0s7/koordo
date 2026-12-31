@@ -27,7 +27,7 @@ import { learnTask, memoryBusy } from './memory.ts';
 import { MergeBoard } from './ProjectMerge.tsx';
 import { cancelBranch } from './branchStart.ts';
 import { addAgentItems, cardOf, chosenServices, RoleWindow, StartWindow, Team, type RoleDraft } from './Team.tsx';
-import { prefill } from './Chat.tsx';
+import { GallerySource, prefill } from './Chat.tsx';
 import { STARTERS, starterBrief } from './state/starters.ts';
 import { askFirst, offerUndo, Removals } from './Removals.tsx';
 import * as s from './state.ts';
@@ -43,6 +43,8 @@ const CHANNELS = ['general', ...Object.keys(BOARDS)];
 
 export function App() {
   const [state, setRaw] = useState<s.State>();
+  const [source, setSource] = useState<s.Post>();
+  useEffect(() => { if (source) setSource(undefined); }, [source]);
   // jedyne wejście do stanu, więc rozmowy jednego projektu nie rozjadą się z tablicami, pamięcią i MCP
   const setState = useCallback((next: s.State | ((st: s.State | undefined) => s.State | undefined)) =>
     setRaw((st) => s.shared(st, typeof next === 'function' ? next(st) : next)), []);
@@ -595,9 +597,20 @@ export function App() {
       }}
     >
       {rail}
-      <Channels server={logged(servers, folder)} state={state} project={project} update={update} width={width} setWidth={view.setWidth} channels={channels} channelOf={channelOf} logins={logins} openMenu={openMenu} projectMenu={projectMenu} showChat={showChat} host={host} offline={offline} />
+      <Channels chats={chats} shown={shown} selectChat={(dir) => {
+        showChat();
+        view.setFolded((all) => all.filter((x) => x !== dir));
+        setState((st) => {
+          if (!st) return st;
+          const current = st.projects.findIndex((p) => p.config.folder === dir);
+          if (current < 0) return st;
+          return { ...st, current, projects: st.projects.map((p, i) => i === current ? { ...p, channel: 'general' } : p) };
+        });
+      }} server={logged(servers, folder)} state={state} project={project} update={update} width={width} setWidth={view.setWidth} channels={channels} channelOf={channelOf} logins={logins} openMenu={openMenu} projectMenu={projectMenu} showChat={showChat} host={host} offline={offline} />
       <MergeBoard chats={web ? [] : chats} setState={setState}>
+      <GallerySource.Provider value={source}>
       <Panes state={state} project={project} setState={setState} update={update} view={view} chats={chats} shown={shown} channels={channels} channelOf={channelOf} repo={repo} accounts={accounts} servers={servers} cards={cards} card={card} loginDone={loginDone} setLogins={setLogins} openMenu={openMenu} setMenu={setMenu} handover={handover} sendTo={sendTo} answerIn={answerIn} runNote={runNote} setNotes={setNotes} dismiss={dismiss} stopAll={stopAll} forget={(dir) => delete history.current[dir]} />
+      </GallerySource.Provider>
       {!web && !hidden.includes('right') && (
         <div className="edge">
           <div
@@ -610,6 +623,17 @@ export function App() {
         </div>
       )}
       <Team
+        openAccount={() => setSettings('account')}
+        chats={chats}
+        showPost={(dir, post) => {
+          view.setFolded(all => all.filter(item => item !== dir));
+          setState(st => {
+            const current = st?.projects.findIndex(p => p.config.folder === dir) ?? -1;
+            if (!st || current < 0) return st;
+            return { ...st, current, projects: st.projects.map((p, i) => i === current ? { ...p, channel: 'general' } : p) };
+          });
+          setSource(post);
+        }}
         width={web ? undefined : teamWidth}
         chat={shown.length > 1 ? s.chatTitle(project) : undefined}
         openCard={openCard}
@@ -641,11 +665,11 @@ export function App() {
       {!web && <WhatsNew returning={state.projects.some((p) => p.posts.length > 0)} />}
       {menu && <Menu menu={menu} close={closeMenu} />}
       {addWindow}
+      {role === 'start' && <StartWindow openAccount={() => setSettings('account')} preset={(startedFrom?.integrations ?? []).map(cardOf).filter((k): k is Card => !!k)} decided={(picked) => startedFrom && prefill(folder, starterBrief(startedFrom, chosenServices(startedFrom.integrations, picked)))} openCard={openCard} key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
+      {role && role !== 'start' && <RoleWindow openAccount={() => setSettings('account')} openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} save={saveRoles} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
       {settings && (
         <Settings project={project} start={settings} busy={agentsBusy} accounts={accounts} recheckAgent={recheckAgent} clis={clis} checkClis={checkClis} updating={updating} waiting={waiting} updateCli={updateCli} close={() => setSettings(false)} />
       )}
-      {role === 'start' && <StartWindow preset={(startedFrom?.integrations ?? []).map(cardOf).filter((k): k is Card => !!k)} decided={(picked) => startedFrom && prefill(folder, starterBrief(startedFrom, chosenServices(startedFrom.integrations, picked)))} openCard={openCard} key={folder} project={project} change={change(folder)} close={() => setRole(undefined)} />}
-      {role && role !== 'start' && <RoleWindow openCard={openCard} open={role} config={project.config} host={project.auto} change={change(folder)} save={saveRoles} close={() => setRole(undefined)} project={web ? undefined : state.projects.find((p) => p.config.folder === s.mainOf(folder)) ?? project} />}
     </div>
   );
 }

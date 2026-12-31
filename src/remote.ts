@@ -8,6 +8,7 @@ import { invoke } from './invoke.ts';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { accountLogin, providers, type Provider } from './accountLogin.ts';
+import type { InstagramRequest, InstagramResult } from './instagramLogin.ts';
 import { t } from './i18n.ts';
 import { collector, split, type Part } from './wire.ts';
 
@@ -20,6 +21,23 @@ const set = (patch: Partial<Remote>) => {
   listeners.forEach((l) => l());
 };
 export const useRemote = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => status);
+
+export function instagramRequest(folder: string): InstagramRequest {
+  const owner = status.email;
+  return async (action, args) => {
+    if (!client || !owner || owner !== status.email) throw Error(t('Sign in to Koordo.', 'Zaloguj się do Koordo.', 'Inicia sesión en Koordo.'));
+    const key = 'koordo.instagram.' + folder;
+    let project = localStorage.getItem(key);
+    if (!project) {
+      project = crypto.randomUUID();
+      localStorage.setItem(key, project);
+    }
+    const { data, error, response } = await client.functions.invoke<InstagramResult>('instagram-oauth', { body: { action, project, ...args } });
+    if (response?.status === 404) return { issue: 'missing' };
+    if (error || !data) throw Error(t('Instagram connection unavailable. Try again later.', 'Połączenie z Instagramem jest niedostępne. Spróbuj później.', 'Conexión con Instagram no disponible. Inténtalo más tarde.'));
+    return data;
+  };
+}
 
 let client: SupabaseClient | undefined;
 let server: { url: string; anonKey: string };
