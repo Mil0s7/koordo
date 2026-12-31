@@ -539,25 +539,32 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
 });
 
 // Ilustracja aktywnego kroku, bez sugerowania procentu wykonania ani podglądu wyniku.
-function ImageGeneration() {
+const ImageGeneration = memo(function ImageGeneration() {
   return (
-    <svg className="image-generation" viewBox="0 0 300 108" aria-hidden="true">
-      <g fill="currentColor">
-        <circle cx="206" cy="40" r="20" opacity=".18" />
-        <path d="M0 81 38 61 66 76 140 32 197 74 251 54 300 82V108H0Z" opacity=".12" />
-        <path d="M0 66 40 77 91 47 162 89 226 62 300 94V108H0Z" opacity=".16" />
-        <path d="M0 92Q64 68 134 90T300 74V108H0Z" opacity=".25" />
+    <svg className="image-generation" viewBox="0 0 480 124" aria-hidden="true">
+      <circle className="image-sun" cx="297" cy="55" r="22" fill="#fff3cd" />
+      <g className="image-clouds" fill="#fff2ec" opacity=".38">
+        <path d="M75 41q22-2 36-6t32 0q16 4 50 4l-41 2zM185 26l36-5 25 3 19 1z" />
+        <path d="M282 48l72-6 28 4 41 2zM333 23l42-3 15 2z" />
       </g>
-      <g className="image-ink" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-        <circle cx="206" cy="40" r="20" fill="currentColor" fillOpacity=".45" />
-        <path d="M0 81 38 61 58 72M104 53 140 32 197 74M231 61 251 54 300 82" />
-        <path d="M0 66 40 77 91 47 162 89 226 62 281 86" />
-        <path d="M0 92Q64 68 134 90T300 74V108H0Z" fill="currentColor" fillOpacity=".28" />
-        <path d="M49 21v12m-6-6h12m202 0v8m-4-4h8M170 16v6m-3-3h6" strokeLinecap="round" />
+      <path fill="#755784" opacity=".55" d="M0 72V39l52 8 45-18 17 7 8-1 35 15 25-7 12 3 11-2 39 15 16-2 27 9 30-10 12 1 36-15 18 2 38-17 59 12v33Z" />
+      <path fill="currentColor" opacity=".6" d="M0 76V31l33 4 47 20 24-4 18 4 20-6 46 14 29-3 46 11 47-3 52-14 17 2 55-17 46-3v40Z" />
+      <path fill="currentColor" d="M0 77V43q37 1 69 14t53 6l51 10 38 3zM480 77V39l-61 20-19-1-37 12-47 6z" />
+      <g fill="#fff1ce">
+        <path className="image-ripple" d="M274 77h46l-17 2h-19zM281 82h34l-23 2zM263 89h43l-18 2zM296 97h27l-23 2zM277 109h30l-11 2z" />
+        <path className="image-ripple" d="M286 80h20v1h-20zM294 85h36l-27 2zM278 93h30l-8 2zM266 102h35l-23 2zM294 115h35l-31 2z" />
+      </g>
+      <g fill="currentColor">
+        <path d="M0 58Q42 77 80 82T183 107L235 124H0ZM480 65L432 87Q415 94 390 99L323 124H480Z" />
+        {[42, 63, 49, 38, 27, 35, 18, 24, 16, 11, 17, 10, 8].map((height, i) => (
+          <path key={i} transform={`translate(${i * 12} ${75 + i * 2.4}) scale(${height / 40})`}
+            d="M0-40L-4-25l2-1-5 12 3-2-6 15H10L4-16l3 2-5-12 2 1Z" />
+        ))}
+        <path className="image-birds" d="M205 39q4-1 7 1 2-4 7-5-5 3-6 7zM224 31q3-1 5 1 2-3 6-3-4 2-5 5zM232 43q3-1 5 0 1-2 5-3l-5 5z" />
       </g>
     </svg>
   );
-}
+});
 
 /** Odpowiedź w budowie, w miejscu, w którym się pojawi: kto pracuje, jak długo i co już zrobił. */
 function Pending({ folder, known, name, tool, engine, color, chat, queued }: { folder: string; known: Known; name: string; tool: Logo; engine: Tool; color: string; chat: AgentChat; queued: number }) {
@@ -605,11 +612,11 @@ function Pending({ folder, known, name, tool, engine, color, chat, queued }: { f
         <div className={chat.job?.review ? 'card work' : 'contents'}>
         {chat.job?.review && <ReviewSteps report={chat.job} />}
         <Steps steps={live.done.slice(0, last)} folder={folder} known={known} />
-        {['Generates an image', 'Generuje obraz', 'Genera una imagen'].includes(live.now) && <ImageGeneration />}
         <div className="card active-steps">
           {done.map((step, i) => (
             <Step key={live.done.length - done.length + i} step={step} done />
           ))}
+          {['Generates an image', 'Generuje obraz', 'Genera una imagen'].includes(live.now) && <ImageGeneration />}
           {mind === undefined ? <Step step={live.now} /> : (
             <details className="mind">
               <summary title={t('Show the thoughts', 'Pokaż treść myśli', 'Mostrar lo que piensa')}>
