@@ -541,27 +541,21 @@ export const Message = memo(function Message({ game, folder, post, known, hide, 
 // Ilustracja aktywnego kroku, bez sugerowania procentu wykonania ani podglądu wyniku.
 const ImageGeneration = memo(function ImageGeneration() {
   return (
-    <svg className="image-generation" viewBox="0 0 480 124" aria-hidden="true">
-      <circle className="image-sun" cx="297" cy="55" r="22" fill="#fff3cd" />
-      <g className="image-clouds" fill="#fff2ec" opacity=".38">
-        <path d="M75 41q22-2 36-6t32 0q16 4 50 4l-41 2zM185 26l36-5 25 3 19 1z" />
-        <path d="M282 48l72-6 28 4 41 2zM333 23l42-3 15 2z" />
-      </g>
-      <path fill="#755784" opacity=".55" d="M0 72V39l52 8 45-18 17 7 8-1 35 15 25-7 12 3 11-2 39 15 16-2 27 9 30-10 12 1 36-15 18 2 38-17 59 12v33Z" />
-      <path fill="currentColor" opacity=".6" d="M0 76V31l33 4 47 20 24-4 18 4 20-6 46 14 29-3 46 11 47-3 52-14 17 2 55-17 46-3v40Z" />
-      <path fill="currentColor" d="M0 77V43q37 1 69 14t53 6l51 10 38 3zM480 77V39l-61 20-19-1-37 12-47 6z" />
-      <g fill="#fff1ce">
-        <path className="image-ripple" d="M274 77h46l-17 2h-19zM281 82h34l-23 2zM263 89h43l-18 2zM296 97h27l-23 2zM277 109h30l-11 2z" />
-        <path className="image-ripple" d="M286 80h20v1h-20zM294 85h36l-27 2zM278 93h30l-8 2zM266 102h35l-23 2zM294 115h35l-31 2z" />
-      </g>
-      <g fill="currentColor">
-        <path d="M0 58Q42 77 80 82T183 107L235 124H0ZM480 65L432 87Q415 94 390 99L323 124H480Z" />
-        {[42, 63, 49, 38, 27, 35, 18, 24, 16, 11, 17, 10, 8].map((height, i) => (
-          <path key={i} transform={`translate(${i * 12} ${75 + i * 2.4}) scale(${height / 40})`}
-            d="M0-40L-4-25l2-1-5 12 3-2-6 15H10L4-16l3 2-5-12 2 1Z" />
-        ))}
-        <path className="image-birds" d="M205 39q4-1 7 1 2-4 7-5-5 3-6 7zM224 31q3-1 5 1 2-3 6-3-4 2-5 5zM232 43q3-1 5 0 1-2 5-3l-5 5z" />
-      </g>
+    <svg className="image-generation" viewBox="0 0 320 92" aria-hidden="true">
+      <svg x="20" y="12" width="154" height="80" overflow="hidden">
+        <rect width="154" height="88" rx="5" opacity=".12" />
+        <circle className="image-accent image-sun" cx="113" cy="24" r="11" />
+        <path className="image-ridge" d="M37 80L92 37Q96 33 100 37L119 55 130 46Q134 42 138 46L154 61V80Z" opacity=".25" />
+        <path className="image-accent image-hill" d="M0 64L43 25Q47 21 51 25L111 80H0Z" />
+      </svg>
+      <rect x="193" y="17" width="69" height="7" rx="3" opacity=".5" />
+      <rect x="193" y="30" width="98" height="4" rx="2" opacity=".24" />
+      {[0, 1, 2, 3].map(i => (
+        <rect key={i} x={193 + i * 28} y="44" width="22" height="17" rx="3"
+          className="image-accent image-swatch" style={{ animationDelay: `${i * 1.2 - 4.8}s` }} opacity={i === 0 ? 1 : .24} />
+      ))}
+      <rect x="193" y="74" width="106" height="3" rx="1.5" opacity=".22" />
+      <circle className="image-slider" cx="242" cy="75.5" r="4.5" />
     </svg>
   );
 });

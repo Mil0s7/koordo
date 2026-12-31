@@ -845,29 +845,29 @@ i.light.busy { background: var(--yellow); }
 .image-generation {
   display: block;
   width: 100%;
-  border-radius: 8px;
-  color: color-mix(in srgb, var(--input) 24%, #302543);
-  background:
-    linear-gradient(180deg, transparent 61%, #8472a8 100%),
-    linear-gradient(180deg, #7367ae, #daa3b5 33%, color-mix(in srgb, var(--role) 22%, #ffddb6) 61%, #f6bdad 62%);
+  border-radius: 10px;
+  fill: var(--strong);
+  background: color-mix(in srgb, var(--role) 12%, var(--input));
 }
+.image-generation .image-accent { fill: color-mix(in srgb, var(--role) 80%, var(--strong)); }
 @media (prefers-reduced-motion: no-preference) {
-  .image-sun { animation: image-rise 8s ease-in-out infinite alternate; }
-  .image-clouds { animation: image-drift 14s ease-in-out infinite alternate; }
-  .image-birds { animation: image-drift 9s ease-in-out infinite alternate-reverse; }
-  .image-ripple { animation: image-water 2.8s ease-in-out infinite alternate; }
-  .image-ripple + .image-ripple { animation-delay: -2.8s; }
+  .image-swatch { animation: image-select 4.8s ease-in-out infinite; }
+  .image-slider { animation: image-adjust 4.8s ease-in-out infinite; }
+  .image-sun, .image-ridge, .image-hill { animation: image-compose 4.8s ease-in-out infinite; }
+  .image-ridge { animation-delay: -.3s; }
+  .image-hill { animation-delay: -.6s; }
 }
-@keyframes image-rise {
-  to { transform: translateY(-12px); }
+@keyframes image-select {
+  0%, 15%, 100% { opacity: 1; }
+  25%, 90% { opacity: .24; }
 }
-@keyframes image-drift {
-  from { transform: translate(-16px, 2px); }
-  to { transform: translate(18px, -4px); }
+@keyframes image-adjust {
+  25% { transform: translateX(29px); }
+  75% { transform: translateX(-24px); }
 }
-@keyframes image-water {
-  from { transform: translateX(-6px); opacity: .25; }
-  to { transform: translateX(5px); opacity: .95; }
+@keyframes image-compose {
+  0%, 100% { transform: translateY(14px); fill-opacity: .35; }
+  22%, 75% { transform: translateY(0); fill-opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .image-generation + .step .dots i { animation: none; }
