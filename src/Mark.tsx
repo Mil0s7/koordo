@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import amplify from './logos/amplify.svg';
 import blender from './logos/blender.svg';
 import cloudflare from './logos/cloudflare.svg';
@@ -53,4 +54,15 @@ export const Mark = ({ service, white }: { service: Service; white?: boolean }) 
   <img className="mark" src={COLOR[service]} alt="" title={service} />
 ) : (
   <i className="mark" title={service} style={{ background: white ? '#fff' : SERVICES[service].color, maskImage: `url("${ICONS[service]}")` }} />
+);
+
+/** Kolory kafli jak na koordo.dev/integrations: pełny kolor marki, a na nim ikona z logo. */
+export const BRAND: Record<string, string> = { context7: '#059669', supabase: '#1f9b6a', railway: '#853bce', vercel: '#0a0a0a', netlify: '#00a99d', cloudflare: '#f38020', magic: '#0040ff', neon: '#00b874', meshy: '#c91c65', polyhaven: '#1a87a3', forgegui: '#24272c', higgsfield: '#5f7d00', github: '#1f883d', gitlab: '#e24329', figma: '#f24e1e', sentry: '#362d59', resend: '#0a0a0a', shadcn: '#0a0a0a', shopify: '#5e8e3e', stripe: '#635bff', blender: '#e87d0d', roblox: '#00a2ff', firebase: '#dd2c00', amplify: '#dd344c' };
+export const ART: Partial<Record<Service, string>> = { firebase: 'linear-gradient(135deg, #ffc400 0%, #ff9100 30%, #dd2c00 100%)' };
+/** Tło ikony, gdy nie jest białe (kolorowe logo) ani w kolorze kafla (białe logo). */
+export const ICON: Partial<Record<Service, string>> = { context7: '#059669', github: '#0a0a0a', railway: '#13111c', netlify: 'linear-gradient(105deg, #b9a5f5 0%, #1a55ff 34%, #0040f0 72%, #12cfd0 100%)' };
+
+/** Ikona usługi jak w oknie MCP: logo na kaflu w kolorze marki. */
+export const ServiceIcon = ({ service }: { service: Service }) => (
+  <span className="icon" style={{ '--brand': BRAND[service], '--art': ART[service], background: ICON[service] } as CSSProperties}><TileMark service={service} /></span>
 );

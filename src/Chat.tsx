@@ -737,6 +737,8 @@ function Ready({ folder, left, auto, open, close }: { folder: string; left: ('gi
 
 /** Niewysłany tekst okien zamykanych przy zmianie projektu; po powrocie jest z powrotem. */
 const unsent: Record<string, string> = {};
+/** Gotowy, niewysłany tekst w polu wiadomości czatu, którego jeszcze nie otwarto. */
+export const prefill = (folder: string, text: string) => void (unsent[folder] = text);
 
 export function Chat({ game, changeMode, handover, title, openMenu, active, accounts, countLogins, openCard, dismissReady, cards, closeCard, project, folders, hidden: away, send, select, stopAll, answer }: Props) {
   const pick = (e: React.SyntheticEvent) => {
@@ -753,7 +755,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
   });
   const known = useMemo(() => JSON.parse(key) as Known, [key]);
   const [drafts, setDrafts] = useState<Record<string, string>>(() => ({ ...unsent }));
-  const draft = drafts[project.config.folder] ?? '';
+  const draft = drafts[project.config.folder] ?? unsent[project.config.folder] ?? '';
   useEffect(() => void (unsent[project.config.folder] = draft), [project.config.folder, draft]);
   const [references, setReferences] = useState<Record<string, string[]>>({});
   const paths = references[project.config.folder] ?? [];

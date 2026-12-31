@@ -49,7 +49,7 @@ export const isWaiting = (m: McpServer, on: string[]) => !m.auto && !m.found && 
 /** Wbudowana przeglądarka (mcp.rs): Claude in Chrome dla Claude, Playwright dla pozostałych. */
 export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && target.includes('@playwright/mcp');
 
-const TITLES_OF_SERVICES: Record<Service, string> = {
+export const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
   amplify: 'AWS Amplify',
   context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',

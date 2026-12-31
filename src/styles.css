@@ -613,6 +613,8 @@ img.mark { object-fit: contain; }
 .window input, .window textarea { background: var(--rail); border: 1px solid var(--line); border-radius: 8px; padding: 10px; outline: 0; resize: vertical; }
 .window input:focus, .window textarea:focus { border-color: var(--blue); }
 .window .error { margin: 0; color: var(--red); }
+.add-project :is(.error, .making) { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.add-project .making { color: var(--muted); }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .buttons button:disabled { opacity: .45; }
 .add-project label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
@@ -631,14 +633,84 @@ img.mark { object-fit: contain; }
 .add-project .place small { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 .add-project .place button { flex: none; color: var(--link); border-radius: 4px; }
 .add-project .place button:hover { text-decoration: underline; }
-/* galeria starterów: karty jak w oknie „Wygląd”, z panelem logo usług */
-.starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.starters button { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; text-align: left; cursor: pointer; transition: border-color 120ms; }
-.starters button:hover { border-color: var(--off); }
-.starters .marks { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 8px; background: var(--rail); box-shadow: 0 0 0 1px var(--line); }
-.starters .marks .mark { width: 22px; height: 22px; }
-.starters b { color: var(--strong); }
-.starters small { color: var(--muted); }
+/* galeria starterów: układ okna ustawień (.prefs); przewija się sama lista, aż do linii nad przyciskiem */
+.gallery nav { overflow-y: auto; }
+.gallery nav::-webkit-scrollbar { display: none; }
+.gallery nav button { flex: none; }
+.gallery nav button .mark { width: 18px; height: 18px; }
+.gallery nav h3 { display: flex; align-items: center; gap: 10px; }
+.gallery nav h3 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gallery nav h3:not(:first-child) { margin-top: 18px; }
+.starters:focus { outline: 0; }
+.gallery nav small { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.gallery header { gap: 12px; }
+.gallery header span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gallery nav button:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
+.starters { flex: 1; min-height: 0; padding: 24px 16px 24px 24px; overflow-y: auto; scrollbar-gutter: stable; display: grid; align-content: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 16px; }
+.starters button { display: flex; flex-direction: column; container-type: inline-size; }
+.starters b { margin-top: 10px; font-size: 15px; font-weight: 600; color: var(--strong); }
+.starters small { font-size: 13px; color: var(--muted); }
+.starters .marks { display: flex; align-items: center; justify-content: center; --size: 17cqw; --gap: 2.2cqw; gap: var(--gap); aspect-ratio: 2.1; position: relative; overflow: hidden; border-radius: 12px; background: var(--brand); transition: filter 120ms; }
+/* światło na panelu jak na kaflach w oknie MCP */
+.starters .marks::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 55%, rgba(0,0,0,.12)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+.starters button:hover .marks { filter: brightness(1.08); }
+.starters button:focus-visible { outline: 0; }
+.starters button:focus-visible .marks { outline: 2px solid var(--link); outline-offset: -2px; }
+.starters .watermark { position: absolute; right: -14%; bottom: -70%; height: 200%; aspect-ratio: 1; rotate: -14deg; opacity: .08; pointer-events: none; }
+.starters .watermark > .mark { display: block; width: 100%; height: 100%; }
+.starters .icon { position: relative; flex: none; width: var(--size); aspect-ratio: 1; display: grid; place-items: center; border-radius: 25%; background: var(--art, var(--brand)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 8px 18px -8px rgba(0,0,0,.45); }
+.starters .icon:has(> img) { background: #fff; }
+/* logo frameworka w swoim kolorze na ciemnym kaflu, więc bez koloru marki jest białe w każdym motywie */
+.starters .icon.tech { --text: #fff; background: #17171b; }
+.starters .icon > .mark { width: 60%; height: 60%; }
+/* od pięciu ikon (pierwszym dzieckiem jest logo w tle): dwa rzędy, po trzy albo po cztery */
+.starters .marks:has(> :nth-child(6)) { flex-wrap: wrap; align-content: center; padding: 0 calc(50cqw - 1.5 * var(--size) - 1.5 * var(--gap)); }
+.starters .marks:has(> :nth-child(8)) { padding: 0 calc(50cqw - 2 * var(--size) - 2 * var(--gap)); }
+.starters .features { display: grid; gap: 3px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.starters .features > span { position: relative; padding-left: 18px; }
+.starters .features > span::before { content: ''; position: absolute; left: 4px; top: 4px; width: 4px; height: 8px; border: solid var(--green); border-width: 0 2px 2px 0; rotate: 45deg; }
+.starters b::after { content: '→' / ''; margin-left: 6px; color: var(--link); opacity: 0; transition: opacity 120ms; }
+.starters button:is(:hover, :focus-visible) b::after { opacity: 1; }
+.starters .features i { font-style: normal; font-weight: 600; color: var(--text); }
+.gallery .buttons { flex: none; padding: 14px 24px; border-top: 1px solid var(--line); }
+/* galeria potrzebuje więcej miejsca niż ustawienia */
+@media (min-width: 701px) { .window.prefs.gallery { width: min(1720px, 95vw); max-width: none; height: 94vh; max-height: none; } }
+@media (min-width: 1600px) { .starters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* strona startera */
+.starters[hidden] { display: none; }
+.starters.details { grid-template-columns: minmax(0, 1fr); gap: 32px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.details > * { width: 100%; max-width: 1080px; margin-inline: auto; }
+.details:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
+.starters.details > .marks { aspect-ratio: auto; height: clamp(150px, 26vh, 230px); flex-wrap: nowrap; gap: 14px; padding: 0 16px; }
+.starters.details > .marks .icon { flex: 0 1 92px; min-width: 0; width: auto; }
+.details .lead { margin-block: -8px 0; }
+.details h2 { margin: 0; font-size: 26px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; color: var(--strong); }
+.starters.details .lead p { margin: 6px 0 0; text-align: left; font-size: 16px; color: var(--muted); }
+.details h3 { margin: 0 0 14px; font-size: 16px; font-weight: 600; color: var(--strong); }
+.details i, .starters.details .features i { display: block; font-style: normal; font-weight: 600; color: var(--text); }
+.details i + span { display: block; }
+.details i + span::first-letter { text-transform: uppercase; }
+.details .examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.details figure { margin: 0; }
+.details figure svg { display: block; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, var(--input)); }
+.details rect { fill: var(--strong); }
+.details rect.on { fill: color-mix(in srgb, var(--accent) 80%, var(--strong)); }
+.details figcaption { margin-top: 10px; }
+.details .features, .starters.details ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; margin: 0; padding: 0; font-size: 14px; }
+.details .features > span { padding-left: 24px; }
+.details .features > span::before { left: 6px; top: 4px; width: 5px; height: 10px; }
+.starters.details ul { list-style: none; }
+.starters.details ul li { display: flex; align-items: flex-start; gap: 14px; margin: 0; }
+.starters.details ul li.wide { grid-column: 1 / -1; }
+.details ul .icon { flex: none; width: 44px; height: 44px; box-shadow: none; border: 1px solid var(--line); }
+.details ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; counter-reset: step; }
+.details ol li { counter-increment: step; padding-top: 14px; border-top: 1px solid var(--line); }
+.details ol li::before { content: counter(step); display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--link); }
+@media (max-width: 560px) {
+  .details .features, .starters.details ul { grid-template-columns: minmax(0, 1fr); }
+  .starters.details > .marks { flex-wrap: wrap; align-content: center; gap: 10px; padding: 0 40px; }
+  .starters.details > .marks .icon { flex: none; width: 52px; }
+}
 @media (max-width: 560px) { .starters { grid-template-columns: 1fr; } }
 /* zespół nowego projektu: jak lista zespołu po prawej, tylko z wyborem w każdym wierszu */
 .pick-team { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 14px; }

@@ -8,4 +8,5 @@ pub(crate) mod remote;
 pub(crate) mod repo;
 pub(crate) mod run;
 pub(crate) mod services;
+pub(crate) mod starters;
 pub(crate) mod window;

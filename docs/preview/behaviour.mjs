@@ -262,9 +262,45 @@ export const tests = [
   layer('powiększony obraz', click('.shot'), 'dialog.full[open]', { posts: [picture], replies: { read_image: [137, 80, 78, 71] } }),
   layer('czyszczenie czatu', page => page.evaluate(() => { const button = document.querySelector('.wipe'); button.disabled = false; button.click(); }), 'dialog[open]'),
   layer('lista wzmianek', async page => { await page.click(draft); await page.keyboard.type('@'); }, '.mention-list'),
-  ['Escape: menu w oknie nowego projektu zamyka tylko menu', async open => {
+  ['Starter: kreator dostaje nazwę z listy, a zlecenie czeka niewysłane', async open => {
+    const page = await open('add', { state: { replies: { starter_create: 'C:\\\\Projekty\\\\szybki' } } });
+    await page.click('.option');
+    await page.waitForSelector('.starters:focus');
+    await page.click('[data-id="tauri-react"]');
+    ok((await page.innerText('.details')).includes('Co możesz z tego zrobić'), 'karta nie otwiera strony startera');
+    await page.keyboard.press('Escape');
+    ok(await page.isVisible('.starters button:focus'), 'Esc nie wraca na kartę');
+    await page.keyboard.press('Enter');
+    await page.click('.gallery .primary');
+    await page.click('.add-project .buttons button');
+    await page.click('.gallery .primary');
+    await page.fill('.add-project input', 'szybki');
+    await page.click('.add-project .primary');
+    await page.waitForSelector('.window.start');
+    const text = await page.inputValue('.composer textarea');
+    ok(text.includes('Tauri + React') && text.includes('Instalatory'), 'brak zlecenia w polu: ' + text);
+  }],
+  ['Startery: strona każdego otwiera się i ma trzy różne szkice', async open => {
     const page = await open('add');
     await page.click('.option');
+    await page.waitForSelector('.starters button');
+    const bad = await page.evaluate(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const bad = [];
+      for (const id of [...document.querySelectorAll('.starters button')].map(card => card.dataset.id)) {
+        document.querySelector(`[data-id="${id}"]`)?.click();
+        await frame();
+        if (new Set([...document.querySelectorAll('.details figure svg')].map(svg => svg.innerHTML)).size !== 3) bad.push(id);
+        document.querySelector('.gallery .buttons button')?.click();
+        await frame();
+      }
+      return bad;
+    });
+    ok(!bad.length, 'nie działają: ' + bad.join(', '));
+  }],
+  ['Escape: menu w oknie nowego projektu zamyka tylko menu', async open => {
+    const page = await open('add');
+    await page.click('.option:nth-of-type(2)');
     await page.click('.pick-field');
     await page.waitForSelector('.menu');
     await page.keyboard.press('Escape');
@@ -652,7 +688,7 @@ export const tests = [
   ['Okno: przytrzymany Escape zamyka jedną warstwę i nie zatrzymuje agenta', async open => {
     const page = await ready(open, 'busy');
     await page.evaluate(() => window.preview.ui.setAdding(true));
-    await page.click('.option');
+    await page.click('.option:nth-of-type(2)');
     await page.click('.pick-field');
     await page.waitForSelector('.menu');
     for (let i = 0; i < 5; i++) await page.keyboard.down('Escape');
@@ -663,7 +699,7 @@ export const tests = [
   }],
   ['Okno: lista w oknie działa z klawiatury', async open => {
     const page = await open('add');
-    await page.click('.option');
+    await page.click('.option:nth-of-type(2)');
     await page.waitForSelector('.pick-field');
     const field = page.locator('.pick-field').first();
     await field.focus();
@@ -676,7 +712,7 @@ export const tests = [
   }],
   ['Okno: otwarcie listy nie przesuwa okna', async open => {
     const page = await open('add', { size: [1920, 1080] });
-    await page.click('.option');
+    await page.click('.option:nth-of-type(2)');
     await page.waitForSelector('.pick-field');
     await settle(page);
     const top = () => page.locator('.add-project').evaluate(element => element.getBoundingClientRect().top);
@@ -688,7 +724,7 @@ export const tests = [
   }],
   ['Okno: lista stoi przy swoim polu', async open => {
     const page = await open('add', { size: [900, 500] });
-    await page.click('.option');
+    await page.click('.option:nth-of-type(2)');
     await page.waitForSelector('.pick-field');
     await settle(page);
     for (const field of await page.locator('.pick-field:not(:disabled)').all()) {

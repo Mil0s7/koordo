@@ -4,12 +4,12 @@ import { useEffect, useState } from 'react';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
 import * as s from './state.ts';
-import { Avatar } from './Chat.tsx';
+import { Avatar, prefill } from './Chat.tsx';
 import { Menu, under, type Item, type MenuState } from './Menu.tsx';
 import { Modal } from './Modal.tsx';
 import { effortItems, modelItems, toolItems } from './Team.tsx';
-import { repoOf, type Starter } from './state/starters.ts';
-import { StarterGallery } from './Starters.tsx';
+import { scaffoldOf, type Starter } from './state/starters.ts';
+import { StarterGallery, starterBrief } from './Starters.tsx';
 
 const KINDS = ['coordinator', 'programmer', 'reviewer', 'data'] as const;
 
@@ -84,8 +84,11 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   const [name, setName] = useState('');
   const [parent, setParent] = useState(near ? s.parentOf(near) : '');
   const [error, setError] = useState('');
+  // kreator pobiera paczki z sieci, więc trwa od kilku sekund do ponad minuty
+  const [making, setMaking] = useState(false);
   const [gallery, setGallery] = useState(false);
   const [starter, setStarter] = useState<Starter>();
+  const [last, setLast] = useState<Starter>();
   const galleryOpen = gallery && !starter;
   useEffect(() => {
     void invoke<s.Role[]>('default_roles').then(setStandard, () => {});
@@ -106,22 +109,28 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
   };
   const create = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !parent) return;
-    const made = starter ? invoke<string>('starter_clone', { parent, name, template: repoOf(starter.id) }) : invoke<string>('project_create', { parent, name });
-    made.then((folder) => (add(folder, team, true, starter?.id), close()), (problem) => setError(String(problem)));
+    if (!name.trim() || !parent || making) return;
+    const scaffold = starter && scaffoldOf(starter);
+    setError('');
+    setMaking(true);
+    (scaffold ? invoke<string>('starter_create', { parent, name, scaffold }) : invoke<string>('project_create', { parent, name })).then((folder) => {
+      if (starter) prefill(folder, starterBrief(starter));
+      add(folder, team, true, starter?.id);
+      close();
+    }, (problem) => (setError(String(problem)), setMaking(false)));
   };
 
-  const title = fresh && !galleryOpen ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
+  const title = galleryOpen ? t('Choose a starter', 'Wybierz starter', 'Elige una plantilla') : fresh ? t('New project', 'Nowy projekt', 'Proyecto nuevo') : t('Add project', 'Dodaj projekt', 'Añadir proyecto');
   return (
     <Modal close={() => !menu && close()}>
-      <form className={fresh && !galleryOpen || galleryOpen ? 'window add-project fresh' : 'window add-project'} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
-        <h2>{title}</h2>
+      <form className={`window add-project${galleryOpen ? ' prefs gallery' : fresh ? ' fresh' : ''}`} role="dialog" aria-modal="true" aria-label={title} onSubmit={create}>
+        {!galleryOpen && <h2>{title}</h2>}
         {galleryOpen ? (
-          <StarterGallery pick={(picked) => (setStarter(picked), setFresh(true))} close={() => setGallery(false)} />
+          <StarterGallery start={last} pick={(picked) => (setStarter(picked), setLast(picked), setFresh(true))} close={close} />
         ) : fresh ? (
           <>
             {starter && (
-              <p><b>{t(starter.name[0], starter.name[1], starter.name[2])}</b> · {starter.chips.join(' · ')}</p>
+              <p><b>{starter.name}</b> · {starter.chips.join(' · ')}</p>
             )}
             <label>
               {t('Name', 'Nazwa', 'Nombre')}
@@ -134,9 +143,10 @@ export function AddProject({ current, accounts, add, close }: { current?: s.Conf
             </div>
             {team && <TeamPick team={team} standard={standard} accounts={accounts} change={setTeam} openMenu={setMenu} />}
             {error && <p className="error" role="alert">{error}</p>}
+            {making && starter && <p className="making" role="status">{t('Creating the project. It usually takes a few seconds, sometimes over a minute.', 'Tworzę projekt. Zwykle trwa to kilka sekund, czasem ponad minutę.', 'Creando el proyecto. Suele tardar unos segundos, a veces más de un minuto.')}</p>}
             <div className="buttons">
-              <button type="button" onClick={() => (starter ? (setGallery(true), setStarter(undefined)) : (setFresh(false), setError('')))}>{t('Back', 'Wstecz', 'Atrás')}</button>
-              <button className="primary" disabled={!name.trim() || !parent}>{t('Create', 'Utwórz', 'Crear')}</button>
+              <button type="button" disabled={making} onClick={() => (starter ? (setGallery(true), setStarter(undefined), setError('')) : (setFresh(false), setError('')))}>{t('Back', 'Wstecz', 'Atrás')}</button>
+              <button className="primary" disabled={!name.trim() || !parent || making}>{making ? t('Creating…', 'Tworzę…', 'Creando…') : t('Create', 'Utwórz', 'Crear')}</button>
             </div>
           </>
         ) : (
