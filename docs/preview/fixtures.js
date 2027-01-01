@@ -176,7 +176,7 @@ async function answer(cmd, args) {
     case 'project_image': return args.path === 'public/kot.png' ? [...atob('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwAQMAAACbhe5cAAAAA1BMVEUAAACnej3aAAAAE0lEQVR42mP8zwABTAyjjCHAAAAAHwFfK6Xn5QAAAABJRU5ErkJggg==')].map(c => c.charCodeAt(0)) : null;
     case 'meshy_balance': return { credits:91, downloads:0 };
     case 'forgegui_key': connections.add('forgegui'); return;
-    case 'oauth_connect': case 'oauth_login_wait':
+    case 'oauth_connect': case 'oauth_login_wait': case 'key_revoke': case 'key_gone':
       await playback?.login(args.service);
       connections.add(args.service);
       return;

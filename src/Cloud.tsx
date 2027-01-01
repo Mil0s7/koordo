@@ -7,6 +7,7 @@ import { SignInWait, useAccount } from './Account.tsx';
 import { Avatar, Web } from './Chat.tsx';
 import { NpmFix } from './NpmFix.tsx';
 import { t } from './i18n.ts';
+import { KeyStep } from './KeyStep.tsx';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
@@ -124,7 +125,8 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
     setMcp(undefined);
     setGuide(undefined);
     run('login', async () => {
-      await invoke('cloud_login', { folder });
+      // wynik od ręki nie zdążyłby zmienić `doing`, a stan konta i tak trzeba odczytać od nowa
+      await invoke('cloud_login', { folder }).finally(() => setRefresh((n) => n + 1));
       use();
     });
   };
@@ -201,6 +203,9 @@ export function Cloud({ folder, auto, mcpEnabled, busy, close }: { folder: strin
                 )}
               </SupabaseStep>
             ))}
+
+          {/* klucza wklejonego w zmiennej wrangler nie unieważni */}
+          {checkAccount && mcp !== undefined && (!status.authType || status.authType === 'OAuth') && <KeyStep service="cloudflare" title="Cloudflare" folder={folder} again={login} />}
 
           {/* bez odpowiedzi nie wiemy, co już jest zrobione, więc nie zgadujemy */}
           {status && checkAccount && mcp !== undefined && (status.config || status.turnstile ? (

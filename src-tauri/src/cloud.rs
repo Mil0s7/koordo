@@ -114,10 +114,25 @@ pub fn token(folder: &Path) -> Option<String> {
     result.ok.then(|| find_token(&result.output)).flatten()
 }
 
+/// Unieważnia logowanie wranglera (robi to sam wrangler przy wylogowaniu, ale nie sprawdza wyniku). `true`: ostatni krótki token jeszcze działa.
+pub fn revoke(folder: &Path) -> Result<bool, String> {
+    let old = token(folder);
+    let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    let result = check::run(folder, npx, &["--yes", "wrangler", "logout"], false, Duration::from_secs(60));
+    if !result.ok || !["Successfully logged out", "Not logged in"].iter().any(|done| result.output.contains(done)) {
+        return Err(result.output);
+    }
+    Ok(old.is_some_and(|token| accepted(Some(token))))
+}
+
 /// Czy serwer MCP przyjmie agenta: powitanie (`initialize`) z tym samym tokenem, który agent dostanie.
 pub fn mcp_answers(folder: &Path) -> bool {
+    accepted(token(folder))
+}
+
+fn accepted(token: Option<String>) -> bool {
     // token trafia do pliku ustawień curl, więc nie może zawierać nic, co go rozbije
-    let Some(token) = token(folder).filter(|t| t.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')) else { return false };
+    let Some(token) = token.filter(|t| t.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')) else { return false };
     const HELLO: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"koordo","version":"0.1"}}}"#;
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let child = crate::engine::hidden("curl")

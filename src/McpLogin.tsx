@@ -3,6 +3,7 @@ import { invoke } from './invoke.ts';
 import { useEffect, useState } from 'react';
 import { SignInWait } from './Account.tsx';
 import { t } from './i18n.ts';
+import { KeyStep } from './KeyStep.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
 type Service = 'vercel' | 'gitlab';
@@ -34,14 +35,13 @@ export function McpLogin({ service, folder }: { service: Service; folder: string
       .catch((e) => setError(String(e)))
       .finally(() => { setBusy(false); setPage(''); void read(); });
   };
-  const connect = () =>
-    go(async () => {
-      if (state?.loggedIn) return invoke('oauth_connect', { service, folder });
-      const url = await invoke<string>('oauth_login_start', { service });
-      setPage(url);
-      await invoke('open_url', { url });
-      await invoke('oauth_login_wait', { service, folder });
-    });
+  const connect = () => go(async () => (state?.loggedIn ? invoke('oauth_connect', { service, folder }) : login()));
+  const login = async () => {
+    const url = await invoke<string>('oauth_login_start', { service });
+    setPage(url);
+    await invoke('open_url', { url });
+    await invoke('oauth_login_wait', { service, folder });
+  };
   if (!state) return null;
   return (
     <>
@@ -49,11 +49,14 @@ export function McpLogin({ service, folder }: { service: Service; folder: string
         <SignInWait service={service} url={page} title={t('Approve agent access in your browser…', 'Zatwierdź dostęp agentów w przeglądarce…', 'Aprueba el acceso de los agentes en el navegador…')}
           detail={t('This is separate from signing in to your account. Lost the page? Open it again.', 'To osobna zgoda, inna niż logowanie na konto. Strona zniknęła? Otwórz ją ponownie.', 'Es un permiso aparte del inicio de sesión. ¿Perdiste la página? Ábrela de nuevo.')} />
       ) : state.connected ? (
-        <SupabaseStep title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')} detail={ON[service]()}>
-          <button className="action" disabled={busy} onClick={() => go(() => invoke('oauth_disconnect', { service, folder }))}>
-            {t('Disconnect', 'Rozłącz', 'Desconectar')}
-          </button>
-        </SupabaseStep>
+        <>
+          <SupabaseStep title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')} detail={ON[service]()}>
+            <button className="action" disabled={busy} onClick={() => go(() => invoke('oauth_disconnect', { service, folder }))}>
+              {t('Disconnect', 'Rozłącz', 'Desconectar')}
+            </button>
+          </SupabaseStep>
+          <KeyStep service={service} title={`${service === 'vercel' ? 'Vercel' : 'GitLab'} MCP`} folder={folder} again={() => go(login)} />
+        </>
       ) : (
         <SupabaseStep pending icon={error ? icons.alert : icons.bolt} title={t('Agent access', 'Dostęp agentów', 'Acceso de agentes')} detail={OFF[service]()}>
           <button className="action" disabled={busy} onClick={connect}>

@@ -8,6 +8,20 @@ const url = 'https://pracownia.example';
 const denied = 'Anulowano logowanie w przeglądarce.';
 const log = 'npm run build\nerror TS2322: Type "string" is not assignable to type "number".';
 const npx = (...args) => ['npx', '-y', ...args].join(' ');
+// „Wymień klucz” stoi na karcie i w oknie z pytaniem, więc klika się je dwa razy
+const replace = ['Wymień klucz', { press: 'dialog[open] .buttons button:last-child' }];
+const agentWorks = 'Agent pracuje. Wymień klucz, gdy skończy.';
+const keys = (ready, login) => [
+  state('Wymiana klucza: unieważnianie', 'Unieważniam…', { has: working, linked: true, replies: { ...ready, key_revoke: wait }, steps: replace }),
+  state('Wymiana klucza: odmowa', agentWorks, { can: ['Wymień klucz'], linked: true, replies: { ...ready, key_revoke: fail(agentWorks) }, steps: replace }),
+  state('Wymiana klucza: ponowne logowanie', browserLogin, { linked: true, replies: { ...ready, [login]: wait }, steps: replace }),
+  state('Wymiana klucza: gotowe', 'Wymieniony dziś o', { can: ['Wymień klucz'], linked: true, replies: ready, steps: replace }),
+  state('Wymiana klucza: stary jeszcze wygasa', 'Stary może jeszcze chwilę działać', { linked: true, replies: { ...ready, key_revoke: 0 }, steps: replace }),
+];
+const keyPage = ready => [
+  state('Wymiana klucza: strona usługi', 'Usuń stary klucz w przeglądarce', { can: ['Anuluj', 'Usunięty'], linked: true, replies: ready, steps: replace }),
+  state('Wymiana klucza: stary nadal działa', 'Stary klucz nadal działa', { can: ['Usunięty'], linked: true, replies: { ...ready, key_gone: fail('Stary klucz nadal działa.') }, steps: [...replace, 'Usunięty'] }),
+];
 const working = 'button.action[aria-busy="true"]:disabled';
 const browserLogin = 'Dokończ logowanie w przeglądarce';
 const offline = 'Brak połączenia z internetem.';
@@ -81,6 +95,7 @@ function oauth(key, title, address, more = [], auto = true) {
       state('Wybór konta', 'Użyj tego', { replies: { [status]: off } }),
       state('Połączono, MCP włączone', `Dostęp agentów${title} MCP`, { not: 'MCP: wyłączone', linked: true, replies: { [status]: on }, ...access }),
       state('Połączono, MCP wyłączone', `${title} MCP: wyłączone`, { linked: true, replies: { [status]: on }, ...(auto ? { mcp: [`!${key}`] } : { can: ['Włącz'] }) }),
+      ...keys({ [status]: on }, 'oauth_login_wait'),
       ...more,
       broken('Błąd wczytywania', { replies: { [status]: fail(offline) } }),
     ],
@@ -147,6 +162,7 @@ function repository(site, title, cli, server) {
       state('Wysyłanie', 'Wysyłam', { replies: { repo_publish: wait }, steps: ['Wyślij'] }),
       state('Błąd wysyłki', 'Nie wysłano', { replies: { repo_publish: fail('Zdalna gałąź ma nowsze zmiany.') }, steps: ['Wyślij'] }),
       state('Wszystko wysłane', `Wszystko jest na ${title}ie`, { linked: true, replies: clean }),
+      ...(site === 'github' ? [...keys(clean, '').slice(0, 2), state('Wymiana klucza: ponowne logowanie', denied, { linked: true, replies: { ...clean, repo_login: fail(denied) }, steps: replace })] : []),
       ...(site === 'gitlab' ? mcpLogin('Pozwól agentom widzieć zgłoszenia', 'Agenci widzą zgłoszenia', server) : []),
     ],
   });
@@ -207,6 +223,7 @@ export const mcp = [
       state('Wybór konta', 'Użyj tego'),
       state('Wybór albo nowy projekt', ['Użyj istniejącego projektu', 'Albo nowy projekt'], { can: ['Połącz'], steps: ['Użyj tego'] }),
       state('Lista projektów', 'Użyj istniejącego projektu', { can: ['Atlas'], steps: ['Użyj tego', { press: '.pick' }] }),
+      ...keyPage(supaLinked),
       state('Błąd łączenia', 'Brak dostępu do projektu', { replies: { supabase_connect: fail('Brak dostępu do projektu.') }, steps: ['Użyj tego', 'Połącz'] }),
       state('Zakładanie projektu', 'Albo nowy projekt', { has: working, replies: { supabase_create: wait }, steps: ['Użyj tego', { fill: 'Nazwa projektu', value: 'Portfolio' }, 'Utwórz'] }),
       state('Błąd zakładania', 'Limit darmowych projektów', { replies: { supabase_create: fail('Limit darmowych projektów został wykorzystany.') }, steps: ['Użyj tego', { fill: 'Nazwa projektu', value: 'Portfolio' }, 'Utwórz'] }),
@@ -296,7 +313,7 @@ export const mcp = [
   }),
   service({
     key: 'cloudflare', title: 'Cloudflare', card: 'cloud', server: { name: 'cloudflare', target: 'https://mcp.cloudflare.com/mcp', auto: true },
-    base: { cloud_status: cloud, cloud_mcp: true, cloud_deploy: { ok: true, url, log: '' }, cloudflare: { config: true, url: null } },
+    base: { cloud_status: cloud, cloud_login: null, cloud_mcp: true, cloud_deploy: { ok: true, url, log: '' }, cloudflare: { config: true, url: null } },
     after: { cloud_login: { cloud_status: cloud }, cloud_deploy: { cloud_status: { ...cloud, url }, cloudflare: { config: true, url } }, cloud_send_secrets: { cloud_secret_names: [] } },
     states: [
       state('Sprawdzanie logowania', 'Sprawdzam logowanie', { replies: { cloud_status: wait } }),
@@ -306,6 +323,7 @@ export const mcp = [
       state('Błąd logowania', denied, { replies: { cloud_status: { ...cloud, loggedIn: false }, cloud_login: fail(denied) }, steps: ['Zaloguj'] }),
       state('Wybór konta', 'Użyj tego', { replies: { cloud_status: { ...cloud, config: false }, cloudflare: { config: false, url: null } } }),
       state('MCP: sprawdzanie', 'Sprawdzam dostęp agentów', { linked: true, replies: { cloud_mcp: wait } }),
+      ...keys({}, 'cloud_login'),
       state('MCP: nie odpowiada', 'MCP Cloudflare nie odpowiada', { linked: true, replies: { cloud_mcp: false } }),
       state('MCP: połączone', 'Dostęp agentówCloudflare MCP', { not: 'nie odpowiada', linked: true }),
       state('Brak konfiguracji', 'Zespół przygotuje wrangler.jsonc', { linked: true, mcp: ['cloudflare'], replies: { cloud_status: { ...cloud, config: false } } }),

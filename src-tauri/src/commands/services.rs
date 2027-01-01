@@ -1,8 +1,12 @@
 //! Usługi: Supabase, poczta, Sentry i logowania OAuth.
 
-use crate::{mcp, oauth, resend, sentry, smtp, social, supabase};
+use crate::commands::files::browse;
+use crate::commands::run::Runs;
+use crate::engine::tr;
+use crate::{cloud, mcp, oauth, publish, resend, sentry, smtp, social, supabase};
 use serde::Serialize;
 use std::path::PathBuf;
+use tauri::State;
 
 #[derive(Serialize)]
 pub(crate) struct SupabaseStatus {
@@ -232,6 +236,34 @@ pub(crate) fn oauth_login_wait(service: String, folder: PathBuf) -> Result<(), S
 #[tauri::command]
 pub(crate) fn oauth_login_cancel(service: String) -> Result<(), String> {
     oauth::find(&service).map(|s| s.cancel())
+}
+
+/// Unieważnia klucz usługi. Supabase na to nie pozwala, więc otwiera stronę do usunięcia go.
+/// `Some`: za ile minut wygaśnie ostatni token, który usługa jeszcze przyjmuje (0: nie wiadomo).
+#[tauri::command(async)]
+pub(crate) fn key_revoke(runs: State<Runs>, service: String, folder: PathBuf) -> Result<Option<u64>, String> {
+    // pracujący agent dostał klucz przy starcie i straciłby usługę w połowie zadania
+    if !runs.0.lock().map_err(|e| e.to_string())?.is_empty() {
+        return Err(tr("An agent is working. Replace the key when it finishes.", "Agent pracuje. Wymień klucz, gdy skończy.", "Un agente está trabajando. Cambia la clave cuando termine.").into());
+    }
+    match service.as_str() {
+        "supabase" => browse("https://supabase.com/dashboard/account/tokens".into()).map(|()| None),
+        "github" => publish::token(&folder).map_or(Ok(()), |token| oauth::revoke_github(&token)).map(|()| None),
+        "cloudflare" => cloud::revoke(&folder).map(|alive| alive.then_some(0)),
+        other => oauth::find(other)?.revoke(),
+    }
+}
+
+/// Czy klucz usunięty na stronie Supabase naprawdę przestał działać.
+#[tauri::command(async)]
+pub(crate) fn key_gone() -> Result<(), String> {
+    // ponytail: poza Windowsem nie znamy klucza programu Supabase, więc wierzymy na słowo
+    let Some(token) = supabase::token() else { return Ok(()) };
+    match oauth::greets("https://api.supabase.com/v1/profile", &token)?.as_str() {
+        "401" => Ok(()),
+        code if code.starts_with('2') => Err(tr("The old key still works. Delete it on the opened page first.", "Stary klucz nadal działa. Najpierw usuń go na otwartej stronie.", "La clave anterior sigue funcionando. Elimínala primero en la página abierta.").into()),
+        code => Err(format!("{} ({code})", tr("Could not check the old key. Try again.", "Nie udało się sprawdzić starego klucza. Spróbuj ponownie.", "No se pudo comprobar la clave anterior. Inténtalo de nuevo."))),
+    }
 }
 
 /// Czy projekt używa Sentry i jaka to organizacja i projekt. Tylko odczyt plików.

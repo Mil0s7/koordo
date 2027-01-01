@@ -6,6 +6,7 @@ import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { SignInWait } from './Account.tsx';
 import { t } from './i18n.ts';
+import { KeyStep } from './KeyStep.tsx';
 import { Mark } from './Mark.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 
@@ -266,6 +267,7 @@ export function OAuthCard({ service, folder, mcpEnabled, close }: { service: OAu
                   detail={mcpEnabled ? `${title} MCP` : `${title} MCP: ${t('off', 'wyłączone', 'desactivado')}`}>
                   {service === 'higgsfield' && <button className="action" onClick={() => access(!mcpEnabled)}>{mcpEnabled ? t('Disable', 'Wyłącz', 'Desactivar') : t('Enable', 'Włącz', 'Activar')}</button>}
                 </SupabaseStep>
+                {!byKey && <KeyStep service={service} title={title} folder={folder} again={login} single={service === 'stripe' || service === 'meshy'} />}
                 {service === 'resend' && <Domains folder={folder} />}
               </>}
             </>

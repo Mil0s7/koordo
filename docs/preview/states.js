@@ -9,13 +9,13 @@ async function showState({ card, page, tile, on, steps = [], see, can = [], not,
     }
     throw Error('Nie znaleziono: ' + what);
   };
-  const button = text => [...(root()?.querySelectorAll('button') || []), ...document.querySelectorAll('.menu button')]
+  const button = text => [...(root()?.querySelectorAll('button') || []), ...document.querySelectorAll('.menu button, dialog[open] button')]
     .find(el => !el.disabled && el.textContent.trim() === text);
   let problem = '';
   try {
     for (const step of steps) {
       if (typeof step === 'string') (await until(() => button(step), step)).click();
-      else if (step.press) (await until(() => root()?.querySelector(step.press), step.press)).click();
+      else if (step.press) (await until(() => root()?.querySelector(step.press) ?? document.querySelector(step.press.startsWith('dialog') ? step.press : 'none'), step.press)).click();
       else {
         const input = await until(() => root()?.querySelector('input[aria-label="' + step.fill + '"]'), step.fill);
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, step.value);

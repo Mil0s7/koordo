@@ -10,6 +10,7 @@ import { loginAsked, SupabaseLogin } from './SupabaseLogin.tsx';
 import { mailAsked, SupabaseMail } from './SupabaseMail.tsx';
 import { icons, SupabaseStep } from './SupabaseStep.tsx';
 import { t } from './i18n.ts';
+import { KeyStep } from './KeyStep.tsx';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState, under } from './Menu.tsx';
 import { mainOf } from './state.ts';
@@ -167,6 +168,7 @@ export function Supabase({ folder, close }: { folder: string; close: () => void 
               </>
             ))}
 
+          {status?.projects && !form && chosen && linked && <KeyStep service="supabase" title="Supabase" folder={folder} again={() => (setOther(true), start())} />}
           {status?.projects && !form && chosen && linked && <SupabaseMail key={linked.id} folder={folder} id={linked.id} />}
           {status?.projects && !form && chosen && linked && <SupabaseLogin key={`login-${linked.id}`} folder={folder} id={linked.id} />}
 

@@ -7,6 +7,7 @@ import { Avatar, Web } from './Chat.tsx';
 import { Row } from './Cloud.tsx';
 import { t } from './i18n.ts';
 import { Get, missingPrograms } from './Install.tsx';
+import { KeyStep } from './KeyStep.tsx';
 import { Mark } from './Mark.tsx';
 import { Menu, type MenuState, under } from './Menu.tsx';
 import { McpLogin } from './McpLogin.tsx';
@@ -254,6 +255,7 @@ export function GitHub({ site, folder, commits, auto, busy, close }: { site: Sit
             )
           )}
 
+          {site === 'github' && account && chosen && repo && !sent && <KeyStep service="github" title="GitHub" folder={folder} again={() => void read().then(login)} />}
           {site === 'gitlab' && account && chosen && repo && <McpLogin service="gitlab" folder={folder} />}
           {(failed || unread) && <pre>{failed || unread}</pre>}
         </IntegrationCard>

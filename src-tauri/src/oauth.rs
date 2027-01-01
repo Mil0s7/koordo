@@ -25,6 +25,8 @@ pub struct Service {
     pub url: &'static str,
     pub(crate) authorize: &'static str,
     token_url: &'static str,
+    /// unieważnianie tokenów (RFC 7009); puste, gdy klucz usuwa się na stronie usługi
+    revoke_url: &'static str,
     /// rejestracja programu (RFC 7591); pusta, gdy usługa zna Koordo z opisu na koordo.dev (`client`)
     register: &'static str,
     /// stały identyfikator: adres opisu programu (Client ID Metadata Document)
@@ -55,6 +57,7 @@ pub static RESEND: Service = Service {
     url: "https://mcp.resend.com/mcp",
     authorize: "https://api.resend.com/oauth/authorize",
     token_url: "https://api.resend.com/oauth/token",
+    revoke_url: "https://api.resend.com/oauth/revoke",
     register: "https://api.resend.com/oauth/register",
     client: None,
     scope: "full_access",
@@ -76,6 +79,7 @@ pub static STRIPE: Service = Service {
     url: "https://mcp.stripe.com",
     authorize: "https://access.stripe.com/mcp/oauth2/authorize",
     token_url: "https://access.stripe.com/mcp/oauth2/token",
+    revoke_url: "https://access.stripe.com/mcp/oauth2/revoke",
     register: "https://access.stripe.com/mcp/oauth2/register",
     client: None,
     scope: "mcp",
@@ -98,6 +102,7 @@ pub static MAGIC: Service = Service {
     url: "https://21st.dev/api/mcp",
     authorize: "https://clerk.21st.dev/oauth/authorize",
     token_url: "https://clerk.21st.dev/oauth/token",
+    revoke_url: "https://clerk.21st.dev/oauth/token/revoke",
     register: "https://clerk.21st.dev/oauth/register",
     client: None,
     // bez offline_access nie ma tokenu odświeżania
@@ -121,6 +126,7 @@ pub static VERCEL: Service = Service {
     url: "https://mcp.vercel.com",
     authorize: "https://vercel.com/oauth/authorize",
     token_url: "https://vercel.com/api/login/oauth/token",
+    revoke_url: "https://vercel.com/api/login/oauth/token/revoke",
     register: "",
     client: Some("https://koordo.dev/oauth/client.json"),
     // bez offline_access nie ma tokenu odświeżania
@@ -143,6 +149,7 @@ pub static GITLAB: Service = Service {
     url: "https://gitlab.com/api/v4/mcp",
     authorize: "https://gitlab.com/oauth/authorize",
     token_url: "https://gitlab.com/oauth/token",
+    revoke_url: "https://gitlab.com/oauth/revoke",
     register: "https://gitlab.com/oauth/register",
     client: None,
     scope: "mcp",
@@ -164,6 +171,7 @@ pub static NEON: Service = Service {
     url: "https://mcp.neon.tech/mcp",
     authorize: "https://mcp.neon.tech/api/authorize",
     token_url: "https://mcp.neon.tech/api/token",
+    revoke_url: "https://mcp.neon.tech/api/revoke",
     register: "",
     client: Some("https://koordo.dev/oauth/client.json"),
     scope: "read write",
@@ -184,6 +192,7 @@ pub static MESHY: Service = Service {
     url: "https://mcp.meshy.ai/mcp",
     authorize: "https://www.meshy.ai/oauth/authorize",
     token_url: "https://api.meshy.ai/openapi/oauth/token",
+    revoke_url: "https://api.meshy.ai/openapi/oauth/revoke",
     register: "https://api.meshy.ai/openapi/oauth/register",
     client: None,
     scope: "openid",
@@ -206,6 +215,7 @@ pub static FORGEGUI: Service = Service {
     url: "https://forgegui.com/mcp",
     authorize: "",
     token_url: "",
+    revoke_url: "",
     register: "",
     client: None,
     scope: "",
@@ -227,6 +237,7 @@ pub static HIGGSFIELD: Service = Service {
     url: "https://mcp.higgsfield.ai/mcp",
     authorize: "https://higgsfield.ai/_clerk/oauth/authorize",
     token_url: "https://higgsfield.ai/_clerk/oauth/token",
+    revoke_url: "https://higgsfield.ai/_clerk/oauth/token/revoke",
     register: "",
     client: Some("https://koordo.dev/oauth/client.json"),
     // bez offline_access nie ma tokenu odświeżania
@@ -297,6 +308,71 @@ pub fn migrate() -> Result<(), String> {
         let _held = service.held.lock().map_err(|e| e.to_string())?;
         service.load().map(drop)
     })
+}
+
+/// Unieważnia jeden token. Usługa odpowiada 200 także wtedy, gdy już go nie zna. Token idzie przez stdin, żeby nie było go widać na liście procesów.
+fn revoke_token(url: &str, client: &str, kind: &str, token: &str) -> Result<(), String> {
+    let (body, code) = send(url, "application/x-www-form-urlencoded", &form(&[("token", token), ("token_type_hint", kind), ("client_id", client)]))?;
+    if code == "200" {
+        return Ok(());
+    }
+    let why: Value = serde_json::from_str(&body).unwrap_or_default();
+    Err(format!("{} ({code})", why["error_description"].as_str().unwrap_or_default()).trim().to_string())
+}
+
+/// Unieważnia klucz programu `gh`, tylko ten jeden. GitHub przyjmuje zgłoszenie (202) bez potwierdzenia wyniku, więc o nim mówi dopiero sprawdzenie klucza.
+pub(crate) fn revoke_github(token: &str) -> Result<(), String> {
+    const USER: &str = "https://api.github.com/user";
+    if greets(USER, token)? == "401" {
+        return Ok(());
+    }
+    let refused = |code: &str| format!("{} ({code})", tr("GitHub did not revoke the key, so it still works. Try again.", "GitHub nie unieważnił klucza, więc on nadal działa. Spróbuj ponownie.", "GitHub no revocó la clave, así que sigue funcionando. Inténtalo de nuevo."));
+    // bez nagłówka z kluczem: zalogowane prośby GitHub tu odrzuca
+    let (_, code) = send("https://api.github.com/credentials/revoke", "application/json", &serde_json::json!({ "credentials": [token] }).to_string())?;
+    if code != "202" {
+        return Err(refused(&code));
+    }
+    let mut last = String::new();
+    for _ in 0..15 {
+        std::thread::sleep(Duration::from_secs(2));
+        last = greets(USER, token)?;
+        if last == "401" {
+            return Ok(());
+        }
+    }
+    Err(refused(&last))
+}
+
+/// Wysyła treść przez stdin; zwraca odpowiedź i kod HTTP.
+fn send(url: &str, kind: &str, data: &str) -> Result<(String, String), String> {
+    let mut child = hidden("curl")
+        .args(["-s", "--max-time", "20", "-A", "Koordo", "-w", "\n%{http_code}", "-H", &format!("Content-Type: {kind}"), "--data-binary", "@-", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("curl")?.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?.stdout;
+    let text = String::from_utf8_lossy(&out);
+    let (body, code) = text.rsplit_once('\n').unwrap_or_default();
+    Ok((body.into(), code.into()))
+}
+
+/// Kod HTTP, którym adres wita ten token.
+pub(crate) fn greets(url: &str, token: &str) -> Result<String, String> {
+    if !token.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\') {
+        return Err("token".into());
+    }
+    let mut child = hidden("curl")
+        .args(["-s", "--max-time", "15", "-A", "Koordo", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{http_code}", "-K", "-", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("curl")?.write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes()).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&child.wait_with_output().map_err(|e| e.to_string())?.stdout).into_owned())
 }
 
 fn now() -> u64 {
@@ -562,6 +638,28 @@ impl Service {
         self.store(&all)
     }
 
+    /// Unieważnia logowanie w usłudze i zapomina je tutaj. Projekty zostają na liście, więc po nowym logowaniu dostają nowy klucz.
+    /// `Some`: za ile minut wygaśnie ostatni krótki token, bo usługa jeszcze go przyjmuje.
+    pub fn revoke(&self) -> Result<Option<u64>, String> {
+        let _held = self.held.lock().map_err(|e| e.to_string())?;
+        let mut all = self.load()?;
+        let Some(refresh) = all.refresh.take() else { return Ok(None) };
+        let access = all.access.take();
+        let refused = |why: String| format!("{} {why}", tr("{} did not revoke the key, so it still works.", "{} nie unieważniło klucza, więc on nadal działa.", "{} no revocó la clave, así que sigue funcionando.").replace("{}", self.title));
+        if self.revoke_url.is_empty() {
+            return Err(refused(String::new()));
+        }
+        let client = all.client_id.clone().unwrap_or_default();
+        revoke_token(self.revoke_url, &client, "refresh_token", &refresh).map_err(refused)?;
+        self.store(&all)?;
+        let Some(access) = access else { return Ok(None) };
+        // zwykle znika razem z pierwszym; czy naprawdę, mówi dopiero sprawdzenie
+        let _ = revoke_token(self.revoke_url, &client, "access_token", &access);
+        let left = all.expires.saturating_sub(now()).div_ceil(60);
+        let dead = left == 0 || self.probe(&access).is_ok_and(|code| code == "401" || code == "403");
+        Ok((!dead).then_some(left))
+    }
+
     fn failed(&self, why: &str) -> String {
         let text = tr("The {} sign-in did not finish.", "Logowanie do {} nie doszło do końca.", "El inicio de sesión en {} no terminó.").replace("{}", self.title);
         format!("{text} {why}").trim().to_string()
@@ -784,6 +882,43 @@ mod tests {
         assert_eq!(answer("GET /oauth/callback?code=abc&state=obcy HTTP/1.1", "s1"), None);
         assert_eq!(answer("GET /favicon.ico HTTP/1.1", "s1"), None);
         assert!(answer("GET /oauth/callback?error=access_denied&state=s1 HTTP/1.1", "s1").is_some_and(|r| r.is_err()));
+    }
+
+    #[test]
+    fn a_key_counts_as_revoked_only_when_the_service_confirms() {
+        for (answer, result) in [
+            ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Ok(())),
+            ("HTTP/1.1 401 Unauthorized\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"error_description\":\"no such\"}", Err("no such (401)".to_string())),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/revoke", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut seen = String::new();
+                let mut part = [0; 4096];
+                while !seen.contains("client_id=me") {
+                    let read = std::io::Read::read(&mut stream, &mut part).unwrap();
+                    assert!(read > 0, "{seen}");
+                    seen.push_str(&String::from_utf8_lossy(&part[..read]));
+                }
+                stream.write_all(answer.as_bytes()).unwrap();
+                seen
+            });
+            assert_eq!(revoke_token(&url, "me", "refresh_token", "a+b"), result);
+            assert!(server.join().unwrap().contains("token=a%2Bb&token_type_hint=refresh_token"));
+        }
+        assert!(revoke_token("http://127.0.0.1:1/", "me", "refresh_token", "x").is_err());
+        assert!(ALL.iter().all(|s| s.revoke_url.starts_with("https://") || s.token_url.is_empty()));
+    }
+
+    /// Pyta prawdziwego GitHuba, zmyślonym kluczem.
+    #[test]
+    #[ignore]
+    fn github_accepts_a_key_to_revoke() {
+        let key = format!("gho_{}", "koordotest".repeat(4)[..36].to_string());
+        assert_eq!(revoke_github(&key), Ok(()));
+        let (_, code) = send("https://api.github.com/credentials/revoke", "application/json", &serde_json::json!({ "credentials": [key] }).to_string()).unwrap();
+        assert_eq!(code, "202");
     }
 
     #[test]
