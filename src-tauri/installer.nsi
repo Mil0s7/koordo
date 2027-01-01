@@ -307,6 +307,8 @@ LangString choowHowToInstall 0 ""
   !include "{{this}}"
 {{/each}}
 
+!include "${TAURIDIR}\installer\ui.nsh"
+
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -385,6 +387,17 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   !endif
+  !if "${INSTALLMODE}" == "currentUser"
+  !if "${LICENSE}" == ""
+  !if "${STARTMENUFOLDER}" == ""
+    ${GetParameters} $0
+    ${If} $0 == ""
+    ${AndIfNot} ${Silent}
+      Call StartSetupUI
+    ${EndIf}
+  !endif
+  !endif
+  !endif
 FunctionEnd
 
 ; Sections run in the order they are declared,
@@ -404,7 +417,14 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
+  ${If} $SetupHandle != ""
+    SetSilent normal
+  ${EndIf}
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} $SetupHandle != ""
+    SetSilent silent
+    CreateDirectory "$PLUGINSDIR\copy"
+  ${EndIf}
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -438,6 +458,9 @@ Section Install
   {{/each}}
 
   ; Create uninstaller
+  ${If} $SetupHandle != ""
+    CreateDirectory "$PLUGINSDIR\register"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; Save $INSTDIR in registry for future installations
@@ -487,7 +510,9 @@ Section Install
 
   ; Create desktop shortcut for silent and passive installers
   ; because finish page will be skipped
-  ${If} $PassiveMode = 1
+  ${If} $SetupHandle != ""
+    ; FinishSetupUI handles the user's choice.
+  ${ElseIf} $PassiveMode = 1
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
@@ -507,6 +532,10 @@ SectionEnd
 Var LaunchArgs
 
 Function .onInstSuccess
+  ${If} $SetupHandle != ""
+    Call FinishSetupUI
+    Return
+  ${EndIf}
   ; Check for `/R` flag only in silent and passive installers because
   ; GUI installer has a toggle for the user to (re)start the app
   ${If} $PassiveMode = 1
