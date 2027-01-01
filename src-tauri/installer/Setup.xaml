@@ -1,0 +1,70 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Koordo" Width="432" SizeToContent="Height" WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize" Background="Transparent"
+        Foreground="#FAFAFC" FontFamily="Segoe UI" FontSize="15" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#DADADF"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Height" Value="36"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="Surface" Background="{TemplateBinding Background}" CornerRadius="7"
+                    BorderBrush="Transparent" BorderThickness="2">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.8"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.6"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#9980FF"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Border Background="#17171B" CornerRadius="16" BorderBrush="#45454B" BorderThickness="1">
+    <StackPanel>
+      <DockPanel Name="TitleBar" Background="Transparent" Margin="8,5" LastChildFill="False">
+        <Button Name="CloseButton" DockPanel.Dock="Right" Width="38" Content="✕"/>
+        <Button Name="Minimize" DockPanel.Dock="Right" Width="38" Content="―"/>
+      </DockPanel>
+      <StackPanel Margin="36,13,36,26">
+        <Image Name="Logo" Width="112" Height="112" RenderOptions.BitmapScalingMode="HighQuality"/>
+        <TextBlock Name="Heading" HorizontalAlignment="Center" FontSize="28" FontWeight="SemiBold" Margin="0,21,0,9"/>
+        <TextBlock Name="Status" TextAlignment="Center" TextWrapping="Wrap" Foreground="#C5C5CE" FontSize="16" Margin="0,0,0,32"/>
+        <Button Name="Primary" Background="#FAFAFC" Foreground="#121215" FontSize="18" FontWeight="SemiBold" Height="52" IsDefault="True"/>
+        <StackPanel Name="Progress" Visibility="Collapsed" Height="101">
+          <Grid Margin="0,5,0,8">
+            <Border Background="#39393E" Height="12" CornerRadius="6"/>
+            <Border Name="Fill" HorizontalAlignment="Left" Height="12" CornerRadius="6">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                  <GradientStop Color="#349DFF" Offset="0"/>
+                  <GradientStop Color="#AD5BFF" Offset="0.53"/>
+                  <GradientStop Color="#FF7DC8" Offset="1"/>
+                </LinearGradientBrush>
+              </Border.Background>
+            </Border>
+          </Grid>
+          <TextBlock Name="Percent" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="18"/>
+        </StackPanel>
+        <Button Name="Advanced" HorizontalAlignment="Center" Width="225" Margin="0,13,0,0"/>
+        <StackPanel Name="Options" Visibility="Collapsed">
+          <Label Name="FolderLabel" Target="{Binding ElementName=Browse}" Foreground="#CCCCD4"/>
+          <DockPanel>
+            <Button Name="Browse" DockPanel.Dock="Right" Width="78"/>
+            <TextBox Name="Folder" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="86" VerticalScrollBarVisibility="Auto"
+                     Background="#27272D" Foreground="White" BorderThickness="0" Padding="8" VerticalContentAlignment="Center"/>
+          </DockPanel>
+        </StackPanel>
+        <CheckBox Name="Shortcut" Foreground="White" HorizontalAlignment="Center" VerticalContentAlignment="Center"
+                  Visibility="Collapsed" IsChecked="True" Margin="0,20,0,8"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

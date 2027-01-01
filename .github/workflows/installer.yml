@@ -64,9 +64,8 @@ jobs:
       - name: Build NSIS installer
         shell: pwsh
         run: |
-          $config = Join-Path $env:RUNNER_TEMP 'installer.json'
-          Set-Content $config '{"bundle":{"active":true,"targets":["nsis"],"windows":{"nsis":{"template":"installer.nsi"}}}}'
-          npm run tauri build -- --config $config
+          ./src-tauri/installer/build.ps1
+          ./node_modules/.bin/tauri.cmd build --config src-tauri/installer/windows.json
       - uses: actions/upload-artifact@v7
         with:
           name: installer-windows
