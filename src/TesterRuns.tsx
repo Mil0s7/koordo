@@ -17,6 +17,9 @@ const statuses = () => ({
   failed: t('failed', 'błąd', 'error'), stopped: t('stopped', 'przerwane', 'detenida'),
 });
 const kinds = (): Record<string, string> => ({
+  cli_exit: t('CLI exit', 'Koniec CLI', 'Fin de CLI'), mcp_call: 'MCP', performance: t('Performance', 'Wydajność', 'Rendimiento'),
+  agent_sub: t('Subagent', 'Podagent', 'Subagente'), subagent_failed: t('Subagent failed', 'Błąd podagenta', 'Fallo del subagente'),
+  chat_issue: t('Mention in chat', 'Wzmianka o problemie', 'Mención en el chat'),
   post: t('Message', 'Wiadomość', 'Mensaje'), queued: t('Order', 'Zlecenie', 'Encargo'), launch: t('Start', 'Start', 'Inicio'), stage: t('Stage', 'Etap', 'Etapa'),
   flow: t('State', 'Stan', 'Estado'), agent_text: t('Answer', 'Odpowiedź', 'Respuesta'), agent_activity: t('Step', 'Krok', 'Paso'), agent_error: t('Error', 'Błąd', 'Error'),
   agent_usage: t('Tokens', 'Tokeny', 'Tokens'), agent_done: t('End', 'Koniec', 'Fin'), tool_failed: t('Tool failed', 'Nieudane narzędzie', 'Herramienta fallida'),
@@ -24,13 +27,24 @@ const kinds = (): Record<string, string> => ({
   command_failed: t('Koordo command failed', 'Błąd polecenia Koordo', 'Error de un comando de Koordo'), command_recovered: t('Koordo command works again', 'Polecenie Koordo znów działa', 'El comando de Koordo vuelve a funcionar'),
   verify: t('Checks', 'Sprawdzenia', 'Comprobaciones'), stopped: t('Stopped', 'Zatrzymano', 'Detenido'), dropped: t('Order dropped', 'Zlecenie przepadło', 'Encargo descartado'),
 });
-const BAD = ['agent_error', 'tool_failed', 'start_failed', 'blocked', 'command_failed', 'dropped'];
+const BAD = ['agent_error', 'tool_failed', 'subagent_failed', 'start_failed', 'blocked', 'command_failed', 'dropped'];
 
 type Order = { from: string; to: string; waits: string };
 const orders = (event: SharedEvent) => (event.data.queue as Order[] | undefined ?? []).map((o) => `${o.from} → ${o.to}: ${o.waits}`).join('; ');
 
 /** The part of an entry worth reading; the rest as short JSON, so a new kind of entry is never hidden. */
 function said({ kind, data }: SharedEvent) {
+  if (kind === 'agent_done' && data.summary && typeof data.summary === 'object') {
+    const stats = data.summary as Record<string, unknown>;
+    return [
+      stats.first_answer_ms != null && `${t('First answer', 'Pierwsza odpowiedź', 'Primera respuesta')} ${Number(stats.first_answer_ms)} ms`,
+      `${t('Longest gap', 'Najdłuższa przerwa', 'Pausa más larga')} ${Number(stats.longest_gap_ms)} ms`,
+      `MCP ×${Number(stats.mcp_calls)}`, `${t('Images', 'Obrazy', 'Imágenes')} ×${Number(stats.images)}`,
+    ].filter(Boolean).join(' · ');
+  }
+  if (kind === 'chat_issue' && Array.isArray(data.signals)) return data.signals.join(', ');
+  if (kind === 'mcp_call') return [data.server, data.tool, data.status, data.duration_ms != null && `${data.duration_ms} ms`].filter(Boolean).join(' · ');
+  if (kind === 'tool_failed' && data.subagent) return [data.subagent, data.step, data.why].filter(Boolean).join(' · ');
   if (kind === 'flow') return [orders({ data } as SharedEvent), (data.state as string[] | undefined)?.join(', ')].filter(Boolean).join(' · ') || t('nothing waits', 'nic nie czeka', 'nada en espera');
   if (kind === 'launch') return [`${data.from ?? '?'} → ${data.to ?? '?'}`, data.model, data.effort, data.review && 'review', data.resumed && 'resumed'].filter(Boolean).join(' · ');
   const text = [data.command, data.author, data.stage, data.text ?? data.why].filter(Boolean).join(': ');
@@ -49,10 +63,17 @@ function Task({ run }: { run: SharedRun }) {
     // `run` is a new object after every refresh, so an open task follows the work
   }, [open, run]);
   const names = kinds();
+  const stats = run.summary;
+  const failures = Number(stats?.tool_failures ?? 0) + Number(stats?.sub_failures ?? 0);
   return <details className="issue tester-run" onToggle={(e) => setOpen(e.currentTarget.open)}>
     <summary>
       <b>{who(run)}</b> · {TITLES[run.agent as Tool] ?? run.agent} {run.model} · <span className={run.status}>{statuses()[run.status]}</span> · {lasted(run)}
       <small> {date(run.started_at)} · v{run.version}{run.revision && ` (${run.revision})`} · {run.os}</small>
+      {stats && <small> · {Number(stats.steps) + Number(stats.sub_steps)} {t('steps', 'kroków', 'pasos')}
+        {failures > 0 && ` · ${t('Failed steps', 'Błędy kroków', 'Fallos de pasos')} ${failures}`}
+        {stats.chat_issues > 0 && ` · ${t('Mentions in chat', 'Wzmianki o problemach', 'Menciones en el chat')} ${Number(stats.chat_issues)}`}
+        {stats.longest_repeat >= 4 && ` · ${t('Repeated step', 'Powtórzony krok', 'Paso repetido')} ×${Number(stats.longest_repeat)}`}
+      </small>}
     </summary>
     {failed ? <p role="alert">{t('Could not load this task.', 'Nie udało się wczytać zadania.', 'No se pudo cargar la tarea.')}</p>
       : !events ? <p role="status">{t('Loading…', 'Wczytuję…', 'Cargando…')}</p>

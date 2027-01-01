@@ -1,5 +1,6 @@
 // Pytanie o raporty o błędach: raz, a potem przełącznik w ustawieniach.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { account, subscribe } from './diagnostics.ts';
 import { t } from './i18n.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { available, consent, setConsent } from './reports.ts';
@@ -22,6 +23,12 @@ function useAvailable() {
 }
 
 export function AskReports() {
+  const owner = useSyncExternalStore(subscribe, tester);
+  return owner ? <TesterAsk key={owner} /> : null;
+}
+
+const tester = () => account().tester ? account().owner : '';
+function TesterAsk() {
   const ready = useAvailable();
   const [asked, setAsked] = useState(consent() !== undefined);
   if (!ready || asked) return null;
@@ -41,6 +48,11 @@ export function AskReports() {
 }
 
 export function ReportSwitch() {
+  const owner = useSyncExternalStore(subscribe, tester);
+  return owner ? <TesterSwitch key={owner} /> : null;
+}
+
+function TesterSwitch() {
   const ready = useAvailable();
   const [on, setOn] = useState(consent() === true);
   if (!ready) return null;

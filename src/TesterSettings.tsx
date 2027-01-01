@@ -38,6 +38,17 @@ export function TesterSettings() {
       </div>
       <input type="checkbox" role="switch" checked={sharing.state === 'on'} disabled={busy || sharing.state === 'removing'} onChange={e => { setBusy(true); void work.share(e.target.checked).finally(() => setBusy(false)); }} />
     </label>
+    {sharing.state === 'on' && <label className="row mcp">
+      <div>
+        <b>{t('Share app performance', 'Udostępniaj pomiary wydajności', 'Compartir rendimiento de la aplicación')}</b>
+        <small>{t(
+          'Sends CLI versions, backend CPU and memory where available, slowest command and counts of delays, errors, retries, handovers and clicks. No button text or keystrokes. Turn off work sharing to delete saved measurements.',
+          'Wysyła wersje CLI, dostępne pomiary CPU i pamięci procesu Koordo, najwolniejsze polecenie oraz liczbę opóźnień, błędów, ponowień, przekazań i kliknięć. Bez treści przycisków i wpisywanych znaków. Wyłącz udostępnianie pracy, aby usunąć zapisane pomiary.',
+          'Envía versiones de CLI, CPU y memoria del proceso si están disponibles, el comando más lento y recuentos de retrasos, errores, reintentos, traspasos y clics. Sin texto de botones ni pulsaciones. Desactiva compartir el trabajo para borrar las mediciones.'
+        )}</small>
+      </div>
+      <input type="checkbox" role="switch" checked={!!sharing.performanceOwner} onChange={e => work.enablePerformance(e.target.checked)} />
+    </label>}
     <details className="note">
       <summary>{t('What sharing covers', 'Co obejmuje udostępnianie', 'Qué incluye compartir')}</summary>
       <p>{t('Not sent: project files, .env files, project memory and earlier chats. Agents’ answers, steps and errors can quote code or file names.', 'Nie wysyłamy plików projektu, plików .env, pamięci projektu ani wcześniejszych rozmów. Odpowiedzi, kroki i błędy agentów mogą cytować kod lub nazwy plików.', 'No se envían archivos del proyecto, archivos .env, la memoria del proyecto ni chats anteriores. Las respuestas, los pasos y los errores pueden citar código o nombres de archivos.')}</p>

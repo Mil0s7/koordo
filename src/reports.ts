@@ -1,15 +1,22 @@
 // Zgoda na raporty o błędach i błędy samego okna. Co wolno wysłać, pilnuje reports.rs.
-import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 
-const KEY = 'koordo.reports';
+import { account, subscribe } from './diagnostics.ts';
+const key = () => 'koordo.reports.' + account().owner;
 /** `undefined`: jeszcze nie zapytaliśmy. */
-export const consent = (): boolean | undefined => ({ on: true, off: false })[localStorage.getItem(KEY) ?? ''];
+export const consent = (): boolean | undefined => account().tester ? ({ on: true, off: false })[localStorage.getItem(key()) ?? ''] : undefined;
 
-const tell = (on: boolean) => getVersion().then((version) => invoke('reports_allow', { on, version }));
+let last: string | undefined;
+function sync() {
+  const allowed = consent() ? account().owner : '';
+  if (allowed === last) return;
+  last = allowed;
+  void invoke('reports_allow', { on: !!allowed, version: account().version }).catch(() => { last = undefined; });
+}
 export function setConsent(on: boolean) {
-  localStorage.setItem(KEY, on ? 'on' : 'off');
-  void tell(on).catch(() => {});
+  if (!account().tester) return;
+  localStorage.setItem(key(), on ? 'on' : 'off');
+  sync();
 }
 
 /** Czy ta wersja w ogóle ma dokąd wysyłać. */
@@ -20,11 +27,13 @@ export const framesOf = (stack = ''): string[] => [...stack.matchAll(/([\w.-]+\.
 
 export function reportWindow(error: unknown) {
   // odrzucone polecenia to zwykłe napisy, które okno i tak pokazuje
-  if (error instanceof Error) void invoke('report_window', { name: error.name, frames: framesOf(error.stack) }).catch(() => {});
+  if (consent() && error instanceof Error) void invoke('report_window', { name: error.name, frames: framesOf(error.stack) }).catch(() => {});
 }
 
 export function startReports() {
-  if (consent()) void tell(true).catch(() => {});
+  last = 'initial';
+  subscribe(sync);
+  sync();
   window.addEventListener('error', (e) => reportWindow(e.error));
   window.addEventListener('unhandledrejection', (e) => reportWindow(e.reason));
 }

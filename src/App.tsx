@@ -1,7 +1,7 @@
 import { invoke } from './invoke.ts';
 import { observeEvent } from './chatInsights.ts';
 import { listen } from '@tauri-apps/api/event';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AddProject } from './AddProject.tsx';
 import { enabledEditor, projectEditors } from './editors.ts';
 import type { Card } from './ServiceCard.tsx';
@@ -36,7 +36,8 @@ import { useAppEvents } from './useAppEvents.ts';
 import { useClis } from './useClis.ts';
 import { useLayout } from './useLayout.ts';
 import { trace, useWork } from './useWork.ts';
-import { pump } from './workLog.ts';
+import { pump, snapshot as workSnapshot, subscribe as watchWork } from './workLog.ts';
+import { observePerformance } from './workPerformance.ts';
 import { act, watch, web } from './web.ts';
 
 const CHANNELS = ['general', ...Object.keys(BOARDS)];
@@ -390,6 +391,11 @@ export function App() {
   }, [state]);
 
   const folders = JSON.stringify(state?.projects.map((p) => p.config.folder) ?? []);
+  const { performanceOwner } = useSyncExternalStore(watchWork, workSnapshot);
+  const measuredFolder = state?.projects[state.current]?.config.folder;
+  useEffect(() => {
+    if (!web && performanceOwner && measuredFolder) return observePerformance(performanceOwner, measuredFolder, clis ?? []);
+  }, [performanceOwner, measuredFolder, clis]);
   // a tester's shared work; does nothing without consent
   useEffect(() => {
     if (web) return;

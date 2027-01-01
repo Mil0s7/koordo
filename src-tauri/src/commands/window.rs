@@ -4,6 +4,31 @@ use super::files::open_url;
 use crate::{reports, update};
 use tauri::{Emitter, Manager};
 
+/// Only this backend process. Never enumerate other programs or their windows.
+#[tauri::command]
+pub(crate) fn process_resources() -> Option<serde_json::Value> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::FILETIME, System::{
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::{GetCurrentProcess, GetProcessTimes},
+        }};
+        let (mut created, mut exit, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+        let size = std::mem::size_of_val(&memory) as u32;
+        // SAFETY: the pseudo handle is valid for this process and each output points to a live, writable struct.
+        unsafe {
+            let process = GetCurrentProcess();
+            if GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user) == 0
+                || K32GetProcessMemoryInfo(process, &mut memory, size) == 0 { return None; }
+        }
+        let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+        Some(serde_json::json!({ "cpu_ms": (ticks(kernel) + ticks(user)) / 10000, "rss_mb": memory.WorkingSetSize / 1048576 }))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 // folderem programu jest bieżący folder: tam leżą ustawienia i start.bat
 #[tauri::command(async)]
 pub(crate) fn release_notes(version: Option<String>) -> Result<String, String> {

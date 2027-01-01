@@ -110,6 +110,7 @@ fn prepare(kind: &str, words: &[&str]) -> Option<(String, String, String)> {
 }
 
 fn post((url, key, body): (String, String, String)) -> Option<std::process::Child> {
+    if !ALLOWED.load(Ordering::SeqCst) { return None; }
     let auth = format!("X-Sentry-Auth: Sentry sentry_version=7, sentry_client=koordo/1, sentry_key={key}");
     let mut child = hidden("curl")
         .args(["-sf", "--max-time", "10", "-A", "Koordo", "-H", &auth, "-H", "Content-Type: application/x-sentry-envelope", "--data-binary", "@-", &url])

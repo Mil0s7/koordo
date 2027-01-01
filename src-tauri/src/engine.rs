@@ -332,6 +332,7 @@ pub enum Event {
     /// an agent's tool refused or failed; only for the flow log, the window does not get it
     Failed(String),
     SubFailure { id: String, step: Option<u64>, exit_code: Option<i64>, why: String },
+    Diagnostic(&'static str, Value),
     Done,
 }
 
@@ -792,6 +793,30 @@ fn tool_failure(line: &str) -> Option<String> {
         _ => return None,
     };
     Some([name.unwrap_or_default(), why.as_deref().unwrap_or_default()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(": "))
+}
+
+// Only timing and the MCP identifiers already shown in chat. Never include arguments or results.
+fn mcp_timing(line: &str, starts: &mut std::collections::HashMap<String, Instant>) -> Option<Event> {
+    if !line.contains("mcp_tool_call") { return None; }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let item = &v["item"];
+    if item["type"] != "mcp_tool_call" { return None; }
+    let id = item["id"].as_str()?;
+    match v["type"].as_str()? {
+        "item.started" => {
+            if starts.len() < 512 { starts.insert(id.into(), Instant::now()); }
+            None
+        }
+        "item.completed" => {
+            let duration = starts.remove(id).map(|start| start.elapsed().as_millis());
+            let name = |value: &Value| value.as_str().unwrap_or_default().chars().take(80).collect::<String>();
+            Some(Event::Diagnostic("mcp_call", serde_json::json!({
+                "server": name(&item["server"]), "tool": name(&item["tool"]),
+                "duration_ms": duration, "status": name(&item["status"])
+            })))
+        }
+        _ => None,
+    }
 }
 
 /// Jedna linia strumienia JSON danego narzędzia.
@@ -3151,6 +3176,7 @@ pub fn start(
         kill_all(&helpers);
         format!("{} {}: {e}", tr("Could not start", "Nie udało się uruchomić", "No se pudo iniciar"), tool.name())
     })?;
+    let launched = Instant::now();
     let on_event = Arc::new(Mutex::new(on_event));
     fn emit<F: Fn(Event)>(to: &Mutex<F>, event: Event) {
         if let Ok(f) = to.lock() {
@@ -3209,7 +3235,11 @@ pub fn start(
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut logs = Vec::new();
         let mut used: Vec<(String, Tokens)> = Vec::new();
+        let mut calls = std::collections::HashMap::new();
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tool == Tool::Codex {
+                if let Some(event) = mcp_timing(&line, &mut calls) { emit(&on_event, event); }
+            }
             // Codex can recover from an error event. Only use it if the process fails.
             if tool == Tool::Codex && line.contains("\"error\"") {
                 if let Some(message) = codex_problem(&line) {
@@ -3281,6 +3311,11 @@ pub fn start(
         // po odpowiedzi nie czekamy na stderr: mogą go jeszcze trzymać procesy potomne
         let text = if answered { String::new() } else { errors.join().unwrap_or_default() };
         let success = answered || status.is_some_and(|s| s.success());
+        emit(&on_event, Event::Diagnostic("cli_exit", serde_json::json!({
+            "exit_code": status.and_then(|s| s.code()), "duration_ms": launched.elapsed().as_millis(),
+            "closed_after_answer": answered, "had_answer": said, "reported_error": failed,
+            "stderr_present": !text.trim().is_empty(), "unfinished_mcp": calls.len()
+        })));
         // bez nasłuchu OpenCode nie mówi, kiedy podagent skończył, ale sam czeka na wszystkich
         if tool == Tool::OpenCode && !watched && success {
             known.iter().for_each(|id| emit(&on_event, subagents::state(id, State::Done)));
@@ -3362,6 +3397,16 @@ fn codex_detail(stderr: &str, event: Option<&str>, code: Option<i32>) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mcp_diagnostics_exclude_inputs_and_results() {
+        let mut starts = std::collections::HashMap::new();
+        assert!(super::mcp_timing(r#"{"type":"item.started","item":{"type":"mcp_tool_call","id":"a","arguments":"private"}}"#, &mut starts).is_none());
+        let Some(super::Event::Diagnostic("mcp_call", data)) = super::mcp_timing(r#"{"type":"item.completed","item":{"id":"a","type":"mcp_tool_call","server":"demo","tool":"read","status":"failed","result":"private"}}"#, &mut starts) else { panic!() };
+        assert!(starts.is_empty() && data["duration_ms"].is_number());
+        assert_eq!(data["status"], "failed");
+        assert!(!data.to_string().contains("private"));
+    }
+
     #[test]
     fn a_refused_tool_leaves_its_reason() {
         for (line, want) in [
@@ -4691,7 +4736,7 @@ Kolor projektu to: turkus.
                         Event::Session(s) => id = s,
                         Event::Error(e) => panic!("{tool:?}: {e}"),
                         Event::Done => break,
-                        Event::Activity(_) | Event::Live(_) | Event::Image(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) | Event::SubFailure { .. } => {}
+                        Event::Activity(_) | Event::Live(_) | Event::Image(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) | Event::SubFailure { .. } | Event::Diagnostic(..) => {}
                     }
                 }
                 (text, id)

@@ -43,7 +43,8 @@ const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
 export const snapshot = () => state;
 /** The signed-in account, for the other things a tester can send. */
-export const account = () => ({ client, owner, version, tester: state.tester });
+let verifiedSince = 0;
+export const account = () => ({ client, owner, version, tester: state.tester, verifiedSince });
 export const osName = (agent = navigator.userAgent) => /Windows/.test(agent) ? 'windows' : /Macintosh/.test(agent) ? 'mac' : /Linux/.test(agent) ? 'linux' : 'other';
 function update(next: State) {
   state = next;
@@ -60,12 +61,12 @@ let version = '0.0.0';
 const key = () => 'koordo.diagnostics.' + owner + '.chats2';
 const pending = new Map<EventRow, { message: string; until: number }>();
 
-function reset() {
+function reset(keepRole = false) {
   observeChats();
   generation++;
   queue = [];
   pending.clear();
-  update(initial);
+  update(keepRole ? { ...initial, tester: true } : initial);
 }
 
 export function identify(db: SupabaseClient, id: string, appVersion: string) {
@@ -74,13 +75,13 @@ export function identify(db: SupabaseClient, id: string, appVersion: string) {
   owner = id;
   client = db;
   version = appVersion.match(/^\d{1,6}\.\d{1,6}\.\d{1,6}/)?.[0] ?? '0.0.0';
+  verifiedSince = 0;
   reset();
   if (!id) return;
   // Leave the auth callback before querying Supabase.
   setTimeout(refreshTester, 0);
   timer = setInterval(() => {
-    if (queue.length) void flush();
-    else if (state.tester) void refreshTester();
+    void refreshTester().then(() => { if (queue.length) void flush(); });
   }, 60_000);
 }
 
@@ -89,21 +90,33 @@ export async function refreshTester() {
   const token = generation;
   try {
     const { data, error } = await client.from('testers').select('user_id').eq('user_id', owner).maybeSingle();
-    if (token !== generation || error) return;
+    if (token !== generation) return;
+    if (error) throw error;
     if (!data) {
+      verifiedSince = 0;
+      localStorage.removeItem('koordo.reports.' + owner);
+      localStorage.removeItem('koordo.performance.' + owner);
+      const workKey = 'koordo.work.' + owner;
+      if (!JSON.parse(localStorage.getItem(workKey) || 'null')?.off) localStorage.removeItem(workKey);
       reset();
       localStorage.removeItem(key());
     } else if (!state.tester) {
+      verifiedSince = Date.now();
       update({ ...initial, tester: true });
       if (localStorage.getItem(key()) === '1') enable(true);
     }
-  } catch { /* Retry on the next tick. */ }
+  } catch {
+    if (token === generation) {
+      verifiedSince = 0;
+      reset();
+    }
+  }
 }
 
 export function enable(enabled: boolean) {
   if (!state.tester) return;
   localStorage.setItem(key(), enabled ? '1' : '0');
-  reset();
+  reset(true);
   if (enabled) observeChats(insight => enqueue({ ...insight, id: crypto.randomUUID(), version }));
   update({ ...initial, tester: true, enabled });
 }

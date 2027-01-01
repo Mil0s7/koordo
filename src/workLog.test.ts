@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { identify, refreshTester } from './diagnostics.ts';
-import { convert, pump, share, snapshot, type Page } from './workLog.ts';
+import { convert, enablePerformance, pump, share, snapshot, type Page } from './workLog.ts';
+import { consent, setConsent } from './reports.ts';
 
 const about = { version: '1.2.3', revision: 'abc1234', os: 'windows' };
 const line = (ts: number, type: string, data: Record<string, unknown>) => ({ ts, type, data });
@@ -53,6 +54,19 @@ test('turns log entries into a task with its result, without prompts, sessions a
   assert.ok(JSON.stringify(again.events[0]).length < 10_000);
 });
 
+test('summaries retain counters across batches without persisting command text', async () => {
+  const place = { id: 'p', next: 0, open: {} };
+  const first = await convert(place, [line(100, 'launch', { run: 2, tool: 'codex' }),
+    event(120, 2, 'activity', 'secret command'), event(200, 2, 'activity', 'secret command'),
+    line(300, 'mcp_call', { run: 2 }), line(301, 'tool_failed', { run: 2 })], about);
+  assert.ok(!JSON.stringify(first.open).includes('secret command'));
+  const second = await convert({ ...place, open: first.open }, [
+    event(501, 2, 'text', 'Permission denied'), event(510, 2, 'done')], about);
+  const summary = (second.events.at(-1)!.data as any).summary;
+  assert.deepEqual([summary.steps, summary.first_step_ms, summary.first_answer_ms, summary.longest_gap_ms,
+    summary.longest_repeat, summary.mcp_calls, summary.tool_failures, summary.chat_issues], [2,20,401,200,2,1,1,1]);
+});
+
 test('sends only with consent, repeats an unconfirmed batch and stops at once', async () => {
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -67,13 +81,25 @@ test('sends only with consent, repeats an unconfirmed batch and stops at once', 
   let reads = 0;
   const page = async (_: string, from: number): Promise<Page> => { reads++; return from ? { lines: [], next: from } : { lines: [line(5000, 'launch', { run: 1, tool: 'codex' })], next: 50 }; };
   try {
+    values.set('koordo.reports', 'on');
+    values.set('koordo.work.one', JSON.stringify({ since: 1, places: {} }));
     identify(db as never, 'one', '1.2.3');
+    await pump(['C:/a'], page);
+    assert.equal(reads, 0);
+    assert.equal(consent(), undefined);
+    values.delete('koordo.work.one');
     await refreshTester();
+    assert.equal(consent(), undefined);
+    setConsent(true);
+    assert.equal(consent(), true);
     await pump(['C:/a'], page);
     assert.deepEqual([reads, calls.length, snapshot().state], [0, 0, 'off']);
 
     await share(true);
     assert.equal(snapshot().state, 'on');
+    assert.equal(snapshot().performanceOwner, undefined);
+    enablePerformance(true);
+    assert.equal(snapshot().performanceOwner, 'one');
     answer = () => ({ error: 'offline' });
     await pump(['C:/a'], page);
     assert.equal(snapshot().failed, true);
@@ -93,6 +119,7 @@ test('sends only with consent, repeats an unconfirmed batch and stops at once', 
     // the server is away: nothing more is sent and the deletion waits for it
     answer = () => ({ error: 'offline' });
     await share(false);
+    assert.equal(snapshot().performanceOwner, undefined);
     assert.equal(snapshot().state, 'removing');
     reads = 0;
     answer = () => ({ data: false });
@@ -103,6 +130,16 @@ test('sends only with consent, repeats an unconfirmed batch and stops at once', 
     await share(true);
     answer = () => ({ data: null });
     await pump(['C:/a'], page);
+    assert.equal(snapshot().state, 'off');
+    identify(db as never, 'two', '1.2.3');
+    await refreshTester();
+    assert.equal(consent(), undefined);
+    await share(true);
+    db.maybeSingle = async () => ({ data: null } as never);
+    await refreshTester();
+    const before = reads;
+    await pump(['C:/a'], page);
+    assert.equal(reads, before);
     assert.equal(snapshot().state, 'off');
   } finally {
     identify(db as never, '', '1.2.3');

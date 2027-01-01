@@ -238,6 +238,8 @@ async function answer(cmd, args) {
     case 'sentry_trace': return '';
     case 'chat_branch': return 'main';
     case 'work_log': return { lines:[], next:args.from };
+    case 'process_resources': return { cpu_ms:100, rss_mb:48 };
+    case 'reports_allow': return null;
     case 'github': case 'gitlab': case 'vercel': case 'netlify': case 'railway': case 'sentry': case 'vercel_site': case 'vercel_refresh':
     case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'merge_preview': case 'lan_current': case 'remote_config': case 'magic_email': return null;
     // nothing leaves the preview: these only confirm that the app asked

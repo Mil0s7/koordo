@@ -324,9 +324,15 @@ export const tests = [
     await page.keyboard.press('Space');
     await marker.waitFor();
     ok(await box.isChecked(), 'przełącznik nie pokazuje zgody');
+    const metrics = page.getByRole('switch', { name: /Udostępniaj pomiary wydajności/ });
+    await metrics.waitFor();
+    ok(!await metrics.isChecked(), 'pomiary bez osobnej zgody');
+    await metrics.press('Space');
+    ok(await metrics.isChecked(), 'nie można włączyć pomiarów');
     await box.focus();
     await page.keyboard.press('Space');
     await marker.waitFor({ state: 'detached' });
+    await metrics.waitFor({ state: 'detached' });
     ok(await called(page, 'supabase:share_work') === 2, 'serwer nie dostał prośby o usunięcie danych');
   }],
   ['Znajomi: status, rozmowa i „Nie przeszkadzać” z klawiatury', async open => {

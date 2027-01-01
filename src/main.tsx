@@ -34,6 +34,6 @@ class Crash extends Component<{ children: ReactNode }, { error?: string }> {
 }
 
 // okienko w rogu ekranu to ten sam program; Rust mówi mu, co pokazać
-if (!web) startReports();
 const card = (window as { __CARD__?: Parameters<typeof Card>[0] }).__CARD__;
+if (!web && !card) startReports();
 createRoot(document.getElementById('root')!).render(card ? <Card {...card} /> : <Crash><App /></Crash>);

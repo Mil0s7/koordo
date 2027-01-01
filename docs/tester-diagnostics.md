@@ -85,6 +85,50 @@ to `runs` (one task of one agent) and `run_events` (its timeline). An eye icon i
 - An entry the server rejects is counted in Settings; it does not hold back the rest. Data is deleted after 14 days.
 - Admins see the tasks in the Sentry channel of the Koordo repository, under Tasks.
 
+Automatic Sentry reports require a verified tester or admin and a separate per-account consent.
+An old device-wide preference is ignored. Regular users can still prepare a manual report.
+Work log reads start at the later of consent or role verification in the current session.
+This intentionally skips unsent chat lines from earlier sessions on a shared device.
+On failed role verification, collection pauses until the next successful check.
+
+Task summaries on `agent_done` count steps, consecutive repetitions, failures, image events and
+error mentions. Times measure logged events, not streaming tokens. A long gap can be normal work.
+`cli_exit` records process lifetime, exit code if available, early closure and unfinished MCP calls.
+`mcp_call` measures Codex calls with matching start and completion ids. No arguments or results are included.
+
+An additional switch under work sharing enables `performance`. Counters are grouped by active project,
+roughly once per visible minute and when leaving a project after five seconds. They cover the whole window,
+including background commands. Only button counts are captured, never labels, typed text or coordinates.
+The longest command is identified by its operation name. A stall means a one-second timer ran at least
+250 ms late and less than 30 s late. Windows CPU is per core and can exceed 100%. Memory is the backend
+working set in MiB. Neither includes WebView or CLI children. Up to 30 samples wait in memory.
+Turning off measurements drops pending samples. Turning off work sharing also deletes stored work data.
+
+### Compare releases over seven days
+
+Compare similar workloads and check sample counts. A successful process does not establish that the user
+achieved their goal. Earlier versions lack summaries and may undercount individual failures.
+
+```sql
+with attempts as (
+  select r.id,r.version,r.agent,r.status,r.ended_at-r.started_at as elapsed,
+    bool_or(e.kind in ('tool_failed','subagent_failed','agent_error','command_failed')) as issue,
+    bool_or(e.kind = 'chat_issue') as mentioned,
+    bool_or(e.kind = 'verify' and e.data @> '{"checks":[{"ok":false}]}') as check_failed,
+    bool_or(e.kind = 'agent_done' and e.data ? 'summary') as measured
+  from public.runs r left join public.run_events e on e.run_id=r.id and e.user_id=r.user_id
+  where r.started_at >= now() - interval '7 days' and r.status <> 'running'
+  group by r.id
+)
+select version,agent,count(*) as tasks,count(*) filter(where measured) as with_summary,
+  count(*) filter(where status='failed') as failed,count(*) filter(where status='stopped') as stopped,
+  count(*) filter(where status='done' and issue) as done_with_errors,
+  count(*) filter(where mentioned) as chat_mentions,count(*) filter(where check_failed) as failed_checks,
+  round((100*avg((status='failed')::int)),1) as failure_percent,
+  round((percentile_cont(0.9) within group (order by extract(epoch from elapsed)))::numeric,1) as p90_seconds
+from attempts group by version,agent order by version desc,tasks desc;
+```
+
 ### Finding problems in completed tasks
 
 The main agent can finish with `done` after a failed attempt. Check the timeline for these events.
