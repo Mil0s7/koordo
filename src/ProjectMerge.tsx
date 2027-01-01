@@ -125,7 +125,7 @@ export function MergeCard({ close }: { close: () => void }) {
         })}
         <div role="status">{main?.mergeChecks === 'checking' ? t('Checking the project…', 'Sprawdzam projekt…', 'Comprobando el proyecto…')
           : main?.mergeChecks === 'merging' ? t('Merging selected branches…', 'Scalam wybrane gałęzie…', 'Fusionando las ramas elegidas…')
-          : main && !idle(main) ? t('Wait for the main chat to finish.', 'Poczekaj na zakończenie pracy w głównej rozmowie.', 'Espera a que termine el chat principal.')
+          : main && !idle(main) ? t(`Wait for the chat “${chatTitle(main)}” to finish.`, `Poczekaj, aż skończy się praca w rozmowie „${chatTitle(main)}”.`, `Espera a que termine el chat “${chatTitle(main)}”.`)
           : confirm && rows.some(r => r.preview === confirm) ? t('This commits local changes even if checks failed. Project checks run after merging.', 'Zatwierdzisz lokalne zmiany nawet po nieudanych sprawdzeniach. Po scaleniu Koordo uruchomi sprawdzenia projektu.', 'Se confirmarán los cambios aunque fallen las comprobaciones. Se ejecutarán de nuevo tras la fusión.')
           : ready.length ? t('Project checks run after merging.', 'Po scaleniu Koordo uruchomi sprawdzenia projektu.', 'Se ejecutarán las comprobaciones tras la fusión.') : null}</div>
         {!!rows.length && <div className="merge-actions">

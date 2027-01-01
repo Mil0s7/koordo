@@ -190,6 +190,11 @@ pub(crate) fn task_branch(folder: PathBuf) -> Option<(String, String)> {
 }
 
 #[tauri::command(async)]
+pub(crate) fn chat_branch(folder: PathBuf) -> Option<String> {
+    worktree::chat_branch(&folder)
+}
+
+#[tauri::command(async)]
 pub(crate) fn merge_preview(folder: PathBuf) -> Result<Option<worktree::MergePreview>, String> {
     worktree::merge_preview(&folder)
 }

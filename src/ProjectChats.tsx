@@ -1,11 +1,30 @@
 // Rozmowy projektu pod kanałem „Chat”: przełączanie, nowa rozmowa i usuwanie.
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from './i18n.ts';
 import { invoke } from './invoke.ts';
 import { askFirst } from './Removals.tsx';
 import * as s from './state.ts';
 import type { WindowLayout } from './useLayout.ts';
 import type { SetState, Update } from './useWork.ts';
+
+/** Gałąź, na której stoi rozmowa. Bez gita nie ma czego pokazać. */
+function Branch({ chat }: { chat: s.Project }) {
+  const { folder } = chat.config;
+  const [branch, setBranch] = useState<string | null>(null);
+  // zadanie zakłada gałąź na początku pracy, a scala ją na końcu
+  const stamp = `${s.idle(chat)} ${Object.values(chat.chats).map((c) => c.worktree?.branch ?? '').join()}`;
+  useEffect(() => {
+    let stale = false;
+    const read = () => void invoke<string | null>('chat_branch', { folder }).then((found) => !stale && setBranch(found), () => {});
+    read();
+    window.addEventListener('focus', read);
+    return () => {
+      stale = true;
+      window.removeEventListener('focus', read);
+    };
+  }, [folder, stamp]);
+  return branch && <small title={branch}>{branch}</small>;
+}
 
 export function ProjectChats({ chats, shown, folder, active, select, view, setState, update, forget }: {
   chats: s.Project[];
@@ -72,6 +91,7 @@ export function ProjectChats({ chats, shown, folder, active, select, view, setSt
           <div key={dir} className="project-chat">
             <button className="channel" aria-current={(active && dir === folder) || undefined} title={title} onClick={() => select(dir)}>
               <span>{title}</span>
+              <Branch chat={chat} />
             </button>
             {!shown.includes(chat) && (
               <button className="beside" title={blocked ? hideFirst : beside} aria-label={`${beside}: ${title}`} disabled={blocked} onClick={() => setFolded((all) => all.filter((x) => x !== dir))}>

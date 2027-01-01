@@ -1772,6 +1772,8 @@ test('a chat is named after its first real message until it gets its own name', 
   assert.equal(s.chatTitle(own), 'Cennik');
   assert.equal(s.chatTitle(s.renameChat(own, ' ')), 'Dodaj podstronę z cennikiem');
   assert.deepEqual([s.chatTitle(s.clearChat(own)), s.chatTitle(s.clearChat(named))], ['Cennik', empty]);
+  // pierwsza rozmowa projektu nazywa się tak samo jak kolejne
+  assert.equal(s.chatTitle({ ...named, config: { ...named.config, folder: 'C:\\x\\sklep' } }), 'Dodaj podstronę z cennikiem');
   // zapis i starsza historia bez nazw
   const { [chat.config.folder]: saved } = s.remember({}, [own]);
   assert.equal(s.chatTitle(s.restore(chat, saved)), 'Cennik');

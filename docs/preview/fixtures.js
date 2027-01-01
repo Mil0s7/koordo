@@ -236,6 +236,7 @@ async function answer(cmd, args) {
     case 'vercel_logged_in': case 'reports_ready': case 'netlify_auto': case 'cloud_fetching': return false;
     case 'plugin:window|is_focused': return true;
     case 'sentry_trace': return '';
+    case 'chat_branch': return 'main';
     case 'work_log': return { lines:[], next:args.from };
     case 'github': case 'gitlab': case 'vercel': case 'netlify': case 'railway': case 'sentry': case 'vercel_site': case 'vercel_refresh':
     case 'load_history': case 'project_icon': case 'task_branch': case 'task_start': case 'merge_preview': case 'lan_current': case 'remote_config': case 'magic_email': return null;

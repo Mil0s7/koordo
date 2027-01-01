@@ -23,7 +23,7 @@ const shipCard = (name, status, shown, state) => ['Gotowe do wysłania: ' + name
 const second = async page => {
   await page.evaluate(() => window.preview.ui.setState(all => {
     const first = all.projects[0];
-    return { ...all, projects: [first, { ...first, chats: {}, queue: [], posts: [], title: 'Druga', config: { ...first.config, folder: first.config.folder + '/.koordo/chats/2' } }, ...all.projects.slice(1)] };
+    return { ...all, projects: [{ ...first, title: 'Pierwsza' }, { ...first, chats: {}, queue: [], posts: [], title: 'Druga', config: { ...first.config, folder: first.config.folder + '/.koordo/chats/2' } }, ...all.projects.slice(1)] };
   }));
   await settle(page);
 };
@@ -169,7 +169,7 @@ export const tests = [
     const page = await ready(open, 'chat');
     await second(page);
     const names = async () => (await page.locator('.pane .chat-name').allInnerTexts()).join(', ');
-    ok(await names() === 'Główna rozmowa, Druga', 'przygotowanie: ' + await names());
+    ok(await names() === 'Pierwsza, Druga', 'przygotowanie: ' + await names());
     await page.locator(draft).first().fill('Szkic');
     await page.click('.channels .channel[aria-expanded]');
     const pick = async name => { await page.locator('.project-chat .channel', { hasText: name }).click(); await settle(page); };
@@ -178,12 +178,24 @@ export const tests = [
     ok(await page.locator('.channels').isVisible() && await page.locator('.team').isVisible(), 'zniknęły panele');
     for (const i of [1, 0]) { await page.locator('.server').nth(i).click(); await settle(page); }
     ok(await names() === 'Druga', 'projekt nie wrócił do wybranej rozmowy: ' + await names());
-    await pick('Główna rozmowa');
-    ok(await names() === 'Główna rozmowa', 'po wyborze głównej: ' + await names());
+    await pick('Pierwsza');
+    ok(await names() === 'Pierwsza', 'po wyborze głównej: ' + await names());
     ok(await page.locator(draft).inputValue() === 'Szkic', 'zniknął szkic');
     await page.locator('[aria-label="Otwórz obok: Druga"]').press('Enter');
     await settle(page);
-    ok(await names() === 'Główna rozmowa, Druga', 'nie otworzyło obok: ' + await names());
+    ok(await names() === 'Pierwsza, Druga', 'nie otworzyło obok: ' + await names());
+  }],
+  ['Rozmowy: lista pokazuje gałąź, także założoną w trakcie pracy', async open => {
+    const page = await ready(open, 'chat');
+    await second(page);
+    await page.click('.channels .channel[aria-expanded]');
+    const branches = async () => { await settle(page); return (await page.locator('.project-chat small').allInnerTexts()).join(', '); };
+    ok(await branches() === 'main, main', 'przed pracą: ' + await branches());
+    await page.evaluate(() => {
+      window.preview.replies.chat_branch = 'koordo/dodaj-cennik';
+      window.preview.ui.setState(all => ({ ...all, projects: all.projects.map((p, i) => i === 1 ? { ...p, chats: { [p.config.agents[0].name]: { run: 99, steps: [], started: Date.now(), worktree: { name: '2', branch: 'koordo/dodaj-cennik' } } } } : p) }));
+    });
+    ok(await branches() === 'main, koordo/dodaj-cennik', 'w trakcie pracy: ' + await branches());
   }],
   ['Rozmowy: nowa z listy, a menu okien ma tylko układ', async open => {
     const page = await ready(open, 'chat', { state: { replies: { chat_open: 'C:/Demo/Pracownia/.koordo/chats/2' } } });

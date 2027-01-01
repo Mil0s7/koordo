@@ -348,6 +348,15 @@ pub fn task_branch(folder: &Path) -> Option<(String, String)> {
     Some((branch, main.unwrap_or(to)))
 }
 
+/// Gałąź przy nazwie rozmowy: zadania albo niescalonej pracy, a poza nimi ta, do której rozmowa scala.
+pub fn chat_branch(folder: &Path) -> Option<String> {
+    if let Some((branch, _)) = task_branch(folder) {
+        return Some(branch);
+    }
+    let head = folder.join(".git").exists().then(|| git(folder, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()).flatten()?;
+    if head.starts_with(CHAT) { git(folder, &["config", &format!("branch.{head}.koordo-base")]).ok() } else { Some(head) }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct MergePreview {
     branch: String,
@@ -673,6 +682,7 @@ mod tests {
         task_start(&two, "Dwa").unwrap();
         std::fs::write(two.join("b.txt"), "b").unwrap();
         assert_eq!(task_branch(&two), Some(("koordo/dwa".into(), "main".into())));
+        assert_eq!([&dir, &two, &three].map(|chat| chat_branch(chat).unwrap()), ["main", "koordo/dwa", "main"]);
         assert!(chat_remove(&two).is_err(), "niescalona praca zostaje");
         assert!(task_finish(&two, "Add b").unwrap().unwrap().contains("main: Add b"));
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
@@ -697,6 +707,7 @@ mod tests {
         assert_eq!(show("a.txt").unwrap(), "z projektu");
         assert_eq!(std::fs::read_to_string(two.join("a.txt")).unwrap(), "z rozmowy");
         assert_eq!(task_branch(&two), Some(("koordo-chat/2".into(), "main".into())));
+        assert_eq!(chat_branch(&two).as_deref(), Some("koordo-chat/2"));
         assert_eq!(merge_preview(&two).unwrap().unwrap().status, "conflict");
         assert!(chat_remove(&two).is_err());
         // pusta rozmowa znika razem z gałęzią, a jej numer wraca do użycia

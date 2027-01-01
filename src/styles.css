@@ -130,6 +130,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .channel[aria-expanded]:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px; }
 .project-chats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: min(28vh, 240px); overflow-y: auto; padding-left: 26px; }
 .project-chats span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-chat .channel { height: auto; min-height: 28px; padding-block: 4px; flex-direction: column; align-items: stretch; justify-content: center; gap: 0; line-height: 18px; }
+.project-chat small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; line-height: 16px; }
 .project-chats [aria-current] { color: var(--strong); background: var(--active); }
 .project-chat { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
 .project-chat:has(.erase) .channel { padding-right: 32px; }

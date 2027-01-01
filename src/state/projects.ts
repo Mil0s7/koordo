@@ -36,7 +36,7 @@ export function follow(here: State | undefined, host: State): State {
 
 /** Nazwa rozmowy: wpisana ręcznie, a bez niej z pierwszej wiadomości. */
 export const chatTitle = (p: Project): string =>
-  p.title ?? (mainOf(p.config.folder) === p.config.folder ? t('Main chat', 'Główna rozmowa', 'Chat principal') : (p.topic ?? t('New chat', 'Nowa rozmowa', 'Chat nuevo')));
+  p.title ?? p.topic ?? t('New chat', 'Nowa rozmowa', 'Chat nuevo');
 
 /** Projekt razem z rozmową, tam gdzie nie widać, o którą chodzi: powiadomienia i telefon. */
 export const fullName = (p: Project): string =>
