@@ -151,6 +151,25 @@ const leave = {
 };
 
 export const tests = [
+  ['Projekt pokazuje tylko połączone konta Meta i Instagram', async open => {
+    const page = await ready(open, 'chat');
+    const rows = page.locator('.team button.mcp').filter({ has: page.locator('b', { hasText: /^(Meta|Instagram)$/ }) });
+    const change = (folder, linked) => page.evaluate(({ folder, linked }) => {
+      for (const [service, account] of [['meta', { page: 'Studio' }], ['instagram', { username: 'studio' }]]) {
+        window.dispatchEvent(new CustomEvent(service + '-changed', { detail: { folder, result: linked ? account : {} } }));
+      }
+    }, { folder, linked });
+    await page.waitForSelector('.team');
+    ok(await rows.count() === 0, 'nowy projekt pokazuje niepołączone konta');
+    await change('C:/Demo/Inny', true);
+    await settle(page);
+    ok(await rows.count() === 0, 'pojawiają się konta innego projektu');
+    await change('C:/Demo/Pracownia', true);
+    await rows.nth(1).waitFor();
+    ok((await rows.allInnerTexts()).join(' ').includes('@studio'), 'brakuje nazwy konta');
+    await change('C:/Demo/Pracownia', false);
+    await rows.first().waitFor({ state: 'detached' });
+  }],
   ['Meta MCP: potwierdzenie publikacji i wycofanie bez wysłania', async open => {
     const page = await open('mcp', { size: [900, 500], state: {
       replies: { remote_config: { url: 'https://demo.supabase.co', anonKey: 'demo', vault: false } },

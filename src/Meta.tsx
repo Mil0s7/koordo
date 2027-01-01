@@ -16,6 +16,7 @@ export function Meta(props: Props) {
 function MetaControl({ folder, signedIn, trigger, openAccount }: Props & { signedIn: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<AbortController | null>(null);
+  const statusRequest = useRef<AbortController | null>(null);
   const [info, setInfo] = useState<MetaInfo>({});
   const [busy, setBusy] = useState('');
   const [issue, setIssue] = useState('');
@@ -34,6 +35,7 @@ function MetaControl({ folder, signedIn, trigger, openAccount }: Props & { signe
     const controller = new AbortController();
     const { signal } = controller;
     pending.current = controller;
+    if (action === 'status') statusRequest.current = controller;
     setIssue('');
     setConfirm(undefined);
     setBusy(action);
@@ -80,7 +82,11 @@ function MetaControl({ folder, signedIn, trigger, openAccount }: Props & { signe
   useEffect(() => {
     const changed = (event: Event) => {
       const { folder: target, result } = (event as CustomEvent).detail;
-      if (target === folder) { setInfo(result); setIssue(''); setConfirm(undefined); }
+      if (target !== folder) return;
+      statusRequest.current?.abort();
+      setInfo(result);
+      setIssue('');
+      setConfirm(undefined);
     };
     window.addEventListener('meta-changed', changed);
     if (signedIn && localStorage.getItem('koordo.meta.'+folder)) void run('status');
@@ -101,7 +107,7 @@ function MetaControl({ folder, signedIn, trigger, openAccount }: Props & { signe
   const locked = !!busy && !['login','status'].includes(busy);
   const target = draft?.target === 'instagram' ? 'Instagram · @'+info.username : 'Facebook · '+info.page;
   return <>
-    {trigger ? trigger(open, hint) : <button type="button" className="mcp" aria-haspopup="dialog" onClick={open}>
+    {trigger ? trigger(open, hint) : info.page && <button type="button" className="mcp" aria-haspopup="dialog" onClick={open}>
       <span className="service meta-icon"><img src={logo} alt="" /></span>
       <span className="who"><b>Meta</b><small>{hint}{info.agents && ' · MCP'}</small></span>
     </button>}

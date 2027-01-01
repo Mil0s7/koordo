@@ -17,6 +17,7 @@ export function Instagram(props: Props) {
 function InstagramRow({ folder, openAccount, signedIn, trigger }: Props & { signedIn: boolean }) {
   const modal = useRef<HTMLDialogElement>(null);
   const pending = useRef<AbortController | null>(null);
+  const statusRequest = useRef<AbortController | null>(null);
   const [account, setAccount] = useState<InstagramResult>({});
   const [error, setError] = useState<Error>();
   const needsSetup = error instanceof InstagramSetupError;
@@ -29,6 +30,7 @@ function InstagramRow({ folder, openAccount, signedIn, trigger }: Props & { sign
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
+    if (action === 'status') statusRequest.current = controller;
     setError(undefined);
     setBusy(action);
     try {
@@ -58,6 +60,7 @@ function InstagramRow({ folder, openAccount, signedIn, trigger }: Props & { sign
     const changed = (event: Event) => {
       const { folder: target, result } = (event as CustomEvent<{ folder: string; result: InstagramResult }>).detail;
       if (target !== folder) return;
+      statusRequest.current?.abort();
       setAccount(result);
       setError(undefined);
     };
@@ -85,7 +88,7 @@ function InstagramRow({ folder, openAccount, signedIn, trigger }: Props & { sign
   const hint = needsSetup ? t('Setup required', 'Brak konfiguracji', 'Falta configurar') : expired ? t('Reconnect', 'Połącz ponownie', 'Reconectar') : error ? t('Check connection', 'Sprawdź połączenie', 'Revisar conexión') : name || connect;
   return <>
     {trigger ? trigger(open, name && !expired && !error ? t('Connected', 'Połączono', 'Conectado') : hint) :
-      <button type="button" className="mcp instagram" aria-haspopup="dialog" onClick={open}>
+      name && <button type="button" className="mcp instagram" aria-haspopup="dialog" onClick={open}>
         <span className="service" style={{ background: ICON.instagram }}><Mark service="instagram" white /></span>
         <span className="who"><b>Instagram</b><small>{hint}</small></span>
       </button>}
