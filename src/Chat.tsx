@@ -62,7 +62,7 @@ import hunyuan from './logos/models/hunyuan.svg';
 import longcat from './logos/models/longcat.svg';
 import stepfun from './logos/models/stepfun.svg';
 import { tokensLabel, tokensTitle } from './tokens.ts';
-import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, logoOf, mainOf, ME, signInFor, soloAgent, standIns, ROLE_COLORS, SERVICES, stepGroups, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Logo, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
+import { addressee, agentColor, crew, duration, engineOf, isFailure, limitHit, logoOf, mainOf, ME, noImagesOnFree, signInFor, soloAgent, standIns, ROLE_COLORS, SERVICES, stepGroups, stepLabel, stepService, TITLES, type Accounts, type Chat as AgentChat, type Host, type Logo, type Note, type Post, type Project, type Reply, type Subagent, type Tool } from './state.ts';
 
 // Znaki należą do właścicieli i służą tylko do pokazania, które narzędzie odpowiada.
 export const LOGOS: Record<Logo, string> = { claude, codex: openai, opencode, agy, qwen, cursor, ollama, llamacpp, zai, deepseek, kimi, minimax, grok, gemini, mistral, mimo, meta, nvidia, hunyuan, longcat, stepfun };
@@ -421,7 +421,7 @@ function Steps({ steps, folder, known }: { steps: string[]; folder?: string; kno
   ));
 }
 
-export const Message = memo(function Message({ sourceRef, game, folder, post, known, hide, again, openMenu, after, swap, login }: { sourceRef?: React.Ref<HTMLElement>; game?: string; /** projekt, z którego można pokazać obrazy agenta */ folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool }) {
+export const Message = memo(function Message({ sourceRef, game, folder, post, known, hide, again, openMenu, after, swap, login, freePlan }: { sourceRef?: React.Ref<HTMLElement>; game?: string; /** projekt, z którego można pokazać obrazy agenta */ folder?: string; post: Post; known: Known; /** pytania pokazane pod spodem jako karty; ciąg, bo `memo` porównuje go po treści */ hide?: string; again?: boolean; openMenu?: OpenMenu; after?: string; swap?: string; login?: Tool; /** darmowy plan ChatGPT nie daje Codexowi obrazów */ freePlan?: boolean }) {
   // wiadomość sprzed zmiany zespołu wygląda tak jak wtedy, gdy powstała
   const seen: Known = post.cast ? { ...known, agents: post.cast.map((a) => ({ ...a, gone: !known.agents.some((k) => k.name === a.name && !k.gone) })) } : known;
   // zlecenie to wiadomość agenta zaczynająca się od @nicku i bez czasu pracy
@@ -520,6 +520,27 @@ export const Message = memo(function Message({ sourceRef, game, folder, post, kn
           </div>
         ) : (
           text
+        )}
+        {freePlan && (
+          <div className="card cloud supabase-card step-card limit-notice">
+            <SupabaseStep
+              pending
+              icon={icons.clock}
+              title={t('You are on the free ChatGPT plan', 'Masz darmowy plan ChatGPT', 'Tienes el plan gratuito de ChatGPT')}
+              detail={t(
+                'It does not include images in Codex. Create one for free on chatgpt.com, or ask Antigravity or ComfyUI.',
+                'Nie obejmuje on obrazów w Codex. Zrób obraz za darmo na chatgpt.com albo poproś Antigravity lub ComfyUI.',
+                'No incluye imágenes en Codex. Crea una gratis en chatgpt.com o pídesela a Antigravity o ComfyUI.',
+              )}
+            />
+            {!web && (
+              <div className="limit-actions">
+                <button className="retry" onClick={() => void invoke('open_url', { url: 'https://chatgpt.com/' }).catch((e) => alert(String(e)))}>
+                  {t('Open ChatGPT', 'Otwórz ChatGPT', 'Abrir ChatGPT')}
+                </button>
+              </div>
+            )}
+          </div>
         )}
         {post.images?.map((path) => <Attachment key={path} path={path} />)}
         {game && folder && <OpenGame key={folder} folder={folder} script={game} />}
@@ -1143,7 +1164,7 @@ export function Chat({ game, changeMode, handover, title, openMenu, active, acco
             return (
               // „Ponów” przy ostatniej odpowiedzi każdego agenta (po przerwanej pracy nie ma innego śladu)
               <Fragment key={hidden + i}>
-                <Message sourceRef={source === post ? sourceRef : undefined} game={!web && game && !running && !project.queue.length && i === shown.length - 1 && post.took !== undefined && !post.asked?.length && !post.retry && !post.resume && !isFailure(post) ? game : undefined} folder={project.config.folder} post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} openMenu={openMenu} />
+                <Message sourceRef={source === post ? sourceRef : undefined} game={!web && game && !running && !project.queue.length && i === shown.length - 1 && post.took !== undefined && !post.asked?.length && !post.retry && !post.resume && !isFailure(post) ? game : undefined} folder={project.config.folder} post={post} known={known} hide={questions(post).map(askedLine).join('\0') || undefined} after={project.posts[hidden + i - 1]?.author} again={lastReply.get(post.author) === hidden + i} swap={standIns(project, post).map((a) => a.name).join('\n') || undefined} login={signInFor(project, post, accounts)} freePlan={noImagesOnFree(post, accounts)} openMenu={openMenu} />
                 {/* pytanie czeka na odpowiedź tu, gdzie zostało zadane; agent rusza dalej dopiero po niej */}
                 {questions(post).map((note) => (
                   <div className="ask" key={note.id}>

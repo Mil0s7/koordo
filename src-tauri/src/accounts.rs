@@ -89,12 +89,25 @@ fn claude(dir: &Path, config: &Path) -> Option<Who> {
     (email.is_some() || dir.join(".credentials.json").is_file()).then(|| Who { email, org: text(&login["organizationUuid"]) })
 }
 
-/// E-mail siedzi w środku tokenu tożsamości; czytamy tylko to pole.
+/// Treść tokenu tożsamości Codexa; bierzemy z niej tylko e-mail i plan.
+fn codex_claims(auth: &Value) -> Value {
+    let body = auth["tokens"]["id_token"].as_str().and_then(|jwt| URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1)?.trim_end_matches('=')).ok());
+    body.and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default()
+}
+
+fn codex_plan_in(dir: &Path) -> Option<String> {
+    codex_claims(&read(&dir.join("auth.json")))["https://api.openai.com/auth"]["chatgpt_plan_type"].as_str().map(String::from)
+}
+
+/// Plan ChatGPT konta w użyciu, np. „free” albo „plus”. `None` przy kluczu API i bez logowania.
+pub fn codex_plan() -> Option<String> {
+    codex_plan_in(&folder(Tool::Codex, active(Tool::Codex)))
+}
+
 fn codex(dir: &Path) -> Option<Who> {
     let auth = read(&dir.join("auth.json"));
     let tokens = &auth["tokens"];
-    let body = tokens["id_token"].as_str().and_then(|jwt| URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1)?.trim_end_matches('=')).ok());
-    let claims: Value = body.and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
+    let claims = codex_claims(&auth);
     (tokens["access_token"].is_string() || auth["OPENAI_API_KEY"].is_string())
         .then(|| Who { email: claims["email"].as_str().map(String::from), org: tokens["account_id"].as_str().map(String::from) })
 }
@@ -267,11 +280,13 @@ mod tests {
         std::fs::write(&config, r#"{"hasCompletedOnboarding":true}"#).unwrap();
         assert_eq!(claude(&dir, &config), None);
 
-        let token = format!("h.{}.s", URL_SAFE_NO_PAD.encode(r#"{"email":"b@example.com"}"#));
+        let token = format!("h.{}.s", URL_SAFE_NO_PAD.encode(r#"{"email":"b@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"free"}}"#));
         std::fs::write(dir.join("auth.json"), json!({"OPENAI_API_KEY": null, "tokens": {"id_token": token, "access_token": "x", "account_id": "c"}}).to_string()).unwrap();
         assert_eq!(codex(&dir), Some(Who { email: Some("b@example.com".into()), org: Some("c".into()) }));
+        assert_eq!(codex_plan_in(&dir).as_deref(), Some("free"));
         std::fs::write(dir.join("auth.json"), r#"{"OPENAI_API_KEY":"k"}"#).unwrap();
         assert_eq!(codex(&dir), Some(Who { email: None, org: None }));
+        assert_eq!(codex_plan_in(&dir), None);
 
         assert_eq!(agy_email("x authenticated successfully as old@example.com\ny authenticated successfully as new@example.com\n"), Some("new@example.com".into()));
         assert_eq!(agy_email("nothing here"), None);

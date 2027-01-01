@@ -48,6 +48,10 @@ export function signInFor(project: Project, post: Post, accounts: Accounts): Too
   return tool && signedOut(tool, accounts[tool]) ? tool : undefined;
 }
 
+/** Codex odmówił obrazu, bo darmowy plan ChatGPT nie daje mu generatora; nazwa narzędzia jest ta sama w każdym języku odpowiedzi. */
+export const noImagesOnFree = (post: Post, accounts: Accounts) =>
+  post.tool === 'codex' && accounts.codex?.plan === 'free' && !post.images?.length && /\bimage_?gen(eration)?\b/i.test(post.text);
+
 /** Zainstalowany, ale bez logowania; lokalne modele się nie logują. */
 export const signedOut = (tool: Tool, account?: Account) => tool !== 'ollama' && tool !== 'llamacpp' && !!account && !account.loggedIn && !account.missing;
 

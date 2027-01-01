@@ -1669,6 +1669,17 @@ test('asking to connect Neon opens its card', () => {
   assert.ok(!s.wantsNeon('what is neon?'));
 });
 
+test('darmowy plan ChatGPT tłumaczy brak obrazów tylko tam, gdzie Codex ich odmówił', () => {
+  const post = { author: 'ChatGPT', tool: 'codex', color: '', time: '', text: 'Nie mam w tej sesji dostępnego narzędzia `image_gen`. Mogę użyć CLI z `OPENAI_API_KEY`.' } as s.Post;
+  const on = (plan?: string): s.Accounts => ({ codex: { loggedIn: true, models: [], plan } });
+  assert.ok(s.noImagesOnFree(post, on('free')));
+  for (const plan of ['plus', undefined]) assert.ok(!s.noImagesOnFree(post, on(plan)));
+  assert.ok(!s.noImagesOnFree(post, {}));
+  assert.ok(!s.noImagesOnFree({ ...post, tool: 'claude' }, on('free')));
+  assert.ok(!s.noImagesOnFree({ ...post, images: ['a.png'] }, on('free')));
+  assert.ok(!s.noImagesOnFree({ ...post, text: 'Gotowe.' }, on('free')));
+});
+
 test('przycisk logowania jest pod błędem tylko wtedy, gdy agent jest zainstalowany i wylogowany', () => {
   let project = s.newProject({ folder: 'x', brief: '', mcp: [], roles: [], agents: [{ name: 'Claude', tool: 'claude', model: '', effort: '', role: '' }, { name: 'Lokalny', tool: 'ollama', model: '', effort: '', role: '' }] } as unknown as s.Config);
   project = s.say(project, 'Ty', s.MUTED, '@Claude zrób to', 1);

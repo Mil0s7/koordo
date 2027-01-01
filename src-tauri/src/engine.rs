@@ -1639,6 +1639,9 @@ pub struct Account {
     /// programu nie ma na tym komputerze
     missing: bool,
     pub models: Vec<Model>,
+    /// plan ChatGPT; inne programy go nie podają
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<String>,
 }
 
 /// Trwa kilka sekund (uruchamia narzędzie), więc woła się to w tle.
@@ -1687,7 +1690,7 @@ pub fn account(tool: Tool) -> Account {
         // Qwen ma modele, gdy jest skonfigurowany (OAuth albo własny dostawca) albo OpenCode ma plan Go
         Tool::Qwen => !models.is_empty() && status(&["--version"]).is_some_and(|o| o.status.success()),
     };
-    Account { logged_in, missing: !logged_in && !present(tool), models }
+    Account { logged_in, missing: !logged_in && !present(tool), models, plan: if tool == Tool::Codex { accounts::codex_plan() } else { None } }
 }
 
 /// `cursor-agent models`: wiersze „id - Nazwa”; poziom wysiłku jest częścią id, więc `efforts` zostaje puste.

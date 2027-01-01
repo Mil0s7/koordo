@@ -1090,6 +1090,20 @@ export const tests = [
     await settle(page);
     ok((await page.innerText('.messages')).includes('Przekazuję zadanie') && !(await has(page, '.limit-actions')), 'zadanie nie zostało przekazane');
   }],
+  ...['plum', 'dark', 'gray', 'light'].map(theme => ['Darmowy ChatGPT: karta wyjaśnia brak obrazów, motyw ' + theme, async open => {
+    const post = { author: 'Leon', tool: 'codex', color: '#c27c0e', time: '10:29', text: 'Nie mam w tej sesji dostępnego narzędzia `image_gen`.' };
+    const page = await ready(open, 'chat', { theme, size: [900, 500], state: { posts: [post], replies: { account: { loggedIn: true, models: [], plan: 'free' } } } });
+    await page.waitForSelector('.limit-notice');
+    ok((await page.innerText('.limit-notice')).includes('Masz darmowy plan ChatGPT'), 'brak wyjaśnienia');
+    for (const part of ['b', '.supabase-info span', '.retry']) {
+      const { ratio } = await contrast(page, '.limit-notice ' + part);
+      ok(ratio >= 4.5, `kontrast ${part}: ${ratio.toFixed(2)}`);
+    }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/free-${theme}.png` });
+    await page.focus('.limit-notice .retry');
+    await press(page, 'Enter');
+    ok(await page.evaluate(() => window.preview.calls.includes('open_url')), 'przycisk nie otwiera ChatGPT');
+  }]),
   ['Limit: karta mówi, czyj i do kiedy, a przycisk przekazuje zadanie', async open => {
     const page = await ready(open, 'chat', { state: { posts: [LIMIT_POST] } });
     const card = await page.innerText('.limit-notice');

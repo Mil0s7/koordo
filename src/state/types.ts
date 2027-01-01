@@ -57,7 +57,7 @@ export type Skill = { name: string; description: string; project: boolean };
 export type Model = { id: string; label: string; efforts: string[] };
 
 /** `missing`: programu nie ma na tym komputerze, więc nie ma też do czego się logować. */
-export type Account = { loggedIn: boolean; missing?: boolean; models: Model[] };
+export type Account = { loggedIn: boolean; missing?: boolean; models: Model[]; /** plan ChatGPT, np. „free” */ plan?: string };
 
 /** brak wpisu = jeszcze sprawdzam */
 export type Accounts = Partial<Record<Tool, Account>>;
