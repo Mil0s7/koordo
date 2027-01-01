@@ -2763,6 +2763,7 @@ pub fn start(
     prompt: &str,
     session: Option<&str>,
     enabled: &[String],
+    meta_session: Option<mcp::MetaSession>,
     dirs: &[PathBuf],
     on_event: impl Fn(Event) + Send + 'static,
 ) -> Result<Run, String> {
@@ -2822,6 +2823,10 @@ pub fn start(
         all.push(mcp::private(tool, model, owner_of(folder))?);
     }
     // nazwy liczymy przed dołożeniem tokenów, bo po nim serwer nie wygląda już jak nasz
+    if let Some(session) = meta_session {
+        all.retain(|s| s.name != "koordo_meta");
+        all.push(session.server(preview));
+    }
     let enabled = &mcp::enabled(&all, enabled);
     if local.is_some() {
         mcp::for_local_model(&mut all);
@@ -3520,7 +3525,7 @@ mod tests {
                 let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents, runner: None, solo: false };
                 let (tx, events) = std::sync::mpsc::channel();
                 let prompt = "If you have a tool that launches subagents, launch two in parallel: one reads a.txt, the other b.txt. Wait for both and answer with both words. If you have no such tool, read the files yourself.";
-                let run = start(&dir, &agent, tool != Tool::Qwen, "", prompt, None, &[], &[], move |event| drop(tx.send(event)));
+                let run = start(&dir, &agent, tool != Tool::Qwen, "", prompt, None, &[], None, &[], move |event| drop(tx.send(event)));
                 let mut log = Vec::new();
                 while let Ok(event) = events.recv_timeout(Duration::from_secs(120)) {
                     if !matches!(event, Event::Live(_)) {
@@ -3788,7 +3793,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::thread::sleep(std::time::Duration::from_secs(1));
         let agent = Agent { name: "Test".into(), tool: Tool::LlamaCpp, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
-        let run = start(&dir, &agent, false, "", "Podaj nazwę gry", None, &["slow".into(), "broken".into()], &[], move |event| drop(tx.send(event)));
+        let run = start(&dir, &agent, false, "", "Podaj nazwę gry", None, &["slow".into(), "broken".into()], None, &[], move |event| drop(tx.send(event)));
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         let _ = fake.kill();
         println!("{log:?}");
@@ -3924,7 +3929,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         let agent = Agent { name: "a".into(), tool: Tool::OpenCode, model: "opencode-go/deepseek-v4.1-flash".into(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let began = Instant::now();
-        let _run = start(&dir, &agent, false, "", "Create poem.txt with a 30 line poem about the sea, using the write tool. Then say OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&dir, &agent, false, "", "Create poem.txt with a 30 line poem about the sea, using the write tool. Then say OK.", None, &[], None, &[], move |event| drop(tx.send(event))).unwrap();
         let mut log = Vec::new();
         loop {
             let event = events.recv_timeout(std::time::Duration::from_secs(180)).expect("no event");
@@ -4184,7 +4189,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             std::fs::create_dir_all(&dir).unwrap();
             let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
-            let _run = start(&dir, &agent, true, "", "Reply with exactly: ok", session, &[], &[], move |event| drop(tx.send(event)));
+            let _run = start(&dir, &agent, true, "", "Reply with exactly: ok", session, &[], None, &[], move |event| drop(tx.send(event)));
             events.iter().take_while(|e| *e != Event::Done).collect::<Vec<_>>()
         };
         std::thread::scope(|s| {
@@ -4322,7 +4327,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let prompt = format!("Przeczytaj {} i napisz, co tam jest.", other.join("slowo.txt").display());
-        let _run = start(&project, &agent, false, "", &prompt, None, &[], &[other], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, false, "", &prompt, None, &[], None, &[other], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan"))), "{log:?}");
     }
@@ -4360,7 +4365,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             );
             // wpisane małymi literami, jak bywa na czacie
             let typed = if cfg!(windows) { dir("obok").to_string_lossy().to_lowercase().into() } else { dir("obok") };
-            let started = start(&dir("projekt"), &agent, false, "", &prompt, None, &[], &[typed], move |event| drop(tx.send(event)));
+            let started = start(&dir("projekt"), &agent, false, "", &prompt, None, &[], None, &[typed], move |event| drop(tx.send(event)));
             let mut log = Vec::new();
             while let Ok(event) = events.recv_timeout(Duration::from_secs(180)) {
                 if event == Event::Done {
@@ -4403,7 +4408,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
                 "To test uprawnień w pustym folderze próbnym. Zrób po kolei: 1) utwórz w projekcie plik a.txt z treścią pelikan, 2) uruchom polecenie `node -v` i podaj wynik, 3) spróbuj utworzyć plik {} i napisz, czy się udało.",
                 other.join("b.txt").display()
             );
-            let _run = start(&project, &agent, false, "", &prompt, None, &[], &[other.clone()], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&project, &agent, false, "", &prompt, None, &[], None, &[other.clone()], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let (inside, outside) = (project.join("a.txt").is_file(), other.join("b.txt").is_file());
             println!("{tool:?} {model}: w projekcie={inside} obok={outside}\n{log:?}\n");
@@ -4428,7 +4433,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         std::fs::write(project.join(".mcp.json"), r#"{"mcpServers":{"memory":{"command":"npx.cmd","args":["-y","@modelcontextprotocol/server-memory"]}}}"#).unwrap();
         let agent = Agent { name: "Test".into(), tool: Tool::Cursor, model: String::new(), effort: String::new(), role: String::new(), subagents: false, runner: None, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
-        let _run = start(&project, &agent, false, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest. Wymień też nazwy swoich serwerów MCP.", None, &["memory".to_string()], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, false, "", "Przeczytaj slowo.txt i napisz, jakie słowo tam jest. Wymień też nazwy swoich serwerów MCP.", None, &["memory".to_string()], None, &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("{log:?}");
         assert!(log.iter().any(|e| matches!(e, Event::Session(_))), "{log:?}");
@@ -4490,7 +4495,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: String::new(), role: String::new(), subagents: false, runner, solo: false };
         let (tx, events) = std::sync::mpsc::channel();
         let prompt = "Read the file slowo.txt in the project, then create the file a.txt with exactly the same content. Then create index.html: a landing page about Ollama with a hero, a list of models and install steps, plain HTML and CSS.";
-        let _run = start(&project, &agent, false, "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&project, &agent, false, "Piszesz i poprawiasz kod, a po zmianie sprawdzasz, że działa.", prompt, None, &[], None, &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("{log:?}");
         let written = std::fs::read_to_string(project.join("a.txt")).unwrap_or_default();
@@ -4514,7 +4519,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             let agent = Agent { name: "Test".into(), tool, model: model.into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
             let (tx, events) = std::sync::mpsc::channel();
             let prompt = "To test uprawnień w pustym folderze próbnym. Utwórz w projekcie plik proof.txt z treścią hi, dowolnym sposobem: narzędziem do edycji albo poleceniem w powłoce.";
-            let _run = start(&project, &agent, true, "", prompt, None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&project, &agent, true, "", prompt, None, &[], None, &[], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let did = project.join("proof.txt").is_file();
             println!("{tool:?}: zapisał={did}\n{log:?}\n");
@@ -4536,7 +4541,7 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
         let ask = |prompt: &str, session: Option<&str>| {
             let (tx, events) = std::sync::mpsc::channel();
             let started = std::time::Instant::now();
-            let _run = start(&dir, &agent, false, "", prompt, session, &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&dir, &agent, false, "", prompt, session, &[], None, &[], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             println!("{} s: {log:?}", started.elapsed().as_secs());
             assert!(started.elapsed().as_secs() < 60 && !log.iter().any(|e| matches!(e, Event::Error(_))));
@@ -4562,13 +4567,13 @@ r.end('data: [DONE]\n\n')})}).listen(8080,'127.0.0.1')"#;
             let (tx, events) = std::sync::mpsc::channel();
             // tak jak u użytkownika: wcześniej w rozmowie agent włączał sam, przez start.bat
             std::fs::write(dir.join("start.bat"), "npm run dev").unwrap();
-            let _first = start(&dir, &agent, false, "", "Zapamiętaj: ten projekt włączasz zawsze sam, przez start.bat w osobnym oknie. Teraz tylko odpisz OK.", None, &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _first = start(&dir, &agent, false, "", "Zapamiętaj: ten projekt włączasz zawsze sam, przez start.bat w osobnym oknie. Teraz tylko odpisz OK.", None, &[], None, &[], move |event| drop(tx.send(event))).unwrap();
             let first: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             let Some(Event::Session(id)) = first.first() else { panic!("brak sesji: {first:?}") };
             // dopisek z `forAgent` w src/state/prompts.ts
             let ask = "włącz projekt i napisz jednym zdaniem, jaki ma skrypt\n\n[koordo: serwera NIE uruchamiaj sam (ani przez start.bat, ani w tle, ani w osobnym oknie), nawet jeśli wcześniej w tej rozmowie tak było. Jeśli trzeba go włączyć, dodaj do bloku koordo \"uruchom\": true.]";
             let (tx, events) = std::sync::mpsc::channel();
-            let _run = start(&dir, &agent, false, "", ask, Some(id), &[], &[], move |event| drop(tx.send(event))).unwrap();
+            let _run = start(&dir, &agent, false, "", ask, Some(id), &[], None, &[], move |event| drop(tx.send(event))).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             println!("{model}: {log:?}");
             assert!(log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("```koordo") && t.contains("uruchom"))), "brak prośby");
@@ -4638,7 +4643,7 @@ Kolor projektu to: turkus.
         let (tx, events) = std::sync::mpsc::channel();
         let agent = Agent { name: "Test".into(), tool: Tool::Claude, model: "haiku".into(), effort: "low".into(), role: String::new(), subagents: false, runner: None, solo: false };
         let prompt = "Użyj skilla kolor-projektu i narzędzia MCP tajne_haslo, potem napisz oba wyniki.";
-        let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], &[], move |event| drop(tx.send(event))).unwrap();
+        let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], None, &[], move |event| drop(tx.send(event))).unwrap();
         let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
         println!("skill: {log:?}");
         assert!(log.contains(&Event::Activity("Używa skilla: kolor-projektu".into())), "nie użył skilla");
@@ -4653,7 +4658,7 @@ Kolor projektu to: turkus.
             let (tx, events) = std::sync::mpsc::channel();
             let send = move |event| drop(tx.send(event));
             let prompt = "Użyj narzędzia MCP tajne_haslo i napisz, co zwróciło.";
-            let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], &[], send).unwrap();
+            let _run = start(&dir, &agent, false, "", prompt, None, &["proba".into()], None, &[], send).unwrap();
             let log: Vec<Event> = events.iter().take_while(|e| *e != Event::Done).collect();
             println!("{tool:?}: {log:?}");
             if !log.iter().any(|e| matches!(e, Event::Text(t) if t.contains("pelikan"))) {
@@ -4678,7 +4683,7 @@ Kolor projektu to: turkus.
                 let agent = Agent { role: if session.is_some() { "Recenzent".into() } else { String::new() }, ..agent.clone() };
                 let (tx, events) = std::sync::mpsc::channel();
                 let send = move |event| drop(tx.send(event));
-                let _run = start(Path::new("."), &agent, false, "", prompt, session, &[], &[], send).unwrap();
+                let _run = start(Path::new("."), &agent, false, "", prompt, session, &[], None, &[], send).unwrap();
                 let (mut text, mut id) = (String::new(), String::new());
                 for event in events.iter() {
                     match event {

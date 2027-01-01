@@ -187,6 +187,7 @@ pub(crate) fn send(
     prompt: String,
     session: Option<String>,
     mcp: Vec<String>,
+    meta_session: Option<mcp::MetaSession>,
     dirs: Vec<PathBuf>,
 ) -> Result<(), String> {
     let tree = worktree::watch(&folder, app.clone(), run);
@@ -266,7 +267,7 @@ pub(crate) fn send(
     };
     held.begin(run, &folder, baseline);
     trace::write(&folder, "send", serde_json::json!({ "run": run, "agent": agent, "read_only": read_only, "session": session, "mcp": mcp, "dirs": dirs, "prompt": prompt }));
-    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, &dirs, on_event).inspect_err(|error| reports::agent(tool, error))?;
+    let process = engine::start(&folder, &agent, read_only, &instructions, &prompt, session.as_deref(), &mcp, meta_session, &dirs, on_event).inspect_err(|error| reports::agent(tool, error))?;
     running.insert(run, process);
     Ok(())
 }

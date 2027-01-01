@@ -609,6 +609,20 @@ input.chat-name { flex: 0 1 220px; border: 0; outline: 1px solid var(--blue); ou
 .mcp.instagram .instagram-mark { width: 17px; height: 17px; }
 .mcp.instagram:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 .instagram-dialog h2 { overflow-wrap: anywhere; }
+.service.meta-icon { background: white; }
+.service.meta-icon img { width: 20px; }
+.meta-dialog h2, .meta-agents { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.meta-dialog h2 img { width: 26px; }
+.meta-dialog p { overflow-wrap: anywhere; }
+.meta-dialog .buttons .primary { color: var(--chat); background: var(--strong); }
+.meta-dialog .buttons .primary:hover { background: var(--text); }
+.meta-page, .meta-agents { margin-top: 12px; cursor: pointer; }
+.meta-page { display: block; width: 100%; text-align: left; padding: 10px; background: var(--input); border-radius: 6px; overflow-wrap: anywhere; }
+.meta-page:hover { background: var(--active); }
+.meta-agents input { accent-color: var(--blue); }
+.meta-dialog section { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; overflow-wrap: anywhere; }
+.meta-dialog section p { margin-top: 8px; white-space: pre-wrap; }
+.meta-dialog button:focus-visible, .meta-agents input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .instagram-dialog .buttons button.primary { background: var(--strong); color: var(--chat); }
 .instagram-dialog .buttons button.primary:hover { background: var(--text); }
 .mcp .who { flex: 1; }

@@ -14,6 +14,7 @@ export const SERVICES = {
   netlify: { category: ['Hosting', 'Hosting', 'Hosting'], color: '#00c7b7' },
   cloudflare: { category: ['Whole account', 'Całe konto', 'Toda la cuenta'], color: '#f38020' },
   github: { category: ['Code', 'Kod', 'Código'], color: 'var(--text)' },
+  meta: { category: ['Facebook Pages and Instagram', 'Strony Facebooka i Instagram', 'Páginas de Facebook e Instagram'], color: '#0866ff' },
   instagram: { category: ['Professional account', 'Konto profesjonalne', 'Cuenta profesional'], color: '#d52c77' },
   gitlab: { category: ['Code', 'Kod', 'Código'], color: '#fc6d26' },
   figma: { category: ['Design', 'Projektowanie', 'Diseño'], color: '#f24e1e' },
@@ -42,7 +43,7 @@ export const stepLabel = (step: string) => step.replace(/^koordo_(?=[\w-]+: )/, 
 /** Rozpoznaje usługę po nazwie serwera, adresie lub poleceniu. 21st.dev ma u nas dawną nazwę `magic`, a agenci zapisują je w projekcie jako „21st”. */
 export const serviceOf = ({ name, target }: McpServer): Service | undefined => {
   const text = `${name} ${target}`.toLowerCase().replace(/(^|__)21st|21st\.dev/g, '$1magic');
-  return (Object.keys(SERVICES) as Service[]).find((key) => text.includes(key));
+  return (Object.keys(SERVICES) as Service[]).find((key) => key === 'meta' ? /^(?:koordo_)?meta(?:[: ]|$)/i.test(name) : text.includes(key));
 };
 
 /** Dostępny w każdym projekcie, ale jeszcze niewłączony: czeka w oknie MCP w „Do podłączenia”, a nie w panelu projektu. */
@@ -54,7 +55,7 @@ export const isBrowser = ({ name, target }: McpServer) => name === 'browser' && 
 export const TITLES_OF_SERVICES: Record<Service, string> = {
   gcloud: 'Google Cloud',
   amplify: 'AWS Amplify',
-  instagram: 'Instagram', context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
+  meta: 'Meta', instagram: 'Instagram', context7: 'Context7', meshy: 'Meshy AI', polyhaven: 'Poly Haven',
   supabase: 'Supabase', railway: 'Railway', vercel: 'Vercel', netlify: 'Netlify', cloudflare: 'Cloudflare', github: 'GitHub', gitlab: 'GitLab', figma: 'Figma', sentry: 'Sentry', resend: 'Resend', shopify: 'Shopify', stripe: 'Stripe', shadcn: 'shadcn/ui', magic: '21st.dev', neon: 'Neon', forgegui: 'ForgeGUI', higgsfield: 'Higgsfield', comfyui: 'ComfyUI', firebase: 'Firebase', blender: 'Blender', roblox: 'Roblox Studio',
 };
 

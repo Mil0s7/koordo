@@ -151,6 +151,23 @@ const leave = {
 };
 
 export const tests = [
+  ['Meta MCP: potwierdzenie publikacji i wycofanie bez wysłania', async open => {
+    const page = await open('mcp', { size: [900, 500], state: {
+      replies: { remote_config: { url: 'https://demo.supabase.co', anonKey: 'demo', vault: false } },
+      supabase: { 'meta-connect': { page: 'Studio', link: 'demo', agents: true,
+        draft: { id: 'preview', target: 'facebook', text: 'Nowa kolekcja' } } },
+    } });
+    await page.evaluate(() => localStorage.setItem('koordo.meta.C:/Demo/Pracownia', 'demo'));
+    const tile = page.locator('#mcp-more .mcp-tile').filter({ hasText: 'Meta' }).first();
+    await tile.press('Space');
+    const dialog = page.locator('.meta-dialog[open]');
+    await dialog.locator('section button').last().click();
+    await dialog.locator('.primary').waitFor();
+    const before = await called(page, 'supabase:meta-connect');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    ok(await called(page, 'supabase:meta-connect') === before, 'Esc nie może publikować');
+  }],
   ['Chat w panelu projektu rozwija rozmowy i zmienia aktywne okno', async open => {
     const page = await open('chat');
     const toggle = page.locator('.channels .channel[aria-expanded]');

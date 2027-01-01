@@ -265,6 +265,7 @@ export const mcp = [
   oauth('magic', '21st.dev', 'https://21st.dev/api/mcp'),
   forgegui(),
   higgsfield(),
+  { key: 'meta', title: 'Meta', items: [{ id: 'meta:0', name: 'Okno MCP: Meta', page: true, see: 'Meta', tile: 'Meta', replies: { mcp_servers: [] } }] },
   { key: 'instagram', title: 'Instagram', items: [{ id: 'instagram:0', name: 'Okno MCP: po??czenie konta', page: true, see: 'Instagram', tile: 'Instagram', replies: { mcp_servers: [] } }] },
   repository('github', 'GitHub', 'GitHub CLI', { name: 'github', target: 'https://api.githubcopilot.com/mcp/readonly', auto: true }),
   repository('gitlab', 'GitLab', 'GitLab CLI', servers.gitlab),

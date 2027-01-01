@@ -22,6 +22,47 @@ const set = (patch: Partial<Remote>) => {
 };
 export const useRemote = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => status);
 
+export type MetaInfo = {
+  page?: string; link?: string; username?: string; expires?: number; agents?: boolean; issue?: string; published?: boolean;
+  url?: string; pages?: { page: string; username?: string; choice: string }[];
+  draft?: { id: string; target: 'facebook' | 'instagram'; text: string; image?: string };
+};
+
+export function metaRequest(folder: string) {
+  const owner = status.email;
+  const key = 'koordo.meta.' + folder;
+  return async (action: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<MetaInfo> => {
+    if (!client || !owner || owner !== status.email) throw Error('session');
+    let project = localStorage.getItem(key);
+    if (!project) {
+      project = crypto.randomUUID();
+      localStorage.setItem(key, project);
+    }
+    const { data, error, response } = await client.functions.invoke<MetaInfo>('meta-connect', { body: { ...args, action, project }, signal });
+    if (response?.status === 404) return { issue: 'setup' };
+    if (error || !data || owner !== status.email) throw Error('connection');
+    if (!data.issue && !data.pages && !data.url) {
+      if (data.agents) localStorage.setItem(key+'.mcp', '1');
+      else localStorage.removeItem(key+'.mcp');
+    }
+    return data;
+  };
+}
+
+// Agents receive only a short-lived project grant, never a Facebook or Supabase token.
+export async function metaSession(folder: string, readOnly: boolean) {
+  const key = 'koordo.meta.' + folder;
+  const project = localStorage.getItem(key);
+  const owner = status.email;
+  if (!project || !owner || !client || !localStorage.getItem(key+'.mcp') || server.url.replace(/\/$/,'') !== 'https://ojhgrbcfranralodgjao.supabase.co') return null;
+  try {
+    const { data } = await client.functions.invoke<{ read?: string; draft?: string }>('meta-connect', {
+      body: { action: 'session', project, readOnly }, signal: AbortSignal.timeout(4500),
+    });
+    return data?.read && owner === status.email ? { read:data.read, draft:data.draft } : null;
+  } catch { return null; }
+}
+
 export function instagramRequest(folder: string): InstagramRequest {
   const owner = status.email;
   return async (action, args) => {

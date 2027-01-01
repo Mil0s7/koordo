@@ -1,4 +1,5 @@
 import { invoke } from './invoke.ts';
+import { metaSession } from './remote.ts';
 import { prepareBranch, type Draft } from './branchStart.ts';
 import { setupOf, startChat, observeEvent } from './chatInsights.ts';
 import { enabledEditor } from './editors.ts';
@@ -106,7 +107,8 @@ export function useWork({ state, setState, update, accounts, card, latest, insta
     if (installing.current[agent.tool]) stage('cli_update');
     s.startAfterUpdate(installing.current[agent.tool], agent.tool, () => pendingStarts.current.has(run), async () => {
       await branch();
-      if (pendingStarts.current.delete(run)) stage('agent'), await invoke<void>('send', args);
+      const grant = await metaSession(s.mainOf(folder), args.readOnly);
+      if (pendingStarts.current.delete(run)) stage('agent'), await invoke<void>('send', { ...args, metaSession: grant });
     }).catch((error) => {
       pendingStarts.current.delete(run);
       trace(folder, 'start_failed', { run, why: String(error) });

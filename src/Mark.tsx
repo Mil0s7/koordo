@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import meta from './logos/meta.svg';
 import instagram from './logos/instagram.svg';
 import amplify from './logos/amplify.svg';
 import blender from './logos/blender.svg';
@@ -38,13 +39,13 @@ import shopifyColor from './logos/shopify-color.svg';
 import supabaseColor from './logos/supabase-color.svg';
 import { SERVICES, type Service } from './state.ts';
 
-const ICONS: Record<Service, string> = { instagram, amplify, meshy, polyhaven, blender, cloudflare, context7, figma, gcloud, github, gitlab, netlify, railway, resend, roblox, sentry, shadcn, shopify, stripe, supabase, vercel, magic, neon, forgegui, higgsfield, comfyui, firebase };
+const ICONS: Record<Service, string> = { meta, instagram, amplify, meshy, polyhaven, blender, cloudflare, context7, figma, gcloud, github, gitlab, netlify, railway, resend, roblox, sentry, shadcn, shopify, stripe, supabase, vercel, magic, neon, forgegui, higgsfield, comfyui, firebase };
 
 // oryginalne kolorowe logo, w płomieniu Firebase maska zostawiłaby jeden kształt; na kolorowym kaflu (white) zostaje biały kształt
 const COLOR: Partial<Record<Service, string>> = { figma: figmaColor, neon: neonColor, firebase };
 
 // kafle w oknie MCP: oryginalne logo tych marek, których znak ma własne kolory
-const TILE: Partial<Record<Service, string>> = { ...COLOR, context7, blender: blenderColor, cloudflare: cloudflareColor, gcloud: gcloudColor, gitlab: gitlabColor, meshy: meshyColor, polyhaven: polyhavenColor, shopify: shopifyColor, supabase: supabaseColor };
+const TILE: Partial<Record<Service, string>> = { ...COLOR, meta, context7, blender: blenderColor, cloudflare: cloudflareColor, gcloud: gcloudColor, gitlab: gitlabColor, meshy: meshyColor, polyhaven: polyhavenColor, shopify: shopifyColor, supabase: supabaseColor };
 
 /** Logo w ikonie kafla: kolorowe, a bez takiej wersji białe (Higgsfield i ComfyUI czarne, bo ich limonka jest jasna). */
 export const TileMark = ({ service }: { service: Service }) => TILE[service] ? <img className="mark" src={TILE[service]} alt="" /> : <Mark service={service} white={service === 'higgsfield' || service === 'comfyui' ? '#0a0a0a' : '#fff'} />;

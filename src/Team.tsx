@@ -5,6 +5,7 @@ import { branchStatus, subscribeBranch, waitingForBranch } from './branchStart.t
 import { Avatar, Web } from './Chat.tsx';
 import { MergeButton } from './ProjectMerge.tsx';
 import { ProjectGallery } from './ProjectGallery.tsx';
+import { Meta } from './Meta.tsx';
 import { Instagram } from './Instagram.tsx';
 import { t } from './i18n.ts';
 import { useLayer } from './layers.ts';
@@ -559,6 +560,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
           <Act label={t('Send', 'Wyślij', 'Enviar')} onClick={() => openCard('github')} />
         </div>
       )}
+      {!web && <Meta folder={s.mainOf(config.folder)} openAccount={openAccount} />}
       {!web && <Instagram folder={s.mainOf(config.folder)} openAccount={openAccount} />}
       {apps.map((editor) => (
         <EditorRow key={editor} editor={editor} enabled={enabledEditor(config.mcp, editor)} open={() => openCard(editor)} />
@@ -912,7 +914,10 @@ function McpPage({ config, change, project, start, picked, openCard, openAccount
       </label>
     );
   };
-  const tile = (k: s.Service) => k === 'instagram' ? (
+  const tile = (k: s.Service) => k === 'meta' ? (
+    project && !web && <Meta key={k} folder={s.mainOf(config.folder)} openAccount={openAccount}
+      trigger={(open, hint) => <Tile service={k} title="Meta" hint={hint} onClick={open} />} />
+  ) : k === 'instagram' ? (
     project && !web && <Instagram key={k} folder={s.mainOf(config.folder)} openAccount={openAccount}
       trigger={(open, hint) => <Tile service={k} title="Instagram" hint={hint} onClick={open} />} />
   ) : k === 'gcloud' ? (

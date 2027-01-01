@@ -37,6 +37,23 @@ pub struct Entry {
     found: Option<&'static str>,
 }
 
+// A per-run grant is never merged into a project-supplied server.
+#[derive(serde::Deserialize)]
+pub struct MetaSession {
+    read: String,
+    draft: Option<String>,
+}
+
+impl MetaSession {
+    pub fn server(self, preview: bool) -> Server {
+        let token = if preview { self.read } else { self.draft.unwrap_or(self.read) };
+        let mut headers = Map::new();
+        headers.insert("Authorization".into(), json!(format!("Bearer {token}")));
+        Server { name: "koordo_meta".into(), url: Some("https://ojhgrbcfranralodgjao.supabase.co/functions/v1/meta-connect/mcp".into()),
+            command: vec![], headers, env: Map::new(), auto: true }
+    }
+}
+
 impl Server {
     pub fn editor(&self) -> bool {
         match self.name.as_str() {
@@ -1850,6 +1867,16 @@ mod tests {
         assert!(!left("koordo-mcp-stary") && left("koordo-mcp-zywy") && left("koordo-mcp-nowy") && left("cudzy"));
         drop(live);
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn meta_credentials_are_limited_to_the_koordo_endpoint_and_role() {
+        let session = || MetaSession { read: "read".into(), draft: Some("draft".into()) };
+        let server = session().server(true);
+        assert_eq!(server.url.as_deref(), Some("https://ojhgrbcfranralodgjao.supabase.co/functions/v1/meta-connect/mcp"));
+        assert_eq!(server.headers["Authorization"], "Bearer read");
+        assert_eq!(session().server(false).headers["Authorization"], "Bearer draft");
+        assert_eq!(enabled(&[server], &[]), vec!["koordo_meta"]);
     }
 
     #[test]
