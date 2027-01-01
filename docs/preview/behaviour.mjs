@@ -638,10 +638,11 @@ export const tests = [
   byKeys('dodawanie plików', 'chat', '.composer .add', { size: [900, 500] }),
   byKeys('notatka', 'ideas', '.note .more'),
 
-  ['Zespół: sekcje zwijają się z klawiatury i zostają zwinięte', async open => {
+  ['Zespół: sekcje zwijają się z klawiatury i zostają zwinięte, role nie', async open => {
     const page = await ready(open, 'chat', { size: [900, 500] });
     const toggles = page.locator('.team .section-toggle'), count = await toggles.count();
-    ok(count >= 3, 'za mało zwijanych sekcji: ' + count);
+    ok(count >= 2, 'za mało zwijanych sekcji: ' + count);
+    const members = await page.locator('.member-row').count();
     for (let i = 0; i < count; i++) {
       const toggle = toggles.nth(i), name = await toggle.innerText(), body = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
       ok(await body.isVisible(), name + ': nie była rozwinięta');
@@ -650,6 +651,7 @@ export const tests = [
       ok(await toggle.getAttribute('aria-expanded') === 'false' && !(await body.isVisible()), name + ': nie zwinęła się');
     }
     ok(await page.evaluate(() => JSON.parse(localStorage.getItem('team-folded')).length) === count, 'wybór się nie zapisał');
+    ok(members > 0 && await page.locator('.member-row:visible').count() === members, 'zniknęli agenci');
     await press(page, 'Space');
     ok(await toggles.last().getAttribute('aria-expanded') === 'true', 'spacja nie rozwinęła');
     ok(await page.evaluate(() => JSON.parse(localStorage.getItem('team-folded')).length) === count - 1, 'rozwinięcie się nie zapisało');

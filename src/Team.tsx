@@ -1,6 +1,6 @@
 // Lista zespołu jak na Discordzie: role to grupy, a prawy klik na agencie zmienia rolę i model.
 import { invoke } from './invoke.ts';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { branchStatus, subscribeBranch, waitingForBranch } from './branchStart.ts';
 import { Avatar, Web } from './Chat.tsx';
 import { MergeButton } from './ProjectMerge.tsx';
@@ -94,7 +94,7 @@ const FOLDED = 'team-folded';
 const foldedSections = (): string[] => JSON.parse(localStorage.getItem(FOLDED) ?? '[]');
 
 /** Sekcja panelu zwijana kliknięciem w nagłówek; wybór jest wspólny dla wszystkich projektów. `empty`: nie ma czego zwijać. */
-function Section({ id, title, status, actions, empty, children, ...rest }: { id: string; title: ReactNode; /** widoczne tylko po zwinięciu */ status?: ReactNode; actions?: ReactNode; empty?: boolean; children?: ReactNode } & Omit<HTMLAttributes<HTMLElement>, 'id' | 'title'>) {
+function Section({ id, title, actions, empty, children }: { id: string; title: ReactNode; actions?: ReactNode; empty?: boolean; children?: ReactNode }) {
   const [folded, setFolded] = useState(() => foldedSections().includes(id));
   const body = useId();
   const toggle = () => {
@@ -103,9 +103,9 @@ function Section({ id, title, status, actions, empty, children, ...rest }: { id:
     setFolded(!folded);
   };
   return (
-    <section {...rest}>
-      <h3 onContextMenu={(e) => e.preventDefault()}>
-        {empty ? <span>{title}</span> : <button type="button" className="section-toggle" aria-expanded={!folded} aria-controls={body} onClick={toggle}>{title}{folded && status}</button>}
+    <section className="services">
+      <h3>
+        {empty ? <span>{title}</span> : <button type="button" className="section-toggle" aria-expanded={!folded} aria-controls={body} onClick={toggle}>{title}</button>}
         {actions}
       </h3>
       {/* schowane, nie odmontowane: wiersze trzymają stan, np. trwające logowanie */}
@@ -326,11 +326,6 @@ export function Team({ chat, chats, showPost, openAccount, width, project, accou
     );
   };
 
-  // zwinięta rola nadal pokazuje, że ktoś w niej pracuje
-  const busy = (agents: s.Agent[]) => {
-    const label = t('Working', 'Pracuje', 'Trabajando');
-    return agents.some((a) => project.chats[a.name]?.run !== undefined) && <i className="dot busy" role="img" title={label} aria-label={label} />;
-  };
   const free = config.agents.filter((a) => !config.roles.some((r) => r.name === a.role));
   const [standard, setStandard] = useState<s.Role[]>([]);
   // na telefonie zespołu się nie zmienia
@@ -347,15 +342,20 @@ export function Team({ chat, chats, showPost, openAccount, width, project, accou
       {config.roles.map((role, i) => {
         const members = config.agents.filter((a) => a.role === role.name);
         return (
-          <Section key={role.name} id={`role:${role.name}`} className={roleClass(role.name)} {...drop(role.name)} empty={!members.length} title={<>{s.roleLabel(role.name)} — {members.length}</>} status={busy(members)} actions={dots(s.roleLabel(role.name), roleMenu(role), `role-${i}-options`)}>
+          <section key={role.name} className={roleClass(role.name)} {...drop(role.name)}>
+            <h3 onContextMenu={(e) => e.preventDefault()}>
+              {s.roleLabel(role.name)} — {members.length}
+              {dots(s.roleLabel(role.name), roleMenu(role), `role-${i}-options`)}
+            </h3>
             {members.map(member)}
-          </Section>
+          </section>
         );
       })}
       {free.length > 0 && (
-        <Section id="role:" className={roleClass('')} {...drop('')} title={<>{t('No role', 'Bez roli', 'Sin rol')} — {free.length}</>} status={busy(free)}>
+        <section className={roleClass('')} {...drop('')}>
+          <h3>{t('No role', 'Bez roli', 'Sin rol')} — {free.length}</h3>
           {free.map(member)}
-        </Section>
+        </section>
       )}
       {s.missingRoles(config, standard).map((role) => (
         <button key={role.name} className="restore" onClick={() => change(s.restoreRole(config, standard, role))}>
@@ -486,7 +486,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
   const googleProject = all.find(server => server.name === 'gcloud' && server.cloud_project)?.cloud_project;
   // GitHub ma swój wiersz zawsze, więc sekcja „Projekt” też jest zawsze
   const project = (
-    <Section id="project" className="services" title={t('Project', 'Projekt', 'Proyecto')} actions={
+    <Section id="project" title={t('Project', 'Projekt', 'Proyecto')} actions={
         <button type="button" className="dots-menu" title={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-label={t('Workflow', 'Przepływ pracy', 'Flujo de trabajo')} aria-haspopup="dialog" onClick={() => openPage('workflow')}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="5" cy="12" r="1.8" />
@@ -708,7 +708,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
     </Section>
   );
   const tech = techs.stack.length ? (
-    <Section id="tech" className="services" title={
+    <Section id="tech" title={
         <>
           {t('Technologies', 'Technologie', 'Tecnologías')}
           {techs.outdated.length > 0 && <span className="outdated" title={t('Technologies with a newer version', 'Technologie z nowszą wersją', 'Tecnologías con una versión más nueva')}>{techs.outdated.length}</span>}
@@ -721,7 +721,7 @@ function Mcp({ config, change, server, toggleServer, openCard, openPage, openAcc
   ) : null;
   const row = mcpRow({ config, change });
   const mcp = servers.length > 0 || !web ? (
-    <Section id="mcp" className="services" title="MCP" empty={servers.every((m) => m.builtin)} actions={
+    <Section id="mcp" title="MCP" empty={servers.every((m) => m.builtin)} actions={
         <button type="button" className="dots-menu" title="MCP" aria-label="MCP" aria-haspopup="dialog" onClick={() => openPage('mcp')}>
           <svg viewBox="0 0 24 24">
             <circle cx="5" cy="12" r="2" />
@@ -757,7 +757,7 @@ function Folders({ project: { config, posts }, change }: { project: s.Project; c
   if (!dirs.length) return null;
   const closed = config.closed ?? [];
   return (
-    <Section id="folders" className="services" title={t('Shared folders', 'Udostępnione foldery', 'Carpetas compartidas')}>
+    <Section id="folders" title={t('Shared folders', 'Udostępnione foldery', 'Carpetas compartidas')}>
       {dirs.map((dir) => {
         const key = s.folderKey(dir);
         const on = !closed.includes(key);
@@ -803,7 +803,7 @@ function Skills({ folder }: { folder: string }) {
       </details>
     );
   return (
-    <Section id="skills" className="services" title={t('Skills', 'Skille', 'Skills')}>
+    <Section id="skills" title={t('Skills', 'Skille', 'Skills')}>
       {group(t('In the project', 'W projekcie', 'En el proyecto'), skills.filter((x) => x.project))}
       {group(t('Global', 'Globalne', 'Globales'), skills.filter((x) => !x.project))}
     </Section>
