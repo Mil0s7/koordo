@@ -217,6 +217,11 @@ pub(crate) fn send(
     held.keep(&folder, &baseline);
     let tool = agent.tool;
     let on_event = move |event: Event| {
+        if let Event::SubFailure { id, step, exit_code, why } = &event {
+            return trace::write(&project, "tool_failed", serde_json::json!({
+                "run": run, "subagent": id, "step": step, "exit_code": exit_code, "why": why, "source": "subagent_log"
+            }));
+        }
         if let Event::Failed(why) = &event {
             return trace::write(&project, "tool_failed", serde_json::json!({ "run": run, "why": why }));
         }

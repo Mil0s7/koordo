@@ -111,6 +111,9 @@ impl Log {
             "task_started" => Some(state(id, State::Working)),
             "task_complete" => Some(state(id, State::Done)),
             "turn_aborted" => Some(state(id, State::Failed)),
+            "exec_command_end" if p["exit_code"].as_i64().is_some_and(|code| code != 0) => {
+                Some(Event::SubFailure { id: id.into(), step: v["ordinal"].as_u64(), exit_code: p["exit_code"].as_i64(), why: "Command exited with nonzero status".into() })
+            }
             "item_completed" if p["item"]["type"] == "CommandExecution" => {
                 let command = p["item"]["command"].as_array().and_then(|parts| parts.last()).cloned().unwrap_or_default();
                 doing(id, "command_execution", &json!({ "command": command }))
@@ -120,14 +123,26 @@ impl Log {
         }
     }
 
-    fn agy(&mut self, id: &str, v: &Value) -> Option<Event> {
-        if v["type"] != "PLANNER_RESPONSE" || v["status"] != "DONE" {
-            return None;
+    fn agy(&mut self, id: &str, v: &Value) -> Vec<Event> {
+        let exit_code = v["exit_code"].as_i64();
+        if v["type"] == "ERROR_MESSAGE" || v["status"] == "ERROR" || v["status"] == "FAILED"
+            || (v["type"] == "GENERIC" && exit_code.is_some_and(|code| code != 0)) {
+            // Never copy the transcript, reasoning, tool inputs or command output.
+            let reason = v["error"].as_str().or_else(|| v["error"]["message"].as_str())
+                .or_else(|| v["error_code"].as_str()).unwrap_or("Subagent step failed");
+            return vec![Event::SubFailure { id: id.into(), step: v["step_index"].as_u64(), exit_code, why: reason.into() }];
         }
-        let Some(call) = v["tool_calls"].as_array().and_then(|calls| calls.first()) else {
+        if v["type"] != "PLANNER_RESPONSE" || v["status"] != "DONE" {
+            return vec![];
+        }
+        let Some(calls) = v["tool_calls"].as_array().filter(|calls| !calls.is_empty()) else {
             // odpowiedź bez narzędzi kończy pracę podagenta
-            return Some(state(id, State::Done));
+            return vec![state(id, State::Done)];
         };
+        calls.iter().filter_map(|call| Self::agy_call(id, call)).collect()
+    }
+
+    fn agy_call(id: &str, call: &Value) -> Option<Event> {
         let name = call["name"].as_str()?;
         if name == "send_message" {
             return None;
@@ -164,8 +179,11 @@ pub fn follow(tool: Tool, id: String, over: &AtomicBool, emit: impl Fn(Event)) {
         let last = over.load(Ordering::Relaxed);
         path = path.or_else(|| log_of(tool, &id));
         for v in path.iter().flat_map(|path| fresh(path, &mut at)) {
-            let event = if tool == Tool::Agy { log.agy(&id, &v) } else { log.codex(&id, &v) };
-            event.into_iter().for_each(&emit);
+            if tool == Tool::Agy {
+                log.agy(&id, &v).into_iter().for_each(&emit);
+            } else if let Some(event) = log.codex(&id, &v) {
+                emit(event);
+            }
         }
         if last {
             return;
@@ -184,6 +202,9 @@ mod tests {
         let mut read = |line: &str| log.codex("k1", &serde_json::from_str(line).unwrap());
         let Some(Event::Sub(named)) = read(r#"{"ordinal":0,"type":"session_meta","payload":{"id":"k1","agent_path":"/root/read_a","subagent_history_start_ordinal":18}}"#) else { panic!() };
         assert_eq!(named.title.as_deref(), Some("read a"));
+        assert!(read(r#"{"ordinal":12,"type":"event_msg","payload":{"type":"exec_command_end","exit_code":1}}"#).is_none());
+        assert_eq!(read(r#"{"ordinal":19,"type":"event_msg","payload":{"type":"exec_command_end","exit_code":2,"stderr":"private"}}"#),
+            Some(Event::SubFailure { id: "k1".into(), step: Some(19), exit_code: Some(2), why: "Command exited with nonzero status".into() }));
         assert_eq!(read(r#"{"ordinal":1,"type":"session_meta","payload":{"id":"szef"}}"#), None);
         assert_eq!(read(r#"{"ordinal":5,"type":"event_msg","payload":{"type":"task_complete"}}"#), None, "to koniec tury szefa");
         assert_eq!(read(r#"{"ordinal":20,"type":"event_msg","payload":{"type":"task_started"}}"#), Some(state("k1", State::Working)));
@@ -197,9 +218,14 @@ mod tests {
         let mut log = Log::default();
         let mut read = |line: &str| log.agy("g1", &serde_json::from_str(line).unwrap());
         let step = read(r#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{"Path":"\"C:\\\\a\\\\x.txt\""}}]}"#);
-        assert!(matches!(step, Some(Event::Sub(Sub { step: Some(step), .. })) if step.ends_with(": x.txt")));
-        assert_eq!(read(r#"{"type":"GENERIC","status":"DONE"}"#), None);
-        assert_eq!(read(r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"ok"}"#), Some(state("g1", State::Done)));
+        assert!(matches!(step.as_slice(), [Event::Sub(Sub { step: Some(step), .. })] if step.ends_with(": x.txt")));
+        assert!(read(r#"{"type":"GENERIC","status":"DONE"}"#).is_empty());
+        assert_eq!(read(r#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"send_message"},{"name":"generate_image"},{"name":"generate_image"}]}"#).len(), 2);
+        assert_eq!(read(r#"{"type":"GENERIC","status":"ERROR","step_index":7,"error":"no image generated in response","content":"private"}"#),
+            [Event::SubFailure { id: "g1".into(), step: Some(7), exit_code: None, why: "no image generated in response".into() }]);
+        assert!(matches!(read(r#"{"type":"ERROR_MESSAGE","status":"DONE","error":"quota"}"#).as_slice(), [Event::SubFailure { .. }]));
+        assert!(matches!(read(r#"{"type":"GENERIC","status":"DONE","exit_code":1}"#).as_slice(), [Event::SubFailure { exit_code: Some(1), .. }]));
+        assert_eq!(read(r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"ok"}"#), [state("g1", State::Done)]);
     }
 
     #[test]

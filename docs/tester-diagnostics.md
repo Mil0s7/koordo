@@ -84,3 +84,25 @@ to `runs` (one task of one agent) and `run_events` (its timeline). An eye icon i
 - Turning sharing off stops sending at once and deletes the data. Without a connection the deletion is retried.
 - An entry the server rejects is counted in Settings; it does not hold back the rest. Data is deleted after 14 days.
 - Admins see the tasks in the Sentry channel of the Koordo repository, under Tasks.
+
+### Finding problems in completed tasks
+
+The main agent can finish with `done` after a failed attempt. Check the timeline for these events.
+
+- `tool_failed` with `source = subagent_log` records Antigravity error entries and nonzero command exits
+  from Antigravity and Codex subagents. A nonzero exit can be expected, for example when a search has no matches.
+  The event includes the subagent id, step and exit code when available. It excludes raw command output.
+- `subagent_failed` points to a failed `agent_sub` state.
+- `chat_issue` points to an agent answer containing a known error phrase. It can be a quote or a resolved
+  problem. Multiple mentions in one answer produce one event. The original message stays in `agent_text`.
+
+```sql
+select e.at, r.agent, r.status, e.run_id, e.kind, e.data, original.data->>'text' as answer
+from public.run_events e
+left join public.runs r on r.id = e.run_id and r.user_id = e.user_id
+left join public.run_events original on original.id::text = e.data->>'event_id'
+  and original.user_id = e.user_id and original.run_id = e.run_id
+where e.received_at >= now() - interval '24 hours'
+  and e.kind in ('chat_issue', 'subagent_failed', 'tool_failed', 'agent_error')
+order by e.at desc limit 100;
+```

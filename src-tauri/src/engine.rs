@@ -331,6 +331,7 @@ pub enum Event {
     Error(String),
     /// an agent's tool refused or failed; only for the flow log, the window does not get it
     Failed(String),
+    SubFailure { id: String, step: Option<u64>, exit_code: Option<i64>, why: String },
     Done,
 }
 
@@ -4685,7 +4686,7 @@ Kolor projektu to: turkus.
                         Event::Session(s) => id = s,
                         Event::Error(e) => panic!("{tool:?}: {e}"),
                         Event::Done => break,
-                        Event::Activity(_) | Event::Live(_) | Event::Image(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) => {}
+                        Event::Activity(_) | Event::Live(_) | Event::Image(_) | Event::Sub(_) | Event::Usage(_) | Event::Failed(_) | Event::SubFailure { .. } => {}
                     }
                 }
                 (text, id)

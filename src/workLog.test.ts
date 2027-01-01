@@ -7,6 +7,25 @@ const about = { version: '1.2.3', revision: 'abc1234', os: 'windows' };
 const line = (ts: number, type: string, data: Record<string, unknown>) => ({ ts, type, data });
 const event = (ts: number, run: number, kind: string, data?: unknown) => line(ts, 'event', { run, event: { run, kind, data } });
 
+test('keeps chat reports distinct from observed failures and the final task status', async () => {
+  const replay = () => convert({ id: 'p', next: 0, open: {} }, [
+    line(1, 'launch', { run: 7, tool: 'agy' }),
+    event(2, 7, 'sub', { id: 'a', state: 'failed' }),
+    line(3, 'tool_failed', { run: 7, subagent: 'a', step: 4, why: 'quota exceeded' }),
+    event(4, 7, 'text', 'image failed to generate: no image generated in response. Too many requests.'),
+    event(5, 7, 'text', 'Ready'),
+    line(6, 'post', { text: 'permission denied' }),
+    event(7, 7, 'done'),
+  ], about);
+  const { events, runs } = await replay();
+  assert.deepEqual(events, (await replay()).events);
+  assert.equal(runs.get('7')?.status, 'done');
+  assert.deepEqual(events.map(e => e.kind), ['launch', 'agent_sub', 'subagent_failed', 'tool_failed', 'agent_text', 'chat_issue', 'agent_text', 'post', 'agent_done']);
+  assert.deepEqual(events[5].data, { source: 'agent_text', event_id: events[4].id, signals: ['image_generation', 'rate_limit'] });
+  assert.equal(events[5].run_id, runs.get('7')?.id);
+  assert.equal(new Set(events.map(e => e.id)).size, events.length);
+});
+
 test('turns log entries into a task with its result, without prompts, sessions and changed code', async () => {
   const place = { id: 'p', next: 0, open: {} };
   const first = await convert(place, [

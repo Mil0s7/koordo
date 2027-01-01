@@ -67,6 +67,16 @@ function sent(type: string, data: Record<string, unknown>): { kind: string; data
   return { kind: type, data: rest };
 }
 
+// These are mentions in an answer, not proof of a provider failure.
+const signals = [
+  ['image_generation', /image failed to generate|no image generated in response|nie udało się wygenerować obrazu/i],
+  ['rate_limit', /rate_limit_exceeded|too many requests|quota exceeded|przekroczono limit zapytań/i],
+  ['permission', /permission denied|access denied|odmowa dostępu|acceso denegado/i],
+  ['timeout', /request timed out|deadline exceeded|przekroczono czas oczekiwania/i],
+  ['tool_unavailable', /tool not found|unknown tool|nie mam (?:w tej sesji )?dostępnego narzędzia/i],
+  ['connection', /econnrefused|enotfound|connection refused|failed to fetch/i],
+] as const;
+
 export async function convert(place: Place, lines: Line[], about: Pick<Run, 'version' | 'revision' | 'os'>) {
   const open: Open = structuredClone(place.open);
   const runs = new Map<string, Run>();
@@ -103,7 +113,20 @@ export async function convert(place: Place, lines: Line[], about: Pick<Run, 'ver
     // stopping the chat names no run and ends them all
     if (type === 'stopped') for (const each of number ? [number] : Object.keys(open)) close(each, 'stopped', at);
     const part = sent(type, data ?? {});
-    if (part) events.push({ id: await uuid(place.id + JSON.stringify(line)), project_id: place.id, run_id, at, kind: part.kind, data: fit(part.data) });
+    if (!part) continue;
+    const id = await uuid(place.id + JSON.stringify(line));
+    const base = { project_id: place.id, run_id, at };
+    events.push({ ...base, id, kind: part.kind, data: fit(part.data) });
+    // At most one extra event per line (100 lines per page, 200 events per RPC).
+    if (part.kind === 'agent_text' && typeof part.data.text === 'string') {
+      const answer = part.data.text;
+      const mentions = signals.filter(([, pattern]) => pattern.test(answer)).map(([name]) => name);
+      if (mentions.length) events.push({ ...base, id: await uuid(id + '/chat_issue'), kind: 'chat_issue',
+        data: { source: 'agent_text', event_id: id, signals: mentions } });
+    } else if (part.kind === 'agent_sub' && part.data.state === 'failed') {
+      events.push({ ...base, id: await uuid(id + '/subagent_failed'), kind: 'subagent_failed',
+        data: { source: 'agent_sub', event_id: id, subagent: part.data.id } });
+    }
   }
   return { open, runs, events, close };
 }
