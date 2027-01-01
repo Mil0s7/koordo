@@ -41,13 +41,17 @@ export function ProjectChats({ chats, shown, folder, active, select, view, setSt
 }) {
   const { setFolded, setOrder } = view;
   const opening = useRef(false);
+  const [creating, setCreating] = useState(false);
+  // usuwane rozmowy znikają od razu, a wracają, gdy usunięcie się nie uda
+  const [going, setGoing] = useState<string[]>([]);
   const full = shown.length >= s.MAX_CHATS;
   const hideFirst = t('Hide a chat first', 'Najpierw schowaj jedną rozmowę', 'Oculta un chat primero');
   const beside = t('Open beside', 'Otwórz obok', 'Abrir al lado');
-  const problem = (error: unknown) => update(folder, (p) => ({ ...s.say(p, 'koordo', s.RED, String(error), Date.now()), channel: 'general' }));
+  const problem = (error: unknown, at = folder) => update(at, (p) => ({ ...s.say(p, 'koordo', s.RED, String(error), Date.now()), channel: 'general' }));
   const add = () => {
     if (opening.current) return;
     opening.current = true;
+    setCreating(true);
     const from = s.mainOf(folder);
     invoke<string>('chat_open', { folder: from })
       .then((dir) => {
@@ -56,11 +60,18 @@ export function ProjectChats({ chats, shown, folder, active, select, view, setSt
         setFolded((all) => all.filter((x) => x !== dir));
         setState((st) => st && s.addChat(st, from, dir, Date.now()));
       })
-      .catch(problem)
-      .finally(() => (opening.current = false));
+      .catch((error) => problem(error))
+      .finally(() => {
+        opening.current = false;
+        setCreating(false);
+      });
   };
-  const remove = (dir: string) =>
-    void invoke('chat_remove', { folder: dir })
+  const remove = (dir: string) => {
+    const next = shown.find((chat) => chat.config.folder !== dir)?.config.folder ?? s.mainOf(dir);
+    setGoing((all) => [...all, dir]);
+    setFolded((all) => [...all.filter((x) => x !== dir && x !== next), dir]);
+    if (dir === folder) setState((st) => st && { ...st, current: Math.max(0, st.projects.findIndex((p) => p.config.folder === next)) });
+    invoke('chat_remove', { folder: dir })
       .then(() => {
         setFolded((all) => all.filter((x) => x !== dir));
         setOrder((all) => all.filter((x) => x !== dir));
@@ -69,7 +80,9 @@ export function ProjectChats({ chats, shown, folder, active, select, view, setSt
           return st && index >= 0 ? s.removeProject(st, index) : st;
         });
       })
-      .catch(problem);
+      .catch((error) => problem(error, dir === folder ? next : folder))
+      .finally(() => setGoing((all) => all.filter((x) => x !== dir)));
+  };
   const ask = (title: string, dir: string) => askFirst({
     title: t(`Delete the chat “${title}”?`, `Usunąć rozmowę „${title}”?`, `¿Eliminar el chat “${title}”?`),
     text: <>
@@ -81,7 +94,7 @@ export function ProjectChats({ chats, shown, folder, active, select, view, setSt
   });
   return (
     <div className="project-chats">
-      {chats.map((chat) => {
+      {chats.filter((chat) => !going.includes(chat.config.folder)).map((chat) => {
         const dir = chat.config.folder;
         const title = s.chatTitle(chat);
         const blocked = full && !shown.includes(chat);
@@ -106,8 +119,8 @@ export function ProjectChats({ chats, shown, folder, active, select, view, setSt
           </div>
         );
       })}
-      <button className="channel new-chat" title={full ? hideFirst : undefined} disabled={full} onClick={add}>
-        <span>{t('+ New chat', '+ Nowa rozmowa', '+ Nuevo chat')}</span>
+      <button className="channel new-chat" title={full ? hideFirst : undefined} disabled={full} aria-busy={creating || undefined} onClick={add}>
+        <span>{creating ? t('Creating the chat…', 'Tworzę rozmowę…', 'Creando el chat…') : t('+ New chat', '+ Nowa rozmowa', '+ Nuevo chat')}</span>
       </button>
     </div>
   );

@@ -1235,6 +1235,26 @@ export const tests = [
     ok(await called(page, 'chat_remove') === 1, 'rozmowa została');
     ok(await page.locator('.project-chats .erase').count() === 0, 'rozmowa została na liście');
   }],
+  ['Rozmowy: tworzenie i usuwanie widać od razu, a nieudane usunięcie cofa się', async open => {
+    const page = await ready(open, 'chat', { state: { replies: { chat_open: { $wait: true }, chat_remove: { $wait: true } } } });
+    await second(page);
+    await page.click('.channels .channel[aria-expanded]');
+    const names = async () => (await page.locator('.pane .chat-name').allInnerTexts()).join(', ');
+    const erase = async () => {
+      await page.locator('.project-chat .channel', { hasText: 'Druga' }).click();
+      await page.click('[aria-label="Usuń rozmowę: Druga"]');
+      await page.click(ASK + ' .destroy');
+      await settle(page);
+    };
+    await page.click('.new-chat');
+    ok((await page.innerText('.new-chat')).includes('Tworzę'), 'nie widać, że rozmowa powstaje');
+    await page.evaluate(() => { window.preview.replies.chat_remove = { $fail: 'Ma niescaloną pracę' }; });
+    await erase();
+    ok(await page.locator('.project-chat').count() === 2 && (await page.innerText('.pane .messages')).includes('Ma niescaloną pracę'), 'rozmowa nie wróciła albo nie widać powodu');
+    await page.evaluate(() => { window.preview.replies.chat_remove = { $wait: true }; });
+    await erase();
+    ok(await page.locator('.project-chat').count() === 1 && await names() === 'Pierwsza', 'usuwana rozmowa nadal na ekranie: ' + await names());
+  }],
   ['Usuwanie: „Cofnij” samo znika i czeka pod kursorem', async open => {
     const page = await ready(open, 'chat');
     await remove(page, '.member-row .dots-menu', 'Usuń z zespołu');

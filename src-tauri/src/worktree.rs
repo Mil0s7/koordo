@@ -169,7 +169,8 @@ pub fn chat_open(root: &Path) -> Result<PathBuf, String> {
     let taken = |n: &u32| own.join("chats").join(n.to_string()).exists() || git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{CHAT}{n}")]).is_ok();
     let n = (2..).find(|n| !taken(n)).unwrap_or(2);
     let (branch, dir) = (format!("{CHAT}{n}"), own.join("chats").join(n.to_string()));
-    git(root, &["worktree", "add", "-q", "-b", &branch, &dir.to_string_lossy(), &main])?;
+    // domyślnie git kopiuje pliki po jednym; 0 to tyle naraz, ile jest rdzeni
+    git(root, &["-c", "checkout.workers=0", "worktree", "add", "-q", "-b", &branch, &dir.to_string_lossy(), &main])?;
     git(root, &["config", &format!("branch.{branch}.koordo-base"), &main])?;
     // pliki .env nie są w gicie, a bez nich projekt zwykle nie wstaje
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
@@ -203,7 +204,12 @@ pub fn chat_remove(folder: &Path) -> Result<(), String> {
         return Err(kept());
     }
     let cleanup = crate::cargo_cache::pending_cleanup(folder);
-    git(root, &["worktree", "remove", &folder.to_string_lossy()])?;
+    if let Err(problem) = git(root, &["worktree", "remove", &folder.to_string_lossy()]) {
+        // Windows nie skasuje folderu, w którym stoi jakiś program: git usuwa wtedy pliki i zgłasza błąd, a kopii już nie ma
+        if folder.join(".git").exists() {
+            return Err(problem);
+        }
+    }
     cleanup();
     git(root, &["branch", "-q", "-D", &branch]).map(drop)
 }
@@ -647,6 +653,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("second.txt")).unwrap(), "two");
         assert_eq!(task_branch(&chat), None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_chat_is_removed_while_a_program_holds_its_folder() {
+        let dir = std::env::temp_dir().join(format!("koordo-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        prepare(&dir, false).unwrap();
+        let chat = chat_open(&dir).unwrap();
+        let mut program = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).current_dir(&chat).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let removed = chat_remove(&chat);
+        let held = chat.exists();
+        program.kill().unwrap();
+        program.wait().unwrap();
+        assert!(held, "program miał trzymać folder");
+        removed.unwrap();
+        assert!(git(&dir, &["rev-parse", "--verify", "-q", "koordo-chat/2"]).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
