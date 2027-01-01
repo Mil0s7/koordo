@@ -41,7 +41,7 @@ The percentage is a count of passed steps, not an estimate of quality. Steps tha
 
 | Integration | 1 | 2 | 3 | 4 | 5 | Done | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| GitHub | ✓ | ✓ | ✓ | ✓ | | 80% | MCP is read-only |
+| GitHub | ✓ | ✓ | ✓ | ✓ | | 80% | MCP is read-only: all 28 tools confirmed on 2027-01-01. The card has no Disconnect button, unlike GitLab |
 | Cloudflare | ✓ | ✓ | ✓ | ✓ | | 80% | MCP reaches the whole account |
 | Vercel | ✓ | ✓ | ✓ | ✓ | | 80% | The card and MCP have separate sign-ins; no saved MCP sign-in found |
 | Resend | ✓ | ✓ | ✓ | ✓ | | 80% | |
@@ -60,6 +60,8 @@ The percentage is a count of passed steps, not an estimate of quality. Steps tha
 | ForgeGUI | | — | ✓ | | | 25% | The user pastes an MCP key, because ForgeGUI rejects Koordo's OAuth client. Not tried with a real key |
 | Higgsfield | | ✓ | ✓ | | | 40% | Connecting does not give agents access; it has its own switch, because every generation costs credits. Not tried with a real account |
 | Firebase | | ✓ | ✓ | | | 40% | Card with sign-in, project choice, web app, Firestore, Google sign-in and rules. No hosting deploy yet |
+| ComfyUI | ✓ | — | ✓ | | | 50% | Free, runs on the user's graphics card. The MCP server listed the models of a running ComfyUI on 2027-01-01. Left: an agent generating from Koordo, MCP switched off |
+| Instagram | ✓ | | — | | | 25% | Links the account only: no posting and no MCP. The Koordo server still needs its Instagram sign-in set up, so the card says "Setup required" |
 | Figma | ✓ | — | | | | 25% | Needs the Figma desktop app with Dev Mode |
 
 Sources: the cli-watch run of 2026-12-22 (all checks passed), a local run of the live MCP server check on 2026-12-23 (only Railway failed), and saved project state. No integration has step 5 recorded yet, so none is confirmed end to end. An empty step 4 means no evidence was found, not that it is broken.
@@ -73,4 +75,4 @@ Sources: the cli-watch run of 2026-12-22 (all checks passed), a local run of the
 - [ ] Hosting only: deploy a test site and open its address.
 - [ ] Disconnect: only this project loses access.
 
-Suggested order: GitHub, Cloudflare, Vercel, Supabase, Sentry, Resend (already in use), then Stripe, Neon, Netlify, GitLab, Railway, 21st.dev, and last Shopify, Context7, Browser, Figma, Mintlify.
+Suggested order: GitHub, Cloudflare, Vercel, Supabase, Sentry, Resend (already in use), then Stripe, Neon, Netlify, GitLab, Railway, 21st.dev, and last Shopify, Context7, Browser, Figma, Mintlify, ComfyUI, Instagram.
